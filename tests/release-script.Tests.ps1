@@ -1,0 +1,45 @@
+$ErrorActionPreference = 'Stop'
+$base = Join-Path ([IO.Path]::GetTempPath()) ('release test ž ' + [Guid]::NewGuid().ToString('N'))
+$root = Join-Path $base 'project'
+$local = Join-Path $base 'local'
+New-Item -ItemType Directory -Path (Join-Path $root 'scripts'), (Join-Path $root 'dist\ATomImageViewer'), $local -Force | Out-Null
+try {
+    $script = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\Build-Release.ps1')
+    $script = $script.Replace('$local = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)', ('$local = ' + "'" + $local.Replace("'", "''") + "'"))
+    Set-Content -LiteralPath (Join-Path $root 'Build-Release.ps1') -Value $script -Encoding UTF8
+    '{"manufacturer":"ATomSoft","app_id":"ATomSoft.ATomImageViewer","prog_id":"ATomSoft.ATomImageViewer.Image","executable_name":"ATomImageViewer.exe","install_folder":"ImageViewer","cargo_binary":"ATomImageViewer"}' | Set-Content (Join-Path $root 'app-identity.json')
+    'version = "1.2.3"' | Set-Content (Join-Path $root 'Cargo.toml')
+    '' | Set-Content (Join-Path $root 'scripts\package.ps1')
+    $bundle = Join-Path $root 'dist\ATomImageViewer'
+    foreach ($name in @('ATomImageViewer.exe','vcruntime140.dll','START.txt','SHA256SUMS.txt')) { Set-Content (Join-Path $bundle $name) "new-$name" }
+    function Get-Process { @() }
+    function git { $global:LASTEXITCODE = 0; '0123456789012345678901234567890123456789' }
+    $global:registrationCalls = 0
+    $global:failRegistration = $false
+    function Start-Process {
+        param($FilePath, $ArgumentList, [switch]$Wait, [switch]$PassThru, $WindowStyle)
+        if ($ArgumentList -eq '--register') {
+            $global:registrationCalls++
+            if ($global:failRegistration -and $global:registrationCalls -eq 1) { return [pscustomobject]@{ ExitCode = 7 } }
+        }
+        return [pscustomobject]@{ ExitCode = 0 }
+    }
+    & (Join-Path $root 'Build-Release.ps1') -SkipBuild -NoStart
+    $installed = Join-Path $local 'Programs\ATomSoft\ImageViewer'
+    if ((Get-Content (Join-Path $installed 'ATomImageViewer.exe') -Raw).Trim() -ne 'new-ATomImageViewer.exe') { throw 'First install failed' }
+    if ((Get-Content (Join-Path $installed 'deployment.json') -Raw | ConvertFrom-Json).version -ne '1.2.3') { throw 'Manifest missing' }
+    foreach ($name in @('ATomImageViewer.exe','vcruntime140.dll')) { Set-Content (Join-Path $installed $name) "old-$name" }
+    $global:registrationCalls = 0; $global:failRegistration = $true
+    $failed = $false
+    try { & (Join-Path $root 'Build-Release.ps1') -SkipBuild -NoStart } catch { $failed = $true }
+    if (-not $failed -or $global:registrationCalls -ne 2) { throw 'Failed registration did not restore old registration' }
+    foreach ($name in @('ATomImageViewer.exe','vcruntime140.dll')) {
+        if ((Get-Content (Join-Path $installed $name) -Raw).Trim() -ne "old-$name") { throw "Rollback failed: $name" }
+    }
+    if (@(Get-ChildItem -LiteralPath $installed -Directory -Filter '.stage-*').Count -ne 0) { throw 'Staging cleanup failed' }
+    Write-Host 'Release deployment success and registration rollback tests passed.'
+} finally {
+    if (([IO.Path]::GetDirectoryName($base) -eq [IO.Path]::GetTempPath().TrimEnd('\')) -and ([IO.Path]::GetFileName($base) -like 'release test ž *')) { Remove-Item -LiteralPath $base -Recurse -Force }
+}
+
+
