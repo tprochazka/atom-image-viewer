@@ -1,0 +1,284 @@
+{
+  "date": "2026-11-10",
+  "method": "Optimized release; synthetic JPEG/PNG 12 MP and animations. Main-to-drawable includes renderer init; observed process launch-to-marker is polled every 10 ms, not physical presentation. RSS sampled every 10 ms; one high-end Windows machine, warm OS/shader caches. Process termination at end is intentional. No native input or screen control.",
+  "exe_bytes": 12788736,
+  "runs": [
+    {
+      "name": "jpeg-1",
+      "alive_at_end": true,
+      "sample_seconds": 2,
+      "peak_working_set_bytes": 308146176,
+      "first_drawable": {
+        "first_drawable_ms": 582.7098000000001,
+        "position": 0,
+        "total": 18
+      },
+      "observed_launch_to_marker_ms": 988.5531000327319,
+      "animation": null,
+      "adapter": {
+        "backend": "Dx12",
+        "device_type": "DiscreteGpu",
+        "name": "NVIDIA GeForce RTX 4090"
+      }
+    },
+    {
+      "name": "jpeg-2",
+      "alive_at_end": true,
+      "sample_seconds": 2,
+      "peak_working_set_bytes": 313364480,
+      "first_drawable": {
+        "first_drawable_ms": 449.3045,
+        "position": 0,
+        "total": 18
+      },
+      "observed_launch_to_marker_ms": 490.02430005930364,
+      "animation": null,
+      "adapter": {
+        "backend": "Dx12",
+        "device_type": "DiscreteGpu",
+        "name": "NVIDIA GeForce RTX 4090"
+      }
+    },
+    {
+      "name": "jpeg-3",
+      "alive_at_end": true,
+      "sample_seconds": 2,
+      "peak_working_set_bytes": 301084672,
+      "first_drawable": {
+        "first_drawable_ms": 420.7856,
+        "position": 0,
+        "total": 18
+      },
+      "observed_launch_to_marker_ms": 444.38770005945116,
+      "animation": null,
+      "adapter": {
+        "backend": "Dx12",
+        "device_type": "DiscreteGpu",
+        "name": "NVIDIA GeForce RTX 4090"
+      }
+    },
+    {
+      "name": "jpeg-4",
+      "alive_at_end": true,
+      "sample_seconds": 2,
+      "peak_working_set_bytes": 312627200,
+      "first_drawable": {
+        "first_drawable_ms": 406.3506,
+        "position": 0,
+        "total": 18
+      },
+      "observed_launch_to_marker_ms": 420.79390003345907,
+      "animation": null,
+      "adapter": {
+        "backend": "Dx12",
+        "device_type": "DiscreteGpu",
+        "name": "NVIDIA GeForce RTX 4090"
+      }
+    },
+    {
+      "name": "jpeg-5",
+      "alive_at_end": true,
+      "sample_seconds": 2,
+      "peak_working_set_bytes": 301137920,
+      "first_drawable": {
+        "first_drawable_ms": 396.22220000000004,
+        "position": 0,
+        "total": 18
+      },
+      "observed_launch_to_marker_ms": 413.09379995800555,
+      "animation": null,
+      "adapter": {
+        "backend": "Dx12",
+        "device_type": "DiscreteGpu",
+        "name": "NVIDIA GeForce RTX 4090"
+      }
+    },
+    {
+      "name": "png-1",
+      "alive_at_end": true,
+      "sample_seconds": 2,
+      "peak_working_set_bytes": 349679616,
+      "first_drawable": {
+        "first_drawable_ms": 878.2629,
+        "position": 5,
+        "total": 18
+      },
+      "observed_launch_to_marker_ms": 894.78189998772,
+      "animation": null,
+      "adapter": {
+        "backend": "Dx12",
+        "device_type": "DiscreteGpu",
+        "name": "NVIDIA GeForce RTX 4090"
+      }
+    },
+    {
+      "name": "png-2",
+      "alive_at_end": true,
+      "sample_seconds": 2,
+      "peak_working_set_bytes": 359309312,
+      "first_drawable": {
+        "first_drawable_ms": 515.2965,
+        "position": 5,
+        "total": 18
+      },
+      "observed_launch_to_marker_ms": 559.9904999835417,
+      "animation": null,
+      "adapter": {
+        "backend": "Dx12",
+        "device_type": "DiscreteGpu",
+        "name": "NVIDIA GeForce RTX 4090"
+      }
+    },
+    {
+      "name": "png-3",
+      "alive_at_end": true,
+      "sample_seconds": 2,
+      "peak_working_set_bytes": 350089216,
+      "first_drawable": {
+        "first_drawable_ms": 409.05760000000004,
+        "position": 5,
+        "total": 18
+      },
+      "observed_launch_to_marker_ms": 420.21499993279576,
+      "animation": null,
+      "adapter": {
+        "backend": "Dx12",
+        "device_type": "DiscreteGpu",
+        "name": "NVIDIA GeForce RTX 4090"
+      }
+    },
+    {
+      "name": "gif-finite",
+      "alive_at_end": true,
+      "sample_seconds": 6,
+      "peak_working_set_bytes": 180477952,
+      "first_drawable": {
+        "first_drawable_ms": 333.7321,
+        "position": 5,
+        "total": 6
+      },
+      "observed_launch_to_marker_ms": 349.3236000649631,
+      "animation": {
+        "frames": 36,
+        "running": false
+      },
+      "adapter": {
+        "backend": "Dx12",
+        "device_type": "DiscreteGpu",
+        "name": "NVIDIA GeForce RTX 4090"
+      }
+    },
+    {
+      "name": "apng-finite",
+      "alive_at_end": true,
+      "sample_seconds": 5,
+      "peak_working_set_bytes": 189939712,
+      "first_drawable": {
+        "first_drawable_ms": 436.2882,
+        "position": 4,
+        "total": 6
+      },
+      "observed_launch_to_marker_ms": 462.61709998361766,
+      "animation": {
+        "frames": 24,
+        "running": false
+      },
+      "adapter": {
+        "backend": "Dx12",
+        "device_type": "DiscreteGpu",
+        "name": "NVIDIA GeForce RTX 4090"
+      }
+    },
+    {
+      "name": "apng-large",
+      "alive_at_end": true,
+      "sample_seconds": 12,
+      "peak_working_set_bytes": 227467264,
+      "first_drawable": {
+        "first_drawable_ms": 355.1202,
+        "position": 0,
+        "total": 1
+      },
+      "observed_launch_to_marker_ms": 371.9612000277266,
+      "animation": {
+        "frames": 233,
+        "running": true
+      },
+      "adapter": {
+        "backend": "Dx12",
+        "device_type": "DiscreteGpu",
+        "name": "NVIDIA GeForce RTX 4090"
+      }
+    },
+    {
+      "name": "private-direct-blocked",
+      "alive_at_end": true,
+      "sample_seconds": 2,
+      "peak_working_set_bytes": 169336832,
+      "first_drawable": null,
+      "observed_launch_to_marker_ms": null,
+      "animation": null,
+      "adapter": {
+        "backend": "Dx12",
+        "device_type": "DiscreteGpu",
+        "name": "NVIDIA GeForce RTX 4090"
+      }
+    },
+    {
+      "name": "catalog-open",
+      "alive_at_end": true,
+      "sample_seconds": 2,
+      "peak_working_set_bytes": 223199232,
+      "first_drawable": {
+        "first_drawable_ms": 371.59180000000003,
+        "position": 0,
+        "total": 6
+      },
+      "observed_launch_to_marker_ms": 406.6419000737369,
+      "animation": null,
+      "adapter": {
+        "backend": "Dx12",
+        "device_type": "DiscreteGpu",
+        "name": "NVIDIA GeForce RTX 4090"
+      }
+    },
+    {
+      "name": "catalog-resume",
+      "alive_at_end": true,
+      "sample_seconds": 2,
+      "peak_working_set_bytes": 219901952,
+      "first_drawable": {
+        "first_drawable_ms": 349.8587,
+        "position": 3,
+        "total": 6
+      },
+      "observed_launch_to_marker_ms": 369.2841000156477,
+      "animation": null,
+      "adapter": {
+        "backend": "Dx12",
+        "device_type": "DiscreteGpu",
+        "name": "NVIDIA GeForce RTX 4090"
+      }
+    }
+  ],
+  "jpeg": {
+    "n": 5,
+    "median_main_to_drawable_ms": 420.7856,
+    "min_ms": 396.22220000000004,
+    "max_ms": 582.7098000000001,
+    "median_observed_process_to_marker_ms": 444.38770005945116,
+    "min_observed_process_to_marker_ms": 413.09379995800555,
+    "max_observed_process_to_marker_ms": 988.5531000327319
+  },
+  "png": {
+    "n": 3,
+    "median_main_to_drawable_ms": 515.2965,
+    "min_ms": 409.05760000000004,
+    "max_ms": 878.2629,
+    "median_observed_process_to_marker_ms": 559.9904999835417,
+    "min_observed_process_to_marker_ms": 420.21499993279576,
+    "max_observed_process_to_marker_ms": 894.78189998772
+  },
+  "source_commit": "c62749063a5bb3218a802f0583be3ace9faba50a",
+  "later_changes": "Final file-operation no-overwrite race fix does not change the renderer or codecs; packaged binary size may differ slightly."
+}

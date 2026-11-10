@@ -1,0 +1,55 @@
+{
+  "base_commit": "07c46f5eade5275f3248499950727002a14f8b10",
+  "validated_tree": "base commit plus current uncommitted safety changes in src/files.rs and src/viewer.rs",
+  "source_changes_under_validation": [
+    "Native rename without replacement, even if the target appears after the precheck",
+    "Displayed-path identity guard for photo edits",
+    "Move completion and favorite updates retain the original path and do not jump back after the user navigates elsewhere"
+  ],
+  "checks": {
+    "cargo_fmt_all_check": {
+      "command": "cargo fmt --all -- --check",
+      "exit_code": 0,
+      "result": "passed"
+    },
+    "cargo_test_all_targets": {
+      "command": "cargo test --all-targets -j 1",
+      "exit_code": 0,
+      "passed": 15,
+      "failed": 0,
+      "suites": {
+        "library_unit": {
+          "passed": 2,
+          "failed": 0
+        },
+        "catalog_integration": {
+          "passed": 5,
+          "failed": 0
+        },
+        "photo_ops_integration": {
+          "passed": 6,
+          "failed": 0
+        },
+        "privacy_integration": {
+          "passed": 2,
+          "failed": 0
+        },
+        "targets_with_zero_tests": [
+          "catalog_bench",
+          "main",
+          "prepare_demo"
+        ]
+      }
+    },
+    "cargo_clippy_all_targets_d_warnings": {
+      "command": "cargo clippy --all-targets -j 1 -- -D warnings",
+      "exit_code": 0,
+      "warnings": 0,
+      "result": "passed"
+    }
+  },
+  "screenshots_or_visual_claims": "none",
+  "gui_validation": "not performed",
+  "verified_source_commit": "6990f539744238982bc65dbc789eb0a774947d63",
+  "note": "Final source byte content tested as a working tree before this source commit. HTML updates do not alter application source."
+}
