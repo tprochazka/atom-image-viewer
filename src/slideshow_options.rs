@@ -14,7 +14,16 @@ pub enum SlideshowOrder {
     Favorites,
 }
 impl SlideshowOrder {
-    pub const ALL: [Self; 8] = [Self::Stored, Self::Name, Self::Modified, Self::Created, Self::Exif, Self::Size, Self::Random, Self::Favorites];
+    pub const ALL: [Self; 8] = [
+        Self::Stored,
+        Self::Name,
+        Self::Modified,
+        Self::Created,
+        Self::Exif,
+        Self::Size,
+        Self::Random,
+        Self::Favorites,
+    ];
     pub fn label(self) -> &'static str {
         match self {
             Self::Stored => "Uložené pořadí",

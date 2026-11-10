@@ -3,7 +3,9 @@ use crate::{
     catalog::{Catalog, CatalogOrder},
     files,
     privacy::PrivacySnapshot,
+    settings::SlideshowSource,
     slideshow::MixedSlideshow,
+    slideshow_options::SlideshowOrder,
 };
 use eframe::egui;
 use std::{
@@ -77,7 +79,15 @@ pub enum Command {
         favorites: Vec<PathBuf>,
     },
     Mix {
-        sources: Vec<(PathBuf, u32)>,
+        sources: Vec<SlideshowSource>,
+        exif: bool,
+        favorites: Vec<PathBuf>,
+    },
+    SourceOrder {
+        root: PathBuf,
+        order: SlideshowOrder,
+        descending: bool,
+        reshuffle: bool,
         exif: bool,
         favorites: Vec<PathBuf>,
     },
@@ -343,6 +353,13 @@ impl Worker {
                                     allowed(&policy, &root),
                                     "Složka je zamčená nebo nedostupná"
                                 );
+                                let resume = if scan && root.join(".lumenview.sqlite").exists() {
+                                    Catalog::open(&root)
+                                        .ok()
+                                        .and_then(|db| db.get(load_cursor(&root)).ok().flatten())
+                                } else {
+                                    None
+                                };
                                 session = Session::Empty;
                                 cancelled.store(false, Ordering::Relaxed);
                                 scan_progress.store(0, Ordering::Relaxed);
@@ -360,7 +377,12 @@ impl Worker {
                                 }
                                 let mut db = Catalog::open(&root)?;
                                 db.set_favorites(&favorites)?;
-                                let pos = load_cursor(&root).min(db.len().saturating_sub(1));
+                                let pos = resume
+                                    .as_ref()
+                                    .and_then(|path| db.position_of(path).ok().flatten())
+                                    .unwrap_or_else(|| {
+                                        load_cursor(&root).min(db.len().saturating_sub(1))
+                                    });
                                 save_cursor(&root, pos);
                                 session = Session::Index { root, db, pos };
                             }
@@ -380,13 +402,78 @@ impl Worker {
                                     ctx.request_repaint();
                                 };
                                 if let Session::Mixed(mixed) = &mut session {
-                                    mixed.update_sources(
+                                    mixed.update_configured(
                                         sources, exif, &favorites, &policy, &cancelled, progress,
                                     )?;
                                 } else {
-                                    session = Session::Mixed(MixedSlideshow::open(
+                                    session = Session::Mixed(MixedSlideshow::open_configured(
                                         sources, exif, &favorites, &policy, &cancelled, progress,
                                     )?);
+                                }
+                            }
+                            Command::SourceOrder {
+                                root,
+                                order,
+                                descending,
+                                reshuffle,
+                                exif,
+                                favorites,
+                            } => {
+                                let root = root.canonicalize()?;
+                                anyhow::ensure!(
+                                    allowed(&policy, &root),
+                                    "Složka je zamčená nebo nedostupná"
+                                );
+                                let handled = match &mut session {
+                                    Session::Mixed(mixed) => mixed.configure_source(
+                                        &root, order, descending, reshuffle, &policy,
+                                    )?,
+                                    Session::Index {
+                                        db,
+                                        pos,
+                                        root: active,
+                                    } if *active == root => {
+                                        let current = db.get(*pos)?;
+                                        let changed = crate::slideshow::configure_order(
+                                            db, &root, order, descending, reshuffle,
+                                        )?;
+                                        if changed {
+                                            *pos = if reshuffle {
+                                                0
+                                            } else {
+                                                current
+                                                    .as_ref()
+                                                    .and_then(|p| db.position_of(p).ok().flatten())
+                                                    .unwrap_or(0)
+                                            };
+                                            save_cursor(&root, *pos);
+                                        }
+                                        true
+                                    }
+                                    _ => false,
+                                };
+                                if !handled
+                                    && (root.join(".lumenview.sqlite").exists() || reshuffle)
+                                {
+                                    cancelled.store(false, Ordering::Relaxed);
+                                    if !root.join(".lumenview.sqlite").exists() {
+                                        scan_progress.store(0, Ordering::Relaxed);
+                                        Catalog::build_filtered(
+                                            &root,
+                                            exif || order == SlideshowOrder::Exif,
+                                            |n| {
+                                                scan_progress.store(n, Ordering::Relaxed);
+                                                ctx.request_repaint();
+                                            },
+                                            &cancelled,
+                                            |p| allowed(&policy, p),
+                                        )?;
+                                    }
+                                    let mut db = Catalog::open(&root)?;
+                                    db.set_favorites(&favorites)?;
+                                    crate::slideshow::configure_order(
+                                        &mut db, &root, order, descending, reshuffle,
+                                    )?;
                                 }
                             }
                             Command::Step(delta) => match &mut session {

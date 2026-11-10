@@ -2,6 +2,8 @@
 use crate::{
     catalog::{Catalog, CatalogOrder},
     privacy::PrivacySnapshot,
+    settings::SlideshowSource,
+    slideshow_options::SlideshowOrder,
 };
 use anyhow::{Context, Result, bail};
 use std::{
@@ -64,6 +66,66 @@ struct Source {
     weight: u32,
     score: i64,
     last: Option<u64>,
+    order: SlideshowOrder,
+    descending: bool,
+}
+
+fn apply_order(
+    db: &mut Catalog,
+    root: &Path,
+    last: &mut Option<u64>,
+    order: SlideshowOrder,
+    descending: bool,
+    reshuffle: bool,
+) -> Result<bool> {
+    anyhow::ensure!(
+        !reshuffle || order == SlideshowOrder::Random,
+        "Zamíchat lze pouze náhodné pořadí"
+    );
+    let previous = last.map(|position| db.get(position)).transpose()?.flatten();
+    let changed = if reshuffle {
+        db.reorder(CatalogOrder::Shuffle, descending)?;
+        true
+    } else if let Some(order) = order.catalog_order() {
+        db.ensure_order(order, descending)?
+    } else {
+        false
+    };
+    if changed {
+        *last = if reshuffle {
+            None
+        } else {
+            previous
+                .as_ref()
+                .map(|path| db.position_of(path))
+                .transpose()?
+                .flatten()
+        };
+        if let Some(position) = *last {
+            save_cursor(root, position)?;
+        } else {
+            clear_cursor(root)?;
+        }
+    }
+    Ok(changed)
+}
+
+/// Apply a stored per-folder rule without advancing the saved source cursor.
+pub fn configure_order(
+    db: &mut Catalog,
+    root: &Path,
+    order: SlideshowOrder,
+    descending: bool,
+    reshuffle: bool,
+) -> Result<bool> {
+    apply_order(
+        db,
+        root,
+        &mut load_cursor(root),
+        order,
+        descending,
+        reshuffle,
+    )
 }
 #[derive(Clone)]
 struct Photo {
@@ -92,12 +154,36 @@ impl MixedSlideshow {
         cancel: &AtomicBool,
         progress: impl Fn(u64),
     ) -> Result<Self> {
+        Self::open_configured(
+            sources
+                .into_iter()
+                .map(|(root, weight)| SlideshowSource {
+                    root,
+                    weight,
+                    ..Default::default()
+                })
+                .collect(),
+            exif,
+            favorites,
+            policy,
+            cancel,
+            progress,
+        )
+    }
+    pub fn open_configured(
+        sources: Vec<SlideshowSource>,
+        exif: bool,
+        favorites: &[PathBuf],
+        policy: &RwLock<PrivacySnapshot>,
+        cancel: &AtomicBool,
+        progress: impl Fn(u64),
+    ) -> Result<Self> {
         let mut mix = Self {
             sources: vec![],
             history: VecDeque::new(),
             index: 0,
         };
-        mix.update_sources(sources, exif, favorites, policy, cancel, progress)?;
+        mix.update_configured(sources, exif, favorites, policy, cancel, progress)?;
         Ok(mix)
     }
     pub fn update_sources(
@@ -109,12 +195,38 @@ impl MixedSlideshow {
         cancel: &AtomicBool,
         progress: impl Fn(u64),
     ) -> Result<()> {
-        if !sources.iter().any(|(_, w)| *w > 0) {
+        self.update_configured(
+            sources
+                .into_iter()
+                .map(|(root, weight)| SlideshowSource {
+                    root,
+                    weight,
+                    ..Default::default()
+                })
+                .collect(),
+            exif,
+            favorites,
+            policy,
+            cancel,
+            progress,
+        )
+    }
+    pub fn update_configured(
+        &mut self,
+        sources: Vec<SlideshowSource>,
+        exif: bool,
+        favorites: &[PathBuf],
+        policy: &RwLock<PrivacySnapshot>,
+        cancel: &AtomicBool,
+        progress: impl Fn(u64),
+    ) -> Result<()> {
+        if !sources.iter().any(|s| s.enabled && s.weight > 0) {
             bail!("Žádná složka nemá nenulovou váhu")
         }
         let mut requested = Vec::new();
-        for (root, weight) in sources {
-            if weight == 0 || !allowed(policy, &root) {
+        for mut spec in sources {
+            let root = spec.root.clone();
+            if !spec.enabled || spec.weight == 0 || !allowed(policy, &root) {
                 continue;
             }
             // Live weight edits reuse known canonical roots and their open databases.
@@ -130,14 +242,18 @@ impl MixedSlideshow {
                 }
                 root
             };
-            if !allowed(policy, &root) || requested.iter().any(|(p, _)| *p == root) {
+            if !allowed(policy, &root) || requested.iter().any(|s: &SlideshowSource| s.root == root)
+            {
                 continue;
             }
-            requested.push((root, weight.min(10_000)));
+            spec.root = root;
+            spec.weight = spec.weight.min(10_000);
+            requested.push(spec);
         }
         // Prepare new connections before changing the existing session.
         let mut added = Vec::new();
-        for (root, weight) in &requested {
+        for spec in &requested {
+            let root = &spec.root;
             if cancel.load(Ordering::Relaxed) {
                 bail!("Catalog scan cancelled")
             }
@@ -146,16 +262,26 @@ impl MixedSlideshow {
             }
             let result = (|| -> Result<Source> {
                 if !root.join(".lumenview.sqlite").exists() {
-                    Catalog::build_filtered(root, exif, &progress, cancel, |p| allowed(policy, p))?;
+                    Catalog::build_filtered(
+                        root,
+                        exif || spec.order == SlideshowOrder::Exif,
+                        &progress,
+                        cancel,
+                        |p| allowed(policy, p),
+                    )?;
                 }
                 let mut db = Catalog::open(root)?;
                 db.set_favorites(favorites)?;
+                let mut last = load_cursor(root);
+                apply_order(&mut db, root, &mut last, spec.order, spec.descending, false)?;
                 Ok(Source {
                     root: root.clone(),
                     db,
-                    weight: *weight,
+                    weight: spec.weight,
                     score: 0,
-                    last: load_cursor(root),
+                    last,
+                    order: spec.order,
+                    descending: spec.descending,
                 })
             })();
             if cancel.load(Ordering::Relaxed) {
@@ -166,31 +292,51 @@ impl MixedSlideshow {
             }
         }
         let keep_current = self.history.get(self.index).is_some_and(|photo| {
-            requested.iter().any(|(root, _)| *root == photo.root)
+            requested.iter().any(|s| s.root == photo.root)
                 && allowed(policy, &photo.root)
                 && allowed(policy, &photo.path)
         });
         let usable = keep_current
-            || requested.iter().any(|(root, _)| {
-                self.sources
-                    .iter()
-                    .chain(added.iter())
-                    .any(|s| s.root == *root && Self::candidate(s, policy).ok().flatten().is_some())
+            || requested.iter().any(|spec| {
+                self.sources.iter().chain(added.iter()).any(|s| {
+                    s.root == spec.root && Self::candidate(s, policy).ok().flatten().is_some()
+                })
             });
         if !usable {
             bail!("Žádná dostupná složka neobsahuje odemčené fotografie")
         }
         self.sources
-            .retain(|s| requested.iter().any(|(p, _)| *p == s.root));
+            .retain(|s| requested.iter().any(|spec| spec.root == s.root));
         self.sources.extend(added);
         // Keep requested order as the stable tie breaker.
-        self.sources
-            .sort_by_key(|s| requested.iter().position(|(p, _)| *p == s.root).unwrap());
+        self.sources.sort_by_key(|s| {
+            requested
+                .iter()
+                .position(|spec| spec.root == s.root)
+                .unwrap()
+        });
+        let mut ordering_changed = false;
         for source in &mut self.sources {
-            source.weight = requested.iter().find(|(p, _)| *p == source.root).unwrap().1;
+            let spec = requested.iter().find(|s| s.root == source.root).unwrap();
+            if source.order != spec.order || source.descending != spec.descending {
+                ordering_changed |= apply_order(
+                    &mut source.db,
+                    &source.root,
+                    &mut source.last,
+                    spec.order,
+                    spec.descending,
+                    false,
+                )?;
+                source.order = spec.order;
+                source.descending = spec.descending;
+            }
+            source.weight = spec.weight;
             source.score = 0;
         }
         let current = self.history.get(self.index).cloned();
+        if ordering_changed {
+            return self.restore_current(current, policy);
+        }
         self.history
             .retain(|p| self.sources.iter().any(|s| s.root == p.root));
         if let Some(current) = current.and_then(|p| {
@@ -369,6 +515,60 @@ impl MixedSlideshow {
         self.index = self.history.len() - 1;
         Ok(())
     }
+    fn restore_current(
+        &mut self,
+        current: Option<Photo>,
+        policy: &RwLock<PrivacySnapshot>,
+    ) -> Result<()> {
+        self.history.clear();
+        self.index = 0;
+        if let Some(current) = current
+            && let Some(source) = self.sources.iter().find(|s| s.root == current.root)
+            && allowed(policy, &current.root)
+            && allowed(policy, &current.path)
+            && current.path.is_file()
+            && let Some(position) = source.db.position_of(&current.path)?
+        {
+            self.history.push_back(Photo {
+                position,
+                ..current
+            });
+            return Ok(());
+        }
+        self.consume(policy)
+    }
+    /// Returns true when this root belongs to the open mixed session.
+    pub fn configure_source(
+        &mut self,
+        root: &Path,
+        order: SlideshowOrder,
+        descending: bool,
+        reshuffle: bool,
+        policy: &RwLock<PrivacySnapshot>,
+    ) -> Result<bool> {
+        let current = self.history.get(self.index).cloned();
+        let Some(source) = self.sources.iter_mut().find(|s| s.root == root) else {
+            return Ok(false);
+        };
+        anyhow::ensure!(
+            allowed(policy, &source.root),
+            "Složka je zamčená nebo nedostupná"
+        );
+        let changed = apply_order(
+            &mut source.db,
+            &source.root,
+            &mut source.last,
+            order,
+            descending,
+            reshuffle,
+        )?;
+        source.order = order;
+        source.descending = descending;
+        if changed {
+            self.restore_current(current, policy)?;
+        }
+        Ok(true)
+    }
     pub fn reorder(
         &mut self,
         order: CatalogOrder,
@@ -473,6 +673,9 @@ mod tests {
             .collect();
         (dir, roots)
     }
+    fn snapshot(db: &Catalog) -> Vec<PathBuf> {
+        (0..db.len()).map(|i| db.get(i).unwrap().unwrap()).collect()
+    }
     fn cleanup(roots: &[PathBuf]) {
         for root in roots {
             let _ = std::fs::remove_file(cursor_path(root));
@@ -492,6 +695,104 @@ mod tests {
             |_| {},
         )
         .unwrap()
+    }
+    #[test]
+    fn per_source_order_survives_reopen_weights_and_explicit_shuffle() {
+        let (_dir, roots) = fixture();
+        let policy = policy();
+        let mut specs = vec![
+            SlideshowSource {
+                root: roots[0].clone(),
+                order: SlideshowOrder::Random,
+                ..Default::default()
+            },
+            SlideshowSource {
+                root: roots[1].clone(),
+                order: SlideshowOrder::Name,
+                descending: true,
+                ..Default::default()
+            },
+        ];
+        let mut mix = MixedSlideshow::open_configured(
+            specs.clone(),
+            false,
+            &[],
+            &policy,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        let original: Vec<_> = snapshot(&mix.sources[0].db);
+        assert_eq!(
+            mix.sources[1].db.get(0).unwrap(),
+            Some(roots[1].join("3.jpg"))
+        );
+        mix.step(1, &policy).unwrap();
+        let other_cursor = load_cursor(&roots[1]);
+        let first_cursor = load_cursor(&roots[0]).unwrap();
+        specs[0].weight = 70;
+        mix.update_configured(
+            specs.clone(),
+            false,
+            &[],
+            &policy,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(snapshot(&mix.sources[0].db), original);
+        assert_eq!(load_cursor(&roots[0]), Some(first_cursor));
+        drop(mix);
+        let mut mix = MixedSlideshow::open_configured(
+            specs.clone(),
+            false,
+            &[],
+            &policy,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(snapshot(&mix.sources[0].db), original);
+        assert_eq!(
+            mix.view(&policy).unwrap().path,
+            Some(original[((first_cursor + 1) % 4) as usize].clone())
+        );
+        let other_order = snapshot(&mix.sources[1].db);
+        mix.configure_source(&roots[0], SlideshowOrder::Random, false, true, &policy)
+            .unwrap();
+        assert_eq!(load_cursor(&roots[0]), None);
+        assert_eq!(load_cursor(&roots[1]), other_cursor);
+        assert_eq!(snapshot(&mix.sources[1].db), other_order);
+        let shuffled = snapshot(&mix.sources[0].db);
+        drop(mix);
+        let mix = MixedSlideshow::open_configured(
+            specs,
+            false,
+            &[],
+            &policy,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(snapshot(&mix.sources[0].db), shuffled);
+        assert_eq!(mix.view(&policy).unwrap().position, 0);
+    }
+    #[test]
+    fn changing_source_sort_keeps_last_consumed_file() {
+        let (_dir, roots) = fixture();
+        let policy = policy();
+        let mut mix = open(&roots, [1, 1], &policy);
+        let current = mix.view(&policy).unwrap().path;
+        mix.configure_source(&roots[0], SlideshowOrder::Name, true, false, &policy)
+            .unwrap();
+        assert_eq!(mix.view(&policy).unwrap().path, current);
+        assert_eq!(load_cursor(&roots[0]), Some(3));
+        mix.step(1, &policy).unwrap();
+        mix.step(1, &policy).unwrap();
+        assert_eq!(
+            mix.view(&policy).unwrap().path,
+            Some(roots[0].join("3.jpg"))
+        );
     }
     #[test]
     fn weighted_schedule_and_history_replay() {
