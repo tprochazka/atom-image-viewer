@@ -1,5 +1,8 @@
 use serde::{Deserialize, Serialize};
-use std::{io::Write, path::PathBuf};
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+};
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(default)]
 pub struct Settings {
@@ -28,14 +31,19 @@ impl Default for Settings {
 }
 impl Settings {
     pub fn path() -> PathBuf {
-        if let Some(root) = std::env::var_os("LUMENVIEW_CONFIG_DIR") {
-            return PathBuf::from(root).join("settings.json");
+        if let Some(root) = config_override() {
+            return root.join("settings.json");
         }
-        directories::ProjectDirs::from("", "LumenView", "LumenView")
-            .map(|d| d.config_dir().join("settings.json"))
-            .unwrap_or_else(|| std::env::temp_dir().join("lumenview/settings.json"))
+        let (legacy, current) = default_dirs();
+        settings_path(&legacy, &current)
     }
     pub fn load() -> Self {
+        if config_override().is_none() {
+            let (legacy, current) = default_dirs();
+            // If migration fails, path() continues to use the legacy settings until
+            // a new settings file exists. Never discard the original files.
+            let _ = migrate_between(&legacy, &current);
+        }
         std::fs::read(Self::path())
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
@@ -55,5 +63,129 @@ impl Settings {
         list.retain(|p| *p != path);
         list.insert(0, path);
         list.truncate(12);
+    }
+}
+
+fn config_override() -> Option<PathBuf> {
+    std::env::var_os("ATOMIMAGEVIEWER_CONFIG_DIR")
+        .or_else(|| std::env::var_os("LUMENVIEW_CONFIG_DIR"))
+        .map(PathBuf::from)
+}
+
+fn default_dirs() -> (PathBuf, PathBuf) {
+    let legacy = directories::ProjectDirs::from("", "LumenView", "LumenView")
+        .map(|d| d.config_dir().to_path_buf())
+        .unwrap_or_else(|| std::env::temp_dir().join("lumenview"));
+    let current = directories::ProjectDirs::from("", "ATomSoft", "ImageViewer")
+        .map(|d| d.config_dir().to_path_buf())
+        .unwrap_or_else(|| std::env::temp_dir().join("atomimageviewer"));
+    (legacy, current)
+}
+
+fn settings_path(legacy: &Path, current: &Path) -> PathBuf {
+    let new_settings = current.join("settings.json");
+    if !new_settings.exists() && legacy.join("settings.json").is_file() {
+        legacy.join("settings.json")
+    } else {
+        new_settings
+    }
+}
+
+// Copy only the settings and cursor files, committing settings last so that it
+// acts as the marker for a completed migration. Existing destination files win.
+fn migrate_between(legacy: &Path, current: &Path) -> anyhow::Result<()> {
+    let source = legacy.join("settings.json");
+    if current.join("settings.json").exists() {
+        return Ok(());
+    }
+    match std::fs::symlink_metadata(&source) {
+        Ok(meta) if meta.file_type().is_file() => {}
+        Ok(_) => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    }
+    let settings = std::fs::read(&source)?;
+    let _: serde_json::Value = serde_json::from_slice(&settings)?;
+    std::fs::create_dir_all(current)?;
+    for entry in std::fs::read_dir(legacy)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("cursor-") && name.ends_with(".json") && entry.file_type()?.is_file() {
+            let destination = current.join(entry.file_name());
+            if !destination.exists() {
+                copy_noclobber(&destination, &std::fs::read(entry.path())?)?;
+            }
+        }
+    }
+    copy_noclobber(&current.join("settings.json"), &settings)?;
+    Ok(())
+}
+
+fn copy_noclobber(destination: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    let mut file = tempfile::NamedTempFile::new_in(destination.parent().unwrap())?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    match file.persist_noclobber(destination) {
+        Ok(_) => Ok(()),
+        Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(e.error.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrates_settings_and_cursor_without_altering_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let old = root.path().join("old");
+        let new = root.path().join("new");
+        std::fs::create_dir(&old).unwrap();
+        let settings = br#"{ "favorites": ["favorite"], "privacy": {"pin_hash": "secret"} }"#;
+        std::fs::write(old.join("settings.json"), settings).unwrap();
+        std::fs::write(old.join("cursor-one.json"), b"cursor bytes").unwrap();
+        std::fs::write(old.join("other.json"), b"other").unwrap();
+        migrate_between(&old, &new).unwrap();
+        assert_eq!(std::fs::read(new.join("settings.json")).unwrap(), settings);
+        assert_eq!(
+            std::fs::read(new.join("cursor-one.json")).unwrap(),
+            b"cursor bytes"
+        );
+        assert!(!new.join("other.json").exists());
+        assert_eq!(std::fs::read(old.join("settings.json")).unwrap(), settings);
+    }
+
+    #[test]
+    fn existing_destination_files_are_authoritative() {
+        let root = tempfile::tempdir().unwrap();
+        let old = root.path().join("old");
+        let new = root.path().join("new");
+        std::fs::create_dir(&old).unwrap();
+        std::fs::create_dir(&new).unwrap();
+        std::fs::write(old.join("settings.json"), b"{}").unwrap();
+        std::fs::write(old.join("cursor-one.json"), b"old").unwrap();
+        std::fs::write(new.join("cursor-one.json"), b"new").unwrap();
+        migrate_between(&old, &new).unwrap();
+        assert_eq!(std::fs::read(new.join("cursor-one.json")).unwrap(), b"new");
+        std::fs::write(old.join("settings.json"), b"{\"changed\":true}").unwrap();
+        migrate_between(&old, &new).unwrap();
+        assert_eq!(std::fs::read(new.join("settings.json")).unwrap(), b"{}");
+        assert_eq!(settings_path(&old, &new), new.join("settings.json"));
+    }
+
+    #[test]
+    fn missing_source_uses_new_path_and_failure_keeps_old_path() {
+        let root = tempfile::tempdir().unwrap();
+        let old = root.path().join("old");
+        let new = root.path().join("new");
+        migrate_between(&old, &new).unwrap();
+        assert_eq!(settings_path(&old, &new), new.join("settings.json"));
+        std::fs::create_dir(&old).unwrap();
+        std::fs::write(old.join("settings.json"), b"invalid json").unwrap();
+        assert!(migrate_between(&old, &new).is_err());
+        assert_eq!(settings_path(&old, &new), old.join("settings.json"));
+        assert!(!new.join("settings.json").exists());
     }
 }
