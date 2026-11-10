@@ -41,7 +41,7 @@ mod platform {
     /// Must be installed and dropped on the window's owning UI thread.
     pub struct MediaKeys {
         hwnd: HWND,
-        state: Box<State>,
+        state: Option<Box<State>>,
         receiver: Receiver<MediaCommand>,
         _ui_thread: PhantomData<Rc<()>>,
     }
@@ -61,7 +61,7 @@ mod platform {
             state.attached.set(attached);
             Self {
                 hwnd,
-                state,
+                state: Some(state),
                 receiver,
                 _ui_thread: PhantomData,
             }
@@ -74,10 +74,14 @@ mod platform {
 
     impl Drop for MediaKeys {
         fn drop(&mut self) {
-            if self.state.attached.replace(false) {
-                let id = (&*self.state as *const State) as usize;
-                unsafe {
-                    RemoveWindowSubclass(self.hwnd, Some(subclass), id);
+            if let Some(state) = self.state.take()
+                && state.attached.get()
+            {
+                let id = (&*state as *const State) as usize;
+                if !unsafe { RemoveWindowSubclass(self.hwnd, Some(subclass), id).as_bool() } {
+                    // Never free callback data while Windows may still reference it.
+                    // WM_NCDESTROY normally removes the hook before this guard drops.
+                    let _ = Box::leak(state);
                 }
             }
         }
@@ -95,15 +99,16 @@ mod platform {
         let state = unsafe { &*(data as *const State) };
         if message == WM_NCDESTROY {
             unsafe {
-                RemoveWindowSubclass(hwnd, Some(subclass), id);
+                let _ = RemoveWindowSubclass(hwnd, Some(subclass), id);
             }
             state.attached.set(false);
-        } else if message == WM_APPCOMMAND && unsafe { GetForegroundWindow() } == hwnd {
-            if let Some(command) = parse_command(lparam.0) {
-                let _ = state.sender.send(command);
-                state.context.request_repaint();
-                return LRESULT(1);
-            }
+        } else if message == WM_APPCOMMAND
+            && unsafe { GetForegroundWindow() } == hwnd
+            && let Some(command) = parse_command(lparam.0)
+        {
+            let _ = state.sender.send(command);
+            state.context.request_repaint();
+            return LRESULT(1);
         }
         unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
     }

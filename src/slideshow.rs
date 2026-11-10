@@ -117,13 +117,20 @@ impl MixedSlideshow {
             if weight == 0 || !allowed(policy, &root) {
                 continue;
             }
-            let Ok(root) = root.canonicalize() else {
-                continue;
+            // Live weight edits reuse known canonical roots and their open databases.
+            // In particular, do not make an SMB metadata request for every slider tick.
+            let root = if self.sources.iter().any(|source| source.root == root) {
+                root
+            } else {
+                let Ok(root) = root.canonicalize() else {
+                    continue;
+                };
+                if !root.is_dir() {
+                    continue;
+                }
+                root
             };
-            if !root.is_dir()
-                || !allowed(policy, &root)
-                || requested.iter().any(|(p, _)| *p == root)
-            {
+            if !allowed(policy, &root) || requested.iter().any(|(p, _)| *p == root) {
                 continue;
             }
             requested.push((root, weight.min(10_000)));
@@ -158,12 +165,18 @@ impl MixedSlideshow {
                 added.push(s);
             }
         }
-        let usable = requested.iter().any(|(root, _)| {
-            self.sources
-                .iter()
-                .chain(added.iter())
-                .any(|s| s.root == *root && Self::candidate(s, policy).ok().flatten().is_some())
+        let keep_current = self.history.get(self.index).is_some_and(|photo| {
+            requested.iter().any(|(root, _)| *root == photo.root)
+                && allowed(policy, &photo.root)
+                && allowed(policy, &photo.path)
         });
+        let usable = keep_current
+            || requested.iter().any(|(root, _)| {
+                self.sources
+                    .iter()
+                    .chain(added.iter())
+                    .any(|s| s.root == *root && Self::candidate(s, policy).ok().flatten().is_some())
+            });
         if !usable {
             bail!("Žádná dostupná složka neobsahuje odemčené fotografie")
         }

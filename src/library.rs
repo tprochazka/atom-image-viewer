@@ -3,6 +3,7 @@ use crate::{
     catalog::{Catalog, CatalogOrder},
     files,
     privacy::PrivacySnapshot,
+    slideshow::MixedSlideshow,
 };
 use eframe::egui;
 use std::{
@@ -75,6 +76,11 @@ pub enum Command {
         exif: bool,
         favorites: Vec<PathBuf>,
     },
+    Mix {
+        sources: Vec<(PathBuf, u32)>,
+        exif: bool,
+        favorites: Vec<PathBuf>,
+    },
     Favorites(Vec<PathBuf>),
     Step(i64),
     Jump(u64),
@@ -94,6 +100,7 @@ pub struct View {
     pub position: u64,
     pub root: PathBuf,
     pub catalog: bool,
+    pub mixed: bool,
 }
 pub struct Worker {
     pub tx: mpsc::Sender<(u64, Command)>,
@@ -113,6 +120,7 @@ enum Session {
         db: Catalog,
         pos: u64,
     },
+    Mixed(MixedSlideshow),
 }
 fn allowed(policy: &RwLock<PrivacySnapshot>, path: &Path) -> bool {
     policy.read().is_ok_and(|p| p.allows(path))
@@ -185,27 +193,11 @@ fn sort_entries(entries: &mut [Entry], sort: Sort, descending: bool) {
         entries.reverse()
     }
 }
-fn cursor_path(root: &Path) -> PathBuf {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    root.hash(&mut h);
-    crate::settings::Settings::path()
-        .parent()
-        .unwrap()
-        .join(format!("cursor-{:016x}.json", h.finish()))
-}
 fn save_cursor(root: &Path, pos: u64) {
-    let p = cursor_path(root);
-    if let Some(d) = p.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let _ = std::fs::write(p, pos.to_string());
+    let _ = crate::slideshow::save_cursor(root, pos);
 }
 fn load_cursor(root: &Path) -> u64 {
-    std::fs::read_to_string(cursor_path(root))
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0)
+    crate::slideshow::load_cursor(root).unwrap_or(0)
 }
 impl Session {
     fn skip_locked(
@@ -224,6 +216,18 @@ impl Session {
         Ok(())
     }
     fn view(&self, policy: &RwLock<PrivacySnapshot>) -> anyhow::Result<View> {
+        if let Self::Mixed(mixed) = self {
+            let view = mixed.view(policy)?;
+            return Ok(View {
+                path: view.path,
+                next: view.next,
+                total: view.total,
+                position: view.position,
+                root: view.root,
+                catalog: true,
+                mixed: true,
+            });
+        }
         let (root, total, pos, catalog) = match self {
             Self::Empty => {
                 return Ok(View {
@@ -233,16 +237,19 @@ impl Session {
                     total: 0,
                     position: 0,
                     catalog: false,
+                    mixed: false,
                 });
             }
             Self::Folder { root, entries, pos } => (root, entries.len() as u64, *pos as u64, false),
             Self::Index { root, db, pos } => (root, db.len(), *pos, true),
+            Self::Mixed(_) => unreachable!("mixed view handled above"),
         };
         let get = |i: u64| -> anyhow::Result<Option<PathBuf>> {
             Ok(match self {
                 Self::Folder { entries, .. } => entries.get(i as usize).map(|e| e.path.clone()),
                 Self::Index { db, .. } => db.get(i)?,
                 Self::Empty => None,
+                Self::Mixed(_) => unreachable!("mixed view handled above"),
             }
             .filter(|p| allowed(policy, p)))
         };
@@ -258,6 +265,7 @@ impl Session {
             total,
             position: pos,
             catalog,
+            mixed: false,
         })
     }
 }
@@ -356,6 +364,31 @@ impl Worker {
                                 save_cursor(&root, pos);
                                 session = Session::Index { root, db, pos };
                             }
+                            Command::Mix {
+                                sources,
+                                exif,
+                                favorites,
+                            } => {
+                                if sources.is_empty() {
+                                    session = Session::Empty;
+                                    return session.view(&policy);
+                                }
+                                cancelled.store(false, Ordering::Relaxed);
+                                scan_progress.store(0, Ordering::Relaxed);
+                                let progress = |n| {
+                                    scan_progress.store(n, Ordering::Relaxed);
+                                    ctx.request_repaint();
+                                };
+                                if let Session::Mixed(mixed) = &mut session {
+                                    mixed.update_sources(
+                                        sources, exif, &favorites, &policy, &cancelled, progress,
+                                    )?;
+                                } else {
+                                    session = Session::Mixed(MixedSlideshow::open(
+                                        sources, exif, &favorites, &policy, &cancelled, progress,
+                                    )?);
+                                }
+                            }
                             Command::Step(delta) => match &mut session {
                                 Session::Folder { entries, pos, .. } => {
                                     if !entries.is_empty() {
@@ -369,6 +402,7 @@ impl Worker {
                                         ((*pos as i64 + delta).rem_euclid(db.len() as i64)) as u64;
                                     save_cursor(root, *pos);
                                 }
+                                Session::Mixed(mixed) => mixed.step(delta, &policy)?,
                                 _ => {}
                             },
                             Command::Jump(value) => match &mut session {
@@ -379,6 +413,7 @@ impl Worker {
                                     *pos = value.min(db.len().saturating_sub(1));
                                     save_cursor(root, *pos);
                                 }
+                                Session::Mixed(mixed) => mixed.jump(value, &policy)?,
                                 _ => {}
                             },
                             Command::Sort(sort, desc) => match &mut session {
@@ -401,22 +436,31 @@ impl Worker {
                                     *pos = 0;
                                     save_cursor(root, 0);
                                 }
+                                Session::Mixed(mixed) => {
+                                    mixed.reorder(sort.order(), desc, &policy)?
+                                }
                                 _ => {}
                             },
                             Command::Star(path, value) => {
-                                if let Session::Index { db, .. } = &mut session
-                                    && allowed(&policy, &path)
-                                {
-                                    db.set_favorite(&path, value)?;
+                                if allowed(&policy, &path) {
+                                    match &mut session {
+                                        Session::Index { db, .. } => {
+                                            db.set_favorite(&path, value)?
+                                        }
+                                        Session::Mixed(mixed) => mixed.star(&path, value)?,
+                                        _ => {}
+                                    }
                                 }
                             }
-                            Command::Relocate(old, new) => {
-                                if let Session::Index { db, pos, root } = &mut session {
+                            Command::Relocate(old, new) => match &mut session {
+                                Session::Index { db, pos, root } => {
                                     db.relocate(&old, &new)?;
                                     *pos = (*pos).min(db.len().saturating_sub(1));
                                     save_cursor(root, *pos);
                                 }
-                            }
+                                Session::Mixed(mixed) => mixed.relocate(&old, &new, &policy)?,
+                                _ => {}
+                            },
                         }
                         session.skip_locked(&policy, direction)?;
                         session.view(&policy)

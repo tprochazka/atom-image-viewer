@@ -716,7 +716,10 @@ impl Viewer {
                         self.status = "Žádné dostupné obrázky".into();
                     }
                 }
-                Err(e) => self.status = e,
+                Err(e) => {
+                    self.playing = false;
+                    self.status = e;
+                }
             }
         }
         while let Ok(r) = self.media.rx.try_recv() {
@@ -1130,7 +1133,7 @@ if Instant::now()<self.retry_at{ui.label("Před dalším pokusem chvíli vyčkej
                     if ui.button(if self.playing { "Pauza" } else { "Spustit" }).clicked() { self.set_playing(!self.playing); }
                 });
                 self.interval_control(ui);
-                if let Some(p) = &self.path { if let Some(parent) = p.parent() { ui.label(format!("Aktivní složka: {}", display_path(parent))); } }
+                if let Some(p) = &self.path && let Some(parent) = p.parent() { ui.label(format!("Aktivní složka: {}", display_path(parent))); }
                 ui.separator(); ui.label("Vybrané složky a jejich relativní váhy:");
                 if ui.button("Přidat složku…").clicked() { self.pick(true,true); }
                 let allowed: Vec<bool> = self.config.slideshow_sources.iter().map(|s| self.allowed(&s.root)).collect();
@@ -1185,8 +1188,7 @@ impl eframe::App for Viewer {
         self.keyboard(&ctx);
         while let Some(command) = self.media_keys.poll() {
             if ctx.input(|i| i.viewport().focused == Some(true))
-                && self.dialog == Dialog::None
-                && !ctx.egui_wants_keyboard_input()
+                && matches!(self.dialog, Dialog::None | Dialog::Slideshow)
             {
                 match command {
                     MediaCommand::Next => self.navigate(1),

@@ -258,6 +258,25 @@ impl Catalog {
         })
         .transpose()
     }
+    /// Find an existing entry without loading the ordering into memory.
+    pub fn position_of(&self, path: &Path) -> Result<Option<u64>> {
+        let Ok(relative) = path.strip_prefix(&self.root) else {
+            return Ok(None);
+        };
+        if relative
+            .components()
+            .any(|c| !matches!(c, std::path::Component::Normal(_)))
+        {
+            return Ok(None);
+        }
+        self.conn.query_row(
+            "SELECT o.position FROM ordering o JOIN entries e ON e.id=o.entry_id WHERE e.path=?",
+            [encode(relative)],
+            |row| row.get::<_, i64>(0),
+        ).optional()?
+            .map(|position| u64::try_from(position).context("Negative catalog position"))
+            .transpose()
+    }
     /// Update the catalog after a successful filesystem move, preserving its current order.
     pub fn relocate(&mut self, old: &Path, new: &Path) -> Result<()> {
         fn resolved(path: &Path) -> Result<PathBuf> {
