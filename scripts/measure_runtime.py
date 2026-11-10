@@ -8,7 +8,7 @@ import psutil
 
 ROOT=Path(__file__).resolve().parent.parent
 OUT=ROOT/'.local/runtime'; OUT.mkdir(parents=True,exist_ok=True)
-EXE=ROOT/'target/release/lumenview.exe'
+EXE=ROOT/'target/release/ATomImageViewer.exe'
 def run(name,args,seconds=2,config=None):
     first=OUT/f'{name}-first.json'; anim=OUT/f'{name}-animation.json'; adapter=OUT/f'{name}-adapter.json'
     for p in (first,anim,adapter): p.unlink(missing_ok=True)

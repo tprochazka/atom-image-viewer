@@ -7,16 +7,16 @@ fn main() -> anyhow::Result<()> {
         "Synthetic fixtures missing"
     );
     let root = root.canonicalize()?;
-    let mut config = lumenview::settings::Settings::default();
-    lumenview::privacy::set_pin(&mut config.privacy, "314159")?;
+    let mut config = atom_image_viewer::settings::Settings::default();
+    atom_image_viewer::privacy::set_pin(&mut config.privacy, "314159")?;
     config.privacy.protected_folders.push(root.join("private"));
     config.favorites = vec![
         root.join("photos/03-photo.jpg"),
         root.join("private/private-test.jpg"),
     ];
     config.slideshow_roots = vec![root.clone(), root.join("private")];
-    let policy = lumenview::privacy::snapshot(&config.privacy, false);
-    lumenview::catalog::Catalog::build_filtered(
+    let policy = atom_image_viewer::privacy::snapshot(&config.privacy, false);
+    atom_image_viewer::catalog::Catalog::build_filtered(
         &root,
         false,
         |_| {},

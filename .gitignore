@@ -9,3 +9,4 @@
 *.sqlite-shm
 .lumenview*
 /.local/
+__pycache__/

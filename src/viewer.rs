@@ -44,6 +44,14 @@ pub fn run() -> eframe::Result {
     if args.first().is_some_and(|s| s == "--register") {
         if let Err(e) = crate::windows::register() {
             eprintln!("{e}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+    if args.first().is_some_and(|s| s == "--default-apps") {
+        if let Err(e) = crate::windows::open_default_apps() {
+            eprintln!("{e}");
+            std::process::exit(1);
         }
         return Ok(());
     }
@@ -52,13 +60,13 @@ pub fn run() -> eframe::Result {
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         viewport: egui::ViewportBuilder::default()
-            .with_title("LumenView")
+            .with_title(&crate::identity::app().display_name)
             .with_inner_size([1280.0, 820.0])
             .with_min_inner_size([760.0, 520.0]),
         ..Default::default()
     };
     eframe::run_native(
-        "LumenView",
+        &crate::identity::app().app_id,
         options,
         Box::new(move |cc| {
             let mut app = Viewer::new(cc, path, slide);
@@ -748,7 +756,11 @@ impl Viewer {
                     .show(ui, |ui| {
                         ui.set_max_width((rect.width() - 64.0).max(100.0));
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new("LUMENVIEW").color(GOLD).strong());
+                            ui.label(
+                                RichText::new(crate::identity::app().display_name.to_uppercase())
+                                    .color(GOLD)
+                                    .strong(),
+                            );
                             ui.separator();
                             if ui.button("Otevřít").on_hover_text("Ctrl+O").clicked() {
                                 self.pick(false, false)
@@ -1056,7 +1068,7 @@ impl eframe::App for Viewer {
             p.text(
                 c - Vec2::new(0.0, 94.0),
                 egui::Align2::CENTER_CENTER,
-                "LV",
+                "AT",
                 egui::FontId::proportional(68.0),
                 GOLD,
             );

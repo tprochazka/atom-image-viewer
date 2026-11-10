@@ -2,6 +2,7 @@
 pub mod animation;
 pub mod catalog;
 pub mod files;
+pub mod identity;
 #[cfg(feature = "gui")]
 pub mod library;
 #[cfg(feature = "gui")]

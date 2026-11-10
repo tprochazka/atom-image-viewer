@@ -1,0 +1,10 @@
+{
+  "manufacturer": "ATomSoft",
+  "app_id": "ATomSoft.ATomImageViewer",
+  "prog_id": "ATomSoft.ATomImageViewer.Image",
+  "executable_name": "ATomImageViewer.exe",
+  "cargo_binary": "ATomImageViewer",
+  "install_folder": "ImageViewer",
+  "display_name": "ATomImageViewer",
+  "description": "GPU photo viewer and persistent slideshows"
+}

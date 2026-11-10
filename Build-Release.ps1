@@ -125,6 +125,7 @@ try {
         Remove-Item -LiteralPath $stage -ErrorAction SilentlyContinue
     }
 }
+& (Join-Path $root 'scripts\install-shortcut.ps1') -ExecutablePath $exe
 if ($OpenDefaultApps) {
     $defaults = Start-Process -FilePath $exe -ArgumentList '--default-apps' -Wait -PassThru -WindowStyle Hidden
     if ($defaults.ExitCode -ne 0) { throw "Opening Default Apps failed ($($defaults.ExitCode)); deployment remains installed." }

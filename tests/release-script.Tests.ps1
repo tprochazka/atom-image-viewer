@@ -10,6 +10,11 @@ try {
     '{"manufacturer":"ATomSoft","app_id":"ATomSoft.ATomImageViewer","prog_id":"ATomSoft.ATomImageViewer.Image","executable_name":"ATomImageViewer.exe","install_folder":"ImageViewer","cargo_binary":"ATomImageViewer"}' | Set-Content (Join-Path $root 'app-identity.json')
     'version = "1.2.3"' | Set-Content (Join-Path $root 'Cargo.toml')
     '' | Set-Content (Join-Path $root 'scripts\package.ps1')
+    $shortcutScript = Join-Path $root 'scripts\install-shortcut.ps1'
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\scripts\install-shortcut.ps1') -Destination $shortcutScript
+    $programs = Join-Path $base 'Start Menu'
+    $script = $script.Replace('-ExecutablePath $exe', ('-ExecutablePath $exe -ProgramsDirectory ' + "'" + $programs.Replace("'", "''") + "'"))
+    Set-Content -LiteralPath (Join-Path $root 'Build-Release.ps1') -Value $script -Encoding UTF8
     $bundle = Join-Path $root 'dist\ATomImageViewer'
     foreach ($name in @('ATomImageViewer.exe','vcruntime140.dll','START.txt','SHA256SUMS.txt')) { Set-Content (Join-Path $bundle $name) "new-$name" }
     function Get-Process { @() }
@@ -28,6 +33,11 @@ try {
     $installed = Join-Path $local 'Programs\ATomSoft\ImageViewer'
     if ((Get-Content (Join-Path $installed 'ATomImageViewer.exe') -Raw).Trim() -ne 'new-ATomImageViewer.exe') { throw 'First install failed' }
     if ((Get-Content (Join-Path $installed 'deployment.json') -Raw | ConvertFrom-Json).version -ne '1.2.3') { throw 'Manifest missing' }
+    $shell = New-Object -ComObject WScript.Shell
+    $shortcut = $shell.CreateShortcut((Join-Path $programs 'ATomSoft\ATomImageViewer.lnk'))
+    if ($shortcut.TargetPath -ne (Join-Path $installed 'ATomImageViewer.exe')) { throw 'Start shortcut target is incorrect' }
+    [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($shortcut)
+    [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell)
     foreach ($name in @('ATomImageViewer.exe','vcruntime140.dll')) { Set-Content (Join-Path $installed $name) "old-$name" }
     $global:registrationCalls = 0; $global:failRegistration = $true
     $failed = $false

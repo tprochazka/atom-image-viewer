@@ -1,48 +1,175 @@
-use anyhow::Result;
-/// Register supported formats for Open With / Windows Default Apps, never overwrite UserChoice.
+use anyhow::{Context, Result, ensure};
+use std::path::{Path, PathBuf};
+
+pub fn install_directory() -> Result<PathBuf> {
+    let id = crate::identity::app();
+    Ok(directories::BaseDirs::new()
+        .context("LocalAppData není dostupné")?
+        .data_local_dir()
+        .join("Programs")
+        .join(&id.manufacturer)
+        .join(&id.install_folder))
+}
+pub fn installed_executable() -> Result<PathBuf> {
+    Ok(install_directory()?.join(&crate::identity::app().executable_name))
+}
+
+struct Value {
+    key: String,
+    name: String,
+    data: String,
+}
+fn registration(exe: &Path, display: &str) -> Vec<Value> {
+    let id = crate::identity::app();
+    let mut values = vec![];
+    let mut add = |key: String, name: &str, data: String| {
+        values.push(Value {
+            key,
+            name: name.into(),
+            data,
+        })
+    };
+    let command = format!("\"{}\" \"%1\"", exe.display());
+    let icon = format!("\"{}\",0", exe.display());
+    // Legacy ProgID and executable handler remain valid aliases for old UserChoice values.
+    for name in [id.executable_name.as_str(), "lumenview.exe"] {
+        let key = format!("Software\\Classes\\Applications\\{name}");
+        add(key.clone(), "FriendlyAppName", display.into());
+        add(format!("{key}\\shell\\open\\command"), "", command.clone());
+        for ext in crate::files::EXTENSIONS {
+            add(
+                format!("{key}\\SupportedTypes"),
+                &format!(".{ext}"),
+                String::new(),
+            );
+        }
+    }
+    for prog in [id.prog_id.as_str(), "LumenView.Image"] {
+        let key = format!("Software\\Classes\\{prog}");
+        add(key.clone(), "", format!("{display} Image"));
+        add(key.clone(), "FriendlyTypeName", format!("{display} Image"));
+        add(format!("{key}\\DefaultIcon"), "", icon.clone());
+        add(format!("{key}\\shell\\open\\command"), "", command.clone());
+    }
+    let cap = format!(
+        "Software\\{}\\{}\\Capabilities",
+        id.manufacturer, id.install_folder
+    );
+    add(cap.clone(), "ApplicationName", display.into());
+    add(
+        cap.clone(),
+        "ApplicationDescription",
+        id.description.clone(),
+    );
+    add(cap.clone(), "ApplicationIcon", icon);
+    for ext in crate::files::EXTENSIONS {
+        add(
+            format!("{cap}\\FileAssociations"),
+            &format!(".{ext}"),
+            id.prog_id.clone(),
+        );
+        add(
+            format!("Software\\Classes\\.{ext}\\OpenWithProgids"),
+            &id.prog_id,
+            String::new(),
+        );
+    }
+    add("Software\\RegisteredApplications".into(), &id.app_id, cap);
+    add(
+        format!(
+            "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\{}",
+            id.executable_name
+        ),
+        "",
+        exe.display().to_string(),
+    );
+    values
+}
+
+/// Register the stable deployed executable; never write Windows UserChoice or its hash.
 pub fn register() -> Result<()> {
     #[cfg(windows)]
     {
         use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+        let exe = installed_executable()?;
+        ensure!(
+            exe.is_file(),
+            "Nejprve nainstalujte aplikaci pomocí Build-Release.ps1"
+        );
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-        let exe = std::env::current_exe()?;
-        let command = format!("\"{}\" \"%1\"", exe.display());
-        let (app, _) = hkcu.create_subkey("Software\\Classes\\Applications\\lumenview.exe")?;
-        app.set_value("FriendlyAppName", &"LumenView")?;
-        app.create_subkey("shell\\open\\command")?
-            .0
-            .set_value("", &command)?;
-        let supported = app.create_subkey("SupportedTypes")?.0;
-        let prog = hkcu.create_subkey("Software\\Classes\\LumenView.Image")?.0;
-        prog.set_value("", &"LumenView Image")?;
-        prog.create_subkey("shell\\open\\command")?
-            .0
-            .set_value("", &command)?;
-        let cap = hkcu.create_subkey("Software\\LumenView\\Capabilities")?.0;
-        cap.set_value("ApplicationName", &"LumenView")?;
-        cap.set_value(
-            "ApplicationDescription",
-            &"GPU photo viewer and persistent slideshows",
-        )?;
-        let assoc = cap.create_subkey("FileAssociations")?.0;
-        for ext in crate::files::EXTENSIONS {
-            let ext = format!(".{ext}");
-            supported.set_value(&ext, &"")?;
-            assoc.set_value(&ext, &"LumenView.Image")?;
-            hkcu.create_subkey(format!("Software\\Classes\\{ext}\\OpenWithProgids"))?
+        for value in registration(&exe, &crate::identity::app().display_name) {
+            hkcu.create_subkey(value.key)?
                 .0
-                .set_value("LumenView.Image", &"")?;
+                .set_value(value.name, &value.data)?;
         }
-        hkcu.create_subkey("Software\\RegisteredApplications")?
-            .0
-            .set_value("LumenView", &"Software\\LumenView\\Capabilities")?;
+        // Remove only our obsolete discoverability entry, not the legacy ProgID aliases.
+        if let Ok(key) = hkcu.open_subkey_with_flags(
+            "Software\\RegisteredApplications",
+            winreg::enums::KEY_READ | winreg::enums::KEY_WRITE,
+        ) && key
+            .get_value::<String, _>("LumenView")
+            .is_ok_and(|v| v == "Software\\LumenView\\Capabilities")
+        {
+            key.delete_value("LumenView")?;
+        }
+        #[link(name = "shell32")]
+        unsafe extern "system" {
+            fn SHChangeNotify(
+                event: i32,
+                flags: u32,
+                item1: *const std::ffi::c_void,
+                item2: *const std::ffi::c_void,
+            );
+        }
+        // SHCNE_ASSOCCHANGED / SHCNF_IDLIST; no item pointers for this event.
+        unsafe { SHChangeNotify(0x0800_0000, 0, std::ptr::null(), std::ptr::null()) };
     }
     Ok(())
 }
 pub fn open_default_apps() -> Result<()> {
     #[cfg(windows)]
-    std::process::Command::new("explorer.exe")
-        .arg("ms-settings:defaultapps?registeredAppUser=LumenView")
-        .spawn()?;
+    {
+        let uri = format!(
+            "ms-settings:defaultapps?registeredAppUser={}",
+            crate::identity::app().app_id
+        );
+        std::process::Command::new("explorer.exe")
+            .arg(uri)
+            .spawn()?;
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn renamed_display_name_does_not_change_technical_identifiers() {
+        let path = Path::new(
+            r"C:\Users\Test User\AppData\Local\Programs\ATomSoft\ImageViewer\ATomImageViewer.exe",
+        );
+        let old = registration(path, "ATomImageViewer");
+        let new = registration(path, "Future Photo App");
+        let stable = |v: Vec<Value>| {
+            v.into_iter()
+                .filter(|v| {
+                    v.key.ends_with("open\\command")
+                        || v.key.ends_with("FileAssociations")
+                        || v.key == "Software\\RegisteredApplications"
+                })
+                .map(|v| (v.key, v.name, v.data))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(stable(old), stable(new));
+    }
+    #[test]
+    fn old_handlers_forward_to_new_exe_and_user_choice_is_untouched() {
+        let values = registration(
+            Path::new(r"C:\Program Folder\ATomImageViewer.exe"),
+            "ATomImageViewer",
+        );
+        assert!(values.iter().any(|v| v.key.contains("LumenView.Image")
+            && v.data == r#""C:\Program Folder\ATomImageViewer.exe" "%1""#));
+        assert!(!values.iter().any(|v| v.key.contains("UserChoice")));
+    }
 }

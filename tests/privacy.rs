@@ -1,4 +1,6 @@
-use lumenview::privacy::{PrivacyConfig, set_pin, snapshot, validate_directory, verify_pin};
+use atom_image_viewer::privacy::{
+    PrivacyConfig, set_pin, snapshot, validate_directory, verify_pin,
+};
 
 #[test]
 fn pin_is_salted_and_verified_without_plaintext() {

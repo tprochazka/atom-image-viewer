@@ -1,5 +1,5 @@
+use atom_image_viewer::{files, metadata};
 use image::{GenericImageView, ImageBuffer, Rgb, codecs::jpeg::JpegEncoder};
-use lumenview::{files, metadata};
 use std::{fs, io::Cursor};
 
 #[test]

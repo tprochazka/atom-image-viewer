@@ -1,10 +1,11 @@
 param([switch]$Build, [string]$RuntimePath)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
+$identity = Get-Content -LiteralPath (Join-Path $projectRoot 'app-identity.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 Push-Location $projectRoot
 try {
     if ($Build) {
-        cargo build --release --bin lumenview
+        cargo build --release --locked --bin $identity.cargo_binary -j 1
         if ($LASTEXITCODE -ne 0) { throw 'Release build failed' }
     }
     if (-not $RuntimePath) {
@@ -14,14 +15,14 @@ try {
             Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
     }
     if (-not $RuntimePath -or -not (Test-Path -LiteralPath $RuntimePath)) { throw 'Pass -RuntimePath with the MSVC redistributable vcruntime140.dll path' }
-    $packageDir = Join-Path $projectRoot 'dist\LumenView'
+    $packageDir = Join-Path $projectRoot 'dist\ATomImageViewer'
     New-Item -ItemType Directory -Path $packageDir -Force | Out-Null
-    Copy-Item -LiteralPath 'target\release\lumenview.exe' -Destination (Join-Path $packageDir 'lumenview.exe')
+    Copy-Item -LiteralPath (Join-Path 'target\release' $identity.executable_name) -Destination (Join-Path $packageDir $identity.executable_name)
     Copy-Item -LiteralPath $RuntimePath -Destination (Join-Path $packageDir 'vcruntime140.dll')
     @'
-LumenView 0.1.0 — Windows x64
+ATomImageViewer 0.1.0 · ATomSoft — Windows x64
 
-Spusťte lumenview.exe, otevřete fotografii nebo ji přetáhněte do okna.
+Spusťte ATomImageViewer.exe, otevřete fotografii nebo ji přetáhněte do okna.
 Ponechte vcruntime140.dll ve stejné složce (Microsoft Visual C++ runtime).
 
 Ctrl+O: obrázek; Ctrl+Shift+O: složka; šipky: předchozí / další.
@@ -42,11 +43,11 @@ Pozice je ukládaná lokálně. Nové soubory do indexu přidá výslovné přes
 První verze: EXIF zápis jen JPEG; velké textury nad 8192 px jsou náhled.
 Filmstrip, grid, procentní váhy více složek a video jsou další plánované části.
 '@ | Set-Content -LiteralPath (Join-Path $packageDir 'START.txt') -Encoding utf8
-    $hashes = 'lumenview.exe','vcruntime140.dll','START.txt' | ForEach-Object {
+    $hashes = $identity.executable_name,'vcruntime140.dll','START.txt' | ForEach-Object {
         $digest = Get-FileHash -LiteralPath (Join-Path $packageDir $_) -Algorithm SHA256
         "$($digest.Hash.ToLowerInvariant())  $_"
     }
     $hashes | Set-Content -LiteralPath (Join-Path $packageDir 'SHA256SUMS.txt') -Encoding ascii
-    Compress-Archive -LiteralPath $packageDir -DestinationPath (Join-Path $projectRoot 'dist\LumenView-win-x64.zip') -Force
-    Get-Item -LiteralPath (Join-Path $projectRoot 'dist\LumenView-win-x64.zip') | Select-Object Name,Length
+    Compress-Archive -LiteralPath $packageDir -DestinationPath (Join-Path $projectRoot 'dist\ATomImageViewer-win-x64.zip') -Force
+    Get-Item -LiteralPath (Join-Path $projectRoot 'dist\ATomImageViewer-win-x64.zip') | Select-Object Name,Length
 } finally { Pop-Location }

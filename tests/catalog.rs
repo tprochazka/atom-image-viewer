@@ -1,4 +1,4 @@
-use lumenview::catalog::{Catalog, CatalogOrder};
+use atom_image_viewer::catalog::{Catalog, CatalogOrder};
 use std::sync::atomic::AtomicBool;
 #[test]
 fn catalog_resume_shuffle_unicode_and_failed_build() -> anyhow::Result<()> {
