@@ -1,9 +1,10 @@
 use crate::{
     library::{self, Command, Sort},
     media,
+    media_keys::{MediaCommand, MediaKeys},
     path_display::display_path,
     privacy,
-    settings::Settings,
+    settings::{Settings, SlideshowMode, SlideshowSource},
 };
 use eframe::egui::{self, Color32, RichText, Vec2};
 use std::{
@@ -35,6 +36,7 @@ enum BrowseResult {
 }
 enum Event {
     Listing(u64, BrowseResult),
+    FolderPicked(u64, u64, bool, Result<Option<PathBuf>, String>),
     Moved(u64, PathBuf, Result<PathBuf, String>),
     Rotated(Result<(), String>),
     Unlocked(u64, bool),
@@ -89,6 +91,7 @@ struct Viewer {
     send: mpsc::Sender<Event>,
     ctx: egui::Context,
     hwnd: isize,
+    media_keys: MediaKeys,
     generation: u64,
     photo_request: u64,
     view: Option<library::View>,
@@ -181,6 +184,7 @@ impl Viewer {
             send,
             ctx,
             hwnd,
+            media_keys: MediaKeys::install(hwnd, cc.egui_ctx.clone()),
             generation: 0,
             photo_request: 0,
             view: None,
@@ -319,6 +323,82 @@ impl Viewer {
             favorites: self.config.favorites.clone(),
         });
     }
+    fn mix_sources(&self) -> Vec<(PathBuf, u32)> {
+        self.config
+            .slideshow_sources
+            .iter()
+            .filter(|s| s.enabled && s.weight > 0 && self.allowed(&s.root))
+            .map(|s| (s.root.clone(), s.weight))
+            .collect()
+    }
+    fn update_mix(&mut self) {
+        if self.view.as_ref().is_some_and(|v| v.mixed) {
+            let sources = self.mix_sources();
+            if sources.is_empty() {
+                self.playing = false;
+                self.status = "Vyberte alespoň jednu povolenou složku s nenulovou vahou".into();
+            }
+            self.command(Command::Mix {
+                sources,
+                exif: self.include_exif,
+                favorites: self.config.favorites.clone(),
+            });
+        }
+    }
+    fn open_mixed(&mut self) {
+        let sources = self.mix_sources();
+        if sources.is_empty() {
+            self.playing = false;
+            self.status = "Vyberte alespoň jednu povolenou složku s nenulovou vahou".into();
+            return;
+        }
+        self.library.cancel.store(true, Ordering::Relaxed);
+        self.clear();
+        self.view = None;
+        self.playing = false;
+        self.status = "Otevírání indexů…".into();
+        self.command(Command::Mix {
+            sources,
+            exif: self.include_exif,
+            favorites: self.config.favorites.clone(),
+        });
+    }
+    fn add_source(&mut self, root: PathBuf) {
+        let root = root.canonicalize().unwrap_or(root);
+        if !self.allowed(&root) || !root.is_dir() {
+            self.status = "Složka je zamčená nebo nedostupná".into();
+            return;
+        }
+        if !self.config.slideshow_sources.iter().any(|s| s.root == root) {
+            self.config.slideshow_sources.push(SlideshowSource {
+                root: root.clone(),
+                ..Default::default()
+            });
+            Settings::remember(&mut self.config.slideshow_roots, root);
+            self.save();
+            self.update_mix();
+        }
+    }
+    fn set_playing(&mut self, playing: bool) {
+        self.playing = playing;
+        if playing {
+            self.config.slideshow_mode = SlideshowMode::Automatic;
+        }
+        self.slideshow_at = Instant::now();
+        self.save();
+    }
+    fn interval_control(&mut self, ui: &mut egui::Ui) {
+        if ui
+            .add(
+                egui::Slider::new(&mut self.config.slideshow_seconds, 0.5..=60.0)
+                    .text("Sekund na fotografii"),
+            )
+            .changed()
+        {
+            self.slideshow_at = Instant::now();
+            self.save();
+        }
+    }
     fn browse_clear(&mut self) {
         self.browse_generation += 1;
         self.browse_path = None;
@@ -383,6 +463,25 @@ impl Viewer {
     }
     fn pick(&mut self, folder: bool, catalog: bool) {
         self.browse_clear();
+        if folder {
+            let token = self.browse_generation;
+            let operation = self.operation_generation;
+            let initial = self
+                .path
+                .as_ref()
+                .and_then(|p| p.parent())
+                .map(|p| p.to_owned());
+            let send = self.send.clone();
+            let ctx = self.ctx.clone();
+            let hwnd = self.hwnd;
+            std::thread::spawn(move || {
+                let result =
+                    crate::native_dialog::pick_folder(hwnd, initial).map_err(|e| e.to_string());
+                let _ = send.send(Event::FolderPicked(token, operation, catalog, result));
+                ctx.request_repaint();
+            });
+            return;
+        }
         self.browse_folder = folder;
         self.browse_catalog = catalog;
         self.dialog = Dialog::Browse;
@@ -496,6 +595,23 @@ impl Viewer {
                                 .unwrap_or_default();
                             self.status = "Složka nebo soubor nejsou dostupné".into();
                         }
+                    }
+                }
+                Event::FolderPicked(token, operation, catalog, result)
+                    if token == self.browse_generation
+                        && operation == self.operation_generation =>
+                {
+                    match result {
+                        Ok(Some(p)) if self.allowed(&p) && p.is_dir() => {
+                            if catalog {
+                                self.add_source(p);
+                            } else {
+                                self.open(p);
+                            }
+                        }
+                        Ok(Some(_)) => self.status = "Složka je zamčená nebo nedostupná".into(),
+                        Ok(None) => {}
+                        Err(e) => self.status = e,
                     }
                 }
                 Event::Moved(token, old, r) if token == self.operation_generation => {
@@ -616,6 +732,7 @@ impl Viewer {
         }
     }
     fn navigate(&mut self, d: i64) {
+        self.slideshow_at = Instant::now();
         if self.view.as_ref().is_some_and(|v| v.total > 0) {
             self.command(Command::Step(d));
         }
@@ -694,8 +811,7 @@ impl Viewer {
             self.dialog = Dialog::Slideshow;
         }
         if key(egui::Key::Space) {
-            self.playing = !self.playing;
-            self.slideshow_at = Instant::now();
+            self.set_playing(!self.playing);
         }
         if key(egui::Key::Num0) {
             self.fit = true;
@@ -822,8 +938,7 @@ impl Viewer {
                                 .on_hover_text("Slideshow · mezerník")
                                 .clicked()
                             {
-                                self.playing = !self.playing;
-                                self.slideshow_at = Instant::now();
+                                self.set_playing(!self.playing);
                             }
                             if ui.button("›").on_hover_text("Další · →").clicked() {
                                 self.navigate(1)
@@ -967,7 +1082,7 @@ impl Viewer {
                 if self.browse_folder&&ui.add_enabled(!self.browse_loading&&self.browse_path.is_some(),egui::Button::new("Použít tuto složku")).clicked()&& let Some(p)=self.browse_path.clone(){let catalog=self.browse_catalog;self.browse_clear();self.dialog=Dialog::None;if catalog{self.open_catalog(p,false)}else{self.open(p)}}
             },
             Dialog::Settings=>{
-                ui.heading("Vzhled a ovládání");if ui.add(egui::Slider::new(&mut self.config.ui_zoom,0.65..=2.5).text("Velikost celého UI")).changed(){self.save();}ui.label("Měřítko UI doplňuje systémové DPI Windows.");ui.add(egui::Slider::new(&mut self.config.slideshow_seconds,0.5..=60.0).text("Sekund na fotografii"));
+                ui.heading("Vzhled a ovládání");if ui.add(egui::Slider::new(&mut self.config.ui_zoom,0.65..=2.5).text("Velikost celého UI")).changed(){self.save();}ui.label("Měřítko UI doplňuje systémové DPI Windows.");self.interval_control(ui);
                 if ui.button("Zaregistrovat podporované formáty ve Windows").clicked(){self.status=match crate::windows::register(){Ok(())=>"Registrace hotová. Výchozí aplikaci zvolte v Nastavení Windows.".into(),Err(e)=>e.to_string()};}
 if ui.button("Otevřít výchozí aplikace Windows").clicked()&& let Err(e)=crate::windows::open_default_apps(){self.status=e.to_string();}
                 ui.separator();ui.heading("Soukromé složky");
@@ -984,9 +1099,48 @@ if Instant::now()<self.retry_at{ui.label("Před dalším pokusem chvíli vyčkej
             Dialog::Rename=>{ui.label("Změní se jen název souboru; příponu zachovejte.");let r=ui.add(egui::TextEdit::singleline(&mut self.rename).desired_width(f32::INFINITY));if (ui.button("Přejmenovat").clicked()||(r.lost_focus()&&ui.input(|i|i.key_pressed(egui::Key::Enter))))&& let Some(p)=self.path.clone().filter(|p|self.displayed_path.as_ref()==Some(p)&&self.allowed(p)){let name=self.rename.clone();let send=self.send.clone();let ctx=ctx.clone();self.busy=true;let token=self.operation_generation;std::thread::spawn(move||{let _=send.send(Event::Moved(token,p.clone(),crate::files::rename_photo(&p,&name).map_err(|e|e.to_string())));ctx.request_repaint();});self.dialog=Dialog::None;}},
             Dialog::Move=>{ui.label("Existující soubor se nikdy nepřepíše.");ui.add(egui::TextEdit::singleline(&mut self.move_target).hint_text("Cílová složka"));let recent=self.config.move_folders.clone();for p in recent.into_iter().filter(|p|self.allowed(p)).collect::<Vec<_>>(){if ui.button(display_path(&p)).clicked(){self.move_target=display_path(&p);}}
                 if ui.button("Přesunout").clicked()&& let Some(p)=self.path.clone().filter(|p|self.displayed_path.as_ref()==Some(p)&&self.allowed(p)){let folder=self.config.move_folders.iter().find(|p|display_path(p)==self.move_target).cloned().unwrap_or_else(||PathBuf::from(&self.move_target));if !self.allowed(&folder){self.status="Cílová složka je zamčená".into();}else{Settings::remember(&mut self.config.move_folders,folder.clone());self.save();let send=self.send.clone();let ctx=ctx.clone();self.busy=true;let token=self.operation_generation;std::thread::spawn(move||{let _=send.send(Event::Moved(token,p.clone(),crate::files::move_photo(&p,&folder).map_err(|e|e.to_string())));ctx.request_repaint();});self.dialog=Dialog::None;}}},
-            Dialog::Slideshow=>{ui.label("Index .lumenview.sqlite se ukládá do kořene. Otevírá se jen aktuální a sousední položka.");if ui.button("Vybrat kořen slideshow…").clicked(){self.pick(true,true);}ui.checkbox(&mut self.include_exif,"Nový sken: číst EXIF data pořízení (pomalejší)");let roots=self.config.slideshow_roots.clone();for root in roots.into_iter().filter(|p|self.allowed(p)).collect::<Vec<_>>(){ui.separator();ui.label(display_path(&root));ui.horizontal(|ui|{if ui.button("Pokračovat").clicked(){self.open_catalog(root.clone(),false);self.dialog=Dialog::None;}
-if ui.button("Přeskenovat").clicked(){self.open_catalog(root.clone(),true);self.dialog=Dialog::None;}});}ui.separator();ui.label("Náhodně uloží nové pořadí. Otevření jej nezmění. Oblíbené nejdřív zachová pořadí uvnitř obou skupin.");if ui.button("Zrušit probíhající sken").clicked(){self.library.cancel.store(true,Ordering::Relaxed);}},
-            Dialog::Help=>{egui::Grid::new("shortcuts").striped(true).show(ui,|ui|{for(k,a)in[("Ctrl+O / Ctrl+Shift+O","Obrázek / složka"),("← → / Page Up, Down","Předchozí / další"),("Home / End","První / poslední"),("0 / 1","Fit / skutečné 1:1"),("Kolečko / tažení","Zoom obrázku / posun"),("F / F2 / M","Oblíbená / název / přesun"),("R / Shift+R","JPEG EXIF vpravo / vlevo"),("Mezerník / S","Přehrávat / indexy"),("H / F11 / Esc","Overlay / fullscreen / zavřít"),("Ctrl+L","Zamknout soukromé složky"),("Tab / Shift+Tab / Enter","Fokus / aktivace")]{ui.label(RichText::new(k).color(GOLD));ui.label(a);ui.end_row();}});},_=>{}
+            Dialog::Slideshow=>{
+                ui.horizontal(|ui| {
+                    let old = self.config.slideshow_mode;
+                    ui.selectable_value(&mut self.config.slideshow_mode, SlideshowMode::Manual, "Ručně");
+                    ui.selectable_value(&mut self.config.slideshow_mode, SlideshowMode::Automatic, "Automaticky");
+                    if old != self.config.slideshow_mode { self.playing = self.config.slideshow_mode == SlideshowMode::Automatic; self.slideshow_at = Instant::now(); self.save(); }
+                    if ui.button(if self.playing { "Pauza" } else { "Spustit" }).clicked() { self.set_playing(!self.playing); }
+                });
+                self.interval_control(ui);
+                if let Some(p) = &self.path { if let Some(parent) = p.parent() { ui.label(format!("Aktivní složka: {}", display_path(parent))); } }
+                ui.separator(); ui.label("Vybrané složky a jejich relativní váhy:");
+                if ui.button("Přidat složku…").clicked() { self.pick(true,true); }
+                let total: u64 = self.config.slideshow_sources.iter().filter(|s| s.enabled).map(|s| s.weight as u64).sum();
+                let allowed: Vec<bool> = self.config.slideshow_sources.iter().map(|s| self.allowed(&s.root)).collect();
+                let mut changed = false; let mut remove = None;
+                for (i, source) in self.config.slideshow_sources.iter_mut().enumerate() {
+                    if !allowed[i] { continue; }
+                    ui.horizontal(|ui| {
+                        changed |= ui.checkbox(&mut source.enabled, "").changed();
+                        ui.label(display_path(&source.root));
+                        changed |= ui.add(egui::DragValue::new(&mut source.weight).range(0..=1000).prefix("Váha ")).changed();
+                        let percent = if source.enabled && total > 0 { 100.0 * source.weight as f64 / total as f64 } else { 0.0 };
+                        ui.label(format!("{percent:.1} %"));
+                        if ui.small_button("Odebrat").clicked() { remove = Some(i); }
+                    });
+                }
+                if let Some(i) = remove { self.config.slideshow_sources.remove(i); changed = true; }
+                if changed { self.save(); self.update_mix(); }
+                if ui.button("Otevřít vybrané složky").clicked() { self.open_mixed(); self.dialog = Dialog::None; }
+                ui.checkbox(&mut self.include_exif,"Nový sken: číst EXIF data pořízení (pomalejší)");
+                ui.separator(); ui.label("Nedávné složky:");
+                let roots=self.config.slideshow_roots.clone();
+                for root in roots.into_iter().filter(|p|self.allowed(p)).collect::<Vec<_>>() {
+                    ui.horizontal(|ui| { ui.label(display_path(&root));
+                        if ui.button("Přidat").clicked() { self.add_source(root.clone()); }
+                        if ui.button("Pokračovat").clicked() { self.open_catalog(root.clone(),false); self.dialog=Dialog::None; }
+                        if ui.button("Přeskenovat složku").clicked() { self.open_catalog(root.clone(),true); self.dialog=Dialog::None; }
+                    });
+                }
+                if ui.button("Zrušit probíhající sken").clicked(){self.library.cancel.store(true,Ordering::Relaxed);}
+            },
+            Dialog::Help=>{egui::Grid::new("shortcuts").striped(true).show(ui,|ui|{for(k,a)in[("Ctrl+O / Ctrl+Shift+O","Obrázek / složka"),("← → / Page Up, Down","Předchozí / další"),("Home / End","První / poslední"),("0 / 1","Fit / skutečné 1:1"),("Kolečko / tažení","Zoom obrázku / posun"),("Levé / pravé tlačítko myši","Předchozí / další fotografie"),("Mediální předchozí / další","Předchozí / další fotografie"),("F / F2 / M","Oblíbená / název / přesun"),("R / Shift+R","JPEG EXIF vpravo / vlevo"),("Mezerník / S","Přehrávat / indexy"),("H / F11 / Esc","Overlay / fullscreen / zavřít"),("Ctrl+L","Zamknout soukromé složky"),("Tab / Shift+Tab / Enter","Fokus / aktivace")]{ui.label(RichText::new(k).color(GOLD));ui.label(a);ui.end_row();}});},_=>{}
         }ui.separator();ui.label(RichText::new(&self.status).weak());});
         if !open {
             self.dialog = Dialog::None;
@@ -1002,6 +1156,18 @@ impl eframe::App for Viewer {
         let ctx = ui.ctx().clone();
         self.drain();
         self.keyboard(&ctx);
+        while let Some(command) = self.media_keys.poll() {
+            if ctx.input(|i| i.viewport().focused == Some(true))
+                && self.dialog == Dialog::None
+                && !ctx.egui_wants_keyboard_input()
+            {
+                match command {
+                    MediaCommand::Next => self.navigate(1),
+                    MediaCommand::Previous => self.navigate(-1),
+                    MediaCommand::TogglePlayback => self.set_playing(!self.playing),
+                }
+            }
+        }
         self.tick_animation();
         let delta = (self.config.ui_zoom - self.ui_zoom) * 0.22;
         if delta.abs() > 0.001 {
@@ -1039,7 +1205,7 @@ impl eframe::App for Viewer {
                     self.zoom = (self.zoom * (scroll * 0.002).exp()).clamp(0.01, 32.0);
                 }
             }
-            if r.dragged() {
+            if r.dragged() && self.dialog == Dialog::None {
                 self.pan += r.drag_delta();
             }
             if r.double_clicked() {
@@ -1095,6 +1261,14 @@ impl eframe::App for Viewer {
                 Color32::from_gray(100),
             );
         }
+        if self.photo.is_some() && self.dialog == Dialog::None && !ctx.egui_wants_keyboard_input() {
+            if r.clicked_by(egui::PointerButton::Primary) && !r.double_clicked() {
+                self.navigate(-1);
+            }
+            if r.clicked_by(egui::PointerButton::Secondary) {
+                self.navigate(1);
+            }
+        }
         if self.overlay {
             self.toolbar(&ctx, rect)
         } else {
@@ -1108,8 +1282,13 @@ impl eframe::App for Viewer {
         }
         self.dialogs(&ctx);
         if self.playing
+            && (self.busy || (self.dialog != Dialog::None && self.dialog != Dialog::Slideshow))
+        {
+            self.slideshow_at = Instant::now();
+        }
+        if self.playing
             && !self.busy
-            && self.dialog == Dialog::None
+            && (self.dialog == Dialog::None || self.dialog == Dialog::Slideshow)
             && self.slideshow_at.elapsed().as_secs_f32() >= self.config.slideshow_seconds
         {
             self.navigate(1);

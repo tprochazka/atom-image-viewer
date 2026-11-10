@@ -3,6 +3,29 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(default)]
+pub struct SlideshowSource {
+    pub root: PathBuf,
+    pub weight: u32,
+    pub enabled: bool,
+}
+impl Default for SlideshowSource {
+    fn default() -> Self {
+        Self {
+            root: PathBuf::new(),
+            weight: 50,
+            enabled: true,
+        }
+    }
+}
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SlideshowMode {
+    #[default]
+    Manual,
+    Automatic,
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(default)]
 pub struct Settings {
@@ -11,6 +34,8 @@ pub struct Settings {
     pub move_folders: Vec<PathBuf>,
     pub slideshow_roots: Vec<PathBuf>,
     pub slideshow_seconds: f32,
+    pub slideshow_sources: Vec<SlideshowSource>,
+    pub slideshow_mode: SlideshowMode,
     pub sort: String,
     pub descending: bool,
     pub favorites: Vec<PathBuf>,
@@ -24,6 +49,8 @@ impl Default for Settings {
             move_folders: vec![],
             slideshow_roots: vec![],
             slideshow_seconds: 4.0,
+            slideshow_sources: vec![],
+            slideshow_mode: SlideshowMode::Manual,
             sort: "name".into(),
             descending: false,
             favorites: vec![],
