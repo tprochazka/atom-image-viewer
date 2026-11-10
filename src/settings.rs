@@ -124,25 +124,39 @@ impl Settings {
 
 // Compare stored Windows paths without touching the filesystem or a network share.
 pub fn same_folder(a: &Path, b: &Path) -> bool {
-    fn key(path: &Path) -> String {
-        let text = crate::path_display::display_path(path)
-            .replace('/', "\\")
-            .to_lowercase();
-        let text = if let Some(rest) = text.strip_prefix(r"\\?\unc\") {
-            format!(r"\\{rest}")
-        } else if text.starts_with(r"\\?\") && text.as_bytes().get(5) == Some(&b':') {
-            text[4..].to_owned()
-        } else {
-            text
-        };
-        let trimmed = text.trim_end_matches('\\');
-        if trimmed.is_empty() {
-            text
-        } else {
-            trimmed.to_owned()
-        }
+    #[cfg(not(windows))]
+    {
+        a == b
     }
-    key(a) == key(b)
+    #[cfg(windows)]
+    {
+        fn key(path: &Path) -> String {
+            let text = crate::path_display::display_path(path)
+                .replace('/', "\\")
+                .to_lowercase();
+            let text = if let Some(rest) = text.strip_prefix(r"\\?\unc\") {
+                format!(r"\\{rest}")
+            } else if text.starts_with(r"\\?\") && text.as_bytes().get(5) == Some(&b':') {
+                text[4..].to_owned()
+            } else {
+                text
+            };
+            let trimmed = text.trim_end_matches('\\');
+            if text.len() > trimmed.len()
+                && trimmed.len() == 2
+                && trimmed.as_bytes()[0].is_ascii_alphabetic()
+                && trimmed.as_bytes()[1] == b':'
+            {
+                return format!("{trimmed}\\");
+            }
+            if trimmed.is_empty() {
+                text
+            } else {
+                trimmed.to_owned()
+            }
+        }
+        key(a) == key(b)
+    }
 }
 
 fn config_override() -> Option<PathBuf> {
@@ -249,6 +263,7 @@ mod tests {
         assert!(restored.slideshow_sources[0].descending);
     }
 
+    #[cfg(windows)]
     #[test]
     fn merges_legacy_roots_without_overwriting_sources() {
         let mut settings: Settings = serde_json::from_str(r#"{"slideshow_roots":["C:\\Photos\\", "c:\\photos", "D:\\Other"],"slideshow_sources":[{"root":"\\\\?\\C:\\PHOTOS","weight":123,"enabled":true}]}"#).unwrap();
@@ -261,6 +276,13 @@ mod tests {
         assert!(!settings.slideshow_sources[1].enabled);
         assert_eq!(settings.slideshow_sources[1].weight, 50);
         assert!(!settings.merge_slideshow_roots());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn drive_root_is_not_drive_relative() {
+        assert!(!same_folder(Path::new(r"C:\"), Path::new("C:")));
+        assert!(same_folder(Path::new(r"C:\"), Path::new(r"c:\")));
     }
 
     #[test]

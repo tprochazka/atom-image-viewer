@@ -413,17 +413,15 @@ impl Viewer {
     }
     fn source_order(&mut self, source: SlideshowSource, reshuffle: bool) {
         if self.allowed(&source.root) {
-            let _ = self.library.tx.send((
-                self.generation,
-                Command::SourceOrder {
-                    root: source.root,
-                    order: source.order,
-                    descending: source.descending,
-                    reshuffle,
-                    exif: self.include_exif,
-                    favorites: self.config.favorites.clone(),
-                },
-            ));
+            self.slideshow_at = Instant::now();
+            self.command(Command::SourceOrder {
+                root: source.root,
+                order: source.order,
+                descending: source.descending,
+                reshuffle,
+                exif: self.include_exif,
+                favorites: self.config.favorites.clone(),
+            });
         }
     }
 
@@ -1207,10 +1205,13 @@ if Instant::now()<self.retry_at{ui.label("Před dalším pokusem chvíli vyčkej
                         let percent = if source.enabled && total > 0 { 100.0 * source.weight as f64 / total as f64 } else { 0.0 };
                         ui.label(format!("{percent:.1} %"));
                         let previous = (source.order, source.descending);
+                        ui.label("Řazení:");
                         egui::ComboBox::from_id_salt(("source_order", i)).selected_text(source.order.label()).show_ui(ui, |ui| {
                             for order in SlideshowOrder::ALL { ui.selectable_value(&mut source.order, order, order.label()); }
                         });
-                        ui.add_enabled(source.order != SlideshowOrder::Stored, egui::Checkbox::new(&mut source.descending, "Sestupně"));
+                        let can_descend = !matches!(source.order, SlideshowOrder::Stored | SlideshowOrder::Random | SlideshowOrder::Favorites);
+                        if previous.0 != source.order && !can_descend { source.descending = false; }
+                        ui.add_enabled(can_descend, egui::Checkbox::new(&mut source.descending, "Sestupně"));
                         if previous != (source.order, source.descending) { orders.push((source.clone(), false)); }
                         if source.order == SlideshowOrder::Random && ui.small_button("Zamíchat").clicked() { orders.push((source.clone(), true)); }
                         if ui.small_button("Přeskenovat složku").on_hover_text("Pozastaví současnou prezentaci a otevře tuto složku").clicked() { rescan = Some(source.root.clone()); }
@@ -1226,7 +1227,8 @@ if Instant::now()<self.retry_at{ui.label("Před dalším pokusem chvíli vyčkej
                 if changed { self.update_mix(); }
                 for (source, reshuffle) in orders { self.source_order(source, reshuffle); }
                 if let Some(root) = rescan { self.open_catalog(root, true); self.dialog = Dialog::None; }
-                if ui.button("Otevřít / použít zapnuté složky").clicked() { self.open_mixed(); self.dialog = Dialog::None; }
+                if total == 0 { ui.label("Zaškrtněte alespoň jednu složku a nastavte jí nenulovou váhu."); }
+                if ui.add_enabled(total > 0, egui::Button::new("Otevřít / použít zapnuté složky")).clicked() { self.open_mixed(); self.dialog = Dialog::None; }
                 ui.checkbox(&mut self.include_exif,"Nový sken: číst EXIF data pořízení (pomalejší)");
                 if ui.button("Zrušit probíhající sken").clicked(){self.library.cancel.store(true,Ordering::Relaxed);}
             },
