@@ -355,7 +355,8 @@ impl Viewer {
         self.library.cancel.store(true, Ordering::Relaxed);
         self.clear();
         self.view = None;
-        self.playing = false;
+        self.playing = self.config.slideshow_mode == SlideshowMode::Automatic;
+        self.slideshow_at = Instant::now();
         self.status = "Otevírání indexů…".into();
         self.command(Command::Mix {
             sources,
@@ -364,8 +365,7 @@ impl Viewer {
         });
     }
     fn add_source(&mut self, root: PathBuf) {
-        let root = root.canonicalize().unwrap_or(root);
-        if !self.allowed(&root) || !root.is_dir() {
+        if !self.allowed(&root) {
             self.status = "Složka je zamčená nebo nedostupná".into();
             return;
         }
@@ -474,9 +474,23 @@ impl Viewer {
             let send = self.send.clone();
             let ctx = self.ctx.clone();
             let hwnd = self.hwnd;
+            let policy = self.policy.clone();
             std::thread::spawn(move || {
-                let result =
-                    crate::native_dialog::pick_folder(hwnd, initial).map_err(|e| e.to_string());
+                let result = crate::native_dialog::pick_folder(hwnd, initial)
+                    .map_err(|e| e.to_string())
+                    .and_then(|picked| {
+                        picked
+                            .map(|path| {
+                                let path = path.canonicalize().map_err(|e| e.to_string())?;
+                                if !path.is_dir()
+                                    || !policy.read().is_ok_and(|snapshot| snapshot.allows(&path))
+                                {
+                                    return Err("Složka je zamčená nebo nedostupná".to_owned());
+                                }
+                                Ok(path)
+                            })
+                            .transpose()
+                    });
                 let _ = send.send(Event::FolderPicked(token, operation, catalog, result));
                 ctx.request_repaint();
             });
@@ -602,11 +616,14 @@ impl Viewer {
                         && operation == self.operation_generation =>
                 {
                     match result {
-                        Ok(Some(p)) if self.allowed(&p) && p.is_dir() => {
+                        Ok(Some(p)) if self.allowed(&p) => {
                             if catalog {
                                 self.add_source(p);
                             } else {
-                                self.open(p);
+                                self.library.cancel.store(true, Ordering::Relaxed);
+                                self.playing = false;
+                                self.view = None;
+                                self.command(Command::Open(p, self.sort, self.descending));
                             }
                         }
                         Ok(Some(_)) => self.status = "Složka je zamčená nebo nedostupná".into(),
@@ -631,7 +648,12 @@ impl Viewer {
                             }
                             self.save();
                             if self.path.as_ref() == Some(&old) {
-                                self.open(p)
+                                if self.view.as_ref().is_some_and(|v| v.mixed) {
+                                    self.clear();
+                                    self.busy = true;
+                                } else {
+                                    self.open(p)
+                                }
                             }
                         }
                         Err(e) => self.status = e,
@@ -1111,33 +1133,38 @@ if Instant::now()<self.retry_at{ui.label("Před dalším pokusem chvíli vyčkej
                 if let Some(p) = &self.path { if let Some(parent) = p.parent() { ui.label(format!("Aktivní složka: {}", display_path(parent))); } }
                 ui.separator(); ui.label("Vybrané složky a jejich relativní váhy:");
                 if ui.button("Přidat složku…").clicked() { self.pick(true,true); }
-                let total: u64 = self.config.slideshow_sources.iter().filter(|s| s.enabled).map(|s| s.weight as u64).sum();
                 let allowed: Vec<bool> = self.config.slideshow_sources.iter().map(|s| self.allowed(&s.root)).collect();
+                let total: u64 = self.config.slideshow_sources.iter().zip(&allowed).filter(|(s, allowed)| **allowed && s.enabled).map(|(s, _)| s.weight as u64).sum();
                 let mut changed = false; let mut remove = None;
-                for (i, source) in self.config.slideshow_sources.iter_mut().enumerate() {
+                egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| { for (i, source) in self.config.slideshow_sources.iter_mut().enumerate() {
                     if !allowed[i] { continue; }
-                    ui.horizontal(|ui| {
-                        changed |= ui.checkbox(&mut source.enabled, "").changed();
-                        ui.label(display_path(&source.root));
-                        changed |= ui.add(egui::DragValue::new(&mut source.weight).range(0..=1000).prefix("Váha ")).changed();
+                    ui.separator();
+                    ui.add(egui::Label::new(display_path(&source.root)).wrap());
+                    ui.horizontal_wrapped(|ui| {
+                        changed |= ui.checkbox(&mut source.enabled, "Povolit složku").changed();
+                        ui.label("Váha:");
+                        changed |= ui.add(egui::DragValue::new(&mut source.weight).range(0..=1000)).on_hover_text("Relativní váha této složky").changed();
                         let percent = if source.enabled && total > 0 { 100.0 * source.weight as f64 / total as f64 } else { 0.0 };
                         ui.label(format!("{percent:.1} %"));
                         if ui.small_button("Odebrat").clicked() { remove = Some(i); }
                     });
                 }
+                });
                 if let Some(i) = remove { self.config.slideshow_sources.remove(i); changed = true; }
                 if changed { self.save(); self.update_mix(); }
                 if ui.button("Otevřít vybrané složky").clicked() { self.open_mixed(); self.dialog = Dialog::None; }
                 ui.checkbox(&mut self.include_exif,"Nový sken: číst EXIF data pořízení (pomalejší)");
                 ui.separator(); ui.label("Nedávné složky:");
                 let roots=self.config.slideshow_roots.clone();
-                for root in roots.into_iter().filter(|p|self.allowed(p)).collect::<Vec<_>>() {
-                    ui.horizontal(|ui| { ui.label(display_path(&root));
+                egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| { for root in roots.into_iter().filter(|p|self.allowed(p)).collect::<Vec<_>>() {
+                    ui.separator(); ui.add(egui::Label::new(display_path(&root)).wrap());
+                    ui.horizontal_wrapped(|ui| {
                         if ui.button("Přidat").clicked() { self.add_source(root.clone()); }
                         if ui.button("Pokračovat").clicked() { self.open_catalog(root.clone(),false); self.dialog=Dialog::None; }
                         if ui.button("Přeskenovat složku").clicked() { self.open_catalog(root.clone(),true); self.dialog=Dialog::None; }
                     });
                 }
+                });
                 if ui.button("Zrušit probíhající sken").clicked(){self.library.cancel.store(true,Ordering::Relaxed);}
             },
             Dialog::Help=>{egui::Grid::new("shortcuts").striped(true).show(ui,|ui|{for(k,a)in[("Ctrl+O / Ctrl+Shift+O","Obrázek / složka"),("← → / Page Up, Down","Předchozí / další"),("Home / End","První / poslední"),("0 / 1","Fit / skutečné 1:1"),("Kolečko / tažení","Zoom obrázku / posun"),("Levé / pravé tlačítko myši","Předchozí / další fotografie"),("Mediální předchozí / další","Předchozí / další fotografie"),("F / F2 / M","Oblíbená / název / přesun"),("R / Shift+R","JPEG EXIF vpravo / vlevo"),("Mezerník / S","Přehrávat / indexy"),("H / F11 / Esc","Overlay / fullscreen / zavřít"),("Ctrl+L","Zamknout soukromé složky"),("Tab / Shift+Tab / Enter","Fokus / aktivace")]{ui.label(RichText::new(k).color(GOLD));ui.label(a);ui.end_row();}});},_=>{}

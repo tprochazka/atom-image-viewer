@@ -167,6 +167,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn slideshow_defaults_for_legacy_settings() {
+        let settings: Settings =
+            serde_json::from_str(r#"{"slideshow_roots":["old"],"slideshow_seconds":5.0}"#).unwrap();
+        assert!(settings.slideshow_sources.is_empty());
+        assert_eq!(settings.slideshow_mode, SlideshowMode::Manual);
+        assert_eq!(settings.slideshow_roots, vec![PathBuf::from("old")]);
+    }
+
+    #[test]
+    fn slideshow_sources_and_mode_round_trip() {
+        let settings = Settings {
+            slideshow_sources: vec![SlideshowSource {
+                root: PathBuf::from("photos"),
+                weight: 123,
+                enabled: false,
+            }],
+            slideshow_mode: SlideshowMode::Automatic,
+            ..Settings::default()
+        };
+        let restored: Settings =
+            serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert_eq!(restored.slideshow_mode, SlideshowMode::Automatic);
+        assert_eq!(restored.slideshow_sources.len(), 1);
+        assert_eq!(restored.slideshow_sources[0].root, PathBuf::from("photos"));
+        assert_eq!(restored.slideshow_sources[0].weight, 123);
+        assert!(!restored.slideshow_sources[0].enabled);
+    }
+
+    #[test]
     fn fullscreen_defaults_to_true_for_existing_settings() {
         let settings: Settings = serde_json::from_str(r#"{"ui_zoom": 1.2}"#).unwrap();
         assert!(settings.fullscreen);
