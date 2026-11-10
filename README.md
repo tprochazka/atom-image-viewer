@@ -38,6 +38,8 @@ Nastavení se ukládá do `%APPDATA%\ATomSoft\ImageViewer`; bezpečná migrace p
 
 ## Ovládání
 
+První spuštění používá fullscreen. F11 přepíná celou obrazovku a okenní režim; poslední stav se ukládá a při dalším spuštění obnoví. Esc zavře celý prohlížeč a zachová zvolený režim. Uživatelské nastavení je v `%APPDATA%\ATomSoft\ImageViewer\config\settings.json`, položka `fullscreen` má hodnotu `true` nebo `false`. Starší JSON bez této položky používá fullscreen. Pořadí a pozice slideshow zůstávají oddělené od režimu okna.
+
 Ctrl+O obrázek, Ctrl+Shift+O složka; šipky/Page Up/Down procházení, Home/End kraj seznamu. 0 Fit, 1 skutečné 1:1 (na českém rozložení lze použít numerický blok). Kolečko plynule zvětšuje obrázek, tažení jej posouvá. F oblíbená, F2 přejmenování, M přesun, R/Shift+R otočení JPEG přes EXIF. H overlay, F11 fullscreen, S indexy slideshow, mezerník přehrávání, Ctrl+L okamžité zamčení, F1 nápověda. Tab/Shift+Tab a Enter ovládají prvky. Nastavení nabízí samostatný plynulý zoom UI nad systémovým DPI.
 
 V Nastavení lze aplikaci zaregistrovat pro podporované obrazové formáty. Poté ji uživatel zvolí ve Výchozích aplikacích Windows nebo v Otevřít v programu. Registrace nepřepisuje chráněný UserChoice. EXE po registraci nepřesouvejte; po přesunu registraci zopakujte.
