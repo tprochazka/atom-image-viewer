@@ -206,8 +206,14 @@ impl Catalog {
         let previous = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).ok().filter(|c| {
             c.query_row("PRAGMA application_id", [], |r| r.get::<_, i64>(0)).ok() == Some(0x4c564341)
                 && c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).ok() == Some(1)
-                && c.prepare("SELECT e.random, e.favorite, o.position FROM entries e LEFT JOIN ordering o ON o.entry_id=e.id WHERE e.path=?").is_ok()
+                && c.prepare("SELECT e.random, e.favorite, e.exif, o.position FROM entries e LEFT JOIN ordering o ON o.entry_id=e.id WHERE e.path=?").is_ok()
+                && c.prepare("SELECT value FROM settings WHERE key=?").is_ok()
         });
+        if let Some(old) = &previous {
+            // Legacy ordering tables do not have an entry_id index. Build a disk-backed
+            // temporary lookup once rather than repeatedly scanning them for every file.
+            old.execute_batch("PRAGMA temp_store=FILE; PRAGMA cache_size=-2048; CREATE TEMP TABLE previous_order_positions(entry_id INTEGER PRIMARY KEY, position INTEGER); INSERT INTO previous_order_positions SELECT entry_id, position FROM ordering;")?;
+        }
         let previous_order = previous.as_ref().and_then(|c| read_order(c).ok().flatten());
         let previous_position = previous
             .as_ref()
@@ -219,7 +225,7 @@ impl Catalog {
             })
             .unwrap_or(0);
         let mut conn = Connection::open(temp.path())?;
-        conn.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA cache_size=-2048; PRAGMA application_id=1280721729; PRAGMA user_version=1; CREATE TABLE entries(id INTEGER PRIMARY KEY, path BLOB NOT NULL UNIQUE, name TEXT NOT NULL, modified INTEGER, created INTEGER, exif TEXT, size INTEGER NOT NULL, random INTEGER NOT NULL, favorite INTEGER NOT NULL DEFAULT 0); CREATE INDEX entries_favorite ON entries(favorite) WHERE favorite<>0; CREATE TABLE ordering(position INTEGER PRIMARY KEY, entry_id INTEGER NOT NULL); CREATE TABLE settings(key TEXT PRIMARY KEY, value INTEGER NOT NULL); INSERT INTO settings VALUES('position',0);")?;
+        conn.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA cache_size=-2048; PRAGMA application_id=1280721729; PRAGMA user_version=1; CREATE TABLE entries(id INTEGER PRIMARY KEY, path BLOB NOT NULL UNIQUE, name TEXT NOT NULL, modified INTEGER, created INTEGER, exif TEXT, size INTEGER NOT NULL, random INTEGER NOT NULL, favorite INTEGER NOT NULL DEFAULT 0); CREATE INDEX entries_favorite ON entries(favorite) WHERE favorite<>0; CREATE TABLE ordering(position INTEGER PRIMARY KEY, entry_id INTEGER NOT NULL); CREATE INDEX ordering_entry ON ordering(entry_id); CREATE TABLE settings(key TEXT PRIMARY KEY, value INTEGER NOT NULL); INSERT INTO settings VALUES('position',0);")?;
         conn.execute_batch(
             "CREATE TEMP TABLE previous_positions(entry_id INTEGER PRIMARY KEY, position INTEGER);",
         )?;
@@ -227,7 +233,7 @@ impl Catalog {
         let mut count = 0;
         {
             let mut insert = tx.prepare("INSERT INTO entries(path,name,modified,created,exif,size,random,favorite) VALUES(?,?,?,?,?,?,coalesce(?,random()),?)")?;
-            let mut old_lookup = previous.as_ref().map(|c| c.prepare("SELECT e.random, e.favorite, o.position FROM entries e LEFT JOIN ordering o ON o.entry_id=e.id WHERE e.path=?")).transpose()?;
+            let mut old_lookup = previous.as_ref().map(|c| c.prepare("SELECT e.random, e.favorite, o.position, e.exif FROM entries e LEFT JOIN previous_order_positions o ON o.entry_id=e.id WHERE e.path=?")).transpose()?;
             let mut save_position = tx.prepare("INSERT INTO previous_positions VALUES(?,?)")?;
             for item in WalkDir::new(root)
                 .follow_links(false)
@@ -244,13 +250,21 @@ impl Catalog {
                 let meta = item.metadata().context("Cannot inspect catalog file")?;
                 let rel = item.path().strip_prefix(root)?;
                 let name = rel.to_string_lossy().to_lowercase();
-                let date = if exif { exif_date(item.path()) } else { None };
                 let encoded = encode(rel);
-                let old: Option<(i64, i64, Option<i64>)> = match old_lookup.as_mut() {
+                let old: Option<(i64, i64, Option<i64>, Option<String>)> = match old_lookup.as_mut()
+                {
                     Some(stmt) => stmt
-                        .query_row([&encoded], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                        .query_row([&encoded], |r| {
+                            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                        })
                         .optional()?,
                     None => None,
+                };
+                let cached_exif = old.as_ref().and_then(|x| x.3.clone());
+                let date = if exif || matches!(previous_order, Some((CatalogOrder::Exif, _))) {
+                    exif_date(item.path()).or(cached_exif)
+                } else {
+                    cached_exif
                 };
                 insert.execute(params![
                     encoded,
@@ -262,7 +276,7 @@ impl Catalog {
                     old.as_ref().map(|x| x.0),
                     old.as_ref().map_or(0, |x| x.1)
                 ])?;
-                if let Some((_, _, Some(position))) = old {
+                if let Some((_, _, Some(position), _)) = old {
                     save_position.execute(params![tx.last_insert_rowid(), position])?;
                 }
                 count += 1;

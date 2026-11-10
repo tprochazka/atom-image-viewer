@@ -215,3 +215,44 @@ fn legacy_scan_and_independent_catalogs() -> anyhow::Result<()> {
     assert_eq!(sequence(&cb), before_b);
     Ok(())
 }
+
+#[test]
+fn rescan_legacy_unindexed_catalog_preserves_exif_and_random() -> anyhow::Result<()> {
+    let d = tempfile::tempdir()?;
+    let root = d.path();
+    for i in 0..32 {
+        std::fs::write(root.join(format!("{i:02}.jpg")), b"x")?;
+    }
+    let cancel = AtomicBool::new(false);
+    Catalog::build(root, false, |_| {}, &cancel)?;
+    let db_path = root.join(".lumenview.sqlite");
+    let db = rusqlite::Connection::open(&db_path)?;
+    db.execute("DROP INDEX ordering_entry", [])?;
+    db.execute(
+        "UPDATE entries SET exif='2020:01:02 03:04:05' WHERE id=1",
+        [],
+    )?;
+    drop(db);
+    let mut c = Catalog::open(root)?;
+    c.reorder(CatalogOrder::Shuffle, false)?;
+    let random = sequence(&c);
+    drop(c);
+    Catalog::build(root, false, |_| {}, &cancel)?;
+    let c = Catalog::open(root)?;
+    assert_eq!(sequence(&c), random);
+    drop(c);
+    let db = rusqlite::Connection::open(&db_path)?;
+    let dates: i64 = db.query_row(
+        "SELECT count(*) FROM entries WHERE exif='2020:01:02 03:04:05'",
+        [],
+        |r| r.get(0),
+    )?;
+    assert_eq!(dates, 1);
+    let index: i64 = db.query_row(
+        "SELECT count(*) FROM sqlite_master WHERE type='index' AND name='ordering_entry'",
+        [],
+        |r| r.get(0),
+    )?;
+    assert_eq!(index, 1);
+    Ok(())
+}
