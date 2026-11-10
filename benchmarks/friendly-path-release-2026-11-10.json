@@ -1,0 +1,42 @@
+{
+  "date": "2026-11-10",
+  "source_commit": "d5475266a84cb26015d8083bb2420b71b8ef6c47",
+  "release_build_seconds": 84,
+  "exe_bytes": 12831744,
+  "zip_bytes": 6101984,
+  "sha256": {
+    "installed": "e1fe33ee3a4e9aedb8adb68bc4d489c25bd35a79090748f3626122bbdea4740a",
+    "build": "e1fe33ee3a4e9aedb8adb68bc4d489c25bd35a79090748f3626122bbdea4740a",
+    "package": "e1fe33ee3a4e9aedb8adb68bc4d489c25bd35a79090748f3626122bbdea4740a"
+  },
+  "deployment_command": "./Build-Release.ps1 -SkipBuild -NoStart",
+  "changes": [
+    "Format standard Windows verbatim drive paths for UI without the prefix",
+    "Format verbatim UNC paths as ordinary UNC paths",
+    "Preserve other namespaces",
+    "Reuse original PathBuf for unchanged address fields and recent move targets"
+  ],
+  "automated_validation": {
+    "rust_tests_passed": 23,
+    "failed": 0,
+    "clippy": "PASS with -D warnings",
+    "fmt": "PASS",
+    "formatter_cases": [
+      "verbatim drive",
+      "verbatim UNC",
+      "volume GUID preserved",
+      "device path preserved",
+      "drive-relative preserved",
+      "incomplete UNC preserved",
+      "relative path preserved"
+    ]
+  },
+  "native_gui_validation": "NOT RUN: computer use not started for this change",
+  "session_handoff": {
+    "retained_recent_slideshow_roots": true,
+    "retained_last_fullscreen": true,
+    "existing_other_settings_preserved": true,
+    "local_backup_created": true
+  },
+  "scope": "User photos, slideshow index and internal canonical paths were not modified by this fix."
+}
