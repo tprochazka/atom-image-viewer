@@ -41,13 +41,17 @@ pub fn renamed_path(path: &Path, name: &str) -> Result<PathBuf> {
     Ok(target)
 }
 pub fn rename_photo(path: &Path, name: &str) -> Result<PathBuf> {
+    let source = fs::symlink_metadata(path)?;
+    ensure!(
+        source.is_file() && !source.file_type().is_symlink(),
+        "Nelze přejmenovat adresář nebo odkaz"
+    );
     let dest = renamed_path(path, name)?;
     if dest == path {
         return Ok(dest);
     }
     ensure!(!dest.exists(), "Cílový soubor už existuje");
-    // On Windows rename never replaces an existing file.
-    fs::rename(path, &dest).context("Přejmenování se nezdařilo")?;
+    rename_no_replace(path, &dest).context("Přejmenování se nezdařilo")?;
     Ok(dest)
 }
 pub fn move_photo(path: &Path, folder: &Path) -> Result<PathBuf> {
@@ -57,17 +61,17 @@ pub fn move_photo(path: &Path, folder: &Path) -> Result<PathBuf> {
         return Ok(dest);
     }
     ensure!(!dest.exists(), "Cílový soubor už existuje");
+    let meta = fs::symlink_metadata(path)?;
+    ensure!(
+        meta.is_file() && !meta.file_type().is_symlink(),
+        "Nelze přesouvat odkaz nebo adresář"
+    );
     #[cfg(windows)]
-    if fs::rename(path, &dest).is_ok() {
+    if rename_no_replace(path, &dest).is_ok() {
         return Ok(dest);
     }
     // create_new also prevents overwrite across volumes and SMB shares.
     // Keep source until destination is completely copied and flushed.
-    let meta = fs::symlink_metadata(path)?;
-    ensure!(
-        meta.is_file() && !meta.file_type().is_symlink(),
-        "Nelze přesouvat odkaz"
-    );
     let mut tmp = tempfile::NamedTempFile::new_in(folder)?;
     let mut input = fs::File::open(path)?;
     std::io::copy(&mut input, &mut tmp)?;
@@ -83,4 +87,50 @@ pub fn move_photo(path: &Path, folder: &Path) -> Result<PathBuf> {
     fs::remove_file(path)
         .context("Kopie je uložena, ale původní soubor se nepodařilo odstranit")?;
     Ok(dest)
+}
+
+// Unlike std::fs::rename, this operation cannot replace an existing target,
+// including when the target is created after the UI's collision check.
+#[cfg(windows)]
+fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> i32;
+    }
+    let from: Vec<u16> = from.as_os_str().encode_wide().chain(Some(0)).collect();
+    let to: Vec<u16> = to.as_os_str().encode_wide().chain(Some(0)).collect();
+    if from[..from.len() - 1].contains(&0) || to[..to.len() - 1].contains(&0) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "NUL in path",
+        ));
+    }
+    // No REPLACE_EXISTING and no COPY_ALLOWED: cross-volume uses the staged-copy path.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } == 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+#[cfg(not(windows))]
+fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::hard_link(from, to)?;
+    fs::remove_file(from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn kernel_rename_refuses_to_replace_even_without_precheck() {
+        let d = tempfile::tempdir().unwrap();
+        let a = d.path().join("a.jpg");
+        let b = d.path().join("b.jpg");
+        fs::write(&a, b"source").unwrap();
+        fs::write(&b, b"target").unwrap();
+        assert!(rename_no_replace(&a, &b).is_err());
+        assert_eq!(fs::read(&a).unwrap(), b"source");
+        assert_eq!(fs::read(&b).unwrap(), b"target");
+    }
 }

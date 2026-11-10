@@ -1,0 +1,52 @@
+param([switch]$Build, [string]$RuntimePath)
+$ErrorActionPreference = 'Stop'
+$projectRoot = Split-Path -Parent $PSScriptRoot
+Push-Location $projectRoot
+try {
+    if ($Build) {
+        cargo build --release --bin lumenview
+        if ($LASTEXITCODE -ne 0) { throw 'Release build failed' }
+    }
+    if (-not $RuntimePath) {
+        $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+        $vsRoot = & $vswhere -latest -property installationPath
+        $RuntimePath = Get-ChildItem -Path (Join-Path $vsRoot 'VC\Redist\MSVC\*\x64\Microsoft.VC143.CRT\vcruntime140.dll') |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
+    }
+    if (-not $RuntimePath -or -not (Test-Path -LiteralPath $RuntimePath)) { throw 'Pass -RuntimePath with the MSVC redistributable vcruntime140.dll path' }
+    $packageDir = Join-Path $projectRoot 'dist\LumenView'
+    New-Item -ItemType Directory -Path $packageDir -Force | Out-Null
+    Copy-Item -LiteralPath 'target\release\lumenview.exe' -Destination (Join-Path $packageDir 'lumenview.exe')
+    Copy-Item -LiteralPath $RuntimePath -Destination (Join-Path $packageDir 'vcruntime140.dll')
+    @'
+LumenView 0.1.0 — Windows x64
+
+Spusťte lumenview.exe, otevřete fotografii nebo ji přetáhněte do okna.
+Ponechte vcruntime140.dll ve stejné složce (Microsoft Visual C++ runtime).
+
+Ctrl+O: obrázek; Ctrl+Shift+O: složka; šipky: předchozí / další.
+0: Fit; 1 (také numerická): 1:1; kolečko: zoom; tažení: posun.
+F: oblíbená; F2: přejmenovat; M: přesun; R / Shift+R: JPEG EXIF otočení.
+H: overlay; F11: fullscreen; S: indexy slideshow; mezerník: přehrát / pauza.
+Ctrl+L: okamžitě zamknout soukromé složky; F1: nápověda.
+
+Nastavení nabízí měřítko UI, PIN, soukromé složky a volitelné Windows Hello.
+Jde o ochranu uvnitř aplikace, nikoli šifrování souborů. Hello vyžaduje Windows 11.
+
+Registraci formátů proveďte v Nastavení aplikace. Výchozí aplikaci pak zvolíte
+v Nastavení Windows. Po přesunu EXE registraci zopakujte.
+
+Index .lumenview.sqlite je přímo v kořeni slideshow, pořadí se zachová.
+Pozice je ukládaná lokálně. Nové soubory do indexu přidá výslovné přeskenování.
+
+První verze: EXIF zápis jen JPEG; velké textury nad 8192 px jsou náhled.
+Filmstrip, grid, procentní váhy více složek a video jsou další plánované části.
+'@ | Set-Content -LiteralPath (Join-Path $packageDir 'START.txt') -Encoding utf8
+    $hashes = 'lumenview.exe','vcruntime140.dll','START.txt' | ForEach-Object {
+        $digest = Get-FileHash -LiteralPath (Join-Path $packageDir $_) -Algorithm SHA256
+        "$($digest.Hash.ToLowerInvariant())  $_"
+    }
+    $hashes | Set-Content -LiteralPath (Join-Path $packageDir 'SHA256SUMS.txt') -Encoding ascii
+    Compress-Archive -LiteralPath $packageDir -DestinationPath (Join-Path $projectRoot 'dist\LumenView-win-x64.zip') -Force
+    Get-Item -LiteralPath (Join-Path $projectRoot 'dist\LumenView-win-x64.zip') | Select-Object Name,Length
+} finally { Pop-Location }

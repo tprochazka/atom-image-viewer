@@ -33,7 +33,7 @@ enum BrowseResult {
 }
 enum Event {
     Listing(u64, BrowseResult),
-    Moved(u64, Result<PathBuf, String>),
+    Moved(u64, PathBuf, Result<PathBuf, String>),
     Rotated(Result<(), String>),
     Unlocked(u64, bool),
     Error(u64, String),
@@ -81,6 +81,7 @@ struct Viewer {
     photo_request: u64,
     view: Option<library::View>,
     path: Option<PathBuf>,
+    displayed_path: Option<PathBuf>,
     texture: Option<egui::TextureHandle>,
     photo: Option<Arc<media::Photo>>,
     status: String,
@@ -169,6 +170,7 @@ impl Viewer {
             photo_request: 0,
             view: None,
             path: None,
+            displayed_path: None,
             texture: None,
             photo: None,
             status: "Připraveno".into(),
@@ -253,6 +255,7 @@ impl Viewer {
         self.animation = None;
         self.photo_request += 1;
         self.path = None;
+        self.displayed_path = None;
         self.photo = None;
         self.texture = None;
         self.pan = Vec2::ZERO;
@@ -404,7 +407,11 @@ impl Viewer {
         self.status = "Soukromé složky zamčeny".into();
     }
     fn star(&mut self) {
-        let Some(p) = self.path.clone().filter(|p| self.allowed(p)) else {
+        let Some(p) = self
+            .path
+            .clone()
+            .filter(|p| self.displayed_path.as_ref() == Some(p) && self.allowed(p))
+        else {
             return;
         };
         let value = !self.config.favorites.contains(&p);
@@ -420,7 +427,11 @@ impl Viewer {
             .send((self.generation, Command::Star(p, value)));
     }
     fn rotate(&mut self, cw: bool) {
-        let Some(p) = self.path.clone().filter(|p| self.allowed(p)) else {
+        let Some(p) = self
+            .path
+            .clone()
+            .filter(|p| self.displayed_path.as_ref() == Some(p) && self.allowed(p))
+        else {
             return;
         };
         if !p.extension().is_some_and(|e| {
@@ -473,11 +484,11 @@ impl Viewer {
                         }
                     }
                 }
-                Event::Moved(token, r) if token == self.operation_generation => {
+                Event::Moved(token, old, r) if token == self.operation_generation => {
                     self.busy = false;
                     match r {
                         Ok(p) => {
-                            if let Some(old) = self.path.clone() {
+                            {
                                 let _ = self.library.tx.send((
                                     self.generation,
                                     Command::Relocate(old.clone(), p.clone()),
@@ -489,7 +500,9 @@ impl Viewer {
                                 }
                             }
                             self.save();
-                            self.open(p)
+                            if self.path.as_ref() == Some(&old) {
+                                self.open(p)
+                            }
                         }
                         Err(e) => self.status = e,
                     }
@@ -561,6 +574,7 @@ impl Viewer {
             self.busy = false;
             match r.photo {
                 Ok(p) => {
+                    self.displayed_path = Some(r.path.clone());
                     self.texture = Some(self.ctx.load_texture(
                         "photo",
                         p.pixels.clone(),
@@ -593,6 +607,10 @@ impl Viewer {
         }
     }
     fn rename_dialog(&mut self) {
+        if self.path != self.displayed_path {
+            self.status = "Počkejte na načtení vybrané fotografie".into();
+            return;
+        }
         if let Some(p) = &self.path {
             self.rename = p
                 .file_name()
@@ -950,9 +968,9 @@ if let Some(i)=remove{self.config.privacy.protected_folders.remove(i);self.save(
             Dialog::Unlock=>{if self.config.privacy.pin_hash.is_none(){ui.label("Soukromý režim ještě není nastavený.");if ui.button("Nastavit").clicked(){self.dialog=Dialog::Settings;}}else{ui.label("Odemčení platí pouze pro tuto relaci.");let r=ui.add(egui::TextEdit::singleline(&mut self.pin).password(true).hint_text("PIN"));if ui.add_enabled(!self.busy&&Instant::now()>=self.retry_at,egui::Button::new("Odemknout PINem")).clicked()||(r.lost_focus()&&ui.input(|i|i.key_pressed(egui::Key::Enter))){self.unlock();}
                 if self.config.privacy.use_windows_hello&&ui.add_enabled(!self.busy,egui::Button::new("Windows Hello")).clicked(){self.busy=true;let send=self.send.clone();let ctx=ctx.clone();let hwnd=self.hwnd;let token=self.operation_generation;std::thread::spawn(move||{let r=privacy::hello_verify(hwnd);let _=send.send(match r{Ok(b)=>Event::Unlocked(token,b),Err(e)=>Event::Error(token,format!("Windows Hello: {e}"))});ctx.request_repaint();});}
 if Instant::now()<self.retry_at{ui.label("Před dalším pokusem chvíli vyčkejte.");}}},
-            Dialog::Rename=>{ui.label("Změní se jen název souboru; příponu zachovejte.");let r=ui.add(egui::TextEdit::singleline(&mut self.rename).desired_width(f32::INFINITY));if (ui.button("Přejmenovat").clicked()||(r.lost_focus()&&ui.input(|i|i.key_pressed(egui::Key::Enter))))&& let Some(p)=self.path.clone().filter(|p|self.allowed(p)){let name=self.rename.clone();let send=self.send.clone();let ctx=ctx.clone();self.busy=true;let token=self.operation_generation;std::thread::spawn(move||{let _=send.send(Event::Moved(token,crate::files::rename_photo(&p,&name).map_err(|e|e.to_string())));ctx.request_repaint();});self.dialog=Dialog::None;}},
+            Dialog::Rename=>{ui.label("Změní se jen název souboru; příponu zachovejte.");let r=ui.add(egui::TextEdit::singleline(&mut self.rename).desired_width(f32::INFINITY));if (ui.button("Přejmenovat").clicked()||(r.lost_focus()&&ui.input(|i|i.key_pressed(egui::Key::Enter))))&& let Some(p)=self.path.clone().filter(|p|self.displayed_path.as_ref()==Some(p)&&self.allowed(p)){let name=self.rename.clone();let send=self.send.clone();let ctx=ctx.clone();self.busy=true;let token=self.operation_generation;std::thread::spawn(move||{let _=send.send(Event::Moved(token,p.clone(),crate::files::rename_photo(&p,&name).map_err(|e|e.to_string())));ctx.request_repaint();});self.dialog=Dialog::None;}},
             Dialog::Move=>{ui.label("Existující soubor se nikdy nepřepíše.");ui.add(egui::TextEdit::singleline(&mut self.move_target).hint_text("Cílová složka"));let recent=self.config.move_folders.clone();for p in recent.into_iter().filter(|p|self.allowed(p)).collect::<Vec<_>>(){if ui.button(p.display().to_string()).clicked(){self.move_target=p.display().to_string();}}
-                if ui.button("Přesunout").clicked()&& let Some(p)=self.path.clone().filter(|p|self.allowed(p)){let folder=PathBuf::from(&self.move_target);if !self.allowed(&folder){self.status="Cílová složka je zamčená".into();}else{Settings::remember(&mut self.config.move_folders,folder.clone());self.save();let send=self.send.clone();let ctx=ctx.clone();self.busy=true;let token=self.operation_generation;std::thread::spawn(move||{let _=send.send(Event::Moved(token,crate::files::move_photo(&p,&folder).map_err(|e|e.to_string())));ctx.request_repaint();});self.dialog=Dialog::None;}}},
+                if ui.button("Přesunout").clicked()&& let Some(p)=self.path.clone().filter(|p|self.displayed_path.as_ref()==Some(p)&&self.allowed(p)){let folder=PathBuf::from(&self.move_target);if !self.allowed(&folder){self.status="Cílová složka je zamčená".into();}else{Settings::remember(&mut self.config.move_folders,folder.clone());self.save();let send=self.send.clone();let ctx=ctx.clone();self.busy=true;let token=self.operation_generation;std::thread::spawn(move||{let _=send.send(Event::Moved(token,p.clone(),crate::files::move_photo(&p,&folder).map_err(|e|e.to_string())));ctx.request_repaint();});self.dialog=Dialog::None;}}},
             Dialog::Slideshow=>{ui.label("Index .lumenview.sqlite se ukládá do kořene. Otevírá se jen aktuální a sousední položka.");if ui.button("Vybrat kořen slideshow…").clicked(){self.pick(true,true);}ui.checkbox(&mut self.include_exif,"Nový sken: číst EXIF data pořízení (pomalejší)");let roots=self.config.slideshow_roots.clone();for root in roots.into_iter().filter(|p|self.allowed(p)).collect::<Vec<_>>(){ui.separator();ui.label(root.display().to_string());ui.horizontal(|ui|{if ui.button("Pokračovat").clicked(){self.open_catalog(root.clone(),false);self.dialog=Dialog::None;}
 if ui.button("Přeskenovat").clicked(){self.open_catalog(root.clone(),true);self.dialog=Dialog::None;}});}ui.separator();ui.label("Náhodně uloží nové pořadí. Otevření jej nezmění. Oblíbené nejdřív zachová pořadí uvnitř obou skupin.");if ui.button("Zrušit probíhající sken").clicked(){self.library.cancel.store(true,Ordering::Relaxed);}},
             Dialog::Help=>{egui::Grid::new("shortcuts").striped(true).show(ui,|ui|{for(k,a)in[("Ctrl+O / Ctrl+Shift+O","Obrázek / složka"),("← → / Page Up, Down","Předchozí / další"),("Home / End","První / poslední"),("0 / 1","Fit / skutečné 1:1"),("Kolečko / tažení","Zoom obrázku / posun"),("F / F2 / M","Oblíbená / název / přesun"),("R / Shift+R","JPEG EXIF vpravo / vlevo"),("Mezerník / S","Přehrávat / indexy"),("H / F11 / Esc","Overlay / fullscreen / návrat"),("Ctrl+L","Zamknout soukromé složky"),("Tab / Shift+Tab / Enter","Fokus / aktivace")]{ui.label(RichText::new(k).color(GOLD));ui.label(a);ui.end_row();}});},_=>{}

@@ -12,6 +12,8 @@ Aktuální stabilní Rust ověřený 10. 11. 2026: **1.99.1**. Toolchain je při
 
 ```powershell
 cargo build --release --bin lumenview
+# Lokální ZIP s potřebným MSVC runtime:
+./scripts/package.ps1
 cargo run --release -- "C:\Fotky\obrazek.jpg"
 cargo run --release -- --slideshow "D:\Fotky"
 ```
