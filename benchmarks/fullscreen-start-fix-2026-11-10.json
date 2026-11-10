@@ -1,0 +1,119 @@
+{
+  "date": "2026-11-10",
+  "source_commit": "a1f19a7d051a714722080b4035ba92df50476920",
+  "status": "DEPLOYED; CONTROLLED FULLSCREEN START AND RESTART ACCEPTANCE PASSED",
+  "exe_bytes": 12931584,
+  "zip_bytes": 6148130,
+  "sha256_executable": {
+    "installed": "77d90448b091ef2c409e368961dfb098126b01d59d38d774bc8846f00207aaec",
+    "build": "77d90448b091ef2c409e368961dfb098126b01d59d38d774bc8846f00207aaec",
+    "package": "77d90448b091ef2c409e368961dfb098126b01d59d38d774bc8846f00207aaec"
+  },
+  "release_build_seconds": 101,
+  "reproduction_before_fix": {
+    "build": "6ad3908",
+    "saved_fullscreen": true,
+    "startup_capture": [
+      1280,
+      820
+    ],
+    "startup_decorated": false,
+    "first_F11_capture": [
+      1282,
+      852
+    ],
+    "first_F11_decorated": true,
+    "second_F11_capture": [
+      2560,
+      1440
+    ],
+    "second_F11_decorated": false
+  },
+  "cause": "egui-winit 0.37.0 create_window reapplies ViewportBuilder.inner_size after native fullscreen placement. Fixed 1280x820 initial size overrode monitor bounds while fullscreen state remained true.",
+  "fix": "Only supply the 1280x820 initial inner size when starting windowed. Keep fullscreen request and minimum size; no synthetic startup F11 toggles.",
+  "native_steps_after_fix": [
+    {
+      "action": "controlled launch with saved fullscreen=true, no F11 and no explicit tool activation",
+      "capture": [
+        2560,
+        1440
+      ],
+      "decorated": false,
+      "result": "PASS"
+    },
+    {
+      "action": "single F11 to window",
+      "capture": [
+        802,
+        632
+      ],
+      "decorated": true,
+      "saved_fullscreen": false,
+      "result": "PASS"
+    },
+    {
+      "action": "Esc exit then relaunch with saved fullscreen=false",
+      "capture": [
+        1282,
+        852
+      ],
+      "decorated": true,
+      "result": "PASS"
+    },
+    {
+      "action": "single F11 back to fullscreen",
+      "capture": [
+        2560,
+        1440
+      ],
+      "decorated": false,
+      "saved_fullscreen": true,
+      "result": "PASS"
+    },
+    {
+      "action": "S opens application Slideshow dialog; Esc exits whole process",
+      "process_exit_verified": true,
+      "result": "PASS"
+    },
+    {
+      "action": "relaunch again with saved fullscreen=true, no F11",
+      "capture": [
+        2560,
+        1440
+      ],
+      "decorated": false,
+      "result": "PASS"
+    },
+    {
+      "action": "final Esc exit; immediately reset computer-use session",
+      "result": "PASS"
+    }
+  ],
+  "early_uncontrolled_observation": {
+    "capture": [
+      802,
+      632
+    ],
+    "decorated": true,
+    "saved_fullscreen": true,
+    "explicit_tool_activation": true,
+    "settings_file_was_written_after_launch": true,
+    "note": "Initial conditions were not controlled; no actor/cause attributed. Controlled restarts above captured the fresh window without explicit activation and passed."
+  },
+  "capture_units": "Sizes reported by sky bounded screenshots. This is not a separate physical 4K or mixed-DPI benchmark.",
+  "settings_preserved": true,
+  "final_saved_fullscreen": true,
+  "automated_validation": {
+    "rust_tests_passed": 32,
+    "failed": 0,
+    "clippy": "PASS -D warnings",
+    "fmt": "PASS"
+  },
+  "related_upstream_report": "https://github.com/emilk/egui/issues/8243",
+  "limits": [
+    "Related upstream issue describes maximized startup, not an identical fullscreen report.",
+    "Toolbar fullscreen button was not separately clicked in this run.",
+    "4K/mixed-DPI and multiple-monitor placement remain outside this targeted acceptance."
+  ],
+  "computer_use": "RESET after final test; no viewer test process left running"
+}
