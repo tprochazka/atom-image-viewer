@@ -26,6 +26,8 @@ Každý zdroj obnovuje vlastní poslední spotřebovaný index uložený lokáln
 
 ## Release instalace a asociace Windows
 
+Po úspěšném dokončení testování změn kódu se release vždy automaticky sestaví a nasadí přes `Build-Release.ps1`, bez další rutinní žádosti o potvrzení. Je-li třeba prohlížeč zavřít, zavře se běžně se zachováním nastavení. Po nasazení se ověří shoda instalovaného EXE se sestavením a balíčkem; skutečný blok instalace se výslovně oznámí. Samotná změna dokumentace nevyžaduje rebuild shodného programu. Trvalé pravidlo je v [AGENTS.md](AGENTS.md).
+
 ```powershell
 ./Build-Release.ps1
 # Bez spuštění po instalaci; volitelně otevřít Windows Výchozí aplikace:
@@ -33,6 +35,8 @@ Každý zdroj obnovuje vlastní poslední spotřebovaný index uložený lokáln
 ```
 
 Skript sestaví uzamčený release (standardně jeden build job), připraví balíček, ověří jeho kopii a registruje instalovaný EXE v `%LOCALAPPDATA%\Programs\ATomSoft\ImageViewer\ATomImageViewer.exe`. Při problému vrací předchozí instalaci; běžící instanci standardně neukončuje. `-StopRunning` ji výslovně povolí ukončit, `-Jobs` nastaví souběžnost a `-SkipBuild` použije existující release. Balíček je `dist/ATomImageViewer/ATomImageViewer.exe` a ZIP `ATomImageViewer-win-x64.zip`. Skript také vytvoří zástupce `%APPDATA%\Microsoft\Windows\Start Menu\Programs\ATomSoft\ATomImageViewer.lnk` cíleného na instalovaný EXE. Mockované testy PowerShell 5.1 ověřily nasazení, cíl zástupce a rollback při chybě registrace. Release instalace 10. 11. 2026 prošla a skutečný zástupce se správným cílem otevřel okno instalované aplikace. Při přímém spuštění se zobrazil syntetický JPEG a šipka otevřela další obrázek. Podrobnosti uvádí [záznam vydání](benchmarks/atom-release-2026-11-10.json). Ruční volba výchozí aplikace zatím nebyla dokončena; všech 10 kontrolovaných asociací zůstalo po instalaci beze změny a žádná nebyla výchozí pro ATomImageViewer.
+
+Po dokončení příslušných testů proveď release automaticky spuštěním `./Build-Release.ps1`; běžná release instalace nevyžaduje další potvrzení. Pokud aplikace běží, zavři ji řádně před nasazením; neukončuj ji násilně. Pokud instalaci něco blokuje, uveď release jako čekající na nasazení, nikoli jako nainstalovaný.
 
 Identita v [app-identity.json](app-identity.json) odděluje zobrazovaný název od stabilních ID `ATomSoft.ATomImageViewer` a `ATomSoft.ATomImageViewer.Image`. Při změně zobrazovaného názvu se ID nemění; při změně složky nebo EXE je nutná migrace registrovaných příkazů a zachování starých ProgID jako aliasů pro existující volby. Staré `LumenView.Image` a `Applications/lumenview.exe` jsou směrovány na nový stabilní EXE; starý záznam RegisteredApplications se odstraní jen při potvrzeném vlastnictví. Registrace neupravuje ani nepočítá hash chráněného UserChoice. Výchozí aplikaci vybírá uživatel v [Nastavení Windows](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-default-apps-settings); viz též [platforma výchozích aplikací](https://learn.microsoft.com/en-us/windows/apps/develop/launch/default-apps-platform).
 
