@@ -30,7 +30,7 @@ cargo run --release --bin ATomImageViewer -- --slideshow "D:\Fotky"
 ./Build-Release.ps1 -NoStart -OpenDefaultApps
 ```
 
-Skript sestaví uzamčený release (standardně jeden build job), připraví balíček, ověří jeho kopii a registruje instalovaný EXE v `%LOCALAPPDATA%\Programs\ATomSoft\ImageViewer\ATomImageViewer.exe`. Při problému vrací předchozí instalaci; běžící instanci standardně neukončuje. `-StopRunning` ji výslovně povolí ukončit, `-Jobs` nastaví souběžnost a `-SkipBuild` použije existující release. Balíček je `dist/ATomImageViewer/ATomImageViewer.exe` a ZIP `ATomImageViewer-win-x64.zip`. Finální instalace a volba výchozí aplikace čekají na ověření.
+Skript sestaví uzamčený release (standardně jeden build job), připraví balíček, ověří jeho kopii a registruje instalovaný EXE v `%LOCALAPPDATA%\Programs\ATomSoft\ImageViewer\ATomImageViewer.exe`. Při problému vrací předchozí instalaci; běžící instanci standardně neukončuje. `-StopRunning` ji výslovně povolí ukončit, `-Jobs` nastaví souběžnost a `-SkipBuild` použije existující release. Balíček je `dist/ATomImageViewer/ATomImageViewer.exe` a ZIP `ATomImageViewer-win-x64.zip`. Skript také vytvoří zástupce `%APPDATA%\Microsoft\Windows\Start Menu\Programs\ATomSoft\ATomImageViewer.lnk` cíleného na instalovaný EXE. Mockované testy PowerShell 5.1 ověřily nasazení, cíl zástupce a rollback při chybě registrace. Release instalace 10. 11. 2026 prošla a skutečný zástupce se správným cílem otevřel okno instalované aplikace. Při přímém spuštění se zobrazil syntetický JPEG a šipka otevřela další obrázek. Podrobnosti uvádí [záznam vydání](benchmarks/atom-release-2026-11-10.json). Ruční volba výchozí aplikace zatím nebyla dokončena; všech 10 kontrolovaných asociací zůstalo po instalaci beze změny a žádná nebyla výchozí pro ATomImageViewer.
 
 Identita v [app-identity.json](app-identity.json) odděluje zobrazovaný název od stabilních ID `ATomSoft.ATomImageViewer` a `ATomSoft.ATomImageViewer.Image`. Při změně zobrazovaného názvu se ID nemění; při změně složky nebo EXE je nutná migrace registrovaných příkazů a zachování starých ProgID jako aliasů pro existující volby. Staré `LumenView.Image` a `Applications/lumenview.exe` jsou směrovány na nový stabilní EXE; starý záznam RegisteredApplications se odstraní jen při potvrzeném vlastnictví. Registrace neupravuje ani nepočítá hash chráněného UserChoice. Výchozí aplikaci vybírá uživatel v [Nastavení Windows](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-default-apps-settings); viz též [platforma výchozích aplikací](https://learn.microsoft.com/en-us/windows/apps/develop/launch/default-apps-platform).
 
@@ -58,6 +58,8 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --all -- --check
 cargo run --release --no-default-features --bin catalog-bench -- "D:\Fotky"
 ```
+
+Kontrola zdrojů 10. 11. 2026: 20 Rust testů prošlo; Clippy s `-D warnings` a kontrola formátování také prošly.
 
 Benchmark bez `--db` používá dočasnou lokální databázi a nemění fotografie. Historická měření LumenView v `benchmarks/` nebyla provedena s nově přejmenovaným EXE. Měření rozlišují databázi na lokálním disku a na NASu; nejde o obecný důkaz absolutně nejrychlejší možné implementace.
 

@@ -1,0 +1,82 @@
+{
+  "date": "2026-11-10",
+  "source_commit": "ab0b7aeba6bfa833a80d7c613938ffb2e653a7b1",
+  "version": "0.1.0",
+  "install": "%LOCALAPPDATA%/Programs/ATomSoft/ImageViewer/ATomImageViewer.exe",
+  "release_command": "./Build-Release.ps1 -NoStart",
+  "release_build_seconds": 94,
+  "exe_bytes": 12830208,
+  "zip_bytes": 6101136,
+  "sha256": {
+    "installed": "b93a0829f95db6240f260119a196ea7add047333a49b4a5458096b947f852592",
+    "package": "b93a0829f95db6240f260119a196ea7add047333a49b4a5458096b947f852592",
+    "build": "b93a0829f95db6240f260119a196ea7add047333a49b4a5458096b947f852592"
+  },
+  "registered_extensions": {
+    ".jpg": true,
+    ".jpeg": true,
+    ".jpe": true,
+    ".png": true,
+    ".gif": true,
+    ".webp": true,
+    ".bmp": true,
+    ".tif": true,
+    ".tiff": true,
+    ".ico": true
+  },
+  "registered_handlers_correct": {
+    "ATomSoft.ATomImageViewer.Image": true,
+    "LumenView.Image": true,
+    "Applications\\ATomImageViewer.exe": true,
+    "Applications\\lumenview.exe": true
+  },
+  "start_menu": {
+    "path": "%APPDATA%/Microsoft/Windows/Start Menu/Programs/ATomSoft/ATomImageViewer.lnk",
+    "target_verified": true,
+    "actual_launch_verified": true,
+    "installed_process_and_window_observed": true
+  },
+  "file_version": {
+    "CompanyName": "ATomSoft",
+    "ProductName": "ATomImageViewer",
+    "OriginalFilename": "ATomImageViewer.exe",
+    "FileVersion": "0.1.0"
+  },
+  "validation": {
+    "rust_tests_passed": 20,
+    "rust_tests_failed": 0,
+    "clippy_warnings": 0,
+    "fmt": "PASS",
+    "ps51_mock_deployment_shortcut_rollback": "PASS"
+  },
+  "native_gui": {
+    "installed_exe_starts": true,
+    "synthetic_jpeg_3000x2000_visibly_rendered": true,
+    "next_photo_right_arrow": true,
+    "system_default_shell_open": "NOT RUN: defaults remain unchanged"
+  },
+  "defaults": {
+    "method": "Read-only AssocQueryStringW(ASSOCSTR_EXECUTABLE) and HKCU UserChoice snapshots before and after GUI attempt",
+    "unchanged": true,
+    "assigned_to_atom": {
+      ".jpg": false,
+      ".jpeg": false,
+      ".jpe": false,
+      ".png": false,
+      ".gif": false,
+      ".webp": false,
+      ".bmp": false,
+      ".tif": false,
+      ".tiff": false,
+      ".ico": false
+    },
+    "status": "PENDING USER SELECTION",
+    "reason": "Windows Settings app-picker transient dialog loses focus/closes when automation sends next input. No separately targetable modal returned. No UserChoice/hash writes attempted."
+  },
+  "computer_use_session": "RESET immediately after GUI verification; Settings left on ATomImageViewer defaults page",
+  "limits": [
+    "Current GUI smoke test is not a fresh startup benchmark or full feature acceptance.",
+    "Default associations were registered but not selected.",
+    "4K/mixed DPI and real Windows Hello remain unverified."
+  ]
+}
