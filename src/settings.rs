@@ -1,3 +1,4 @@
+use crate::slideshow_options::SlideshowOrder;
 use serde::{Deserialize, Serialize};
 use std::{
     io::Write,
@@ -9,6 +10,8 @@ pub struct SlideshowSource {
     pub root: PathBuf,
     pub weight: u32,
     pub enabled: bool,
+    pub order: SlideshowOrder,
+    pub descending: bool,
 }
 impl Default for SlideshowSource {
     fn default() -> Self {
@@ -16,6 +19,8 @@ impl Default for SlideshowSource {
             root: PathBuf::new(),
             weight: 50,
             enabled: true,
+            order: SlideshowOrder::Stored,
+            descending: false,
         }
     }
 }
@@ -73,10 +78,32 @@ impl Settings {
             // a new settings file exists. Never discard the original files.
             let _ = migrate_between(&legacy, &current);
         }
-        std::fs::read(Self::path())
+        let mut settings: Self = std::fs::read(Self::path())
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if settings.merge_slideshow_roots() {
+            let _ = settings.save();
+        }
+        settings
+    }
+    pub fn merge_slideshow_roots(&mut self) -> bool {
+        let mut changed = false;
+        for root in &self.slideshow_roots {
+            if !self
+                .slideshow_sources
+                .iter()
+                .any(|s| same_folder(&s.root, root))
+            {
+                self.slideshow_sources.push(SlideshowSource {
+                    root: root.clone(),
+                    enabled: false,
+                    ..Default::default()
+                });
+                changed = true;
+            }
+        }
+        changed
     }
     pub fn save(&self) -> anyhow::Result<()> {
         let path = Self::path();
@@ -93,6 +120,29 @@ impl Settings {
         list.insert(0, path);
         list.truncate(12);
     }
+}
+
+// Compare stored Windows paths without touching the filesystem or a network share.
+pub fn same_folder(a: &Path, b: &Path) -> bool {
+    fn key(path: &Path) -> String {
+        let text = crate::path_display::display_path(path)
+            .replace('/', "\\")
+            .to_lowercase();
+        let text = if let Some(rest) = text.strip_prefix(r"\\?\unc\") {
+            format!(r"\\{rest}")
+        } else if text.starts_with(r"\\?\") && text.as_bytes().get(5) == Some(&b':') {
+            text[4..].to_owned()
+        } else {
+            text
+        };
+        let trimmed = text.trim_end_matches('\\');
+        if trimmed.is_empty() {
+            text
+        } else {
+            trimmed.to_owned()
+        }
+    }
+    key(a) == key(b)
 }
 
 fn config_override() -> Option<PathBuf> {
@@ -182,6 +232,8 @@ mod tests {
                 root: PathBuf::from("photos"),
                 weight: 123,
                 enabled: false,
+                order: SlideshowOrder::Random,
+                descending: true,
             }],
             slideshow_mode: SlideshowMode::Automatic,
             ..Settings::default()
@@ -193,6 +245,22 @@ mod tests {
         assert_eq!(restored.slideshow_sources[0].root, PathBuf::from("photos"));
         assert_eq!(restored.slideshow_sources[0].weight, 123);
         assert!(!restored.slideshow_sources[0].enabled);
+        assert_eq!(restored.slideshow_sources[0].order, SlideshowOrder::Random);
+        assert!(restored.slideshow_sources[0].descending);
+    }
+
+    #[test]
+    fn merges_legacy_roots_without_overwriting_sources() {
+        let mut settings: Settings = serde_json::from_str(r#"{"slideshow_roots":["C:\\Photos\\", "c:\\photos", "D:\\Other"],"slideshow_sources":[{"root":"\\\\?\\C:\\PHOTOS","weight":123,"enabled":true}]}"#).unwrap();
+        assert!(settings.merge_slideshow_roots());
+        assert_eq!(settings.slideshow_sources.len(), 2);
+        assert_eq!(settings.slideshow_sources[0].weight, 123);
+        assert!(settings.slideshow_sources[0].enabled);
+        assert_eq!(settings.slideshow_sources[0].order, SlideshowOrder::Stored);
+        assert!(!settings.slideshow_sources[0].descending);
+        assert!(!settings.slideshow_sources[1].enabled);
+        assert_eq!(settings.slideshow_sources[1].weight, 50);
+        assert!(!settings.merge_slideshow_roots());
     }
 
     #[test]

@@ -4,7 +4,8 @@ use crate::{
     media_keys::{MediaCommand, MediaKeys},
     path_display::display_path,
     privacy,
-    settings::{Settings, SlideshowMode, SlideshowSource},
+    settings::{Settings, SlideshowMode, SlideshowSource, same_folder},
+    slideshow_options::SlideshowOrder,
 };
 use eframe::egui::{self, Color32, RichText, Vec2};
 use std::{
@@ -99,6 +100,7 @@ struct Viewer {
     generation: u64,
     photo_request: u64,
     view: Option<library::View>,
+    collection_active: bool,
     path: Option<PathBuf>,
     displayed_path: Option<PathBuf>,
     texture: Option<egui::TextureHandle>,
@@ -192,6 +194,7 @@ impl Viewer {
             generation: 0,
             photo_request: 0,
             view: None,
+            collection_active: false,
             path: None,
             displayed_path: None,
             texture: None,
@@ -290,6 +293,7 @@ impl Viewer {
             return;
         }
         self.library.cancel.store(true, Ordering::Relaxed);
+        self.collection_active = false;
         self.playing = false;
         self.view = None;
         if p.is_file() && crate::files::is_image(&p) {
@@ -312,6 +316,19 @@ impl Viewer {
         self.library.cancel.store(true, Ordering::Relaxed);
         self.playing = false;
         self.clear();
+        self.collection_active = false;
+        if !self
+            .config
+            .slideshow_sources
+            .iter()
+            .any(|s| same_folder(&s.root, &root))
+        {
+            self.config.slideshow_sources.push(SlideshowSource {
+                root: root.clone(),
+                enabled: false,
+                ..Default::default()
+            });
+        }
         Settings::remember(&mut self.config.slideshow_roots, root.clone());
         self.save();
         self.status = if scan {
@@ -327,16 +344,16 @@ impl Viewer {
             favorites: self.config.favorites.clone(),
         });
     }
-    fn mix_sources(&self) -> Vec<(PathBuf, u32)> {
+    fn mix_sources(&self) -> Vec<SlideshowSource> {
         self.config
             .slideshow_sources
             .iter()
             .filter(|s| s.enabled && s.weight > 0 && self.allowed(&s.root))
-            .map(|s| (s.root.clone(), s.weight))
+            .cloned()
             .collect()
     }
     fn update_mix(&mut self) {
-        if self.view.as_ref().is_some_and(|v| v.mixed) {
+        if self.collection_active {
             let sources = self.mix_sources();
             if sources.is_empty() {
                 self.playing = false;
@@ -357,6 +374,7 @@ impl Viewer {
             return;
         }
         self.library.cancel.store(true, Ordering::Relaxed);
+        self.collection_active = true;
         self.clear();
         self.view = None;
         self.playing = self.config.slideshow_mode == SlideshowMode::Automatic;
@@ -373,16 +391,42 @@ impl Viewer {
             self.status = "Složka je zamčená nebo nedostupná".into();
             return;
         }
-        if !self.config.slideshow_sources.iter().any(|s| s.root == root) {
+        if let Some(source) = self
+            .config
+            .slideshow_sources
+            .iter_mut()
+            .find(|s| same_folder(&s.root, &root))
+        {
+            source.enabled = true;
+            if source.weight == 0 {
+                source.weight = 50;
+            }
+        } else {
             self.config.slideshow_sources.push(SlideshowSource {
                 root: root.clone(),
                 ..Default::default()
             });
-            Settings::remember(&mut self.config.slideshow_roots, root);
-            self.save();
-            self.update_mix();
+        }
+        Settings::remember(&mut self.config.slideshow_roots, root);
+        self.save();
+        self.update_mix();
+    }
+    fn source_order(&mut self, source: SlideshowSource, reshuffle: bool) {
+        if self.allowed(&source.root) {
+            let _ = self.library.tx.send((
+                self.generation,
+                Command::SourceOrder {
+                    root: source.root,
+                    order: source.order,
+                    descending: source.descending,
+                    reshuffle,
+                    exif: self.include_exif,
+                    favorites: self.config.favorites.clone(),
+                },
+            ));
         }
     }
+
     fn set_playing(&mut self, playing: bool) {
         self.playing = playing;
         if playing {
@@ -521,6 +565,7 @@ impl Viewer {
     }
     fn lock(&mut self) {
         self.unlocked = false;
+        self.collection_active = false;
         *self.policy.write().unwrap() = privacy::snapshot(&self.config.privacy, false);
         self.library.cancel.store(true, Ordering::Relaxed);
         self.playing = false;
@@ -625,6 +670,7 @@ impl Viewer {
                                 self.add_source(p);
                             } else {
                                 self.library.cancel.store(true, Ordering::Relaxed);
+                                self.collection_active = false;
                                 self.playing = false;
                                 self.view = None;
                                 self.command(Command::Open(p, self.sort, self.descending));
@@ -1004,26 +1050,32 @@ impl Viewer {
                             if ui.button("Přesun").on_hover_text("M").clicked() {
                                 self.dialog = Dialog::Move;
                             }
-                            let old = self.sort;
-                            egui::ComboBox::from_id_salt("sort")
-                                .selected_text(self.sort.label())
-                                .width(150.0)
-                                .show_ui(ui, |ui| {
-                                    for s in Sort::ALL {
-                                        ui.selectable_value(&mut self.sort, s, s.label());
-                                    }
-                                });
-                            let flipped = ui
-                                .button(if self.descending { "Sest." } else { "Vzest." })
-                                .clicked();
-                            if flipped {
-                                self.descending = !self.descending;
-                            }
-                            if old != self.sort || flipped {
-                                self.config.sort = format!("{:?}", self.sort);
-                                self.config.descending = self.descending;
-                                self.save();
-                                self.command(Command::Sort(self.sort, self.descending));
+                            if self.collection_active {
+                                if ui.button("Řazení složek").clicked() {
+                                    self.dialog = Dialog::Slideshow;
+                                }
+                            } else {
+                                let old = self.sort;
+                                egui::ComboBox::from_id_salt("sort")
+                                    .selected_text(self.sort.label())
+                                    .width(150.0)
+                                    .show_ui(ui, |ui| {
+                                        for s in Sort::ALL {
+                                            ui.selectable_value(&mut self.sort, s, s.label());
+                                        }
+                                    });
+                                let flipped = ui
+                                    .button(if self.descending { "Sest." } else { "Vzest." })
+                                    .clicked();
+                                if flipped {
+                                    self.descending = !self.descending;
+                                }
+                                if old != self.sort || flipped {
+                                    self.config.sort = format!("{:?}", self.sort);
+                                    self.config.descending = self.descending;
+                                    self.save();
+                                    self.command(Command::Sort(self.sort, self.descending));
+                                }
                             }
                             if ui.button("Celá obrazovka").on_hover_text("F11").clicked() {
                                 self.set_fullscreen(ctx, !self.config.fullscreen);
@@ -1138,40 +1190,44 @@ if Instant::now()<self.retry_at{ui.label("Před dalším pokusem chvíli vyčkej
                 });
                 self.interval_control(ui);
                 if let Some(p) = &self.path && let Some(parent) = p.parent() { ui.label(format!("Aktivní složka: {}", display_path(parent))); }
-                ui.separator(); ui.label("Vybrané složky a jejich relativní váhy:");
+                ui.separator();
                 if ui.button("Přidat složku…").clicked() { self.pick(true,true); }
                 let allowed: Vec<bool> = self.config.slideshow_sources.iter().map(|s| self.allowed(&s.root)).collect();
                 let total: u64 = self.config.slideshow_sources.iter().zip(&allowed).filter(|(s, allowed)| **allowed && s.enabled).map(|(s, _)| s.weight as u64).sum();
-                let mut changed = false; let mut remove = None;
-                egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| { for (i, source) in self.config.slideshow_sources.iter_mut().enumerate() {
+                if !allowed.iter().any(|a| *a) { ui.label("Přidejte složku pro prezentaci."); }
+                let mut changed = false; let mut remove = None; let mut orders = Vec::new(); let mut rescan = None;
+                egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| { for (i, source) in self.config.slideshow_sources.iter_mut().enumerate() {
                     if !allowed[i] { continue; }
                     ui.separator();
                     ui.add(egui::Label::new(display_path(&source.root)).wrap());
                     ui.horizontal_wrapped(|ui| {
-                        changed |= ui.checkbox(&mut source.enabled, "Povolit složku").changed();
+                        changed |= ui.checkbox(&mut source.enabled, "Zapnuto").changed();
                         ui.label("Váha:");
-                        changed |= ui.add(egui::DragValue::new(&mut source.weight).range(0..=1000)).on_hover_text("Relativní váha této složky").changed();
+                        changed |= ui.add(egui::DragValue::new(&mut source.weight).range(0..=1000)).changed();
                         let percent = if source.enabled && total > 0 { 100.0 * source.weight as f64 / total as f64 } else { 0.0 };
                         ui.label(format!("{percent:.1} %"));
+                        let previous = (source.order, source.descending);
+                        egui::ComboBox::from_id_salt(("source_order", i)).selected_text(source.order.label()).show_ui(ui, |ui| {
+                            for order in SlideshowOrder::ALL { ui.selectable_value(&mut source.order, order, order.label()); }
+                        });
+                        ui.add_enabled(source.order != SlideshowOrder::Stored, egui::Checkbox::new(&mut source.descending, "Sestupně"));
+                        if previous != (source.order, source.descending) { orders.push((source.clone(), false)); }
+                        if source.order == SlideshowOrder::Random && ui.small_button("Zamíchat").clicked() { orders.push((source.clone(), true)); }
+                        if ui.small_button("Přeskenovat složku").on_hover_text("Pozastaví současnou prezentaci a otevře tuto složku").clicked() { rescan = Some(source.root.clone()); }
                         if ui.small_button("Odebrat").clicked() { remove = Some(i); }
                     });
+                }});
+                if let Some(i) = remove {
+                    let root = self.config.slideshow_sources.remove(i).root;
+                    self.config.slideshow_roots.retain(|p| !same_folder(p, &root));
+                    changed = true;
                 }
-                });
-                if let Some(i) = remove { self.config.slideshow_sources.remove(i); changed = true; }
-                if changed { self.save(); self.update_mix(); }
-                if ui.button("Otevřít vybrané složky").clicked() { self.open_mixed(); self.dialog = Dialog::None; }
+                if changed || !orders.is_empty() { self.save(); }
+                if changed { self.update_mix(); }
+                for (source, reshuffle) in orders { self.source_order(source, reshuffle); }
+                if let Some(root) = rescan { self.open_catalog(root, true); self.dialog = Dialog::None; }
+                if ui.button("Otevřít / použít zapnuté složky").clicked() { self.open_mixed(); self.dialog = Dialog::None; }
                 ui.checkbox(&mut self.include_exif,"Nový sken: číst EXIF data pořízení (pomalejší)");
-                ui.separator(); ui.label("Nedávné složky:");
-                let roots=self.config.slideshow_roots.clone();
-                egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| { for root in roots.into_iter().filter(|p|self.allowed(p)).collect::<Vec<_>>() {
-                    ui.separator(); ui.add(egui::Label::new(display_path(&root)).wrap());
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.button("Přidat").clicked() { self.add_source(root.clone()); }
-                        if ui.button("Pokračovat").clicked() { self.open_catalog(root.clone(),false); self.dialog=Dialog::None; }
-                        if ui.button("Přeskenovat složku").clicked() { self.open_catalog(root.clone(),true); self.dialog=Dialog::None; }
-                    });
-                }
-                });
                 if ui.button("Zrušit probíhající sken").clicked(){self.library.cancel.store(true,Ordering::Relaxed);}
             },
             Dialog::Help=>{egui::Grid::new("shortcuts").striped(true).show(ui,|ui|{for(k,a)in[("Ctrl+O / Ctrl+Shift+O","Obrázek / složka"),("← → / Page Up, Down","Předchozí / další"),("Home / End","První / poslední"),("0 / 1","Fit / skutečné 1:1"),("Kolečko / tažení","Zoom obrázku / posun"),("Levé / pravé tlačítko myši","Předchozí / další fotografie"),("Mediální předchozí / další","Předchozí / další fotografie"),("F / F2 / M","Oblíbená / název / přesun"),("R / Shift+R","JPEG EXIF vpravo / vlevo"),("Mezerník / S","Přehrávat / indexy"),("H / F11 / Esc","Overlay / fullscreen / zavřít"),("Ctrl+L","Zamknout soukromé složky"),("Tab / Shift+Tab / Enter","Fokus / aktivace")]{ui.label(RichText::new(k).color(GOLD));ui.label(a);ui.end_row();}});},_=>{}
