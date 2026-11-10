@@ -8,6 +8,7 @@ pub mod library;
 #[cfg(feature = "gui")]
 pub mod media;
 pub mod metadata;
+pub mod path_display;
 pub mod privacy;
 pub mod settings;
 #[cfg(feature = "gui")]

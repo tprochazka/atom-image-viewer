@@ -1,6 +1,8 @@
 use crate::{
     library::{self, Command, Sort},
-    media, privacy,
+    media,
+    path_display::display_path,
+    privacy,
     settings::Settings,
 };
 use eframe::egui::{self, Color32, RichText, Vec2};
@@ -473,7 +475,7 @@ impl Viewer {
                     self.browse_loading = false;
                     match result {
                         BrowseResult::Directory(path, entries) => {
-                            self.browse_input = path.display().to_string();
+                            self.browse_input = display_path(&path);
                             self.browse_path = Some(path);
                             self.browse_entries = entries;
                         }
@@ -490,7 +492,7 @@ impl Viewer {
                             self.browse_input = self
                                 .browse_path
                                 .as_ref()
-                                .map(|p| p.display().to_string())
+                                .map(|p| display_path(p))
                                 .unwrap_or_default();
                             self.status = "Složka nebo soubor nejsou dostupné".into();
                         }
@@ -957,7 +959,7 @@ impl Viewer {
             Dialog::Browse=>{
                 ui.horizontal_wrapped(|ui|{if ui.button("↑ Nadřazená").clicked()&& let Some(p)=self.browse_path.as_ref().and_then(|p|p.parent()).map(|p|p.to_owned()){self.browse_to(p)}
                     let response=ui.add(egui::TextEdit::singleline(&mut self.browse_input).desired_width(320.0).hint_text("Cesta ke složce nebo obrázku"));
-                    if ui.button("Přejít").clicked()||(response.lost_focus()&&ui.input(|i|i.key_pressed(egui::Key::Enter))){let p=PathBuf::from(self.browse_input.trim());self.browse_input=self.browse_path.as_ref().map(|p|p.display().to_string()).unwrap_or_default();self.browse_to(p);}
+                    if ui.button("Přejít").clicked()||(response.lost_focus()&&ui.input(|i|i.key_pressed(egui::Key::Enter))){let p=self.browse_path.as_ref().filter(|p|display_path(p)==self.browse_input.trim()).cloned().unwrap_or_else(||PathBuf::from(self.browse_input.trim()));self.browse_input=self.browse_path.as_ref().map(|p|display_path(p)).unwrap_or_default();self.browse_to(p);}
                 });
                 if self.browse_loading{ui.spinner();}
                 let mut chosen=None;egui::ScrollArea::vertical().max_height(320.0).show(ui,|ui|{for entry in &self.browse_entries{if ui.selectable_label(false,format!("{}  {}",if entry.directory{"📁"}else{"▧"},entry.name)).clicked(){chosen=Some(entry.path.clone());}}});
@@ -971,7 +973,7 @@ if ui.button("Otevřít výchozí aplikace Windows").clicked()&& let Err(e)=crat
                 ui.separator();ui.heading("Soukromé složky");
                 if self.config.privacy.pin_hash.is_none(){ui.label("Nejprve nastavte záložní PIN (alespoň 6 číslic).");ui.add(egui::TextEdit::singleline(&mut self.pin).password(true).hint_text("Nový PIN"));ui.add(egui::TextEdit::singleline(&mut self.pin_confirm).password(true).hint_text("PIN znovu"));
                     if ui.button("Nastavit PIN").clicked(){if self.pin==self.pin_confirm{match privacy::set_pin(&mut self.config.privacy,&self.pin){Ok(())=>{self.unlocked=true;self.pin.clear();self.pin_confirm.clear();*self.policy.write().unwrap()=privacy::snapshot(&self.config.privacy,true);self.save();},Err(e)=>self.status=e.to_string()}}else{self.status="PINy se neshodují".into();}}
-                }else if self.unlocked{if ui.checkbox(&mut self.config.privacy.use_windows_hello,"Nabízet Windows Hello").changed(){self.save();}ui.label("Chráněné složky včetně všech podsložek:");let mut remove=None;for(i,p)in self.config.privacy.protected_folders.iter().enumerate(){ui.horizontal(|ui|{ui.label(p.display().to_string());if ui.small_button("Odebrat").clicked(){remove=Some(i);}});}
+                }else if self.unlocked{if ui.checkbox(&mut self.config.privacy.use_windows_hello,"Nabízet Windows Hello").changed(){self.save();}ui.label("Chráněné složky včetně všech podsložek:");let mut remove=None;for(i,p)in self.config.privacy.protected_folders.iter().enumerate(){ui.horizontal(|ui|{ui.label(display_path(p));if ui.small_button("Odebrat").clicked(){remove=Some(i);}});}
 if let Some(i)=remove{self.config.privacy.protected_folders.remove(i);self.save();}
                     ui.add(egui::TextEdit::singleline(&mut self.new_private).hint_text("Úplná cesta ke složce"));if ui.button("Přidat chráněnou složku").clicked(){match privacy::validate_directory(std::path::Path::new(&self.new_private)){Ok(p)=>{if !self.config.privacy.protected_folders.contains(&p){self.config.privacy.protected_folders.push(p);}self.new_private.clear();self.save();},Err(e)=>self.status=e.to_string()};}*self.policy.write().unwrap()=privacy::snapshot(&self.config.privacy,true);if ui.button("Zamknout nyní · Ctrl+L").clicked(){self.lock();}
                 }else{ui.label("Seznam chráněných složek je skrytý.");if ui.button("Odemknout pro úpravy").clicked(){self.dialog=Dialog::Unlock;}}ui.small("Ochrana platí uvnitř LumenView. Nešifruje soubory ani nenahrazuje oprávnění Windows.");
@@ -980,9 +982,9 @@ if let Some(i)=remove{self.config.privacy.protected_folders.remove(i);self.save(
                 if self.config.privacy.use_windows_hello&&ui.add_enabled(!self.busy,egui::Button::new("Windows Hello")).clicked(){self.busy=true;let send=self.send.clone();let ctx=ctx.clone();let hwnd=self.hwnd;let token=self.operation_generation;std::thread::spawn(move||{let r=privacy::hello_verify(hwnd);let _=send.send(match r{Ok(b)=>Event::Unlocked(token,b),Err(e)=>Event::Error(token,format!("Windows Hello: {e}"))});ctx.request_repaint();});}
 if Instant::now()<self.retry_at{ui.label("Před dalším pokusem chvíli vyčkejte.");}}},
             Dialog::Rename=>{ui.label("Změní se jen název souboru; příponu zachovejte.");let r=ui.add(egui::TextEdit::singleline(&mut self.rename).desired_width(f32::INFINITY));if (ui.button("Přejmenovat").clicked()||(r.lost_focus()&&ui.input(|i|i.key_pressed(egui::Key::Enter))))&& let Some(p)=self.path.clone().filter(|p|self.displayed_path.as_ref()==Some(p)&&self.allowed(p)){let name=self.rename.clone();let send=self.send.clone();let ctx=ctx.clone();self.busy=true;let token=self.operation_generation;std::thread::spawn(move||{let _=send.send(Event::Moved(token,p.clone(),crate::files::rename_photo(&p,&name).map_err(|e|e.to_string())));ctx.request_repaint();});self.dialog=Dialog::None;}},
-            Dialog::Move=>{ui.label("Existující soubor se nikdy nepřepíše.");ui.add(egui::TextEdit::singleline(&mut self.move_target).hint_text("Cílová složka"));let recent=self.config.move_folders.clone();for p in recent.into_iter().filter(|p|self.allowed(p)).collect::<Vec<_>>(){if ui.button(p.display().to_string()).clicked(){self.move_target=p.display().to_string();}}
-                if ui.button("Přesunout").clicked()&& let Some(p)=self.path.clone().filter(|p|self.displayed_path.as_ref()==Some(p)&&self.allowed(p)){let folder=PathBuf::from(&self.move_target);if !self.allowed(&folder){self.status="Cílová složka je zamčená".into();}else{Settings::remember(&mut self.config.move_folders,folder.clone());self.save();let send=self.send.clone();let ctx=ctx.clone();self.busy=true;let token=self.operation_generation;std::thread::spawn(move||{let _=send.send(Event::Moved(token,p.clone(),crate::files::move_photo(&p,&folder).map_err(|e|e.to_string())));ctx.request_repaint();});self.dialog=Dialog::None;}}},
-            Dialog::Slideshow=>{ui.label("Index .lumenview.sqlite se ukládá do kořene. Otevírá se jen aktuální a sousední položka.");if ui.button("Vybrat kořen slideshow…").clicked(){self.pick(true,true);}ui.checkbox(&mut self.include_exif,"Nový sken: číst EXIF data pořízení (pomalejší)");let roots=self.config.slideshow_roots.clone();for root in roots.into_iter().filter(|p|self.allowed(p)).collect::<Vec<_>>(){ui.separator();ui.label(root.display().to_string());ui.horizontal(|ui|{if ui.button("Pokračovat").clicked(){self.open_catalog(root.clone(),false);self.dialog=Dialog::None;}
+            Dialog::Move=>{ui.label("Existující soubor se nikdy nepřepíše.");ui.add(egui::TextEdit::singleline(&mut self.move_target).hint_text("Cílová složka"));let recent=self.config.move_folders.clone();for p in recent.into_iter().filter(|p|self.allowed(p)).collect::<Vec<_>>(){if ui.button(display_path(&p)).clicked(){self.move_target=display_path(&p);}}
+                if ui.button("Přesunout").clicked()&& let Some(p)=self.path.clone().filter(|p|self.displayed_path.as_ref()==Some(p)&&self.allowed(p)){let folder=self.config.move_folders.iter().find(|p|display_path(p)==self.move_target).cloned().unwrap_or_else(||PathBuf::from(&self.move_target));if !self.allowed(&folder){self.status="Cílová složka je zamčená".into();}else{Settings::remember(&mut self.config.move_folders,folder.clone());self.save();let send=self.send.clone();let ctx=ctx.clone();self.busy=true;let token=self.operation_generation;std::thread::spawn(move||{let _=send.send(Event::Moved(token,p.clone(),crate::files::move_photo(&p,&folder).map_err(|e|e.to_string())));ctx.request_repaint();});self.dialog=Dialog::None;}}},
+            Dialog::Slideshow=>{ui.label("Index .lumenview.sqlite se ukládá do kořene. Otevírá se jen aktuální a sousední položka.");if ui.button("Vybrat kořen slideshow…").clicked(){self.pick(true,true);}ui.checkbox(&mut self.include_exif,"Nový sken: číst EXIF data pořízení (pomalejší)");let roots=self.config.slideshow_roots.clone();for root in roots.into_iter().filter(|p|self.allowed(p)).collect::<Vec<_>>(){ui.separator();ui.label(display_path(&root));ui.horizontal(|ui|{if ui.button("Pokračovat").clicked(){self.open_catalog(root.clone(),false);self.dialog=Dialog::None;}
 if ui.button("Přeskenovat").clicked(){self.open_catalog(root.clone(),true);self.dialog=Dialog::None;}});}ui.separator();ui.label("Náhodně uloží nové pořadí. Otevření jej nezmění. Oblíbené nejdřív zachová pořadí uvnitř obou skupin.");if ui.button("Zrušit probíhající sken").clicked(){self.library.cancel.store(true,Ordering::Relaxed);}},
             Dialog::Help=>{egui::Grid::new("shortcuts").striped(true).show(ui,|ui|{for(k,a)in[("Ctrl+O / Ctrl+Shift+O","Obrázek / složka"),("← → / Page Up, Down","Předchozí / další"),("Home / End","První / poslední"),("0 / 1","Fit / skutečné 1:1"),("Kolečko / tažení","Zoom obrázku / posun"),("F / F2 / M","Oblíbená / název / přesun"),("R / Shift+R","JPEG EXIF vpravo / vlevo"),("Mezerník / S","Přehrávat / indexy"),("H / F11 / Esc","Overlay / fullscreen / zavřít"),("Ctrl+L","Zamknout soukromé složky"),("Tab / Shift+Tab / Enter","Fokus / aktivace")]{ui.label(RichText::new(k).color(GOLD));ui.label(a);ui.end_row();}});},_=>{}
         }ui.separator();ui.label(RichText::new(&self.status).weak());});
