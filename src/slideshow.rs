@@ -402,12 +402,22 @@ impl MixedSlideshow {
         let current = self.history.get(self.index).cloned();
         for source in &mut self.sources {
             if old.starts_with(&source.root) {
+                let removed_position = source.db.position_of(old)?;
                 source.db.relocate(old, new)?;
                 if !new.starts_with(&source.root) {
-                    // Deletion shifts positions. Restart this source rather than
-                    // interpreting an old persisted index in the new ordering.
-                    clear_cursor(&source.root)?;
-                    source.last = None;
+                    // Preserve the last-consumed boundary when ordering positions shift.
+                    source.last = match (source.last, removed_position, source.db.len()) {
+                        (_, _, 0) => None,
+                        (Some(last), Some(removed), len) if removed <= last => {
+                            last.checked_sub(1).map(|p| p.min(len - 1))
+                        }
+                        (Some(last), _, len) => Some(last.min(len - 1)),
+                        (None, _, _) => None,
+                    };
+                    match source.last {
+                        Some(position) => save_cursor(&source.root, position)?,
+                        None => clear_cursor(&source.root)?,
+                    }
                 }
             }
         }
@@ -643,5 +653,61 @@ mod tests {
         assert!(view.path.unwrap().is_file());
         assert!(view.position < view.total);
         assert_eq!(mix.history.len(), 1);
+    }
+    #[test]
+    fn relocation_preserves_consumed_boundary_after_removal() {
+        let (dir, roots) = fixture();
+        let policy = policy();
+        let mut mix = MixedSlideshow::open(
+            vec![(roots[0].clone(), 1)],
+            false,
+            &[],
+            &policy,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        mix.step(1, &policy).unwrap();
+        mix.step(1, &policy).unwrap();
+        assert_eq!(mix.view(&policy).unwrap().position, 2);
+        let old = roots[0].join("0.jpg");
+        let dest = dir.path().join("removed.jpg");
+        std::fs::rename(&old, &dest).unwrap();
+        mix.relocate(&old, &dest, &policy).unwrap();
+        assert_eq!(load_cursor(&roots[0]), Some(1));
+        assert_eq!(
+            mix.view(&policy)
+                .unwrap()
+                .path
+                .unwrap()
+                .file_name()
+                .unwrap(),
+            "2.jpg"
+        );
+        mix.step(1, &policy).unwrap();
+        assert_eq!(
+            mix.view(&policy)
+                .unwrap()
+                .path
+                .unwrap()
+                .file_name()
+                .unwrap(),
+            "3.jpg"
+        );
+
+        let old = mix.view(&policy).unwrap().path.unwrap();
+        let dest = dir.path().join("removed-current.jpg");
+        std::fs::rename(&old, &dest).unwrap();
+        mix.relocate(&old, &dest, &policy).unwrap();
+        // The removed item was last in the folder, so the next item wraps.
+        assert_eq!(
+            mix.view(&policy)
+                .unwrap()
+                .path
+                .unwrap()
+                .file_name()
+                .unwrap(),
+            "1.jpg"
+        );
     }
 }
