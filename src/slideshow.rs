@@ -2,7 +2,6 @@
 use crate::{
     catalog::{Catalog, CatalogOrder},
     privacy::PrivacySnapshot,
-    settings::Settings,
 };
 use anyhow::{Context, Result, bail};
 use std::{
@@ -16,13 +15,25 @@ use std::{
     },
 };
 
+#[cfg(not(test))]
+fn cursor_directory() -> PathBuf {
+    crate::settings::Settings::path()
+        .parent()
+        .unwrap()
+        .to_path_buf()
+}
+#[cfg(test)]
+thread_local! {
+    static TEST_CURSOR_DIR: tempfile::TempDir = tempfile::tempdir().unwrap();
+}
+#[cfg(test)]
+fn cursor_directory() -> PathBuf {
+    TEST_CURSOR_DIR.with(|dir| dir.path().to_path_buf())
+}
 fn cursor_path(root: &Path) -> PathBuf {
     let mut h = DefaultHasher::new();
     root.hash(&mut h);
-    Settings::path()
-        .parent()
-        .unwrap()
-        .join(format!("cursor-{:016x}.json", h.finish()))
+    cursor_directory().join(format!("cursor-{:016x}.json", h.finish()))
 }
 pub fn load_cursor(root: &Path) -> Option<u64> {
     serde_json::from_slice(&std::fs::read(cursor_path(root)).ok()?).ok()
@@ -36,6 +47,13 @@ pub fn save_cursor(root: &Path, pos: u64) -> Result<()> {
     file.as_file().sync_all()?;
     file.persist(path).map_err(|e| e.error)?;
     Ok(())
+}
+fn clear_cursor(root: &Path) -> Result<()> {
+    match std::fs::remove_file(cursor_path(root)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
 }
 fn allowed(policy: &RwLock<PrivacySnapshot>, path: &Path) -> bool {
     policy.read().is_ok_and(|p| p.allows(path))
@@ -180,7 +198,7 @@ impl MixedSlideshow {
         policy: &RwLock<PrivacySnapshot>,
     ) -> Result<Option<(u64, PathBuf)>> {
         let len = source.db.len();
-        if len == 0 || !source.root.is_dir() || !allowed(policy, &source.root) {
+        if len == 0 || !allowed(policy, &source.root) {
             return Ok(None);
         }
         let start = source.last.map(|n| (n % len + 1) % len).unwrap_or(0);
@@ -196,36 +214,39 @@ impl MixedSlideshow {
         Ok(None)
     }
     fn consume(&mut self, policy: &RwLock<PrivacySnapshot>) -> Result<()> {
-        let mut candidates = Vec::new();
-        for (i, s) in self.sources.iter().enumerate() {
-            if let Ok(Some((pos, path))) = Self::candidate(s, policy) {
-                candidates.push((i, pos, path));
-            }
-        }
-        if candidates.is_empty() {
-            bail!("Žádná dostupná složka neobsahuje odemčené fotografie")
-        }
-        let sum: i64 = candidates
-            .iter()
-            .map(|(i, _, _)| self.sources[*i].weight as i64)
-            .sum();
-        for (i, _, _) in &candidates {
-            self.sources[*i].score += self.sources[*i].weight as i64;
-        }
-        let winner = candidates
+        let mut eligible: Vec<usize> = self
+            .sources
             .iter()
             .enumerate()
-            .max_by(|(a, (i, _, _)), (b, (j, _, _))| {
-                self.sources[*i]
-                    .score
-                    .cmp(&self.sources[*j].score)
-                    .then_with(|| b.cmp(a))
-            })
-            .unwrap()
-            .0;
-        let (i, pos, path) = candidates.swap_remove(winner);
+            .filter(|(_, s)| s.weight > 0 && !s.db.is_empty() && allowed(policy, &s.root))
+            .map(|(i, _)| i)
+            .collect();
+        let (i, pos, path) = loop {
+            let Some(&winner) = eligible.iter().max_by(|&&a, &&b| {
+                let sa = &self.sources[a];
+                let sb = &self.sources[b];
+                (sa.score + sa.weight as i64)
+                    .cmp(&(sb.score + sb.weight as i64))
+                    .then_with(|| b.cmp(&a))
+            }) else {
+                bail!("Žádná dostupná složka neobsahuje odemčené fotografie")
+            };
+            match Self::candidate(&self.sources[winner], policy) {
+                Ok(Some((pos, path))) => break (winner, pos, path),
+                _ => eligible.retain(|i| *i != winner),
+            }
+        };
+        // A failed source receives no credit, and does not affect this round's sum.
+        let sum: i64 = eligible
+            .iter()
+            .map(|i| self.sources[*i].weight as i64)
+            .sum();
+        save_cursor(&self.sources[i].root, pos)?;
+        for index in eligible {
+            let source = &mut self.sources[index];
+            source.score += source.weight as i64;
+        }
         let source = &mut self.sources[i];
-        save_cursor(&source.root, pos)?;
         source.score -= sum;
         source.last = Some(pos);
         self.history.truncate(self.index.saturating_add(1));
@@ -343,6 +364,7 @@ impl MixedSlideshow {
     ) -> Result<()> {
         for source in &mut self.sources {
             source.db.reorder(order, descending)?;
+            clear_cursor(&source.root)?;
             source.last = None;
             source.score = 0;
         }
@@ -359,22 +381,56 @@ impl MixedSlideshow {
         Ok(())
     }
     pub fn relocate(&mut self, old: &Path, new: &Path) -> Result<()> {
+        let current = self.history.get(self.index).cloned();
         for source in &mut self.sources {
             if old.starts_with(&source.root) {
                 source.db.relocate(old, new)?;
-                source.last = source
-                    .last
-                    .map(|p| p.min(source.db.len().saturating_sub(1)));
+                // A removal shifts all following indices, including persisted cursors.
+                if !new.starts_with(&source.root) {
+                    clear_cursor(&source.root)?;
+                    source.last = None;
+                }
             }
         }
-        for photo in &mut self.history {
-            if photo.path == old {
-                photo.path = new.to_path_buf();
+        // Catalog deletion renumbers positions. Discard all historical indices.
+        self.history.clear();
+        self.index = 0;
+        if let Some(current) = current {
+            if current.path != old || new.starts_with(&current.root) {
+                let path = if current.path == old {
+                    new.to_path_buf()
+                } else {
+                    current.path.clone()
+                };
+                // If another entry was removed, even the current position can shift.
+                if !old.starts_with(&current.root) || new.starts_with(&current.root) {
+                    self.history.push_back(Photo { path, ..current });
+                    return Ok(());
+                }
+            }
+            // No policy is available to this API. Choose a candidate without saving a
+            // cursor; view() still filters it and the next step makes a policy-aware selection.
+            for source in &self.sources {
+                if source.db.is_empty() {
+                    continue;
+                }
+                let pos = if source.root == current.root {
+                    current.position.min(source.db.len() - 1)
+                } else {
+                    0
+                };
+                if let Some(path) = source.db.get(pos)?
+                    && path.is_file()
+                {
+                    self.history.push_back(Photo {
+                        root: source.root.clone(),
+                        path,
+                        position: pos,
+                    });
+                    break;
+                }
             }
         }
-        self.history
-            .retain(|p| p.path != new || new.starts_with(&p.root));
-        self.index = self.index.min(self.history.len().saturating_sub(1));
         Ok(())
     }
 }
@@ -501,5 +557,89 @@ mod tests {
             .is_err()
         );
         cleanup(&roots);
+    }
+    #[test]
+    fn unavailable_sources_and_weight_changes_do_not_advance_cursors() {
+        let (_dir, roots) = fixture();
+        let policy = policy();
+        let mut mix = open(&roots, [1, 1], &policy);
+        let before: Vec<_> = roots.iter().map(|r| load_cursor(r)).collect();
+        let current = mix.view(&policy).unwrap().path;
+        mix.update_sources(
+            vec![(roots[0].clone(), 7), (roots[1].clone(), 2)],
+            false,
+            &[],
+            &policy,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(
+            before,
+            roots.iter().map(|r| load_cursor(r)).collect::<Vec<_>>()
+        );
+        assert_eq!(current, mix.view(&policy).unwrap().path);
+        assert!(
+            mix.update_sources(
+                vec![(roots[0].clone(), 0), (roots[1].clone(), 0)],
+                false,
+                &[],
+                &policy,
+                &AtomicBool::new(false),
+                |_| {}
+            )
+            .is_err()
+        );
+        assert_eq!(current, mix.view(&policy).unwrap().path);
+        // An existing catalog whose files disappear is skipped without blocking the mix.
+        for i in 0..4 {
+            std::fs::remove_file(roots[1].join(format!("{i}.jpg"))).unwrap();
+        }
+        for _ in 0..5 {
+            mix.step(1, &policy).unwrap();
+            assert_eq!(mix.view(&policy).unwrap().root, roots[0]);
+        }
+    }
+    #[test]
+    fn reorder_clears_other_persisted_cursors() {
+        let (_dir, roots) = fixture();
+        let policy = policy();
+        let mut mix = open(&roots, [1, 1], &policy);
+        for _ in 0..3 {
+            mix.step(1, &policy).unwrap();
+        }
+        mix.reorder(CatalogOrder::Name, true, &policy).unwrap();
+        let selected = mix.view(&policy).unwrap().root;
+        let other = roots.iter().find(|r| **r != selected).unwrap();
+        assert_eq!(load_cursor(other), None);
+        drop(mix);
+        let reopened = open(&roots, [1, 1], &policy);
+        assert!(
+            reopened
+                .sources
+                .iter()
+                .find(|s| s.root == *other)
+                .unwrap()
+                .last
+                .is_none()
+                || reopened.view(&policy).unwrap().root == *other
+                    && reopened.view(&policy).unwrap().position == 0
+        );
+    }
+    #[test]
+    fn relocation_discards_stale_history_and_selects_valid_index() {
+        let (dir, roots) = fixture();
+        let policy = policy();
+        let mut mix = open(&roots, [1, 1], &policy);
+        mix.step(1, &policy).unwrap();
+        mix.step(1, &policy).unwrap();
+        let old = mix.view(&policy).unwrap().path.unwrap();
+        let destination = dir.path().join("moved.jpg");
+        std::fs::rename(&old, &destination).unwrap();
+        mix.relocate(&old, &destination).unwrap();
+        let view = mix.view(&policy).unwrap();
+        assert!(view.path.unwrap().is_file());
+        assert!(view.position < view.total);
+        assert_eq!(mix.history.len(), 1);
     }
 }
