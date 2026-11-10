@@ -62,13 +62,17 @@ pub fn run() -> eframe::Result {
     let slide = args.first().is_some_and(|s| s == "--slideshow");
     let path = args.get(usize::from(slide)).map(PathBuf::from);
     let config = Settings::load();
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_fullscreen(config.fullscreen)
+        .with_title(&crate::identity::app().display_name)
+        .with_min_inner_size([760.0, 520.0]);
+    if !config.fullscreen {
+        // On Windows, applying the normal size can override initial fullscreen.
+        viewport = viewport.with_inner_size([1280.0, 820.0]);
+    }
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
-        viewport: egui::ViewportBuilder::default()
-            .with_fullscreen(config.fullscreen)
-            .with_title(&crate::identity::app().display_name)
-            .with_inner_size([1280.0, 820.0])
-            .with_min_inner_size([760.0, 520.0]),
+        viewport,
         ..Default::default()
     };
     eframe::run_native(
