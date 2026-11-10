@@ -380,58 +380,47 @@ impl MixedSlideshow {
         }
         Ok(())
     }
-    pub fn relocate(&mut self, old: &Path, new: &Path) -> Result<()> {
+    pub fn relocate(
+        &mut self,
+        old: &Path,
+        new: &Path,
+        policy: &RwLock<PrivacySnapshot>,
+    ) -> Result<()> {
         let current = self.history.get(self.index).cloned();
         for source in &mut self.sources {
             if old.starts_with(&source.root) {
                 source.db.relocate(old, new)?;
-                // A removal shifts all following indices, including persisted cursors.
                 if !new.starts_with(&source.root) {
+                    // Deletion shifts positions. Restart this source rather than
+                    // interpreting an old persisted index in the new ordering.
                     clear_cursor(&source.root)?;
                     source.last = None;
                 }
             }
         }
-        // Catalog deletion renumbers positions. Discard all historical indices.
         self.history.clear();
         self.index = 0;
         if let Some(current) = current {
-            if current.path != old || new.starts_with(&current.root) {
-                let path = if current.path == old {
-                    new.to_path_buf()
-                } else {
-                    current.path.clone()
-                };
-                // If another entry was removed, even the current position can shift.
-                if !old.starts_with(&current.root) || new.starts_with(&current.root) {
-                    self.history.push_back(Photo { path, ..current });
-                    return Ok(());
-                }
-            }
-            // No policy is available to this API. Choose a candidate without saving a
-            // cursor; view() still filters it and the next step makes a policy-aware selection.
-            for source in &self.sources {
-                if source.db.is_empty() {
-                    continue;
-                }
-                let pos = if source.root == current.root {
-                    current.position.min(source.db.len() - 1)
-                } else {
-                    0
-                };
-                if let Some(path) = source.db.get(pos)?
-                    && path.is_file()
-                {
-                    self.history.push_back(Photo {
-                        root: source.root.clone(),
-                        path,
-                        position: pos,
-                    });
-                    break;
-                }
+            let path = if current.path == old {
+                new.to_path_buf()
+            } else {
+                current.path
+            };
+            if let Some(source) = self.sources.iter().find(|s| s.root == current.root)
+                && allowed(policy, &source.root)
+                && allowed(policy, &path)
+                && path.is_file()
+                && let Some(position) = source.db.position_of(&path)?
+            {
+                self.history.push_back(Photo {
+                    root: source.root.clone(),
+                    path,
+                    position,
+                });
+                return Ok(());
             }
         }
-        Ok(())
+        self.consume(policy)
     }
 }
 
@@ -636,7 +625,7 @@ mod tests {
         let old = mix.view(&policy).unwrap().path.unwrap();
         let destination = dir.path().join("moved.jpg");
         std::fs::rename(&old, &destination).unwrap();
-        mix.relocate(&old, &destination).unwrap();
+        mix.relocate(&old, &destination, &policy).unwrap();
         let view = mix.view(&policy).unwrap();
         assert!(view.path.unwrap().is_file());
         assert!(view.position < view.total);
