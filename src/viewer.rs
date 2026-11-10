@@ -3,8 +3,10 @@ use eframe::egui::{self,Color32,RichText,Vec2};
 use std::{path::PathBuf,sync::{Arc,RwLock,mpsc,atomic::Ordering},time::{Duration,Instant}};
 const GOLD:Color32=Color32::from_rgb(225,190,116);
 #[derive(Clone,Copy,PartialEq)]
-enum Dialog {None,Settings,Rename,Move,Slideshow,Unlock,Help}
-enum Event {Picked(Option<PathBuf>,bool),Moved(Result<PathBuf,String>),Rotated(Result<(),String>),Unlocked(bool),Error(String)}
+enum Dialog {None,Settings,Rename,Move,Slideshow,Unlock,Help,Browse}
+struct BrowseEntry { path:PathBuf, name:String, directory:bool }
+enum BrowseResult { Directory(PathBuf,Vec<BrowseEntry>), Image(PathBuf), Error }
+enum Event {Listing(u64,BrowseResult),Moved(u64,Result<PathBuf,String>),Rotated(Result<(),String>),Unlocked(u64,bool),Error(u64,String)}
 pub fn run()->eframe::Result {
     let args:Vec<_>=std::env::args_os().skip(1).collect();
     if args.first().is_some_and(|s|s=="--register") {if let Err(e)=crate::windows::register(){eprintln!("{e}");}return Ok(())}
@@ -18,6 +20,7 @@ struct Viewer {
     events:mpsc::Receiver<Event>,send:mpsc::Sender<Event>,ctx:egui::Context,hwnd:isize,
     generation:u64,photo_request:u64,view:Option<library::View>,path:Option<PathBuf>,texture:Option<egui::TextureHandle>,photo:Option<Arc<media::Photo>>,
     status:String,busy:bool,overlay:bool,dialog:Dialog,rename:String,move_target:String,pin:String,pin_confirm:String,new_private:String,
+    browse_generation:u64,operation_generation:u64,browse_path:Option<PathBuf>,browse_input:String,browse_entries:Vec<BrowseEntry>,browse_loading:bool,browse_folder:bool,browse_catalog:bool,
     attempts:u32,retry_at:Instant,sort:Sort,descending:bool,playing:bool,slideshow_at:Instant,fit:bool,zoom:f32,pan:Vec2,fullscreen:bool,ui_zoom:f32,include_exif:bool,started:Instant,first_drawn:bool,
 }
 impl Viewer {
@@ -28,7 +31,7 @@ impl Viewer {
         let policy=Arc::new(RwLock::new(privacy::snapshot(&config.privacy,false)));let media=media::Worker::new(ctx.clone(),policy.clone());let library=library::Worker::new(ctx.clone(),policy.clone());let(send,events)=mpsc::channel();
         use raw_window_handle::{HasWindowHandle,RawWindowHandle};
         let hwnd=cc.window_handle().ok().and_then(|h|match h.as_raw(){RawWindowHandle::Win32(w)=>Some(w.hwnd.get()),_=>None}).unwrap_or(0);
-        let mut app=Self{config,unlocked:false,policy,media,library,events,send,ctx,hwnd,generation:0,photo_request:0,view:None,path:None,texture:None,photo:None,status:"Připraveno".into(),busy:false,overlay:true,dialog:Dialog::None,rename:String::new(),move_target:String::new(),pin:String::new(),pin_confirm:String::new(),new_private:String::new(),attempts:0,retry_at:Instant::now(),sort:Sort::Name,descending:false,playing:false,slideshow_at:Instant::now(),fit:true,zoom:1.0,pan:Vec2::ZERO,fullscreen:false,ui_zoom,include_exif:false,started:Instant::now(),first_drawn:false};
+        let mut app=Self{config,unlocked:false,policy,media,library,events,send,ctx,hwnd,generation:0,photo_request:0,view:None,path:None,texture:None,photo:None,status:"Připraveno".into(),busy:false,overlay:true,dialog:Dialog::None,rename:String::new(),move_target:String::new(),pin:String::new(),pin_confirm:String::new(),new_private:String::new(),browse_generation:0,operation_generation:0,browse_path:None,browse_input:String::new(),browse_entries:Vec::new(),browse_loading:false,browse_folder:false,browse_catalog:false,attempts:0,retry_at:Instant::now(),sort:Sort::Name,descending:false,playing:false,slideshow_at:Instant::now(),fit:true,zoom:1.0,pan:Vec2::ZERO,fullscreen:false,ui_zoom,include_exif:false,started:Instant::now(),first_drawn:false};
         app.descending=app.config.descending;app.sort=Sort::ALL.into_iter().find(|s|format!("{s:?}")==app.config.sort).unwrap_or(Sort::Name);
         if let Some(p)=path {if slide{app.open_catalog(p,false)}else{app.open(p)}}app
     }
@@ -48,17 +51,46 @@ impl Viewer {
         self.library.cancel.store(true,Ordering::Relaxed);self.playing=false;self.clear();Settings::remember(&mut self.config.slideshow_roots,root.clone());self.save();self.status=if scan{"Skenování složek…"}else{"Otevírání indexu…"}.into();
         self.command(Command::Catalog{root,scan,exif:self.include_exif,favorites:self.config.favorites.clone()});
     }
-    fn pick(&self,folder:bool,catalog:bool){let send=self.send.clone();let ctx=self.ctx.clone();std::thread::spawn(move||{let d=rfd::FileDialog::new().set_title(if catalog{"Kořen slideshow"}else{"Otevřít fotografii nebo složku"});let p=if folder||catalog{d.pick_folder()}else{d.add_filter("Obrázky",crate::files::EXTENSIONS).pick_file()};let _=send.send(Event::Picked(p,catalog));ctx.request_repaint();});}
-    fn lock(&mut self){self.unlocked=false;*self.policy.write().unwrap()=privacy::snapshot(&self.config.privacy,false);self.library.cancel.store(true,Ordering::Relaxed);self.playing=false;self.clear();self.view=None;self.command(Command::Clear);self.dialog=Dialog::None;self.pin.clear();self.pin_confirm.clear();self.status="Soukromé složky zamčeny".into();}
+    fn browse_clear(&mut self){self.browse_generation+=1;self.browse_path=None;self.browse_input.clear();self.browse_entries.clear();self.browse_loading=false;}
+    fn browse_to(&mut self,path:PathBuf){self.browse_candidates(vec![path]);}
+    fn browse_candidates(&mut self,paths:Vec<PathBuf>){
+        self.browse_generation+=1;let token=self.browse_generation;self.browse_entries.clear();self.browse_loading=true;
+        let policy=self.policy.clone();let send=self.send.clone();let ctx=self.ctx.clone();
+        std::thread::spawn(move||{
+            let result=(||->Option<BrowseResult>{
+                let snapshot=policy.read().ok()?.clone();
+                let (path,dir)=paths.into_iter().find_map(|path|{if !snapshot.allows(&path){return None}if path.is_file()&&crate::files::is_image(&path){return Some((path,None))}std::fs::read_dir(&path).ok().map(|dir|(path,Some(dir)))})?;
+                let Some(dir)=dir else{return Some(BrowseResult::Image(path))};let mut entries=Vec::new();
+                for entry in dir.flatten(){let p=entry.path();if !snapshot.allows(&p){continue}let Ok(t)=entry.file_type() else{continue};
+                    let directory=t.is_dir();if !directory&&!(t.is_file()&&crate::files::is_image(&p)){continue}
+                    entries.push(BrowseEntry{path:p,name:entry.file_name().to_string_lossy().into_owned(),directory});
+                }
+                entries.sort_by(|a,b|b.directory.cmp(&a.directory).then_with(||natord::compare(&a.name.to_lowercase(),&b.name.to_lowercase())));
+                Some(BrowseResult::Directory(path,entries))
+            })().unwrap_or(BrowseResult::Error);
+            let _=send.send(Event::Listing(token,result));ctx.request_repaint();
+        });
+    }
+    fn pick(&mut self,folder:bool,catalog:bool){
+        self.browse_clear();self.browse_folder=folder;self.browse_catalog=catalog;self.dialog=Dialog::Browse;
+        let mut starts=Vec::new();if let Some(p)=self.path.as_ref().and_then(|p|p.parent()){starts.push(p.to_owned());}
+        if let Some(p)=directories::UserDirs::new().and_then(|d|d.picture_dir().map(|p|p.to_owned())){starts.push(p);}
+        if let Ok(p)=std::env::current_dir(){starts.push(p);}if !starts.is_empty(){self.browse_candidates(starts)}
+    }
+    fn lock(&mut self){self.unlocked=false;*self.policy.write().unwrap()=privacy::snapshot(&self.config.privacy,false);self.library.cancel.store(true,Ordering::Relaxed);self.playing=false;self.clear();self.view=None;self.command(Command::Clear);self.dialog=Dialog::None;self.pin.clear();self.pin_confirm.clear();self.rename.clear();self.move_target.clear();self.new_private.clear();self.browse_clear();self.operation_generation+=1;self.status="Soukromé složky zamčeny".into();}
     fn star(&mut self){let Some(p)=self.path.clone().filter(|p|self.allowed(p))else{return};let value=!self.config.favorites.contains(&p);if value{self.config.favorites.push(p.clone())}else{self.config.favorites.retain(|x|*x!=p)}self.save();let _=self.library.tx.send((self.generation,Command::Star(p,value)));}
     fn rotate(&mut self,cw:bool){let Some(p)=self.path.clone().filter(|p|self.allowed(p))else{return};if !p.extension().is_some_and(|e|e.eq_ignore_ascii_case("jpg")||e.eq_ignore_ascii_case("jpeg")||e.eq_ignore_ascii_case("jpe")){self.status="Trvalé otočení bez přepočtu je zatím dostupné pro JPEG".into();return}self.busy=true;let send=self.send.clone();let ctx=self.ctx.clone();std::thread::spawn(move||{let _=send.send(Event::Rotated(crate::metadata::rotate_jpeg(&p,cw).map_err(|e|e.to_string())));ctx.request_repaint();});}
     fn drain(&mut self){
         while let Ok(e)=self.events.try_recv(){match e{
-            Event::Picked(Some(p),catalog)=>if catalog{self.open_catalog(p,false)}else{self.open(p)},
-            Event::Moved(r)=>{self.busy=false;match r{Ok(p)=>{if let Some(old)=self.path.clone(){for f in &mut self.config.favorites{if *f==old{*f=p.clone();}}}self.save();self.open(p)},Err(e)=>self.status=e}},
+            Event::Listing(token,result) if token==self.browse_generation&&self.dialog==Dialog::Browse=>{self.browse_loading=false;match result{
+                BrowseResult::Directory(path,entries)=>{self.browse_input=path.display().to_string();self.browse_path=Some(path);self.browse_entries=entries;},
+                BrowseResult::Image(path)=>{if !self.browse_folder{self.browse_clear();self.dialog=Dialog::None;self.open(path)}else{self.status="Vyberte složku".into();}},
+                BrowseResult::Error=>{self.browse_input=self.browse_path.as_ref().map(|p|p.display().to_string()).unwrap_or_default();self.status="Složka nebo soubor nejsou dostupné".into();}
+            }},
+            Event::Moved(token,r) if token==self.operation_generation=>{self.busy=false;match r{Ok(p)=>{if let Some(old)=self.path.clone(){for f in &mut self.config.favorites{if *f==old{*f=p.clone();}}}self.save();self.open(p)},Err(e)=>self.status=e}},
             Event::Rotated(r)=>{self.busy=false;match r{Ok(())=>if let Some(p)=self.path.clone(){self.media=media::Worker::new(self.ctx.clone(),self.policy.clone());self.request(p,vec![]);},Err(e)=>self.status=e}},
-            Event::Unlocked(ok)=>{self.busy=false;if ok{self.unlocked=true;*self.policy.write().unwrap()=privacy::snapshot(&self.config.privacy,true);self.dialog=Dialog::None;self.pin.clear();self.attempts=0;self.status="Soukromé složky odemčeny pro tuto relaci".into();}else{self.attempts+=1;self.retry_at=Instant::now()+Duration::from_secs((self.attempts as u64*2).min(30));self.status="Odemčení nebylo potvrzeno".into();self.pin.clear();}},
-            Event::Error(e)=>{self.status=e;self.busy=false;},_=>{}
+            Event::Unlocked(token,ok) if token==self.operation_generation=>{self.busy=false;if ok{self.unlocked=true;*self.policy.write().unwrap()=privacy::snapshot(&self.config.privacy,true);self.dialog=Dialog::None;self.pin.clear();self.attempts=0;self.status="Soukromé složky odemčeny pro tuto relaci".into();}else{self.attempts+=1;self.retry_at=Instant::now()+Duration::from_secs((self.attempts as u64*2).min(30));self.status="Odemčení nebylo potvrzeno".into();self.pin.clear();}},
+            Event::Error(token,e) if token==self.operation_generation=>{self.status=e;self.busy=false;},_=>{}
         }}
         while let Ok(r)=self.library.rx.try_recv(){if r.id!=self.generation{continue}self.busy=false;match r.result{Ok(v)=>{let path=v.path.clone();let next=v.next.clone();self.view=Some(v);if let Some(p)=path{if self.path.as_ref()!=Some(&p)||self.photo.is_none(){self.request(p,next)}}else{self.clear();self.status="Žádné dostupné obrázky".into();}},Err(e)=>self.status=e}}
         while let Ok(r)=self.media.rx.try_recv(){if r.id!=self.photo_request||!self.allowed(&r.path){continue}self.busy=false;match r.photo{Ok(p)=>{self.texture=Some(self.ctx.load_texture("photo",p.pixels.clone(),egui::TextureOptions::LINEAR));self.status=format!("Načteno za {:.0} ms",p.elapsed_ms);self.photo=Some(p);self.pan=Vec2::ZERO;self.slideshow_at=Instant::now();},Err(e)=>{self.photo=None;self.texture=None;self.status=e;self.slideshow_at=Instant::now();}}}
@@ -69,7 +101,7 @@ impl Viewer {
         if ctx.input_mut(|i|i.consume_key(egui::Modifiers::CTRL,egui::Key::L)){self.lock();return}
         if ctx.input_mut(|i|i.consume_key(egui::Modifiers::CTRL|egui::Modifiers::SHIFT,egui::Key::O)){self.pick(true,false);}else if ctx.input_mut(|i|i.consume_key(egui::Modifiers::CTRL,egui::Key::O)){self.pick(false,false);}
         if ctx.input(|i|i.key_pressed(egui::Key::F11)){self.fullscreen=!self.fullscreen;ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));}
-        if ctx.input(|i|i.key_pressed(egui::Key::Escape)){self.dialog=Dialog::None;self.overlay=true;if self.fullscreen{self.fullscreen=false;ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));}}
+        if ctx.input(|i|i.key_pressed(egui::Key::Escape)){self.dialog=Dialog::None;self.pin.clear();self.pin_confirm.clear();self.browse_clear();self.overlay=true;if self.fullscreen{self.fullscreen=false;ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));}}
         if self.dialog!=Dialog::None||ctx.egui_wants_keyboard_input(){return}
         let key=|k|ctx.input(|i|i.key_pressed(k));
         if key(egui::Key::ArrowRight)||key(egui::Key::PageDown){self.navigate(1)}if key(egui::Key::ArrowLeft)||key(egui::Key::PageUp){self.navigate(-1)}
@@ -78,7 +110,7 @@ impl Viewer {
         if key(egui::Key::Space){self.playing=!self.playing;self.slideshow_at=Instant::now();}if key(egui::Key::Num0){self.fit=true;self.pan=Vec2::ZERO;}if key(egui::Key::Num1){self.fit=false;self.zoom=1.0;self.pan=Vec2::ZERO;}if key(egui::Key::F1){self.dialog=Dialog::Help;}
     }
     fn toolbar(&mut self,ctx:&egui::Context,rect:egui::Rect){
-        egui::Area::new(egui::Id::unique("topbar")).order(egui::Order::Foreground).fixed_pos(rect.left_top()+Vec2::new(20.0,18.0)).show(ctx,|ui|{egui::Frame::new().fill(Color32::from_black_alpha(224)).corner_radius(14).inner_margin(12).show(ui,|ui|{ui.horizontal_wrapped(|ui|{
+        egui::Area::new(egui::Id::unique("topbar")).order(egui::Order::Foreground).fixed_pos(rect.left_top()+Vec2::new(20.0,18.0)).show(ctx,|ui|{egui::Frame::new().fill(Color32::from_black_alpha(224)).corner_radius(14).inner_margin(12).show(ui,|ui|{ui.set_max_width((rect.width()-64.0).max(100.0));ui.horizontal_wrapped(|ui|{
             ui.label(RichText::new("◈  LUMENVIEW").color(GOLD).strong());ui.separator();
             if ui.button("Otevřít").on_hover_text("Ctrl+O").clicked(){self.pick(false,false)}if ui.button("Složka").on_hover_text("Ctrl+Shift+O").clicked(){self.pick(true,false)}if ui.button("Slideshow").on_hover_text("S").clicked(){self.dialog=Dialog::Slideshow;}
             if ui.button("Oblíbené").clicked(){self.playing=false;self.command(Command::Favorites(self.config.favorites.clone()));}
@@ -97,10 +129,20 @@ impl Viewer {
             });ui.horizontal_wrapped(|ui|{if let Some(v)=&self.view{ui.label(RichText::new(format!("{} / {}",v.position+u64::from(v.total>0),v.total)).color(GOLD));}if let Some(p)=&self.path{ui.add(egui::Label::new(p.file_name().unwrap_or_default().to_string_lossy()).truncate());}if let Some(p)=&self.photo{ui.label(RichText::new(format!("{} × {}",p.original[0],p.original[1])).weak());}if self.busy{ui.spinner();let n=self.library.progress.load(Ordering::Relaxed);if n>0{ui.label(format!("{n} položek"));}}ui.label(RichText::new(&self.status).weak().size(12.0));});
         });});
     }
-    fn unlock(&mut self){if self.busy||Instant::now()<self.retry_at{return}self.busy=true;let pin=std::mem::take(&mut self.pin);let cfg=self.config.privacy.clone();let send=self.send.clone();let ctx=self.ctx.clone();std::thread::spawn(move||{let _=send.send(Event::Unlocked(privacy::verify_pin(&cfg,&pin)));ctx.request_repaint();});}
+    fn unlock(&mut self){if self.busy||Instant::now()<self.retry_at{return}self.busy=true;let pin=std::mem::take(&mut self.pin);let cfg=self.config.privacy.clone();let send=self.send.clone();let ctx=self.ctx.clone();let token=self.operation_generation;std::thread::spawn(move||{let _=send.send(Event::Unlocked(token,privacy::verify_pin(&cfg,&pin)));ctx.request_repaint();});}
     fn dialogs(&mut self,ctx:&egui::Context){
-        if self.dialog==Dialog::None{return}let mut open=true;let title=match self.dialog{Dialog::Settings=>"Nastavení",Dialog::Rename=>"Přejmenovat fotografii",Dialog::Move=>"Přesunout fotografii",Dialog::Slideshow=>"Slideshow a uložené indexy",Dialog::Unlock=>"Soukromý režim",Dialog::Help=>"Ovládání",_=>""};
+        if self.dialog==Dialog::None{return}let mut open=true;let title=match self.dialog{Dialog::Settings=>"Nastavení",Dialog::Rename=>"Přejmenovat fotografii",Dialog::Move=>"Přesunout fotografii",Dialog::Slideshow=>"Slideshow a uložené indexy",Dialog::Unlock=>"Soukromý režim",Dialog::Help=>"Ovládání",Dialog::Browse=>"Otevřít",_=>""};
         egui::Window::new(title).id(egui::Id::unique("dialog")).open(&mut open).collapsible(false).resizable(true).default_width(510.0).anchor(egui::Align2::CENTER_CENTER,Vec2::ZERO).show(ctx,|ui|{match self.dialog{
+            Dialog::Browse=>{
+                ui.horizontal_wrapped(|ui|{if ui.button("↑ Nadřazená").clicked(){if let Some(p)=self.browse_path.as_ref().and_then(|p|p.parent()).map(|p|p.to_owned()){self.browse_to(p)}}
+                    let response=ui.add(egui::TextEdit::singleline(&mut self.browse_input).desired_width(320.0).hint_text("Cesta ke složce nebo obrázku"));
+                    if ui.button("Přejít").clicked()||(response.lost_focus()&&ui.input(|i|i.key_pressed(egui::Key::Enter))){let p=PathBuf::from(self.browse_input.trim());self.browse_input=self.browse_path.as_ref().map(|p|p.display().to_string()).unwrap_or_default();self.browse_to(p);}
+                });
+                if self.browse_loading{ui.spinner();}
+                let mut chosen=None;egui::ScrollArea::vertical().max_height(320.0).show(ui,|ui|{for entry in &self.browse_entries{if ui.selectable_label(false,format!("{}  {}",if entry.directory{"📁"}else{"▧"},entry.name)).clicked(){chosen=Some(entry.path.clone());}}});
+                if let Some(p)=chosen{self.browse_to(p)}
+                if self.browse_folder&&ui.add_enabled(!self.browse_loading&&self.browse_path.is_some(),egui::Button::new("Použít tuto složku")).clicked(){if let Some(p)=self.browse_path.clone(){let catalog=self.browse_catalog;self.browse_clear();self.dialog=Dialog::None;if catalog{self.open_catalog(p,false)}else{self.open(p)}}}
+            },
             Dialog::Settings=>{
                 ui.heading("Vzhled a ovládání");if ui.add(egui::Slider::new(&mut self.config.ui_zoom,0.65..=2.5).text("Velikost celého UI")).changed(){self.save();}ui.label("Měřítko UI doplňuje systémové DPI Windows.");ui.add(egui::Slider::new(&mut self.config.slideshow_seconds,0.5..=60.0).text("Sekund na fotografii"));
                 if ui.button("Zaregistrovat podporované formáty ve Windows").clicked(){self.status=match crate::windows::register(){Ok(())=>"Registrace hotová. Výchozí aplikaci zvolte v Nastavení Windows.".into(),Err(e)=>e.to_string()};}if ui.button("Otevřít výchozí aplikace Windows").clicked(){if let Err(e)=crate::windows::open_default_apps(){self.status=e.to_string();}}
@@ -112,13 +154,13 @@ impl Viewer {
                 }else{ui.label("Seznam chráněných složek je skrytý.");if ui.button("Odemknout pro úpravy").clicked(){self.dialog=Dialog::Unlock;}}ui.small("Ochrana platí uvnitř LumenView. Nešifruje soubory ani nenahrazuje oprávnění Windows.");
             },
             Dialog::Unlock=>{if self.config.privacy.pin_hash.is_none(){ui.label("Soukromý režim ještě není nastavený.");if ui.button("Nastavit").clicked(){self.dialog=Dialog::Settings;}}else{ui.label("Odemčení platí pouze pro tuto relaci.");let r=ui.add(egui::TextEdit::singleline(&mut self.pin).password(true).hint_text("PIN"));if ui.add_enabled(!self.busy&&Instant::now()>=self.retry_at,egui::Button::new("Odemknout PINem")).clicked()||(r.lost_focus()&&ui.input(|i|i.key_pressed(egui::Key::Enter))){self.unlock();}
-                if self.config.privacy.use_windows_hello&&ui.add_enabled(!self.busy,egui::Button::new("Windows Hello")).clicked(){self.busy=true;let send=self.send.clone();let ctx=ctx.clone();let hwnd=self.hwnd;std::thread::spawn(move||{let r=privacy::hello_verify(hwnd);let _=send.send(match r{Ok(b)=>Event::Unlocked(b),Err(e)=>Event::Error(format!("Windows Hello: {e}"))});ctx.request_repaint();});}if Instant::now()<self.retry_at{ui.label("Před dalším pokusem chvíli vyčkejte.");}}},
-            Dialog::Rename=>{ui.label("Změní se jen název souboru; příponu zachovejte.");let r=ui.add(egui::TextEdit::singleline(&mut self.rename).desired_width(f32::INFINITY));if ui.button("Přejmenovat").clicked()||(r.lost_focus()&&ui.input(|i|i.key_pressed(egui::Key::Enter))){if let Some(p)=self.path.clone().filter(|p|self.allowed(p)){let name=self.rename.clone();let send=self.send.clone();let ctx=ctx.clone();self.busy=true;std::thread::spawn(move||{let _=send.send(Event::Moved(crate::files::rename_photo(&p,&name).map_err(|e|e.to_string())));ctx.request_repaint();});self.dialog=Dialog::None;}}},
+                if self.config.privacy.use_windows_hello&&ui.add_enabled(!self.busy,egui::Button::new("Windows Hello")).clicked(){self.busy=true;let send=self.send.clone();let ctx=ctx.clone();let hwnd=self.hwnd;let token=self.operation_generation;std::thread::spawn(move||{let r=privacy::hello_verify(hwnd);let _=send.send(match r{Ok(b)=>Event::Unlocked(token,b),Err(e)=>Event::Error(token,format!("Windows Hello: {e}"))});ctx.request_repaint();});}if Instant::now()<self.retry_at{ui.label("Před dalším pokusem chvíli vyčkejte.");}}},
+            Dialog::Rename=>{ui.label("Změní se jen název souboru; příponu zachovejte.");let r=ui.add(egui::TextEdit::singleline(&mut self.rename).desired_width(f32::INFINITY));if ui.button("Přejmenovat").clicked()||(r.lost_focus()&&ui.input(|i|i.key_pressed(egui::Key::Enter))){if let Some(p)=self.path.clone().filter(|p|self.allowed(p)){let name=self.rename.clone();let send=self.send.clone();let ctx=ctx.clone();self.busy=true;let token=self.operation_generation;std::thread::spawn(move||{let _=send.send(Event::Moved(token,crate::files::rename_photo(&p,&name).map_err(|e|e.to_string())));ctx.request_repaint();});self.dialog=Dialog::None;}}},
             Dialog::Move=>{ui.label("Existující soubor se nikdy nepřepíše.");ui.add(egui::TextEdit::singleline(&mut self.move_target).hint_text("Cílová složka"));let recent=self.config.move_folders.clone();for p in recent.into_iter().filter(|p|self.allowed(p)).collect::<Vec<_>>(){if ui.button(p.display().to_string()).clicked(){self.move_target=p.display().to_string();}}
-                if ui.button("Přesunout").clicked(){if let Some(p)=self.path.clone().filter(|p|self.allowed(p)){let folder=PathBuf::from(&self.move_target);if !self.allowed(&folder){self.status="Cílová složka je zamčená".into();}else{Settings::remember(&mut self.config.move_folders,folder.clone());self.save();let send=self.send.clone();let ctx=ctx.clone();self.busy=true;std::thread::spawn(move||{let _=send.send(Event::Moved(crate::files::move_photo(&p,&folder).map_err(|e|e.to_string())));ctx.request_repaint();});self.dialog=Dialog::None;}}}},
-            Dialog::Slideshow=>{ui.label("Index .lumenview.sqlite se ukládá do kořene. Otevírá se jen aktuální a sousední položka.");if ui.button("Vybrat kořen slideshow…").clicked(){self.pick(true,true);self.dialog=Dialog::None;}ui.checkbox(&mut self.include_exif,"Nový sken: číst EXIF data pořízení (pomalejší)");let roots=self.config.slideshow_roots.clone();for root in roots.into_iter().filter(|p|self.allowed(p)).collect::<Vec<_>>(){ui.separator();ui.label(root.display().to_string());ui.horizontal(|ui|{if ui.button("Pokračovat").clicked(){self.open_catalog(root.clone(),false);self.dialog=Dialog::None;}if ui.button("Přeskenovat").clicked(){self.open_catalog(root.clone(),true);self.dialog=Dialog::None;}});}ui.separator();ui.label("Náhodně uloží nové pořadí. Otevření jej nezmění. Oblíbené nejdřív zachová pořadí uvnitř obou skupin.");if ui.button("Zrušit probíhající sken").clicked(){self.library.cancel.store(true,Ordering::Relaxed);}},
+                if ui.button("Přesunout").clicked(){if let Some(p)=self.path.clone().filter(|p|self.allowed(p)){let folder=PathBuf::from(&self.move_target);if !self.allowed(&folder){self.status="Cílová složka je zamčená".into();}else{Settings::remember(&mut self.config.move_folders,folder.clone());self.save();let send=self.send.clone();let ctx=ctx.clone();self.busy=true;let token=self.operation_generation;std::thread::spawn(move||{let _=send.send(Event::Moved(token,crate::files::move_photo(&p,&folder).map_err(|e|e.to_string())));ctx.request_repaint();});self.dialog=Dialog::None;}}}},
+            Dialog::Slideshow=>{ui.label("Index .lumenview.sqlite se ukládá do kořene. Otevírá se jen aktuální a sousední položka.");if ui.button("Vybrat kořen slideshow…").clicked(){self.pick(true,true);}ui.checkbox(&mut self.include_exif,"Nový sken: číst EXIF data pořízení (pomalejší)");let roots=self.config.slideshow_roots.clone();for root in roots.into_iter().filter(|p|self.allowed(p)).collect::<Vec<_>>(){ui.separator();ui.label(root.display().to_string());ui.horizontal(|ui|{if ui.button("Pokračovat").clicked(){self.open_catalog(root.clone(),false);self.dialog=Dialog::None;}if ui.button("Přeskenovat").clicked(){self.open_catalog(root.clone(),true);self.dialog=Dialog::None;}});}ui.separator();ui.label("Náhodně uloží nové pořadí. Otevření jej nezmění. Oblíbené nejdřív zachová pořadí uvnitř obou skupin.");if ui.button("Zrušit probíhající sken").clicked(){self.library.cancel.store(true,Ordering::Relaxed);}},
             Dialog::Help=>{egui::Grid::new("shortcuts").striped(true).show(ui,|ui|{for(k,a)in[("Ctrl+O / Ctrl+Shift+O","Obrázek / složka"),("← → / Page Up, Down","Předchozí / další"),("Home / End","První / poslední"),("0 / 1","Fit / skutečné 1:1"),("Kolečko / tažení","Zoom obrázku / posun"),("F / F2 / M","Oblíbená / název / přesun"),("R / Shift+R","JPEG EXIF vpravo / vlevo"),("Mezerník / S","Přehrávat / indexy"),("H / F11 / Esc","Overlay / fullscreen / návrat"),("Ctrl+L","Zamknout soukromé složky"),("Tab / Shift+Tab / Enter","Fokus / aktivace")]{ui.label(RichText::new(k).color(GOLD));ui.label(a);ui.end_row();}});},_=>{}
-        }ui.separator();ui.label(RichText::new(&self.status).weak());});if !open{self.dialog=Dialog::None;self.pin.clear();self.pin_confirm.clear();self.save();}
+        }ui.separator();ui.label(RichText::new(&self.status).weak());});if !open{self.dialog=Dialog::None;self.browse_clear();self.pin.clear();self.pin_confirm.clear();self.save();}
     }
 }
 impl eframe::App for Viewer {
