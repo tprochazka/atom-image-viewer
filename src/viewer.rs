@@ -653,14 +653,9 @@ impl Viewer {
             self.set_fullscreen(ctx, !self.config.fullscreen);
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.dialog = Dialog::None;
-            self.pin.clear();
-            self.pin_confirm.clear();
-            self.browse_clear();
-            self.overlay = true;
-            if self.config.fullscreen {
-                self.set_fullscreen(ctx, false);
-            }
+            self.save();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
         }
         if self.dialog != Dialog::None || ctx.egui_wants_keyboard_input() {
             return;
@@ -989,7 +984,7 @@ if Instant::now()<self.retry_at{ui.label("Před dalším pokusem chvíli vyčkej
                 if ui.button("Přesunout").clicked()&& let Some(p)=self.path.clone().filter(|p|self.displayed_path.as_ref()==Some(p)&&self.allowed(p)){let folder=PathBuf::from(&self.move_target);if !self.allowed(&folder){self.status="Cílová složka je zamčená".into();}else{Settings::remember(&mut self.config.move_folders,folder.clone());self.save();let send=self.send.clone();let ctx=ctx.clone();self.busy=true;let token=self.operation_generation;std::thread::spawn(move||{let _=send.send(Event::Moved(token,p.clone(),crate::files::move_photo(&p,&folder).map_err(|e|e.to_string())));ctx.request_repaint();});self.dialog=Dialog::None;}}},
             Dialog::Slideshow=>{ui.label("Index .lumenview.sqlite se ukládá do kořene. Otevírá se jen aktuální a sousední položka.");if ui.button("Vybrat kořen slideshow…").clicked(){self.pick(true,true);}ui.checkbox(&mut self.include_exif,"Nový sken: číst EXIF data pořízení (pomalejší)");let roots=self.config.slideshow_roots.clone();for root in roots.into_iter().filter(|p|self.allowed(p)).collect::<Vec<_>>(){ui.separator();ui.label(root.display().to_string());ui.horizontal(|ui|{if ui.button("Pokračovat").clicked(){self.open_catalog(root.clone(),false);self.dialog=Dialog::None;}
 if ui.button("Přeskenovat").clicked(){self.open_catalog(root.clone(),true);self.dialog=Dialog::None;}});}ui.separator();ui.label("Náhodně uloží nové pořadí. Otevření jej nezmění. Oblíbené nejdřív zachová pořadí uvnitř obou skupin.");if ui.button("Zrušit probíhající sken").clicked(){self.library.cancel.store(true,Ordering::Relaxed);}},
-            Dialog::Help=>{egui::Grid::new("shortcuts").striped(true).show(ui,|ui|{for(k,a)in[("Ctrl+O / Ctrl+Shift+O","Obrázek / složka"),("← → / Page Up, Down","Předchozí / další"),("Home / End","První / poslední"),("0 / 1","Fit / skutečné 1:1"),("Kolečko / tažení","Zoom obrázku / posun"),("F / F2 / M","Oblíbená / název / přesun"),("R / Shift+R","JPEG EXIF vpravo / vlevo"),("Mezerník / S","Přehrávat / indexy"),("H / F11 / Esc","Overlay / fullscreen / návrat"),("Ctrl+L","Zamknout soukromé složky"),("Tab / Shift+Tab / Enter","Fokus / aktivace")]{ui.label(RichText::new(k).color(GOLD));ui.label(a);ui.end_row();}});},_=>{}
+            Dialog::Help=>{egui::Grid::new("shortcuts").striped(true).show(ui,|ui|{for(k,a)in[("Ctrl+O / Ctrl+Shift+O","Obrázek / složka"),("← → / Page Up, Down","Předchozí / další"),("Home / End","První / poslední"),("0 / 1","Fit / skutečné 1:1"),("Kolečko / tažení","Zoom obrázku / posun"),("F / F2 / M","Oblíbená / název / přesun"),("R / Shift+R","JPEG EXIF vpravo / vlevo"),("Mezerník / S","Přehrávat / indexy"),("H / F11 / Esc","Overlay / fullscreen / zavřít"),("Ctrl+L","Zamknout soukromé složky"),("Tab / Shift+Tab / Enter","Fokus / aktivace")]{ui.label(RichText::new(k).color(GOLD));ui.label(a);ui.end_row();}});},_=>{}
         }ui.separator();ui.label(RichText::new(&self.status).weak());});
         if !open {
             self.dialog = Dialog::None;
