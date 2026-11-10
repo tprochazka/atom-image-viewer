@@ -137,6 +137,7 @@ pub struct MixedView {
     pub path: Option<PathBuf>,
     pub next: Vec<PathBuf>,
     pub total: u64,
+    pub collection_total: u64,
     pub position: u64,
     pub root: PathBuf,
 }
@@ -469,6 +470,12 @@ impl MixedSlideshow {
             path,
             next,
             total: source.db.len(),
+            collection_total: self
+                .sources
+                .iter()
+                .filter(|s| allowed(policy, &s.root))
+                .map(|s| s.db.len())
+                .sum(),
             position: p.position,
             root: p.root.clone(),
         })
@@ -782,6 +789,7 @@ mod tests {
         let (_dir, roots) = fixture();
         let policy = policy();
         let mut mix = open(&roots, [1, 1], &policy);
+        assert_eq!(mix.view(&policy).unwrap().collection_total, 8);
         let current = mix.view(&policy).unwrap().path;
         mix.configure_source(&roots[0], SlideshowOrder::Name, true, false, &policy)
             .unwrap();

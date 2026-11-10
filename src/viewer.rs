@@ -36,6 +36,7 @@ enum BrowseResult {
     Error,
 }
 enum Event {
+    SourceOrders(Vec<(PathBuf, SlideshowOrder, bool)>),
     Listing(u64, BrowseResult),
     FolderPicked(u64, u64, bool, Result<Option<PathBuf>, String>),
     Moved(u64, PathBuf, Result<PathBuf, String>),
@@ -133,6 +134,7 @@ struct Viewer {
     pan: Vec2,
     ui_zoom: f32,
     include_exif: bool,
+    resolving_source_orders: bool,
     started: Instant,
     first_drawn: bool,
     animation: Option<crate::animation::Stream>,
@@ -227,6 +229,7 @@ impl Viewer {
             pan: Vec2::ZERO,
             ui_zoom,
             include_exif: false,
+            resolving_source_orders: false,
             started: Instant::now(),
             first_drawn: false,
             animation: None,
@@ -434,6 +437,37 @@ impl Viewer {
         }
     }
 
+    fn resolve_source_orders(&mut self) {
+        if self.resolving_source_orders {
+            return;
+        }
+        let roots: Vec<_> = self
+            .config
+            .slideshow_sources
+            .iter()
+            .filter(|s| s.order == SlideshowOrder::Stored && self.allowed(&s.root))
+            .map(|s| s.root.clone())
+            .collect();
+        if roots.is_empty() {
+            return;
+        }
+        self.resolving_source_orders = true;
+        let policy = self.policy.clone();
+        let send = self.send.clone();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let mut orders = Vec::new();
+            for root in roots {
+                if policy.read().is_ok_and(|p| p.allows(&root)) {
+                    let (order, descending) = SlideshowOrder::read_legacy(&root);
+                    orders.push((root, order, descending));
+                }
+            }
+            let _ = send.send(Event::SourceOrders(orders));
+            ctx.request_repaint();
+        });
+    }
+
     fn set_playing(&mut self, playing: bool) {
         self.playing = playing;
         if playing {
@@ -441,6 +475,17 @@ impl Viewer {
         }
         self.slideshow_at = Instant::now();
         self.save();
+    }
+    fn start_selected_slideshow(&mut self) {
+        if !self.collection_active || !self.view.as_ref().is_some_and(|v| v.mixed) {
+            if self.mix_sources().is_empty() {
+                self.playing = false;
+                self.status = "Zapněte alespoň jednu složku slideshow s nenulovou vahou".into();
+                return;
+            }
+            self.open_mixed();
+        }
+        self.set_playing(true);
     }
     fn interval_control(&mut self, ui: &mut egui::Ui) {
         if ui
@@ -638,6 +683,21 @@ impl Viewer {
     fn drain(&mut self) {
         while let Ok(e) = self.events.try_recv() {
             match e {
+                Event::SourceOrders(orders) => {
+                    self.resolving_source_orders = false;
+                    for (root, order, descending) in orders {
+                        if self.allowed(&root)
+                            && let Some(source) =
+                                self.config.slideshow_sources.iter_mut().find(|s| {
+                                    same_folder(&s.root, &root) && s.order == SlideshowOrder::Stored
+                                })
+                        {
+                            source.order = order;
+                            source.descending = descending;
+                        }
+                    }
+                    self.save();
+                }
                 Event::Listing(token, result)
                     if token == self.browse_generation && self.dialog == Dialog::Browse =>
                 {
@@ -1093,9 +1153,14 @@ impl Viewer {
                         });
                         ui.horizontal_wrapped(|ui| {
                             if let Some(v) = &self.view {
+                                if let Some(total) = v.collection_total {
+                                    ui.label(RichText::new(format!("Kolekce: {total} fotek")).color(GOLD))
+                                        .on_hover_text("Součet položek v indexech zapnutých zdrojů; váha počet fotografií nemění.");
+                                }
                                 ui.label(
                                     RichText::new(format!(
-                                        "{} / {}",
+                                        "{}{} / {}",
+                                        if v.mixed { "Ve zdroji: " } else { "" },
                                         v.position + u64::from(v.total > 0),
                                         v.total
                                     ))
@@ -1192,8 +1257,8 @@ if Instant::now()<self.retry_at{ui.label("Před dalším pokusem chvíli vyčkej
                     let old = self.config.slideshow_mode;
                     ui.selectable_value(&mut self.config.slideshow_mode, SlideshowMode::Manual, "Ručně");
                     ui.selectable_value(&mut self.config.slideshow_mode, SlideshowMode::Automatic, "Automaticky");
-                    if old != self.config.slideshow_mode { self.playing = self.config.slideshow_mode == SlideshowMode::Automatic; self.slideshow_at = Instant::now(); self.save(); }
-                    if ui.button(if self.playing { "Pauza" } else { "Spustit" }).clicked() { self.set_playing(!self.playing); }
+                    if old != self.config.slideshow_mode { if self.config.slideshow_mode == SlideshowMode::Automatic { self.start_selected_slideshow(); } else { self.playing = false; self.slideshow_at = Instant::now(); self.save(); } }
+                    if ui.button(if self.playing && self.collection_active { "Pauza" } else { "Spustit" }).clicked() { if self.playing && self.collection_active { self.set_playing(false); } else { self.start_selected_slideshow(); } }
                 });
                 self.interval_control(ui);
                 if let Some(p) = &self.path && let Some(parent) = p.parent() { ui.label(format!("Aktivní složka: {}", display_path(parent))); }
@@ -1256,6 +1321,7 @@ impl eframe::App for Viewer {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.drain();
+        self.resolve_source_orders();
         self.keyboard(&ctx);
         while let Some(command) = self.media_keys.poll() {
             if ctx.input(|i| i.viewport().focused == Some(true))

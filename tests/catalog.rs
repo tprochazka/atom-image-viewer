@@ -1,6 +1,35 @@
 use atom_image_viewer::catalog::{Catalog, CatalogOrder};
 use std::sync::atomic::AtomicBool;
 #[test]
+fn retired_stored_rule_resolves_without_modifying_index() -> anyhow::Result<()> {
+    use atom_image_viewer::slideshow_options::SlideshowOrder;
+    let dir = tempfile::tempdir()?;
+    for name in ["a.jpg", "b.jpg", "c.jpg"] {
+        std::fs::write(dir.path().join(name), b"x")?;
+    }
+    Catalog::build(dir.path(), false, |_| {}, &AtomicBool::new(false))?;
+    let mut db = Catalog::open(dir.path())?;
+    for (order, expected, descending) in [
+        (CatalogOrder::Shuffle, SlideshowOrder::Random, false),
+        (CatalogOrder::Modified, SlideshowOrder::Modified, true),
+    ] {
+        db.reorder(order, descending)?;
+        let before = std::fs::read(db.path())?;
+        assert_eq!(
+            SlideshowOrder::read_legacy(dir.path()),
+            (expected, descending)
+        );
+        assert_eq!(std::fs::read(db.path())?, before);
+    }
+    let missing = dir.path().join("missing");
+    assert_eq!(
+        SlideshowOrder::read_legacy(&missing),
+        (SlideshowOrder::Name, false)
+    );
+    assert!(!missing.join(".lumenview.sqlite").exists());
+    Ok(())
+}
+#[test]
 fn catalog_resume_shuffle_unicode_and_failed_build() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path().join("photos");

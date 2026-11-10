@@ -3,8 +3,9 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SlideshowOrder {
-    #[default]
+    // Read compatibility only; never offered as a selectable rule.
     Stored,
+    #[default]
     Name,
     Modified,
     Created,
@@ -14,8 +15,7 @@ pub enum SlideshowOrder {
     Favorites,
 }
 impl SlideshowOrder {
-    pub const ALL: [Self; 8] = [
-        Self::Stored,
+    pub const ALL: [Self; 7] = [
         Self::Name,
         Self::Modified,
         Self::Created,
@@ -26,7 +26,7 @@ impl SlideshowOrder {
     ];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Stored => "Uložené pořadí",
+            Self::Stored => "Načítání řazení…",
             Self::Name => "Název",
             Self::Modified => "Datum změny",
             Self::Created => "Vytvoření souboru",
@@ -35,6 +35,28 @@ impl SlideshowOrder {
             Self::Random => "Náhodně",
             Self::Favorites => "Oblíbené nejdřív",
         }
+    }
+    /// Resolve the retired option from existing metadata without changing the index.
+    pub fn read_legacy(root: &std::path::Path) -> (Self, bool) {
+        let Some((order, descending)) = crate::catalog::Catalog::open(root)
+            .and_then(|db| db.stored_order())
+            .ok()
+            .flatten()
+        else {
+            return (Self::Name, false);
+        };
+        (
+            match order {
+                CatalogOrder::Name => Self::Name,
+                CatalogOrder::Modified => Self::Modified,
+                CatalogOrder::Created => Self::Created,
+                CatalogOrder::Exif => Self::Exif,
+                CatalogOrder::Size => Self::Size,
+                CatalogOrder::Shuffle => Self::Random,
+                CatalogOrder::Favorites => Self::Favorites,
+            },
+            descending,
+        )
     }
     pub fn catalog_order(self) -> Option<CatalogOrder> {
         Some(match self {

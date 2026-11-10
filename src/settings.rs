@@ -10,8 +10,12 @@ pub struct SlideshowSource {
     pub root: PathBuf,
     pub weight: u32,
     pub enabled: bool,
+    #[serde(default = "legacy_slideshow_order")]
     pub order: SlideshowOrder,
     pub descending: bool,
+}
+fn legacy_slideshow_order() -> SlideshowOrder {
+    SlideshowOrder::Stored
 }
 impl Default for SlideshowSource {
     fn default() -> Self {
@@ -19,7 +23,7 @@ impl Default for SlideshowSource {
             root: PathBuf::new(),
             weight: 50,
             enabled: true,
-            order: SlideshowOrder::Stored,
+            order: SlideshowOrder::Name,
             descending: false,
         }
     }
@@ -98,6 +102,7 @@ impl Settings {
                 self.slideshow_sources.push(SlideshowSource {
                     root: root.clone(),
                     enabled: false,
+                    order: SlideshowOrder::Stored,
                     ..Default::default()
                 });
                 changed = true;
