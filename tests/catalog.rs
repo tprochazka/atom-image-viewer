@@ -80,3 +80,49 @@ fn private_subtrees_and_favorites() -> anyhow::Result<()> {
     assert_eq!(c.get(1)?.unwrap(), root.join("b.jpg"));
     Ok(())
 }
+
+#[test]
+fn relocation_preserves_order_favorites_and_persists_removal() -> anyhow::Result<()> {
+    let d = tempfile::tempdir()?;
+    let root = d.path().join("photos");
+    std::fs::create_dir(&root)?;
+    for name in ["a.jpg", "b.jpg", "c.jpg"] {
+        std::fs::write(root.join(name), b"x")?;
+    }
+    Catalog::build(&root, false, |_| {}, &AtomicBool::new(false))?;
+    let mut c = Catalog::open(&root)?;
+    c.set_favorite(&root.join("b.jpg"), true)?;
+    c.set_position(2)?;
+    std::fs::rename(root.join("b.jpg"), root.join("z.jpg"))?;
+    c.relocate(&root.join("b.jpg"), &root.join("z.jpg"))?;
+    assert_eq!(c.get(1)?, Some(root.join("z.jpg")));
+    assert_eq!(c.position(), 2);
+    drop(c);
+    let mut c = Catalog::open(&root)?;
+    c.reorder(CatalogOrder::Favorites, false)?;
+    assert_eq!(c.get(0)?, Some(root.join("z.jpg")));
+    c.set_position(2)?;
+    let outside = d.path().join("moved.jpg");
+    std::fs::rename(root.join("z.jpg"), &outside)?;
+    c.relocate(&root.join("z.jpg"), &outside)?;
+    assert_eq!(c.len(), 2);
+    assert_eq!(c.position(), 1);
+    assert_eq!(c.get(0)?, Some(root.join("a.jpg")));
+    assert_eq!(c.get(1)?, Some(root.join("c.jpg")));
+    drop(c);
+    let c = Catalog::open(&root)?;
+    assert_eq!(c.len(), 2);
+    assert_eq!(c.position(), 1);
+    Ok(())
+}
+
+#[test]
+fn open_rejects_missing_and_unrecognized_database() -> anyhow::Result<()> {
+    let d = tempfile::tempdir()?;
+    let db = d.path().join("missing.sqlite");
+    assert!(Catalog::open_at(d.path(), &db).is_err());
+    assert!(!db.exists());
+    drop(rusqlite::Connection::open(&db)?);
+    assert!(Catalog::open_at(d.path(), &db).is_err());
+    Ok(())
+}

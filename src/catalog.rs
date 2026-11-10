@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, bail};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
@@ -91,8 +91,16 @@ impl Catalog {
         Self::open_at(root, &root.join(".lumenview.sqlite"))
     }
     pub fn open_at(root: &Path, db: &Path) -> Result<Self> {
-        let conn = Connection::open(db)?;
-        conn.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA busy_timeout=5000;")?;
+        let conn = Connection::open_with_flags(
+            db,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.execute_batch("PRAGMA busy_timeout=5000; PRAGMA cache_size=-2048;")?;
+        let application_id: i64 = conn.query_row("PRAGMA application_id", [], |r| r.get(0))?;
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if application_id != 0x4c564341 || version != 1 {
+            bail!("Unsupported catalog database")
+        }
         let count: i64 = conn.query_row("SELECT count(*) FROM ordering", [], |r| r.get(0))?;
         Ok(Self {
             root: root.to_path_buf(),
@@ -157,7 +165,7 @@ impl Catalog {
             .prefix(".lumenview-build-")
             .tempfile_in(parent)?;
         let mut conn = Connection::open(temp.path())?;
-        conn.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; CREATE TABLE entries(id INTEGER PRIMARY KEY, path BLOB NOT NULL UNIQUE, name TEXT NOT NULL, modified INTEGER, created INTEGER, exif TEXT, size INTEGER NOT NULL, random INTEGER NOT NULL, favorite INTEGER NOT NULL DEFAULT 0); CREATE TABLE ordering(position INTEGER PRIMARY KEY, entry_id INTEGER NOT NULL); CREATE TABLE settings(key TEXT PRIMARY KEY, value INTEGER NOT NULL); INSERT INTO settings VALUES('position',0);")?;
+        conn.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA cache_size=-2048; PRAGMA application_id=1280721729; PRAGMA user_version=1; CREATE TABLE entries(id INTEGER PRIMARY KEY, path BLOB NOT NULL UNIQUE, name TEXT NOT NULL, modified INTEGER, created INTEGER, exif TEXT, size INTEGER NOT NULL, random INTEGER NOT NULL, favorite INTEGER NOT NULL DEFAULT 0); CREATE INDEX entries_favorite ON entries(favorite) WHERE favorite<>0; CREATE TABLE ordering(position INTEGER PRIMARY KEY, entry_id INTEGER NOT NULL); CREATE TABLE settings(key TEXT PRIMARY KEY, value INTEGER NOT NULL); INSERT INTO settings VALUES('position',0);")?;
         let tx = conn.transaction()?;
         let mut count = 0;
         {
@@ -244,6 +252,93 @@ impl Catalog {
             Ok(self.root.join(p))
         })
         .transpose()
+    }
+    /// Update the catalog after a successful filesystem move, preserving its current order.
+    pub fn relocate(&mut self, old: &Path, new: &Path) -> Result<()> {
+        fn resolved(path: &Path) -> Result<PathBuf> {
+            if !path.is_absolute()
+                || path.components().any(|c| {
+                    matches!(
+                        c,
+                        std::path::Component::ParentDir | std::path::Component::CurDir
+                    )
+                })
+            {
+                bail!("Unsafe catalog relocation path")
+            }
+            let name = path.file_name().context("Relocation needs a file name")?;
+            Ok(path
+                .parent()
+                .context("Relocation needs a parent")?
+                .canonicalize()?
+                .join(name))
+        }
+        let root = self.root.canonicalize()?;
+        let old = resolved(old)?;
+        let new = resolved(new)?;
+        let relative_old = old
+            .strip_prefix(&root)
+            .context("Old path is outside catalog root")?;
+        if relative_old
+            .components()
+            .any(|c| !matches!(c, std::path::Component::Normal(_)))
+        {
+            bail!("Unsafe catalog relocation path")
+        }
+        let relative_new = new.strip_prefix(&root).ok();
+        let metadata = if relative_new.is_some() {
+            Some(std::fs::metadata(&new)?)
+        } else {
+            None
+        };
+        let tx = self.conn.transaction()?;
+        let id: i64 = tx
+            .query_row(
+                "SELECT id FROM entries WHERE path=?",
+                [encode(relative_old)],
+                |r| r.get(0),
+            )
+            .optional()?
+            .context("Old path is not in catalog")?;
+        if let (Some(relative), Some(meta)) = (relative_new, metadata) {
+            if relative
+                .components()
+                .any(|c| !matches!(c, std::path::Component::Normal(_)))
+            {
+                bail!("Unsafe catalog relocation path")
+            }
+            if !meta.is_file() {
+                bail!("Relocation destination is not a file")
+            }
+            #[cfg(windows)]
+            if tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM entries WHERE name=? AND id<>?)",
+                params![relative.to_string_lossy().to_lowercase(), id],
+                |r| r.get::<_, bool>(0),
+            )? {
+                bail!("Relocation destination already belongs to another entry")
+            }
+            tx.execute(
+                "UPDATE entries SET path=?, name=?, modified=?, created=?, size=? WHERE id=?",
+                params![
+                    encode(relative),
+                    relative.to_string_lossy().to_lowercase(),
+                    seconds(meta.modified()),
+                    seconds(meta.created()),
+                    meta.len() as i64,
+                    id
+                ],
+            )?;
+        } else {
+            tx.execute("DELETE FROM ordering WHERE entry_id=?", [id])?;
+            tx.execute("DELETE FROM entries WHERE id=?", [id])?;
+            tx.execute_batch("CREATE TEMP TABLE remaining_order AS SELECT entry_id FROM ordering ORDER BY position; DELETE FROM ordering; INSERT INTO ordering SELECT row_number() OVER ()-1, entry_id FROM remaining_order; DROP TABLE remaining_order; UPDATE settings SET value=min(value, max((SELECT count(*) FROM ordering)-1, 0)) WHERE key='position';")?;
+        }
+        tx.commit()?;
+        if relative_new.is_none() {
+            self.count -= 1;
+        }
+        Ok(())
     }
     pub fn set_favorite(&mut self, path: &Path, favorite: bool) -> Result<()> {
         let relative = path
