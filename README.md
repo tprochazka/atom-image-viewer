@@ -1,4 +1,6 @@
-# LumenView
+# ATomImageViewer
+
+Výrobce: **ATomSoft**. Dřívější vývojový název byl LumenView.
 
 Malý desktopový prohlížeč fotografií pro Windows. Vlastní implementace v Rustu, inspirovaná výsledky průzkumu; kód cizích prohlížečů nebyl převzat.
 
@@ -11,14 +13,28 @@ Malý desktopový prohlížeč fotografií pro Windows. Vlastní implementace v 
 Aktuální stabilní Rust ověřený 10. 11. 2026: **1.99.1**. Toolchain je připnutý; závislosti aplikace uzamyká Cargo.lock. Windows x64, MSVC build tools. Nativní závislost SQLite se sestavuje automaticky; vcpkg ani univerzální video kodeky nejsou potřeba.
 
 ```powershell
-cargo build --release --bin lumenview
+cargo build --release --locked --bin ATomImageViewer
 # Lokální ZIP s potřebným MSVC runtime:
 ./scripts/package.ps1
-cargo run --release -- "C:\Fotky\obrazek.jpg"
-cargo run --release -- --slideshow "D:\Fotky"
+cargo run --release --bin ATomImageViewer -- "C:\Fotky\obrazek.jpg"
+cargo run --release --bin ATomImageViewer -- --slideshow "D:\Fotky"
 ```
 
 `--slideshow` otevře index, tlačítko Spustit nebo mezerník zapne automatické přecházení. Při prvním otevření kořene vznikne `.lumenview.sqlite`; další otevření jej neskenuje. Nové zamíchání se provede pouze výslovnou volbou Náhodně. Aktuální pozice je průběžně uložená lokálně, takže NAS nevyžaduje zápis při každé změně snímku.
+
+## Release instalace a asociace Windows
+
+```powershell
+./Build-Release.ps1
+# Bez spuštění po instalaci; volitelně otevřít Windows Výchozí aplikace:
+./Build-Release.ps1 -NoStart -OpenDefaultApps
+```
+
+Skript sestaví uzamčený release (standardně jeden build job), připraví balíček, ověří jeho kopii a registruje instalovaný EXE v `%LOCALAPPDATA%\Programs\ATomSoft\ImageViewer\ATomImageViewer.exe`. Při problému vrací předchozí instalaci; běžící instanci standardně neukončuje. `-StopRunning` ji výslovně povolí ukončit, `-Jobs` nastaví souběžnost a `-SkipBuild` použije existující release. Balíček je `dist/ATomImageViewer/ATomImageViewer.exe` a ZIP `ATomImageViewer-win-x64.zip`. Finální instalace a volba výchozí aplikace čekají na ověření.
+
+Identita v [app-identity.json](app-identity.json) odděluje zobrazovaný název od stabilních ID `ATomSoft.ATomImageViewer` a `ATomSoft.ATomImageViewer.Image`. Při změně zobrazovaného názvu se ID nemění; při změně složky nebo EXE je nutná migrace registrovaných příkazů a zachování starých ProgID jako aliasů pro existující volby. Staré `LumenView.Image` a `Applications/lumenview.exe` jsou směrovány na nový stabilní EXE; starý záznam RegisteredApplications se odstraní jen při potvrzeném vlastnictví. Registrace neupravuje ani nepočítá hash chráněného UserChoice. Výchozí aplikaci vybírá uživatel v [Nastavení Windows](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-default-apps-settings); viz též [platforma výchozích aplikací](https://learn.microsoft.com/en-us/windows/apps/develop/launch/default-apps-platform).
+
+Nastavení se ukládá do `%APPDATA%\ATomSoft\ImageViewer`; bezpečná migrace předchozí konfigurace LumenView zahrnuje oblíbené, soukromí a PIN i soubory pozice a zachovává zdroj. Migrace čeká na konečné ověření.
 
 ## Ovládání
 
@@ -43,7 +59,7 @@ cargo fmt --all -- --check
 cargo run --release --no-default-features --bin catalog-bench -- "D:\Fotky"
 ```
 
-Benchmark bez `--db` používá dočasnou lokální databázi a nemění fotografie. Měření uložená v `benchmarks/` rozlišují databázi na lokálním disku a na NASu; nejde o obecný důkaz absolutně nejrychlejší možné implementace.
+Benchmark bez `--db` používá dočasnou lokální databázi a nemění fotografie. Historická měření LumenView v `benchmarks/` nebyla provedena s nově přejmenovaným EXE. Měření rozlišují databázi na lokálním disku a na NASu; nejde o obecný důkaz absolutně nejrychlejší možné implementace.
 
 Vývojové GUI zkoušky používají vlastní syntetické soubory a oddělené nastavení přes `LUMENVIEW_CONFIG_DIR`. `examples/prepare_demo.rs` připravuje pouze takovou existující sadu. Diagnostické proměnné `LUMENVIEW_METRICS`, `LUMENVIEW_ANIMATION_METRICS` a `LUMENVIEW_ADAPTER_METRICS` jsou volitelné a v běžném provozu nevytvářejí logy ani telemetrii.
 
