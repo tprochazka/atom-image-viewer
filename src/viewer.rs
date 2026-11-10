@@ -330,6 +330,13 @@ impl Viewer {
             });
         }
         Settings::remember(&mut self.config.slideshow_roots, root.clone());
+        let source = self
+            .config
+            .slideshow_sources
+            .iter()
+            .find(|s| same_folder(&s.root, &root))
+            .cloned()
+            .unwrap();
         self.save();
         self.status = if scan {
             "Skenování složek…"
@@ -340,7 +347,9 @@ impl Viewer {
         self.command(Command::Catalog {
             root,
             scan,
-            exif: self.include_exif,
+            exif: self.include_exif || source.order == SlideshowOrder::Exif,
+            order: source.order,
+            descending: source.descending,
             favorites: self.config.favorites.clone(),
         });
     }

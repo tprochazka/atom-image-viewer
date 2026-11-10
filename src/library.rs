@@ -76,6 +76,8 @@ pub enum Command {
         root: PathBuf,
         scan: bool,
         exif: bool,
+        order: SlideshowOrder,
+        descending: bool,
         favorites: Vec<PathBuf>,
     },
     Mix {
@@ -347,6 +349,8 @@ impl Worker {
                                 root,
                                 scan,
                                 exif,
+                                order,
+                                descending,
                                 favorites,
                             } => {
                                 anyhow::ensure!(
@@ -366,7 +370,7 @@ impl Worker {
                                 if scan || !root.join(".lumenview.sqlite").exists() {
                                     Catalog::build_filtered(
                                         &root,
-                                        exif,
+                                        exif || order == SlideshowOrder::Exif,
                                         |n| {
                                             scan_progress.store(n, Ordering::Relaxed);
                                             ctx.request_repaint();
@@ -377,12 +381,15 @@ impl Worker {
                                 }
                                 let mut db = Catalog::open(&root)?;
                                 db.set_favorites(&favorites)?;
-                                let pos = resume
-                                    .as_ref()
-                                    .and_then(|path| db.position_of(path).ok().flatten())
-                                    .unwrap_or_else(|| {
-                                        load_cursor(&root).min(db.len().saturating_sub(1))
-                                    });
+                                if let Some(path) = resume.as_ref()
+                                    && let Some(position) = db.position_of(path)?
+                                {
+                                    save_cursor(&root, position);
+                                }
+                                crate::slideshow::configure_order(
+                                    &mut db, &root, order, descending, false,
+                                )?;
+                                let pos = load_cursor(&root).min(db.len().saturating_sub(1));
                                 save_cursor(&root, pos);
                                 session = Session::Index { root, db, pos };
                             }
