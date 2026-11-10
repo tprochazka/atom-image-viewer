@@ -57,9 +57,11 @@ pub fn run() -> eframe::Result {
     }
     let slide = args.first().is_some_and(|s| s == "--slideshow");
     let path = args.get(usize::from(slide)).map(PathBuf::from);
+    let config = Settings::load();
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         viewport: egui::ViewportBuilder::default()
+            .with_fullscreen(config.fullscreen)
             .with_title(&crate::identity::app().display_name)
             .with_inner_size([1280.0, 820.0])
             .with_min_inner_size([760.0, 520.0]),
@@ -69,7 +71,7 @@ pub fn run() -> eframe::Result {
         &crate::identity::app().app_id,
         options,
         Box::new(move |cc| {
-            let mut app = Viewer::new(cc, path, slide);
+            let mut app = Viewer::new(cc, path, slide, config);
             app.started = started;
             Ok(Box::new(app))
         }),
@@ -118,7 +120,6 @@ struct Viewer {
     fit: bool,
     zoom: f32,
     pan: Vec2,
-    fullscreen: bool,
     ui_zoom: f32,
     include_exif: bool,
     started: Instant,
@@ -128,7 +129,12 @@ struct Viewer {
     animation_count: u64,
 }
 impl Viewer {
-    fn new(cc: &eframe::CreationContext<'_>, path: Option<PathBuf>, slide: bool) -> Self {
+    fn new(
+        cc: &eframe::CreationContext<'_>,
+        path: Option<PathBuf>,
+        slide: bool,
+        config: Settings,
+    ) -> Self {
         if let (Some(state), Some(path)) = (
             &cc.wgpu_render_state,
             std::env::var_os("LUMENVIEW_ADAPTER_METRICS"),
@@ -148,7 +154,6 @@ impl Viewer {
             s.spacing.item_spacing = Vec2::new(10.0, 9.0);
             s.spacing.button_padding = Vec2::new(12.0, 8.0);
         });
-        let config = Settings::load();
         let ui_zoom = config.ui_zoom.clamp(0.65, 2.5);
         ctx.set_zoom_factor(ui_zoom);
         let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
@@ -207,7 +212,6 @@ impl Viewer {
             fit: true,
             zoom: 1.0,
             pan: Vec2::ZERO,
-            fullscreen: false,
             ui_zoom,
             include_exif: false,
             started: Instant::now(),
@@ -628,6 +632,11 @@ impl Viewer {
             self.dialog = Dialog::Rename;
         }
     }
+    fn set_fullscreen(&mut self, ctx: &egui::Context, fullscreen: bool) {
+        self.config.fullscreen = fullscreen;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(fullscreen));
+        self.save();
+    }
     fn keyboard(&mut self, ctx: &egui::Context) {
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::L)) {
             self.lock();
@@ -641,8 +650,7 @@ impl Viewer {
             self.pick(false, false);
         }
         if ctx.input(|i| i.key_pressed(egui::Key::F11)) {
-            self.fullscreen = !self.fullscreen;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+            self.set_fullscreen(ctx, !self.config.fullscreen);
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.dialog = Dialog::None;
@@ -650,9 +658,8 @@ impl Viewer {
             self.pin_confirm.clear();
             self.browse_clear();
             self.overlay = true;
-            if self.fullscreen {
-                self.fullscreen = false;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+            if self.config.fullscreen {
+                self.set_fullscreen(ctx, false);
             }
         }
         if self.dialog != Dialog::None || ctx.egui_wants_keyboard_input() {
@@ -878,10 +885,7 @@ impl Viewer {
                                 self.command(Command::Sort(self.sort, self.descending));
                             }
                             if ui.button("Celá obrazovka").on_hover_text("F11").clicked() {
-                                self.fullscreen = !self.fullscreen;
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(
-                                    self.fullscreen,
-                                ));
+                                self.set_fullscreen(ctx, !self.config.fullscreen);
                             }
                             if ui.button("Skrýt").on_hover_text("H").clicked() {
                                 self.overlay = false;

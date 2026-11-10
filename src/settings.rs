@@ -6,6 +6,7 @@ use std::{
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(default)]
 pub struct Settings {
+    pub fullscreen: bool,
     pub ui_zoom: f32,
     pub move_folders: Vec<PathBuf>,
     pub slideshow_roots: Vec<PathBuf>,
@@ -18,6 +19,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            fullscreen: true,
             ui_zoom: 1.0,
             move_folders: vec![],
             slideshow_roots: vec![],
@@ -136,6 +138,23 @@ fn copy_noclobber(destination: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fullscreen_defaults_to_true_for_existing_settings() {
+        let settings: Settings = serde_json::from_str(r#"{"ui_zoom": 1.2}"#).unwrap();
+        assert!(settings.fullscreen);
+    }
+
+    #[test]
+    fn windowed_mode_survives_settings_round_trip() {
+        let settings = Settings {
+            fullscreen: false,
+            ..Settings::default()
+        };
+        let json = serde_json::to_vec(&settings).unwrap();
+        let restored: Settings = serde_json::from_slice(&json).unwrap();
+        assert!(!restored.fullscreen);
+    }
 
     #[test]
     fn migrates_settings_and_cursor_without_altering_bytes() {
