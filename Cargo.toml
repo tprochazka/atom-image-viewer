@@ -1,0 +1,58 @@
+[package]
+name = "lumenview"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "A small GPU photo viewer and persistent, streaming slideshow catalog"
+default-run = "lumenview"
+
+[features]
+default = ["gui"]
+gui = ["dep:eframe", "dep:rfd", "dep:wgpu", "dep:winreg", "dep:windows", "dep:raw-window-handle", "dep:windows-future", "dep:pollster"]
+
+[dependencies]
+anyhow = "1"
+argon2 = "0.6"
+chrono = { version = "0.4.45", default-features = false, features = ["std", "clock", "serde"] }
+directories = "6.0.0"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff", "ico"] }
+kamadak-exif = "0.6.2"
+natord = "1.0.9"
+rand = "0.10.3"
+rusqlite = { version = "0.41.1", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3.27.0"
+walkdir = "2"
+eframe = { version = "0.37.0", default-features = false, features = ["default_fonts", "accesskit", "clipboard", "wgpu_no_default_features"], optional = true }
+rfd = { version = "0.18.0", optional = true }
+wgpu = { version = "30", default-features = false, features = ["std", "dx12", "wgsl"], optional = true }
+raw-window-handle = { version = "0.6", optional = true }
+pollster = { version = "1", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+winreg = { version = "0.56.0", optional = true }
+windows = { version = "0.62.2", features = ["Foundation", "Security_Credentials_UI", "Win32_Foundation", "Win32_System_WinRT"], optional = true }
+windows-future = { version = "0.3.2", optional = true }
+
+[[bin]]
+name = "lumenview"
+path = "src/main.rs"
+required-features = ["gui"]
+
+[[bin]]
+name = "catalog-bench"
+path = "src/bin/catalog_bench.rs"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+
+[profile.dev]
+debug = 0
+
+[profile.test]
+debug = 0

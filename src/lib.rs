@@ -1,0 +1,13 @@
+pub mod catalog;
+pub mod metadata;
+pub mod files;
+pub mod settings;
+pub mod privacy;
+#[cfg(feature = "gui")]
+pub mod media;
+#[cfg(feature = "gui")]
+pub mod library;
+#[cfg(feature = "gui")]
+pub mod viewer;
+#[cfg(feature = "gui")]
+pub mod windows;

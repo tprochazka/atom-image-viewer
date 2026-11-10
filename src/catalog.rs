@@ -1,0 +1,309 @@
+use anyhow::{Context, Result, bail};
+use rusqlite::{Connection, params};
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant, UNIX_EPOCH},
+};
+use walkdir::WalkDir;
+
+#[derive(Clone, Copy, Debug)]
+pub enum CatalogOrder {
+    Name,
+    Modified,
+    Created,
+    Exif,
+    Size,
+    Shuffle,
+    Favorites,
+}
+#[derive(Default, Debug)]
+pub struct ScanStats {
+    pub files: u64,
+    pub elapsed: Duration,
+}
+pub struct Catalog {
+    root: PathBuf,
+    path: PathBuf,
+    conn: Connection,
+    count: u64,
+}
+
+#[cfg(windows)]
+fn encode(path: &Path) -> Vec<u8> {
+    use std::os::windows::ffi::OsStrExt;
+    path.as_os_str()
+        .encode_wide()
+        .flat_map(u16::to_le_bytes)
+        .collect()
+}
+#[cfg(windows)]
+fn decode(bytes: &[u8]) -> Result<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    if bytes.len() % 2 != 0 {
+        bail!("Invalid catalog path")
+    }
+    Ok(std::ffi::OsString::from_wide(
+        &bytes
+            .chunks_exact(2)
+            .map(|x| u16::from_le_bytes([x[0], x[1]]))
+            .collect::<Vec<_>>(),
+    )
+    .into())
+}
+#[cfg(unix)]
+fn encode(path: &Path) -> Vec<u8> {
+    use std::os::unix::ffi::OsStrExt;
+    path.as_os_str().as_bytes().to_vec()
+}
+#[cfg(unix)]
+fn decode(bytes: &[u8]) -> Result<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    Ok(std::ffi::OsString::from_vec(bytes.to_vec()).into())
+}
+fn supported(p: &Path) -> bool {
+    crate::files::is_image(p)
+}
+fn seconds(t: std::io::Result<std::time::SystemTime>) -> Option<i64> {
+    t.ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_secs() as i64)
+}
+fn exif_date(p: &Path) -> Option<String> {
+    let f = std::fs::File::open(p).ok()?;
+    let mut r = std::io::BufReader::new(f);
+    let ex = exif::Reader::new().read_from_container(&mut r).ok()?;
+    let field = ex
+        .get_field(exif::Tag::DateTimeOriginal, exif::In::PRIMARY)
+        .or_else(|| ex.get_field(exif::Tag::DateTime, exif::In::PRIMARY))?;
+    match &field.value {
+        exif::Value::Ascii(v) => v.first().map(|x| {
+            String::from_utf8_lossy(x)
+                .trim_end_matches('\0')
+                .to_string()
+        }),
+        _ => None,
+    }
+}
+impl Catalog {
+    pub fn open(root: &Path) -> Result<Self> {
+        Self::open_at(root, &root.join(".lumenview.sqlite"))
+    }
+    pub fn open_at(root: &Path, db: &Path) -> Result<Self> {
+        let conn = Connection::open(db)?;
+        conn.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA busy_timeout=5000;")?;
+        let count: i64 = conn.query_row("SELECT count(*) FROM ordering", [], |r| r.get(0))?;
+        Ok(Self {
+            root: root.to_path_buf(),
+            path: db.to_path_buf(),
+            conn,
+            count: count as u64,
+        })
+    }
+    pub fn build(
+        root: &Path,
+        exif: bool,
+        progress: impl Fn(u64),
+        cancel: &AtomicBool,
+    ) -> Result<ScanStats> {
+        Self::build_at(
+            root,
+            &root.join(".lumenview.sqlite"),
+            exif,
+            progress,
+            cancel,
+        )
+    }
+    pub fn build_at(
+        root: &Path,
+        db: &Path,
+        exif: bool,
+        progress: impl Fn(u64),
+        cancel: &AtomicBool,
+    ) -> Result<ScanStats> {
+        Self::build_at_filtered(root, db, exif, progress, cancel, |_| true)
+    }
+    pub fn build_filtered(
+        root: &Path,
+        exif: bool,
+        progress: impl Fn(u64),
+        cancel: &AtomicBool,
+        allows: impl Fn(&Path) -> bool,
+    ) -> Result<ScanStats> {
+        Self::build_at_filtered(
+            root,
+            &root.join(".lumenview.sqlite"),
+            exif,
+            progress,
+            cancel,
+            allows,
+        )
+    }
+    pub fn build_at_filtered(
+        root: &Path,
+        db: &Path,
+        exif: bool,
+        progress: impl Fn(u64),
+        cancel: &AtomicBool,
+        allows: impl Fn(&Path) -> bool,
+    ) -> Result<ScanStats> {
+        let start = Instant::now();
+        if !root.is_dir() {
+            bail!("Catalog root is not a directory")
+        }
+        let parent = db.parent().context("Catalog needs a parent directory")?;
+        let temp = tempfile::Builder::new()
+            .prefix(".lumenview-build-")
+            .tempfile_in(parent)?;
+        let mut conn = Connection::open(temp.path())?;
+        conn.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; CREATE TABLE entries(id INTEGER PRIMARY KEY, path BLOB NOT NULL UNIQUE, name TEXT NOT NULL, modified INTEGER, created INTEGER, exif TEXT, size INTEGER NOT NULL, random INTEGER NOT NULL, favorite INTEGER NOT NULL DEFAULT 0); CREATE TABLE ordering(position INTEGER PRIMARY KEY, entry_id INTEGER NOT NULL); CREATE TABLE settings(key TEXT PRIMARY KEY, value INTEGER NOT NULL); INSERT INTO settings VALUES('position',0);")?;
+        let tx = conn.transaction()?;
+        let mut count = 0;
+        {
+            let mut insert = tx.prepare("INSERT INTO entries(path,name,modified,created,exif,size,random) VALUES(?,?,?,?,?,?,random())")?;
+            for item in WalkDir::new(root)
+                .follow_links(false)
+                .into_iter()
+                .filter_entry(|entry| allows(entry.path()))
+            {
+                if cancel.load(Ordering::Relaxed) {
+                    bail!("Catalog scan cancelled")
+                }
+                let item = item.context("Cannot scan catalog directory")?;
+                if !item.file_type().is_file() || !supported(item.path()) {
+                    continue;
+                }
+                let meta = item.metadata().context("Cannot inspect catalog file")?;
+                let rel = item.path().strip_prefix(root)?;
+                let name = rel.to_string_lossy().to_lowercase();
+                let date = if exif { exif_date(item.path()) } else { None };
+                insert.execute(params![
+                    encode(rel),
+                    name,
+                    seconds(meta.modified()),
+                    seconds(meta.created()),
+                    date,
+                    meta.len() as i64
+                ])?;
+                count += 1;
+                if count % 256 == 0 {
+                    progress(count)
+                }
+            }
+        }
+        tx.execute_batch(
+            "INSERT INTO ordering SELECT row_number() OVER (ORDER BY name, id)-1,id FROM entries;",
+        )?;
+        tx.commit()?;
+        drop(conn);
+        if cancel.load(Ordering::Relaxed) {
+            bail!("Catalog scan cancelled")
+        }
+        // Persist replaces the previous database only after the complete transaction is closed.
+        temp.persist(db)
+            .map_err(|e| e.error)
+            .context("Cannot replace catalog database")?;
+        progress(count);
+        Ok(ScanStats {
+            files: count,
+            elapsed: start.elapsed(),
+        })
+    }
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+    pub fn len(&self) -> u64 {
+        self.count
+    }
+    pub fn position(&self) -> u64 {
+        self.conn
+            .query_row("SELECT value FROM settings WHERE key='position'", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap_or(0) as u64
+    }
+    pub fn set_position(&mut self, position: u64) -> Result<()> {
+        let p = position.min(self.len().saturating_sub(1));
+        self.conn.execute(
+            "UPDATE settings SET value=? WHERE key='position'",
+            [p as i64],
+        )?;
+        Ok(())
+    }
+    pub fn get(&self, position: u64) -> Result<Option<PathBuf>> {
+        use rusqlite::OptionalExtension;
+        let blob:Option<Vec<u8>>=self.conn.query_row("SELECT e.path FROM ordering o JOIN entries e ON e.id=o.entry_id WHERE o.position=?", [position as i64], |r| r.get(0)).optional()?;
+        blob.map(|b| {
+            let p = decode(&b)?;
+            if p.components()
+                .any(|c| !matches!(c, std::path::Component::Normal(_)))
+            {
+                bail!("Unsafe catalog path")
+            }
+            Ok(self.root.join(p))
+        })
+        .transpose()
+    }
+    pub fn set_favorite(&mut self, path: &Path, favorite: bool) -> Result<()> {
+        let relative = path
+            .strip_prefix(&self.root)
+            .context("Favorite is outside catalog root")?;
+        if relative
+            .components()
+            .any(|c| !matches!(c, std::path::Component::Normal(_)))
+        {
+            bail!("Unsafe favorite path")
+        }
+        self.conn.execute(
+            "UPDATE entries SET favorite=? WHERE path=?",
+            params![favorite, encode(relative)],
+        )?;
+        Ok(())
+    }
+    pub fn set_favorites(&mut self, paths: &[PathBuf]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("UPDATE entries SET favorite=0 WHERE favorite<>0", [])?;
+        {
+            let mut update = tx.prepare("UPDATE entries SET favorite=1 WHERE path=?")?;
+            for path in paths {
+                if let Ok(relative) = path.strip_prefix(&self.root) {
+                    if relative
+                        .components()
+                        .all(|c| matches!(c, std::path::Component::Normal(_)))
+                    {
+                        update.execute([encode(relative)])?;
+                    }
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+    pub fn reorder(&mut self, order: CatalogOrder, descending: bool) -> Result<Duration> {
+        let start = Instant::now();
+        let field = match order {
+            CatalogOrder::Name => "name",
+            CatalogOrder::Modified => "modified",
+            CatalogOrder::Created => "created",
+            CatalogOrder::Exif => "exif",
+            CatalogOrder::Size => "size",
+            CatalogOrder::Shuffle => "random",
+            CatalogOrder::Favorites => "favorite",
+        };
+        let dir = if descending { "DESC" } else { "ASC" };
+        let tx = self.conn.transaction()?;
+        if matches!(order, CatalogOrder::Shuffle) {
+            tx.execute("UPDATE entries SET random=random()", [])?;
+        }
+        if matches!(order, CatalogOrder::Favorites) {
+            tx.execute_batch("CREATE TEMP TABLE previous_order AS SELECT * FROM ordering; DELETE FROM ordering; INSERT INTO ordering SELECT row_number() OVER (ORDER BY e.favorite DESC, p.position)-1,e.id FROM entries e JOIN previous_order p ON p.entry_id=e.id; DROP TABLE previous_order; UPDATE settings SET value=0 WHERE key='position';")?;
+            tx.commit()?;
+            return Ok(start.elapsed());
+        }
+        tx.execute("DELETE FROM ordering", [])?;
+        tx.execute_batch(&format!("INSERT INTO ordering SELECT row_number() OVER (ORDER BY {field} {dir}, id)-1,id FROM entries; UPDATE settings SET value=0 WHERE key='position';"))?;
+        tx.commit()?;
+        Ok(start.elapsed())
+    }
+}
