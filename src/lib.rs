@@ -16,6 +16,7 @@ pub mod path_display;
 pub mod privacy;
 pub mod settings;
 pub mod slideshow;
+pub mod slideshow_options;
 #[cfg(feature = "gui")]
 pub mod viewer;
 #[cfg(feature = "gui")]
