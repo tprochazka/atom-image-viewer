@@ -20,7 +20,9 @@ cargo run --release --bin ATomImageViewer -- "C:\Fotky\obrazek.jpg"
 cargo run --release --bin ATomImageViewer -- --slideshow "D:\Fotky"
 ```
 
-`--slideshow` otevře index, tlačítko Spustit nebo mezerník zapne automatické přecházení. Při prvním otevření kořene vznikne `.lumenview.sqlite`; další otevření jej neskenuje. Nové zamíchání se provede pouze výslovnou volbou Náhodně. Aktuální pozice je průběžně uložená lokálně, takže NAS nevyžaduje zápis při každé změně snímku.
+`--slideshow` otevře slideshow; `S` spravuje její zdroje. Složky lze přidávat přes nativní Windows dialog, zapínat, vypínat, nastavit jim váhy nebo je odebrat. Plánování je deterministický vážený round-robin: 50/50 střídá zdroje A-B, poměr 2:1 dává dvě položky A na jednu B. Jde o férové kvóty, ne váženou náhodu. U každého rootu je zachováno již uložené pořadí položek. `Pokračovat` otevře recent root; jeho volba `Přeskenovat složku` znovu sestaví index. Režim Ručně / Automaticky a interval 0,5–60 s jsou samostatné; mezerník přehrávání pozastaví nebo obnoví.
+
+Každý zdroj obnovuje vlastní poslední spotřebovaný index uložený lokálně atomicky. Zpětná historie obsahuje nejvýše 512 skutečně smíchaných položek a `Další` ji přehraje před spotřebou nových. Po restartu se zachovají kurzory rootů, ale nikoli historie ani kredity plánovače, takže se neobnovuje přesně poslední smíchaná relace. Recept a konkrétní smíchaný seznam pro opětovné otevření zůstávají budoucím úkolem. SQLite index `.lumenview.sqlite` zůstává v každém rootu; živé procházení používá streamované bodové dotazy a jednu SQLite connection na zdroj.
 
 ## Release instalace a asociace Windows
 
@@ -38,7 +40,7 @@ Nastavení se ukládá do `%APPDATA%\ATomSoft\ImageViewer`; bezpečná migrace p
 
 ## Ovládání
 
-První spuštění používá fullscreen. F11 přepíná celou obrazovku a okenní režim; poslední stav se ukládá a při dalším spuštění obnoví. Esc zavře celý prohlížeč a zachová zvolený režim. Uživatelské nastavení je v `%APPDATA%\ATomSoft\ImageViewer\config\settings.json`, položka `fullscreen` má hodnotu `true` nebo `false`. Starší JSON bez této položky používá fullscreen. Pořadí a pozice slideshow zůstávají oddělené od režimu okna.
+První spuštění používá fullscreen. F11 přepíná celou obrazovku a okenní režim; poslední stav se ukládá a při dalším spuštění obnoví. Esc v aplikačním dialogu zavře celý prohlížeč a zachová zvolený režim; v nativním Windows výběru složky Esc pouze zruší picker. Uživatelské nastavení je v `%APPDATA%\ATomSoft\ImageViewer\config\settings.json`, položka `fullscreen` má hodnotu `true` nebo `false`. Starší JSON bez této položky používá fullscreen. Pořadí a pozice slideshow zůstávají oddělené od režimu okna.
 
 Ctrl+O obrázek, Ctrl+Shift+O složka; šipky/Page Up/Down procházení, Home/End kraj seznamu. 0 Fit, 1 skutečné 1:1 (na českém rozložení lze použít numerický blok). Kolečko plynule zvětšuje obrázek, tažení jej posouvá. F oblíbená, F2 přejmenování, M přesun, R/Shift+R otočení JPEG přes EXIF. H overlay, F11 fullscreen, S indexy slideshow, mezerník přehrávání, Ctrl+L okamžité zamčení, F1 nápověda. Tab/Shift+Tab a Enter ovládají prvky. Nastavení nabízí samostatný plynulý zoom UI nad systémovým DPI.
 
@@ -48,9 +50,9 @@ V Nastavení lze aplikaci zaregistrovat pro podporované obrazové formáty. Pot
 
 JPEG, PNG/APNG, GIF, WebP, BMP, TIFF a ICO. EXIF orientace se uplatňuje při dekódování. Trvalé otočení bez rekomprese je zatím pouze pro JPEG: zápis mění EXIF a zachovává komprimovaný scan i datum změny. GIF/APNG/WebP se dekódují průběžně s nejvýše dvěma čekajícími snímky. Animované snímky mají limit 16 Mpx; u statických obrázků je limit dekodéru 384 MiB a textury nad 8192 px se zmenšují, takže jejich náhled není plnohodnotné 1:1.
 
-Soukromý režim filtruje vlastní picker, historii, oblíbené, sken i načítání položek existujícího indexu. Po spuštění je zamčený; stav odemčení se neukládá. PIN je Argon2id hash s náhodnou solí. Windows Hello je implementováno pomocí desktop interop s HWND, ale skutečné systémové ověření vyžaduje podporované zařízení a nebylo automatizovaně potvrzeno. Jde o ochranu uvnitř aplikace, nikoli šifrování nebo ochranu proti úpravě konfiguračních souborů uživatelem stejného účtu.
+Soukromý režim filtruje vlastní výběr obrazových souborů, historii, oblíbené, sken i načítání položek existujícího indexu. Po spuštění je zamčený; stav odemčení se neukládá. PIN je Argon2id hash s náhodnou solí. Windows Hello je implementováno pomocí desktop interop s HWND, ale skutečné systémové ověření vyžaduje podporované zařízení a nebylo automatizovaně potvrzeno. Výběr složek používá nativní Windows dialog, který může ukazovat názvy mimo vlastní filtrovaný seznam aplikace; po výběru aplikace zamítnutý root neskenuje ani z něj nenačte fotografie. Jde o ochranu uvnitř aplikace, nikoli šifrování nebo ochranu proti úpravě konfiguračních souborů uživatelem stejného účtu.
 
-Filmstrip, grid, Picasa fade při prvním otevření, více kořenů s procentními vahami a systémové video zůstávají dalšími úkoly. Přímá asociace indexu pro poklepání je rovněž samostatný úkol. Vše je evidováno v HTML.
+Filmstrip, grid, Picasa fade při prvním otevření, vážená náhodná volba, přenosný slideshow recept, přímé otevření uloženého smíchaného seznamu poklepáním a systémové video zůstávají dalšími úkoly. Vícezdrojové vážené round-robin je implementováno ve zdrojích, ale čeká na GUI přejímku; 4K, fyzická média ani NAS runtime nejsou tímto ověřené. Vše je evidováno v HTML.
 
 ## Ověření a benchmarky
 
