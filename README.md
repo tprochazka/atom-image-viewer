@@ -1,0 +1,48 @@
+# LumenView
+
+Malý desktopový prohlížeč fotografií pro Windows. Vlastní implementace v Rustu, inspirovaná výsledky průzkumu; kód cizích prohlížečů nebyl převzat.
+
+- [Specifikace všech požadavků](specification.html)
+- [Analýza, návrhy UI a výsledky měření](analysys.html)
+- [Úkoly a stav ověření](tasks.html)
+
+## Sestavení a spuštění
+
+Aktuální stabilní Rust ověřený 10. 11. 2026: **1.99.1**. Toolchain je připnutý; závislosti aplikace uzamyká Cargo.lock. Windows x64, MSVC build tools. Nativní závislost SQLite se sestavuje automaticky; vcpkg ani univerzální video kodeky nejsou potřeba.
+
+```powershell
+cargo build --release --bin lumenview
+cargo run --release -- "C:\Fotky\obrazek.jpg"
+cargo run --release -- --slideshow "D:\Fotky"
+```
+
+`--slideshow` otevře index, tlačítko Spustit nebo mezerník zapne automatické přecházení. Při prvním otevření kořene vznikne `.lumenview.sqlite`; další otevření jej neskenuje. Nové zamíchání se provede pouze výslovnou volbou Náhodně. Aktuální pozice je průběžně uložená lokálně, takže NAS nevyžaduje zápis při každé změně snímku.
+
+## Ovládání
+
+Ctrl+O obrázek, Ctrl+Shift+O složka; šipky/Page Up/Down procházení, Home/End kraj seznamu. 0 Fit, 1 skutečné 1:1 (na českém rozložení lze použít numerický blok). Kolečko plynule zvětšuje obrázek, tažení jej posouvá. F oblíbená, F2 přejmenování, M přesun, R/Shift+R otočení JPEG přes EXIF. H overlay, F11 fullscreen, S indexy slideshow, mezerník přehrávání, Ctrl+L okamžité zamčení, F1 nápověda. Tab/Shift+Tab a Enter ovládají prvky. Nastavení nabízí samostatný plynulý zoom UI nad systémovým DPI.
+
+V Nastavení lze aplikaci zaregistrovat pro podporované obrazové formáty. Poté ji uživatel zvolí ve Výchozích aplikacích Windows nebo v Otevřít v programu. Registrace nepřepisuje chráněný UserChoice. EXE po registraci nepřesouvejte; po přesunu registraci zopakujte.
+
+## Formáty a omezení první verze
+
+JPEG, PNG/APNG, GIF, WebP, BMP, TIFF a ICO. EXIF orientace se uplatňuje při dekódování. Trvalé otočení bez rekomprese je zatím pouze pro JPEG: zápis mění EXIF a zachovává komprimovaný scan i datum změny. GIF/APNG/WebP se dekódují průběžně s nejvýše dvěma čekajícími snímky. Animované snímky mají limit 16 Mpx; u statických obrázků je limit dekodéru 384 MiB a textury nad 8192 px se zmenšují, takže jejich náhled není plnohodnotné 1:1.
+
+Soukromý režim filtruje vlastní picker, historii, oblíbené, sken i načítání položek existujícího indexu. Po spuštění je zamčený; stav odemčení se neukládá. PIN je Argon2id hash s náhodnou solí. Windows Hello je implementováno pomocí desktop interop s HWND, ale skutečné systémové ověření vyžaduje podporované zařízení a nebylo automatizovaně potvrzeno. Jde o ochranu uvnitř aplikace, nikoli šifrování nebo ochranu proti úpravě konfiguračních souborů uživatelem stejného účtu.
+
+Filmstrip, grid, Picasa fade při prvním otevření, více kořenů s procentními vahami a systémové video zůstávají dalšími úkoly. Přímá asociace indexu pro poklepání je rovněž samostatný úkol. Vše je evidováno v HTML.
+
+## Ověření a benchmarky
+
+```powershell
+cargo test --all-targets
+cargo clippy --all-targets -- -D warnings
+cargo fmt --all -- --check
+cargo run --release --no-default-features --bin catalog-bench -- "D:\Fotky"
+```
+
+Benchmark bez `--db` používá dočasnou lokální databázi a nemění fotografie. Měření uložená v `benchmarks/` rozlišují databázi na lokálním disku a na NASu; nejde o obecný důkaz absolutně nejrychlejší možné implementace.
+
+Vývojové GUI zkoušky používají vlastní syntetické soubory a oddělené nastavení přes `LUMENVIEW_CONFIG_DIR`. `examples/prepare_demo.rs` připravuje pouze takovou existující sadu. Diagnostické proměnné `LUMENVIEW_METRICS`, `LUMENVIEW_ANIMATION_METRICS` a `LUMENVIEW_ADAPTER_METRICS` jsou volitelné a v běžném provozu nevytvářejí logy ani telemetrii.
+
+Původní rešerše v `analyza-prohlizecu.html` a složce `research/` zůstává na disku mimo verzovanou aplikaci. Build výstupy jsou v tomto prostředí přesměrované junctionem `target` na D:; nový checkout používá standardní Cargo target.

@@ -1,7 +1,11 @@
 //! EXIF reads and lossless JPEG orientation edits. Compressed image bytes are untouched.
 use anyhow::{Context, Result, bail, ensure};
 use chrono::NaiveDateTime;
-use std::{fs, io::{BufReader, Read, Write}, path::Path};
+use std::{
+    fs,
+    io::{BufReader, Read, Write},
+    path::Path,
+};
 
 #[derive(Clone, Debug, Default)]
 pub struct PhotoMetadata {
@@ -11,126 +15,239 @@ pub struct PhotoMetadata {
 }
 
 pub fn read(path: &Path) -> PhotoMetadata {
-    let Ok(file) = fs::File::open(path) else { return PhotoMetadata::default() };
-    let Ok(data) = exif::Reader::new().read_from_container(&mut BufReader::new(file)) else { return PhotoMetadata {orientation:1, ..Default::default()} };
-    let text = |tag| data.get_field(tag, exif::In::PRIMARY).and_then(|f| match &f.value { exif::Value::Ascii(v) => v.first().map(|b|String::from_utf8_lossy(b).trim_matches('\0').to_owned()), _=>None });
+    let Ok(file) = fs::File::open(path) else {
+        return PhotoMetadata::default();
+    };
+    let Ok(data) = exif::Reader::new().read_from_container(&mut BufReader::new(file)) else {
+        return PhotoMetadata {
+            orientation: 1,
+            ..Default::default()
+        };
+    };
+    let text = |tag| {
+        data.get_field(tag, exif::In::PRIMARY)
+            .and_then(|f| match &f.value {
+                exif::Value::Ascii(v) => v
+                    .first()
+                    .map(|b| String::from_utf8_lossy(b).trim_matches('\0').to_owned()),
+                _ => None,
+            })
+    };
     PhotoMetadata {
-        orientation: data.get_field(exif::Tag::Orientation,exif::In::PRIMARY).and_then(|f|f.value.get_uint(0)).unwrap_or(1),
-        taken: text(exif::Tag::DateTimeOriginal).or_else(||text(exif::Tag::DateTimeDigitized)).or_else(||text(exif::Tag::DateTime)).and_then(|s|NaiveDateTime::parse_from_str(&s,"%Y:%m:%d %H:%M:%S").ok()).map(|d|d.and_utc().timestamp()),
+        orientation: data
+            .get_field(exif::Tag::Orientation, exif::In::PRIMARY)
+            .and_then(|f| f.value.get_uint(0))
+            .unwrap_or(1),
+        taken: text(exif::Tag::DateTimeOriginal)
+            .or_else(|| text(exif::Tag::DateTimeDigitized))
+            .or_else(|| text(exif::Tag::DateTime))
+            .and_then(|s| NaiveDateTime::parse_from_str(&s, "%Y:%m:%d %H:%M:%S").ok())
+            .map(|d| d.and_utc().timestamp()),
         camera: text(exif::Tag::Model).unwrap_or_default(),
     }
 }
 
 pub fn rotated_orientation(old: u32, clockwise: bool) -> u16 {
-    let next = if clockwise {[0,6,7,8,5,2,3,4,1]} else {[0,8,5,6,7,4,1,2,3]};
-    next[old.clamp(1,8) as usize]
+    let next = if clockwise {
+        [0, 6, 7, 8, 5, 2, 3, 4, 1]
+    } else {
+        [0, 8, 5, 6, 7, 4, 1, 2, 3]
+    };
+    next[old.clamp(1, 8) as usize]
 }
 
 fn word(b: &[u8], at: usize, le: bool) -> Result<u16> {
-    let a: [u8;2]=b.get(at..at+2).context("Neplatný EXIF offset")?.try_into()?;
-    Ok(if le {u16::from_le_bytes(a)} else {u16::from_be_bytes(a)})
+    let a: [u8; 2] = b
+        .get(at..at + 2)
+        .context("Neplatný EXIF offset")?
+        .try_into()?;
+    Ok(if le {
+        u16::from_le_bytes(a)
+    } else {
+        u16::from_be_bytes(a)
+    })
 }
-fn dword(b: &[u8],at:usize,le:bool)->Result<u32> {
-    let a:[u8;4]=b.get(at..at+4).context("Neplatný EXIF offset")?.try_into()?;
-    Ok(if le {u32::from_le_bytes(a)} else {u32::from_be_bytes(a)})
+fn dword(b: &[u8], at: usize, le: bool) -> Result<u32> {
+    let a: [u8; 4] = b
+        .get(at..at + 4)
+        .context("Neplatný EXIF offset")?
+        .try_into()?;
+    Ok(if le {
+        u32::from_le_bytes(a)
+    } else {
+        u32::from_be_bytes(a)
+    })
 }
-fn w16(n:u16,le:bool)->[u8;2] {if le {n.to_le_bytes()}else{n.to_be_bytes()}}
-fn w32(n:u32,le:bool)->[u8;4] {if le {n.to_le_bytes()}else{n.to_be_bytes()}}
+fn w16(n: u16, le: bool) -> [u8; 2] {
+    if le { n.to_le_bytes() } else { n.to_be_bytes() }
+}
+fn w32(n: u32, le: bool) -> [u8; 4] {
+    if le { n.to_le_bytes() } else { n.to_be_bytes() }
+}
 
 /// Preserve unknown TIFF fields and their offsets by appending a new IFD0 when needed.
-fn set_tiff_orientation(tiff:&[u8],orientation:u16)->Result<Vec<u8>> {
-    ensure!(tiff.len()>=8,"Krátký TIFF header");
-    let le=match &tiff[..2] {b"II"=>true,b"MM"=>false,_=>bail!("Neznámé EXIF byte order")};
-    ensure!(word(tiff,2,le)?==42,"Nepodporovaný TIFF header");
-    let offset=dword(tiff,4,le)? as usize;
-    let n=word(tiff,offset,le)? as usize;
-    ensure!(n<=4096,"Příliš mnoho EXIF polí");
-    let end=offset.checked_add(2+n*12+4).context("EXIF overflow")?;
-    ensure!(end<=tiff.len(),"Neplatná EXIF tabulka");
-    let mut out=tiff.to_vec();
+fn set_tiff_orientation(tiff: &[u8], orientation: u16) -> Result<Vec<u8>> {
+    ensure!(tiff.len() >= 8, "Krátký TIFF header");
+    let le = match &tiff[..2] {
+        b"II" => true,
+        b"MM" => false,
+        _ => bail!("Neznámé EXIF byte order"),
+    };
+    ensure!(word(tiff, 2, le)? == 42, "Nepodporovaný TIFF header");
+    let offset = dword(tiff, 4, le)? as usize;
+    let n = word(tiff, offset, le)? as usize;
+    ensure!(n <= 4096, "Příliš mnoho EXIF polí");
+    let end = offset
+        .checked_add(2 + n * 12 + 4)
+        .context("EXIF overflow")?;
+    ensure!(end <= tiff.len(), "Neplatná EXIF tabulka");
+    let mut out = tiff.to_vec();
     for i in 0..n {
-        let p=offset+2+i*12;
-        if word(tiff,p,le)?==0x112 {
-            ensure!(word(tiff,p+2,le)?==3&&dword(tiff,p+4,le)?==1,"Nepodporované Orientation pole");
-            out[p+8..p+10].copy_from_slice(&w16(orientation,le));
+        let p = offset + 2 + i * 12;
+        if word(tiff, p, le)? == 0x112 {
+            ensure!(
+                word(tiff, p + 2, le)? == 3 && dword(tiff, p + 4, le)? == 1,
+                "Nepodporované Orientation pole"
+            );
+            out[p + 8..p + 10].copy_from_slice(&w16(orientation, le));
             return Ok(out);
         }
     }
-    let new_offset=out.len();
-    let mut entries:Vec<Vec<u8>>=(0..n).map(|i|tiff[offset+2+i*12..offset+2+(i+1)*12].to_vec()).collect();
-    let mut entry=vec![];
-    entry.extend(w16(0x112,le));entry.extend(w16(3,le));entry.extend(w32(1,le));entry.extend(w16(orientation,le));entry.extend([0,0]);
+    let new_offset = out.len();
+    let mut entries: Vec<Vec<u8>> = (0..n)
+        .map(|i| tiff[offset + 2 + i * 12..offset + 2 + (i + 1) * 12].to_vec())
+        .collect();
+    let mut entry = vec![];
+    entry.extend(w16(0x112, le));
+    entry.extend(w16(3, le));
+    entry.extend(w32(1, le));
+    entry.extend(w16(orientation, le));
+    entry.extend([0, 0]);
     entries.push(entry);
-    entries.sort_by_key(|v|word(v,0,le).unwrap());
-    out[4..8].copy_from_slice(&w32(new_offset as u32,le));
-    out.extend(w16(entries.len() as u16,le));
-    for e in entries {out.extend(e)}
-    out.extend(&tiff[end-4..end]);
+    entries.sort_by_key(|v| word(v, 0, le).unwrap());
+    out[4..8].copy_from_slice(&w32(new_offset as u32, le));
+    out.extend(w16(entries.len() as u16, le));
+    for e in entries {
+        out.extend(e)
+    }
+    out.extend(&tiff[end - 4..end]);
     Ok(out)
 }
 
-pub fn jpeg_with_orientation(bytes:&[u8],orientation:u16)->Result<Vec<u8>> {
-    ensure!((1..=8).contains(&orientation),"Neplatná orientace");
-    ensure!(bytes.starts_with(&[0xff,0xd8]),"Zápis EXIF je zatím podporován pro JPEG");
+pub fn jpeg_with_orientation(bytes: &[u8], orientation: u16) -> Result<Vec<u8>> {
+    ensure!((1..=8).contains(&orientation), "Neplatná orientace");
+    ensure!(
+        bytes.starts_with(&[0xff, 0xd8]),
+        "Zápis EXIF je zatím podporován pro JPEG"
+    );
     // Validate the complete marker envelope before returning from an early EXIF match.
-    let mut cursor=2;let mut scan=false;let mut frame=false;
-    while cursor+4<=bytes.len() {
-        ensure!(bytes[cursor]==0xff,"Neplatný JPEG marker");
-        while cursor<bytes.len()&&bytes[cursor]==0xff {cursor+=1;}
-        let marker=*bytes.get(cursor).context("Krátký JPEG marker")?;cursor+=1;
-        ensure!(marker!=0xd9,"JPEG neobsahuje obrazový scan");
-        let len=word(bytes,cursor,false)? as usize;
-        ensure!(len>=2&&cursor+len<=bytes.len(),"Neúplný JPEG segment");
-        if matches!(marker,0xc0..=0xc3|0xc5..=0xc7|0xc9..=0xcb|0xcd..=0xcf){frame=true;}
-        if marker==0xda {ensure!(frame&&len>=6,"Neplatná struktura JPEG");scan=bytes[cursor+len..].windows(2).any(|b|b==[0xff,0xd9]);break;}
-        cursor+=len;
+    let mut cursor = 2;
+    let mut scan = false;
+    let mut frame = false;
+    while cursor + 4 <= bytes.len() {
+        ensure!(bytes[cursor] == 0xff, "Neplatný JPEG marker");
+        while cursor < bytes.len() && bytes[cursor] == 0xff {
+            cursor += 1;
+        }
+        let marker = *bytes.get(cursor).context("Krátký JPEG marker")?;
+        cursor += 1;
+        ensure!(marker != 0xd9, "JPEG neobsahuje obrazový scan");
+        let len = word(bytes, cursor, false)? as usize;
+        ensure!(
+            len >= 2 && cursor + len <= bytes.len(),
+            "Neúplný JPEG segment"
+        );
+        if matches!(marker,0xc0..=0xc3|0xc5..=0xc7|0xc9..=0xcb|0xcd..=0xcf) {
+            frame = true;
+        }
+        if marker == 0xda {
+            ensure!(frame && len >= 6, "Neplatná struktura JPEG");
+            scan = bytes[cursor + len..].windows(2).any(|b| b == [0xff, 0xd9]);
+            break;
+        }
+        cursor += len;
     }
-    ensure!(scan,"JPEG je neúplný nebo neobsahuje konec obrazového scanu");
-    let mut pos=2;
-    while pos+4<=bytes.len() {
-        ensure!(bytes[pos]==0xff,"Neplatný JPEG marker");
-        let start=pos;
-        while pos<bytes.len()&&bytes[pos]==0xff {pos+=1;}
-        let marker=*bytes.get(pos).context("Krátký JPEG")?;
-        pos+=1;
-        if marker==0xda||marker==0xd9 {break;}
-        ensure!(!(0xd0..=0xd8).contains(&marker)&&marker!=1,"Neočekávaný JPEG marker");
-        let len=word(bytes,pos,false)? as usize;
-        ensure!(len>=2&&pos+len<=bytes.len(),"Neplatná délka JPEG segmentu");
-        let data=&bytes[pos+2..pos+len];
-        if marker==0xe1&&data.starts_with(b"Exif\0\0") {
-            let tiff=set_tiff_orientation(&data[6..],orientation)?;
-            let new_len=2+6+tiff.len();
-            ensure!(new_len<=u16::MAX as usize,"EXIF segment je plný");
-            let mut out=Vec::with_capacity(bytes.len()+tiff.len());
-            out.extend(&bytes[..start]);out.extend([0xff,0xe1]);out.extend((new_len as u16).to_be_bytes());out.extend(b"Exif\0\0");out.extend(tiff);out.extend(&bytes[pos+len..]);
+    ensure!(
+        scan,
+        "JPEG je neúplný nebo neobsahuje konec obrazového scanu"
+    );
+    let mut pos = 2;
+    while pos + 4 <= bytes.len() {
+        ensure!(bytes[pos] == 0xff, "Neplatný JPEG marker");
+        let start = pos;
+        while pos < bytes.len() && bytes[pos] == 0xff {
+            pos += 1;
+        }
+        let marker = *bytes.get(pos).context("Krátký JPEG")?;
+        pos += 1;
+        if marker == 0xda || marker == 0xd9 {
+            break;
+        }
+        ensure!(
+            !(0xd0..=0xd8).contains(&marker) && marker != 1,
+            "Neočekávaný JPEG marker"
+        );
+        let len = word(bytes, pos, false)? as usize;
+        ensure!(
+            len >= 2 && pos + len <= bytes.len(),
+            "Neplatná délka JPEG segmentu"
+        );
+        let data = &bytes[pos + 2..pos + len];
+        if marker == 0xe1 && data.starts_with(b"Exif\0\0") {
+            let tiff = set_tiff_orientation(&data[6..], orientation)?;
+            let new_len = 2 + 6 + tiff.len();
+            ensure!(new_len <= u16::MAX as usize, "EXIF segment je plný");
+            let mut out = Vec::with_capacity(bytes.len() + tiff.len());
+            out.extend(&bytes[..start]);
+            out.extend([0xff, 0xe1]);
+            out.extend((new_len as u16).to_be_bytes());
+            out.extend(b"Exif\0\0");
+            out.extend(tiff);
+            out.extend(&bytes[pos + len..]);
             return Ok(out);
         }
-        pos+=len;
+        pos += len;
     }
-    let minimal=b"II\x2a\0\x08\0\0\0\0\0\0\0\0\0";
-    let tiff=set_tiff_orientation(minimal,orientation)?;
-    let mut out=Vec::with_capacity(bytes.len()+tiff.len()+10);
-    out.extend(&bytes[..2]);out.extend([0xff,0xe1]);out.extend(((tiff.len()+8)as u16).to_be_bytes());out.extend(b"Exif\0\0");out.extend(tiff);out.extend(&bytes[2..]);
+    let minimal = b"II\x2a\0\x08\0\0\0\0\0\0\0\0\0";
+    let tiff = set_tiff_orientation(minimal, orientation)?;
+    let mut out = Vec::with_capacity(bytes.len() + tiff.len() + 10);
+    out.extend(&bytes[..2]);
+    out.extend([0xff, 0xe1]);
+    out.extend(((tiff.len() + 8) as u16).to_be_bytes());
+    out.extend(b"Exif\0\0");
+    out.extend(tiff);
+    out.extend(&bytes[2..]);
     Ok(out)
 }
 
-pub fn rotate_jpeg(path:&Path, clockwise:bool)->Result<()> {
-    let meta=fs::symlink_metadata(path)?;
-    ensure!(meta.is_file()&&!meta.file_type().is_symlink(),"Nelze měnit odkaz nebo adresář");
-    ensure!(!meta.permissions().readonly(),"Soubor je pouze pro čtení");
-    ensure!(meta.len()<=512*1024*1024,"Soubor je pro atomickou úpravu příliš velký");
-    let mut bytes=Vec::with_capacity(meta.len()as usize);
+pub fn rotate_jpeg(path: &Path, clockwise: bool) -> Result<()> {
+    let meta = fs::symlink_metadata(path)?;
+    ensure!(
+        meta.is_file() && !meta.file_type().is_symlink(),
+        "Nelze měnit odkaz nebo adresář"
+    );
+    ensure!(!meta.permissions().readonly(), "Soubor je pouze pro čtení");
+    ensure!(
+        meta.len() <= 512 * 1024 * 1024,
+        "Soubor je pro atomickou úpravu příliš velký"
+    );
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
     fs::File::open(path)?.read_to_end(&mut bytes)?;
-    let new=jpeg_with_orientation(&bytes,rotated_orientation(read(path).orientation,clockwise))?;
-    let mut tmp=tempfile::NamedTempFile::new_in(path.parent().context("Chybí složka")?)?;
+    let new = jpeg_with_orientation(
+        &bytes,
+        rotated_orientation(read(path).orientation, clockwise),
+    )?;
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().context("Chybí složka")?)?;
     tmp.write_all(&new)?;
     tmp.as_file().set_permissions(meta.permissions())?;
-    let times=fs::FileTimes::new().set_modified(meta.modified()?);
+    let times = fs::FileTimes::new().set_modified(meta.modified()?);
     tmp.as_file().set_times(times)?;
     tmp.as_file().sync_all()?;
-    let now=fs::metadata(path)?;
-    ensure!(now.len()==meta.len()&&now.modified()?==meta.modified()?,"Soubor mezitím změnila jiná aplikace");
-    tmp.persist(path).map_err(|e|e.error)?;
+    let now = fs::metadata(path)?;
+    ensure!(
+        now.len() == meta.len() && now.modified()? == meta.modified()?,
+        "Soubor mezitím změnila jiná aplikace"
+    );
+    tmp.persist(path).map_err(|e| e.error)?;
     Ok(())
 }

@@ -21,12 +21,18 @@ fn folder_boundary_and_missing_destinations() {
     let sibling = temp.path().join("soukromé2");
     std::fs::create_dir(&protected).unwrap();
     std::fs::create_dir(&sibling).unwrap();
-    let config = PrivacyConfig { protected_folders: vec![validate_directory(&protected).unwrap()], ..Default::default() };
+    let config = PrivacyConfig {
+        protected_folders: vec![validate_directory(&protected).unwrap()],
+        ..Default::default()
+    };
     let locked = snapshot(&config, false);
     assert!(!locked.allows(&protected));
     assert!(!locked.allows(&protected.join("new.jpg")));
     assert!(locked.allows(&sibling.join("new.jpg")));
     assert!(snapshot(&config, true).allows(&protected));
-    let broken = PrivacyConfig { protected_folders: vec![temp.path().join("gone")], ..Default::default() };
+    let broken = PrivacyConfig {
+        protected_folders: vec![temp.path().join("gone")],
+        ..Default::default()
+    };
     assert!(!snapshot(&broken, false).allows(&sibling));
 }

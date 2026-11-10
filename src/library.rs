@@ -1,118 +1,439 @@
 //! Folder and SQLite operations live off the render thread, including all SMB I/O.
-use crate::{catalog::{Catalog,CatalogOrder},files,privacy::PrivacySnapshot};
-use std::{path::{Path,PathBuf},sync::{Arc,RwLock,mpsc,atomic::{AtomicBool,Ordering}},time::UNIX_EPOCH};
+use crate::{
+    catalog::{Catalog, CatalogOrder},
+    files,
+    privacy::PrivacySnapshot,
+};
 use eframe::egui;
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc, RwLock,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::UNIX_EPOCH,
+};
 
-#[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum Sort {Name,Modified,Created,Exif,Size,Shuffle,Favorites}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sort {
+    Name,
+    Modified,
+    Created,
+    Exif,
+    Size,
+    Shuffle,
+    Favorites,
+}
 impl Sort {
-    pub const ALL:[Self;7]=[Self::Name,Self::Modified,Self::Created,Self::Exif,Self::Size,Self::Shuffle,Self::Favorites];
-    pub fn label(self)->&'static str {match self {Self::Name=>"Název",Self::Modified=>"Datum změny",Self::Created=>"Vytvoření souboru",Self::Exif=>"Pořízení (EXIF)",Self::Size=>"Velikost",Self::Shuffle=>"Náhodně",Self::Favorites=>"Oblíbené nejdřív"}}
-    fn order(self)->CatalogOrder {match self {Self::Name=>CatalogOrder::Name,Self::Modified=>CatalogOrder::Modified,Self::Created=>CatalogOrder::Created,Self::Exif=>CatalogOrder::Exif,Self::Size=>CatalogOrder::Size,Self::Shuffle=>CatalogOrder::Shuffle,Self::Favorites=>CatalogOrder::Favorites}}
+    pub const ALL: [Self; 7] = [
+        Self::Name,
+        Self::Modified,
+        Self::Created,
+        Self::Exif,
+        Self::Size,
+        Self::Shuffle,
+        Self::Favorites,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Name => "Název",
+            Self::Modified => "Datum změny",
+            Self::Created => "Vytvoření souboru",
+            Self::Exif => "Pořízení (EXIF)",
+            Self::Size => "Velikost",
+            Self::Shuffle => "Náhodně",
+            Self::Favorites => "Oblíbené nejdřív",
+        }
+    }
+    fn order(self) -> CatalogOrder {
+        match self {
+            Self::Name => CatalogOrder::Name,
+            Self::Modified => CatalogOrder::Modified,
+            Self::Created => CatalogOrder::Created,
+            Self::Exif => CatalogOrder::Exif,
+            Self::Size => CatalogOrder::Size,
+            Self::Shuffle => CatalogOrder::Shuffle,
+            Self::Favorites => CatalogOrder::Favorites,
+        }
+    }
 }
 #[derive(Clone)]
-struct Entry {path:PathBuf,name:String,modified:u64,created:u64,exif:Option<i64>,size:u64}
-pub enum Command {
-    Open(PathBuf,Sort,bool),Catalog{root:PathBuf,scan:bool,exif:bool,favorites:Vec<PathBuf>},
-    Favorites(Vec<PathBuf>),Step(i64),Jump(u64),Sort(Sort,bool),Star(PathBuf,bool),Clear,
+struct Entry {
+    path: PathBuf,
+    name: String,
+    modified: u64,
+    created: u64,
+    exif: Option<i64>,
+    size: u64,
 }
-pub struct Reply {pub id:u64,pub result:Result<View,String>}
-pub struct View {pub path:Option<PathBuf>,pub next:Vec<PathBuf>,pub total:u64,pub position:u64,pub root:PathBuf,pub catalog:bool}
-pub struct Worker {pub tx:mpsc::Sender<(u64,Command)>,pub rx:mpsc::Receiver<Reply>,pub progress:Arc<std::sync::atomic::AtomicU64>,pub cancel:Arc<AtomicBool>}
-enum Session {Empty,Folder{root:PathBuf,entries:Vec<Entry>,pos:usize},Index{root:PathBuf,db:Catalog,pos:u64}}
-fn allowed(policy:&RwLock<PrivacySnapshot>,path:&Path)->bool {policy.read().is_ok_and(|p|p.allows(path))}
-fn seconds(t:std::io::Result<std::time::SystemTime>)->u64 {t.ok().and_then(|t|t.duration_since(UNIX_EPOCH).ok()).map(|t|t.as_secs()).unwrap_or(0)}
-fn scan_folder(root:&Path,sort:Sort,policy:&RwLock<PrivacySnapshot>,cancel:&AtomicBool)->anyhow::Result<Vec<Entry>> {
-    let mut entries=vec![];
+pub enum Command {
+    Open(PathBuf, Sort, bool),
+    Catalog {
+        root: PathBuf,
+        scan: bool,
+        exif: bool,
+        favorites: Vec<PathBuf>,
+    },
+    Favorites(Vec<PathBuf>),
+    Step(i64),
+    Jump(u64),
+    Sort(Sort, bool),
+    Star(PathBuf, bool),
+    Relocate(PathBuf, PathBuf),
+    Clear,
+}
+pub struct Reply {
+    pub id: u64,
+    pub result: Result<View, String>,
+}
+pub struct View {
+    pub path: Option<PathBuf>,
+    pub next: Vec<PathBuf>,
+    pub total: u64,
+    pub position: u64,
+    pub root: PathBuf,
+    pub catalog: bool,
+}
+pub struct Worker {
+    pub tx: mpsc::Sender<(u64, Command)>,
+    pub rx: mpsc::Receiver<Reply>,
+    pub progress: Arc<std::sync::atomic::AtomicU64>,
+    pub cancel: Arc<AtomicBool>,
+}
+enum Session {
+    Empty,
+    Folder {
+        root: PathBuf,
+        entries: Vec<Entry>,
+        pos: usize,
+    },
+    Index {
+        root: PathBuf,
+        db: Catalog,
+        pos: u64,
+    },
+}
+fn allowed(policy: &RwLock<PrivacySnapshot>, path: &Path) -> bool {
+    policy.read().is_ok_and(|p| p.allows(path))
+}
+fn seconds(t: std::io::Result<std::time::SystemTime>) -> u64 {
+    t.ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|t| t.as_secs())
+        .unwrap_or(0)
+}
+fn scan_folder(
+    root: &Path,
+    sort: Sort,
+    policy: &RwLock<PrivacySnapshot>,
+    cancel: &AtomicBool,
+) -> anyhow::Result<Vec<Entry>> {
+    let mut entries = vec![];
     for entry in std::fs::read_dir(root)? {
-        if cancel.load(Ordering::Relaxed){anyhow::bail!("Zrušeno")}
-        let entry=entry?;let path=entry.path();
-        if !files::is_image(&path)||!entry.file_type()?.is_file()||!allowed(policy,&path){continue}
-        let meta=entry.metadata()?;
-        entries.push(Entry{ name:entry.file_name().to_string_lossy().to_lowercase(),modified:seconds(meta.modified()),created:seconds(meta.created()),exif:if sort==Sort::Exif{crate::metadata::read(&path).taken}else{None},size:meta.len(),path });
+        if cancel.load(Ordering::Relaxed) {
+            anyhow::bail!("Zrušeno")
+        }
+        let entry = entry?;
+        let path = entry.path();
+        if !files::is_image(&path) || !entry.file_type()?.is_file() || !allowed(policy, &path) {
+            continue;
+        }
+        let meta = entry.metadata()?;
+        entries.push(Entry {
+            name: entry.file_name().to_string_lossy().to_lowercase(),
+            modified: seconds(meta.modified()),
+            created: seconds(meta.created()),
+            exif: if sort == Sort::Exif {
+                crate::metadata::read(&path).taken
+            } else {
+                None
+            },
+            size: meta.len(),
+            path,
+        });
     }
-    sort_entries(&mut entries,sort,false);
+    sort_entries(&mut entries, sort, false);
     Ok(entries)
 }
-fn sort_entries(entries:&mut[Entry],sort:Sort,descending:bool) {
+fn sort_entries(entries: &mut [Entry], sort: Sort, descending: bool) {
     match sort {
-        Sort::Shuffle=>{use rand::seq::SliceRandom;entries.shuffle(&mut rand::rng());},
-        _=>entries.sort_by(|a,b| {let cmp=match sort {Sort::Name=>natord::compare(&a.name,&b.name),Sort::Modified=>a.modified.cmp(&b.modified),Sort::Created=>a.created.cmp(&b.created),Sort::Exif=>a.exif.cmp(&b.exif),Sort::Size=>a.size.cmp(&b.size),_=>std::cmp::Ordering::Equal};cmp.then_with(||natord::compare(&a.name,&b.name))}),
+        Sort::Favorites => {
+            let favorites: std::collections::HashSet<_> = crate::settings::Settings::load()
+                .favorites
+                .into_iter()
+                .collect();
+            entries.sort_by_key(|e| !favorites.contains(&e.path));
+        }
+        Sort::Shuffle => {
+            use rand::seq::SliceRandom;
+            entries.shuffle(&mut rand::rng());
+        }
+        _ => entries.sort_by(|a, b| {
+            let cmp = match sort {
+                Sort::Name => natord::compare(&a.name, &b.name),
+                Sort::Modified => a.modified.cmp(&b.modified),
+                Sort::Created => a.created.cmp(&b.created),
+                Sort::Exif => a.exif.cmp(&b.exif),
+                Sort::Size => a.size.cmp(&b.size),
+                _ => std::cmp::Ordering::Equal,
+            };
+            cmp.then_with(|| natord::compare(&a.name, &b.name))
+        }),
     }
-    if descending {entries.reverse()}
+    if descending {
+        entries.reverse()
+    }
 }
-fn cursor_path(root:&Path)->PathBuf {
-    use std::hash::{Hash,Hasher};
-    let mut h=std::collections::hash_map::DefaultHasher::new();root.hash(&mut h);
-    crate::settings::Settings::path().parent().unwrap().join(format!("cursor-{:016x}.json",h.finish()))
+fn cursor_path(root: &Path) -> PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    root.hash(&mut h);
+    crate::settings::Settings::path()
+        .parent()
+        .unwrap()
+        .join(format!("cursor-{:016x}.json", h.finish()))
 }
-fn save_cursor(root:&Path,pos:u64) {let p=cursor_path(root);if let Some(d)=p.parent(){let _=std::fs::create_dir_all(d);}let _=std::fs::write(p,pos.to_string());}
-fn load_cursor(root:&Path)->u64 {std::fs::read_to_string(cursor_path(root)).ok().and_then(|s|s.parse().ok()).unwrap_or(0)}
+fn save_cursor(root: &Path, pos: u64) {
+    let p = cursor_path(root);
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::write(p, pos.to_string());
+}
+fn load_cursor(root: &Path) -> u64 {
+    std::fs::read_to_string(cursor_path(root))
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0)
+}
 impl Session {
-    fn view(&self,policy:&RwLock<PrivacySnapshot>)->anyhow::Result<View> {
-        let (root,total,pos,catalog)=match self {Self::Empty=>return Ok(View{path:None,next:vec![],root:PathBuf::new(),total:0,position:0,catalog:false}),Self::Folder{root,entries,pos}=>(root,entries.len()as u64,*pos as u64,false),Self::Index{root,db,pos}=>(root,db.len(),*pos,true)};
-        let get=|i:u64|->anyhow::Result<Option<PathBuf>> {Ok(match self {Self::Folder{entries,..}=>entries.get(i as usize).map(|e|e.path.clone()),Self::Index{db,..}=>db.get(i)?,Self::Empty=>None}.filter(|p|allowed(policy,p)))};
-        let path=get(pos)?;
-        let next=[pos.saturating_add(1),pos.saturating_sub(1)].into_iter().filter_map(|i|get(i).ok().flatten()).collect();
-        Ok(View{path,next,root:root.clone(),total,position:pos,catalog})
+    fn skip_locked(
+        &mut self,
+        policy: &RwLock<PrivacySnapshot>,
+        direction: i64,
+    ) -> anyhow::Result<()> {
+        if let Self::Index { db, pos, .. } = self {
+            for _ in 0..db.len() {
+                if db.get(*pos)?.is_some_and(|p| allowed(policy, &p)) {
+                    return Ok(());
+                }
+                *pos = ((*pos as i64 + direction).rem_euclid(db.len().max(1) as i64)) as u64;
+            }
+        }
+        Ok(())
+    }
+    fn view(&self, policy: &RwLock<PrivacySnapshot>) -> anyhow::Result<View> {
+        let (root, total, pos, catalog) = match self {
+            Self::Empty => {
+                return Ok(View {
+                    path: None,
+                    next: vec![],
+                    root: PathBuf::new(),
+                    total: 0,
+                    position: 0,
+                    catalog: false,
+                });
+            }
+            Self::Folder { root, entries, pos } => (root, entries.len() as u64, *pos as u64, false),
+            Self::Index { root, db, pos } => (root, db.len(), *pos, true),
+        };
+        let get = |i: u64| -> anyhow::Result<Option<PathBuf>> {
+            Ok(match self {
+                Self::Folder { entries, .. } => entries.get(i as usize).map(|e| e.path.clone()),
+                Self::Index { db, .. } => db.get(i)?,
+                Self::Empty => None,
+            }
+            .filter(|p| allowed(policy, p)))
+        };
+        let path = get(pos)?;
+        let next = [pos.saturating_add(1), pos.saturating_sub(1)]
+            .into_iter()
+            .filter_map(|i| get(i).ok().flatten())
+            .collect();
+        Ok(View {
+            path,
+            next,
+            root: root.clone(),
+            total,
+            position: pos,
+            catalog,
+        })
     }
 }
 impl Worker {
-    pub fn new(ctx:egui::Context,policy:Arc<RwLock<PrivacySnapshot>>)->Self {
-        let(tx,commands)=mpsc::channel::<(u64,Command)>();let(results,rx)=mpsc::channel();
-        let progress=Arc::new(std::sync::atomic::AtomicU64::new(0));let scan_progress=progress.clone();
-        let cancel=Arc::new(AtomicBool::new(false));let cancelled=cancel.clone();
-        std::thread::Builder::new().name("photo-library".into()).spawn(move|| {
-            let mut session=Session::Empty;
-            for (id,command) in commands {
-                let result=(||->anyhow::Result<View> {
-                    match command {
-                        Command::Clear=>session=Session::Empty,
-                        Command::Open(path,sort,desc)=>{
-                            anyhow::ensure!(allowed(&policy,&path),"Složka je zamčená nebo nedostupná");
-                            let root=if path.is_dir(){path.clone()}else{path.parent().unwrap_or(Path::new(".")).to_owned()};
-                            cancelled.store(false,Ordering::Relaxed);
-                            let mut entries=scan_folder(&root,sort,&policy,&cancelled)?;
-                            if desc{entries.reverse()}
-                            let pos=entries.iter().position(|e|e.path==path).unwrap_or(0);
-                            session=Session::Folder{root,entries,pos};
-                        },
-                        Command::Favorites(paths)=>{
-                            let mut entries=vec![];
-                            for path in paths {if allowed(&policy,&path)&&path.is_file(){let meta=std::fs::metadata(&path)?;entries.push(Entry{name:path.file_name().unwrap_or_default().to_string_lossy().to_lowercase(),modified:seconds(meta.modified()),created:seconds(meta.created()),exif:None,size:meta.len(),path});}}
-                            session=Session::Folder{root:PathBuf::new(),entries,pos:0};
-                        },
-                        Command::Catalog{root,scan,exif,favorites}=>{
-                            anyhow::ensure!(allowed(&policy,&root),"Složka je zamčená nebo nedostupná");
-                            session=Session::Empty;cancelled.store(false,Ordering::Relaxed);scan_progress.store(0,Ordering::Relaxed);
-                            if scan||!root.join(".lumenview.sqlite").exists() {
-                                Catalog::build_filtered(&root,exif,|n|{scan_progress.store(n,Ordering::Relaxed);ctx.request_repaint();},&cancelled,|p|allowed(&policy,p))?;
+    pub fn new(ctx: egui::Context, policy: Arc<RwLock<PrivacySnapshot>>) -> Self {
+        let (tx, commands) = mpsc::channel::<(u64, Command)>();
+        let (results, rx) = mpsc::channel();
+        let progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let scan_progress = progress.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancelled = cancel.clone();
+        std::thread::Builder::new()
+            .name("photo-library".into())
+            .spawn(move || {
+                let mut session = Session::Empty;
+                for (id, command) in commands {
+                    let direction = if matches!(&command,Command::Step(d) if *d<0) {
+                        -1
+                    } else {
+                        1
+                    };
+                    let result = (|| -> anyhow::Result<View> {
+                        match command {
+                            Command::Clear => session = Session::Empty,
+                            Command::Open(path, sort, desc) => {
+                                anyhow::ensure!(
+                                    allowed(&policy, &path),
+                                    "Složka je zamčená nebo nedostupná"
+                                );
+                                let root = if path.is_dir() {
+                                    path.clone()
+                                } else {
+                                    path.parent().unwrap_or(Path::new(".")).to_owned()
+                                };
+                                cancelled.store(false, Ordering::Relaxed);
+                                let mut entries = scan_folder(&root, sort, &policy, &cancelled)?;
+                                if desc {
+                                    entries.reverse()
+                                }
+                                let pos = entries.iter().position(|e| e.path == path).unwrap_or(0);
+                                session = Session::Folder { root, entries, pos };
                             }
-                            let mut db=Catalog::open(&root)?;
-                            db.set_favorites(&favorites)?;
-                            let pos=load_cursor(&root).min(db.len().saturating_sub(1));
-                            session=Session::Index{root,db,pos};
-                        },
-                        Command::Step(delta)=>match &mut session {
-                            Session::Folder{entries,pos,..}=>{if !entries.is_empty(){*pos=((*pos as i64+delta).rem_euclid(entries.len()as i64))as usize;}},
-                            Session::Index{db,pos,root}=>{if db.len()>0{*pos=((*pos as i64+delta).rem_euclid(db.len()as i64))as u64;save_cursor(root,*pos);}},_=>{}
-                        },
-                        Command::Jump(value)=>match &mut session {Session::Folder{entries,pos,..}=>*pos=(value as usize).min(entries.len().saturating_sub(1)),Session::Index{db,pos,root}=>{*pos=value.min(db.len().saturating_sub(1));save_cursor(root,*pos);},_=>{}},
-                        Command::Sort(sort,desc)=>match &mut session {
-                            Session::Folder{entries,pos,..}=>{
-                                let current=entries.get(*pos).map(|e|e.path.clone());
-                                if sort==Sort::Exif {for e in entries.iter_mut(){if allowed(&policy,&e.path){e.exif=crate::metadata::read(&e.path).taken;}}}
-                                sort_entries(entries,sort,desc);*pos=current.and_then(|p|entries.iter().position(|e|e.path==p)).unwrap_or(0);
+                            Command::Favorites(paths) => {
+                                let mut entries = vec![];
+                                for path in paths {
+                                    if allowed(&policy, &path) && path.is_file() {
+                                        let meta = std::fs::metadata(&path)?;
+                                        entries.push(Entry {
+                                            name: path
+                                                .file_name()
+                                                .unwrap_or_default()
+                                                .to_string_lossy()
+                                                .to_lowercase(),
+                                            modified: seconds(meta.modified()),
+                                            created: seconds(meta.created()),
+                                            exif: None,
+                                            size: meta.len(),
+                                            path,
+                                        });
+                                    }
+                                }
+                                session = Session::Folder {
+                                    root: PathBuf::new(),
+                                    entries,
+                                    pos: 0,
+                                };
+                            }
+                            Command::Catalog {
+                                root,
+                                scan,
+                                exif,
+                                favorites,
+                            } => {
+                                anyhow::ensure!(
+                                    allowed(&policy, &root),
+                                    "Složka je zamčená nebo nedostupná"
+                                );
+                                session = Session::Empty;
+                                cancelled.store(false, Ordering::Relaxed);
+                                scan_progress.store(0, Ordering::Relaxed);
+                                if scan || !root.join(".lumenview.sqlite").exists() {
+                                    Catalog::build_filtered(
+                                        &root,
+                                        exif,
+                                        |n| {
+                                            scan_progress.store(n, Ordering::Relaxed);
+                                            ctx.request_repaint();
+                                        },
+                                        &cancelled,
+                                        |p| allowed(&policy, p),
+                                    )?;
+                                }
+                                let mut db = Catalog::open(&root)?;
+                                db.set_favorites(&favorites)?;
+                                let pos = load_cursor(&root).min(db.len().saturating_sub(1));
+                                save_cursor(&root, pos);
+                                session = Session::Index { root, db, pos };
+                            }
+                            Command::Step(delta) => match &mut session {
+                                Session::Folder { entries, pos, .. } => {
+                                    if !entries.is_empty() {
+                                        *pos = ((*pos as i64 + delta)
+                                            .rem_euclid(entries.len() as i64))
+                                            as usize;
+                                    }
+                                }
+                                Session::Index { db, pos, root } if !db.is_empty() => {
+                                    *pos =
+                                        ((*pos as i64 + delta).rem_euclid(db.len() as i64)) as u64;
+                                    save_cursor(root, *pos);
+                                }
+                                _ => {}
                             },
-                            Session::Index{db,pos,root}=>{db.reorder(sort.order(),desc)?;*pos=0;save_cursor(root,0);},_=>{}
-                        },
-                        Command::Star(path,value)=>if let Session::Index{db,..}=&mut session {if allowed(&policy,&path){db.set_favorite(&path,value)?;}},
+                            Command::Jump(value) => match &mut session {
+                                Session::Folder { entries, pos, .. } => {
+                                    *pos = (value as usize).min(entries.len().saturating_sub(1))
+                                }
+                                Session::Index { db, pos, root } => {
+                                    *pos = value.min(db.len().saturating_sub(1));
+                                    save_cursor(root, *pos);
+                                }
+                                _ => {}
+                            },
+                            Command::Sort(sort, desc) => match &mut session {
+                                Session::Folder { entries, pos, .. } => {
+                                    let current = entries.get(*pos).map(|e| e.path.clone());
+                                    if sort == Sort::Exif {
+                                        for e in entries.iter_mut() {
+                                            if allowed(&policy, &e.path) {
+                                                e.exif = crate::metadata::read(&e.path).taken;
+                                            }
+                                        }
+                                    }
+                                    sort_entries(entries, sort, desc);
+                                    *pos = current
+                                        .and_then(|p| entries.iter().position(|e| e.path == p))
+                                        .unwrap_or(0);
+                                }
+                                Session::Index { db, pos, root } => {
+                                    db.reorder(sort.order(), desc)?;
+                                    *pos = 0;
+                                    save_cursor(root, 0);
+                                }
+                                _ => {}
+                            },
+                            Command::Star(path, value) => {
+                                if let Session::Index { db, .. } = &mut session
+                                    && allowed(&policy, &path)
+                                {
+                                    db.set_favorite(&path, value)?;
+                                }
+                            }
+                            Command::Relocate(old, new) => {
+                                if let Session::Index { db, pos, root } = &mut session {
+                                    db.relocate(&old, &new)?;
+                                    *pos = (*pos).min(db.len().saturating_sub(1));
+                                    save_cursor(root, *pos);
+                                }
+                            }
+                        }
+                        session.skip_locked(&policy, direction)?;
+                        session.view(&policy)
+                    })()
+                    .map_err(|e| e.to_string());
+                    if results.send(Reply { id, result }).is_err() {
+                        break;
                     }
-                    session.view(&policy)
-                })().map_err(|e|e.to_string());
-                if results.send(Reply{id,result}).is_err(){break}ctx.request_repaint();
-            }
-        }).expect("library worker");
-        Self{tx,rx,progress,cancel}
+                    ctx.request_repaint();
+                }
+            })
+            .expect("library worker");
+        Self {
+            tx,
+            rx,
+            progress,
+            cancel,
+        }
     }
 }

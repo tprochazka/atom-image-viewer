@@ -1,0 +1,221 @@
+//! Streaming GIF/APNG/WebP: at most two queued frames, never collect_frames().
+use anyhow::{Result, ensure};
+use eframe::egui;
+use image::{AnimationDecoder, ImageDecoder};
+use std::{
+    fs::File,
+    io::{BufReader, Read, Seek, SeekFrom},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, RwLock,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, TrySendError},
+    },
+    time::Duration,
+};
+pub struct Frame {
+    pub pixels: Arc<egui::ColorImage>,
+    pub delay: Duration,
+}
+pub struct Stream {
+    pub rx: mpsc::Receiver<Frame>,
+    stop: Arc<AtomicBool>,
+}
+impl Drop for Stream {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+fn limits() -> image::Limits {
+    let mut l = image::Limits::default();
+    l.max_alloc = Some(128 * 1024 * 1024);
+    l.max_image_width = Some(8192);
+    l.max_image_height = Some(8192);
+    l
+}
+fn gif_plays(path: &Path) -> Result<Option<u32>> {
+    let mut f = File::open(path)?;
+    let mut header = [0; 13];
+    f.read_exact(&mut header)?;
+    ensure!(header.starts_with(b"GIF"), "Neplatný GIF");
+    if header[10] & 128 != 0 {
+        f.seek(SeekFrom::Current(3 * (1i64 << ((header[10] & 7) + 1))))?;
+    }
+    let mut byte = [0];
+    while f.read_exact(&mut byte).is_ok() {
+        if byte[0] != 0x21 {
+            break;
+        }
+        f.read_exact(&mut byte)?;
+        let label = byte[0];
+        let mut app = vec![];
+        loop {
+            f.read_exact(&mut byte)?;
+            let n = byte[0] as usize;
+            if n == 0 {
+                break;
+            }
+            let mut block = vec![0; n];
+            f.read_exact(&mut block)?;
+            if label == 0xff && app.is_empty() {
+                app = block;
+                continue;
+            }
+            if label == 0xff
+                && (app == b"NETSCAPE2.0" || app == b"ANIMEXTS1.0")
+                && block.len() == 3
+                && block[0] == 1
+            {
+                let repeats = u16::from_le_bytes([block[1], block[2]]);
+                return Ok(if repeats == 0 {
+                    None
+                } else {
+                    Some(u32::from(repeats) + 1)
+                });
+            }
+        }
+    }
+    Ok(Some(1))
+}
+fn frames(path: &Path) -> Result<Option<(image::Frames<'static>, Option<u32>)>> {
+    let file = BufReader::new(File::open(path)?);
+    let ext = path
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase();
+    let bound = |d: &dyn ImageDecoder| -> Result<()> {
+        let (w, h) = d.dimensions();
+        ensure!(
+            u64::from(w) * u64::from(h) <= 16 * 1024 * 1024,
+            "Animovaný snímek překračuje limit 16 Mpx"
+        );
+        Ok(())
+    };
+    match ext.as_str() {
+        "gif" => {
+            let mut d = image::codecs::gif::GifDecoder::new(file)?;
+            d.set_limits(limits())?;
+            bound(&d)?;
+            let plays = gif_plays(path)?;
+            Ok(Some((d.into_frames(), plays)))
+        }
+        "png" => {
+            let d = image::codecs::png::PngDecoder::with_limits(file, limits())?;
+            if !d.is_apng()? {
+                return Ok(None);
+            }
+            bound(&d)?;
+            let a = d.apng()?;
+            let plays = match a.loop_count() {
+                image::metadata::LoopCount::Infinite => None,
+                image::metadata::LoopCount::Finite(n) => Some(n.get()),
+            };
+            Ok(Some((a.into_frames(), plays)))
+        }
+        "webp" => {
+            let mut d = image::codecs::webp::WebPDecoder::new(file)?;
+            d.set_limits(limits())?;
+            if !d.has_animation() {
+                return Ok(None);
+            }
+            bound(&d)?;
+            let plays = match d.loop_count() {
+                image::metadata::LoopCount::Infinite => None,
+                image::metadata::LoopCount::Finite(n) => Some(n.get()),
+            };
+            Ok(Some((d.into_frames(), plays)))
+        }
+        _ => Ok(None),
+    }
+}
+impl Stream {
+    pub fn start(
+        path: PathBuf,
+        policy: Arc<RwLock<crate::privacy::PrivacySnapshot>>,
+        ctx: egui::Context,
+    ) -> Self {
+        let (tx, rx) = mpsc::sync_channel(2);
+        let stop = Arc::new(AtomicBool::new(false));
+        let cancelled = stop.clone();
+        std::thread::Builder::new()
+            .name("animation-stream".into())
+            .spawn(move || {
+                let mut play = 0;
+                loop {
+                    if cancelled.load(Ordering::Relaxed)
+                        || !policy.read().is_ok_and(|p| p.allows(&path))
+                    {
+                        return;
+                    }
+                    let Ok(Some((mut frames, plays))) = frames(&path) else {
+                        return;
+                    };
+                    if plays.is_some_and(|max| play >= max) {
+                        return;
+                    }
+                    play += 1;
+                    let mut produced = false;
+                    for item in &mut frames {
+                        if cancelled.load(Ordering::Relaxed)
+                            || !policy.read().is_ok_and(|p| p.allows(&path))
+                        {
+                            return;
+                        }
+                        let Ok(frame) = item else { return };
+                        produced = true;
+                        let (n, d) = frame.delay().numer_denom_ms();
+                        let delay = Duration::from_secs_f64(
+                            (f64::from(n) / f64::from(d.max(1)) / 1000.0).max(0.01),
+                        );
+                        let rgba = frame.into_buffer();
+                        let pixels = Arc::new(egui::ColorImage::from_rgba_unmultiplied(
+                            [rgba.width() as usize, rgba.height() as usize],
+                            rgba.as_raw(),
+                        ));
+                        let mut pending = Frame { pixels, delay };
+                        loop {
+                            match tx.try_send(pending) {
+                                Ok(()) => {
+                                    ctx.request_repaint();
+                                    break;
+                                }
+                                Err(TrySendError::Disconnected(_)) => return,
+                                Err(TrySendError::Full(frame)) => {
+                                    pending = frame;
+                                    if cancelled.load(Ordering::Relaxed) {
+                                        return;
+                                    }
+                                    std::thread::sleep(Duration::from_millis(2));
+                                }
+                            }
+                        }
+                    }
+                    if !produced {
+                        return;
+                    }
+                }
+            })
+            .expect("animation worker");
+        Self { rx, stop }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn gif_repeat_counts_include_the_first_play() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("loop.gif");
+        let mut b = b"GIF89a\x01\0\x01\0\0\0\0\x21\xff\x0bNETSCAPE2.0\x03\x01\x02\0\0\x3b".to_vec();
+        std::fs::write(&path, &b).unwrap();
+        assert_eq!(gif_plays(&path).unwrap(), Some(3));
+        let n = b.len();
+        b[n - 4] = 0;
+        std::fs::write(&path, &b).unwrap();
+        assert_eq!(gif_plays(&path).unwrap(), None);
+        std::fs::write(&path, b"GIF89a\x01\0\x01\0\0\0\0\x3b").unwrap();
+        assert_eq!(gif_plays(&path).unwrap(), Some(1));
+    }
+}

@@ -40,12 +40,14 @@ fn encode(path: &Path) -> Vec<u8> {
 #[cfg(windows)]
 fn decode(bytes: &[u8]) -> Result<PathBuf> {
     use std::os::windows::ffi::OsStringExt;
-    if bytes.len() % 2 != 0 {
+    if !bytes.len().is_multiple_of(2) {
         bail!("Invalid catalog path")
     }
     Ok(std::ffi::OsString::from_wide(
         &bytes
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|x| u16::from_le_bytes([x[0], x[1]]))
             .collect::<Vec<_>>(),
     )
@@ -224,6 +226,9 @@ impl Catalog {
     pub fn len(&self) -> u64 {
         self.count
     }
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
     pub fn position(&self) -> u64 {
         self.conn
             .query_row("SELECT value FROM settings WHERE key='position'", [], |r| {
@@ -362,13 +367,12 @@ impl Catalog {
         {
             let mut update = tx.prepare("UPDATE entries SET favorite=1 WHERE path=?")?;
             for path in paths {
-                if let Ok(relative) = path.strip_prefix(&self.root) {
-                    if relative
+                if let Ok(relative) = path.strip_prefix(&self.root)
+                    && relative
                         .components()
                         .all(|c| matches!(c, std::path::Component::Normal(_)))
-                    {
-                        update.execute([encode(relative)])?;
-                    }
+                {
+                    update.execute([encode(relative)])?;
                 }
             }
         }
