@@ -7,7 +7,7 @@ use std::{
 };
 use walkdir::WalkDir;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CatalogOrder {
     Name,
     Modified,
@@ -16,6 +16,42 @@ pub enum CatalogOrder {
     Size,
     Shuffle,
     Favorites,
+}
+impl CatalogOrder {
+    fn code(self) -> i64 {
+        match self {
+            Self::Name => 0,
+            Self::Modified => 1,
+            Self::Created => 2,
+            Self::Exif => 3,
+            Self::Size => 4,
+            Self::Shuffle => 5,
+            Self::Favorites => 6,
+        }
+    }
+    fn from_code(code: i64) -> Option<Self> {
+        match code {
+            0 => Some(Self::Name),
+            1 => Some(Self::Modified),
+            2 => Some(Self::Created),
+            3 => Some(Self::Exif),
+            4 => Some(Self::Size),
+            5 => Some(Self::Shuffle),
+            6 => Some(Self::Favorites),
+            _ => None,
+        }
+    }
+    fn field(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::Modified => "modified",
+            Self::Created => "created",
+            Self::Exif => "exif",
+            Self::Size => "size",
+            Self::Shuffle => "random",
+            Self::Favorites => "favorite",
+        }
+    }
 }
 #[derive(Default, Debug)]
 pub struct ScanStats {
@@ -166,12 +202,33 @@ impl Catalog {
         let temp = tempfile::Builder::new()
             .prefix(".lumenview-build-")
             .tempfile_in(parent)?;
+        // Only recognized catalogs may supply data for a replacement scan.
+        let previous = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).ok().filter(|c| {
+            c.query_row("PRAGMA application_id", [], |r| r.get::<_, i64>(0)).ok() == Some(0x4c564341)
+                && c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).ok() == Some(1)
+                && c.prepare("SELECT e.random, e.favorite, o.position FROM entries e LEFT JOIN ordering o ON o.entry_id=e.id WHERE e.path=?").is_ok()
+        });
+        let previous_order = previous.as_ref().and_then(|c| read_order(c).ok().flatten());
+        let previous_position = previous
+            .as_ref()
+            .and_then(|c| {
+                c.query_row("SELECT value FROM settings WHERE key='position'", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .ok()
+            })
+            .unwrap_or(0);
         let mut conn = Connection::open(temp.path())?;
         conn.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA cache_size=-2048; PRAGMA application_id=1280721729; PRAGMA user_version=1; CREATE TABLE entries(id INTEGER PRIMARY KEY, path BLOB NOT NULL UNIQUE, name TEXT NOT NULL, modified INTEGER, created INTEGER, exif TEXT, size INTEGER NOT NULL, random INTEGER NOT NULL, favorite INTEGER NOT NULL DEFAULT 0); CREATE INDEX entries_favorite ON entries(favorite) WHERE favorite<>0; CREATE TABLE ordering(position INTEGER PRIMARY KEY, entry_id INTEGER NOT NULL); CREATE TABLE settings(key TEXT PRIMARY KEY, value INTEGER NOT NULL); INSERT INTO settings VALUES('position',0);")?;
+        conn.execute_batch(
+            "CREATE TEMP TABLE previous_positions(entry_id INTEGER PRIMARY KEY, position INTEGER);",
+        )?;
         let tx = conn.transaction()?;
         let mut count = 0;
         {
-            let mut insert = tx.prepare("INSERT INTO entries(path,name,modified,created,exif,size,random) VALUES(?,?,?,?,?,?,random())")?;
+            let mut insert = tx.prepare("INSERT INTO entries(path,name,modified,created,exif,size,random,favorite) VALUES(?,?,?,?,?,?,coalesce(?,random()),?)")?;
+            let mut old_lookup = previous.as_ref().map(|c| c.prepare("SELECT e.random, e.favorite, o.position FROM entries e LEFT JOIN ordering o ON o.entry_id=e.id WHERE e.path=?")).transpose()?;
+            let mut save_position = tx.prepare("INSERT INTO previous_positions VALUES(?,?)")?;
             for item in WalkDir::new(root)
                 .follow_links(false)
                 .into_iter()
@@ -188,25 +245,51 @@ impl Catalog {
                 let rel = item.path().strip_prefix(root)?;
                 let name = rel.to_string_lossy().to_lowercase();
                 let date = if exif { exif_date(item.path()) } else { None };
+                let encoded = encode(rel);
+                let old: Option<(i64, i64, Option<i64>)> = match old_lookup.as_mut() {
+                    Some(stmt) => stmt
+                        .query_row([&encoded], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                        .optional()?,
+                    None => None,
+                };
                 insert.execute(params![
-                    encode(rel),
+                    encoded,
                     name,
                     seconds(meta.modified()),
                     seconds(meta.created()),
                     date,
-                    meta.len() as i64
+                    meta.len() as i64,
+                    old.as_ref().map(|x| x.0),
+                    old.as_ref().map_or(0, |x| x.1)
                 ])?;
+                if let Some((_, _, Some(position))) = old {
+                    save_position.execute(params![tx.last_insert_rowid(), position])?;
+                }
                 count += 1;
                 if count % 256 == 0 {
                     progress(count)
                 }
             }
         }
-        tx.execute_batch(
-            "INSERT INTO ordering SELECT row_number() OVER (ORDER BY name, id)-1,id FROM entries;",
-        )?;
+        if let Some((order, descending)) = previous_order {
+            if order == CatalogOrder::Favorites {
+                tx.execute_batch("INSERT INTO ordering SELECT row_number() OVER (ORDER BY e.favorite DESC, p.position IS NULL, p.position, e.name, e.id)-1,e.id FROM entries e LEFT JOIN previous_positions p ON p.entry_id=e.id;")?;
+            } else {
+                let dir = if descending { "DESC" } else { "ASC" };
+                tx.execute_batch(&format!("INSERT INTO ordering SELECT row_number() OVER (ORDER BY {} {dir}, id)-1,id FROM entries;", order.field()))?;
+            }
+            write_order(&tx, order, descending)?;
+        } else if previous.is_some() {
+            // A legacy catalog has no recorded sort mode; retain its known sequence.
+            tx.execute_batch("INSERT INTO ordering SELECT row_number() OVER (ORDER BY p.position IS NULL, p.position, e.name, e.id)-1,e.id FROM entries e LEFT JOIN previous_positions p ON p.entry_id=e.id;")?;
+        } else {
+            tx.execute_batch("INSERT INTO ordering SELECT row_number() OVER (ORDER BY name, id)-1,id FROM entries;")?;
+            write_order(&tx, CatalogOrder::Name, false)?;
+        }
+        tx.execute("UPDATE settings SET value=min(max(?,0),max((SELECT count(*) FROM ordering)-1,0)) WHERE key='position'", [previous_position])?;
         tx.commit()?;
         drop(conn);
+        drop(previous);
         if cancel.load(Ordering::Relaxed) {
             bail!("Catalog scan cancelled")
         }
@@ -398,30 +481,74 @@ impl Catalog {
         tx.commit()?;
         Ok(())
     }
+    pub fn stored_order(&self) -> Result<Option<(CatalogOrder, bool)>> {
+        read_order(&self.conn)
+    }
+    /// Apply a sort mode only when needed, preserving a resumed position on a no-op.
+    pub fn ensure_order(&mut self, order: CatalogOrder, descending: bool) -> Result<bool> {
+        if self.stored_order()? == Some((order, descending)) {
+            return Ok(false);
+        }
+        self.apply_order(order, descending, false)
+    }
+    /// Shuffle is an explicit reshuffle; other sorts always refresh their ordering.
     pub fn reorder(&mut self, order: CatalogOrder, descending: bool) -> Result<Duration> {
         let start = Instant::now();
-        let field = match order {
-            CatalogOrder::Name => "name",
-            CatalogOrder::Modified => "modified",
-            CatalogOrder::Created => "created",
-            CatalogOrder::Exif => "exif",
-            CatalogOrder::Size => "size",
-            CatalogOrder::Shuffle => "random",
-            CatalogOrder::Favorites => "favorite",
-        };
-        let dir = if descending { "DESC" } else { "ASC" };
-        let tx = self.conn.transaction()?;
-        if matches!(order, CatalogOrder::Shuffle) {
-            tx.execute("UPDATE entries SET random=random()", [])?;
-        }
-        if matches!(order, CatalogOrder::Favorites) {
-            tx.execute_batch("CREATE TEMP TABLE previous_order AS SELECT * FROM ordering; DELETE FROM ordering; INSERT INTO ordering SELECT row_number() OVER (ORDER BY e.favorite DESC, p.position)-1,e.id FROM entries e JOIN previous_order p ON p.entry_id=e.id; DROP TABLE previous_order; UPDATE settings SET value=0 WHERE key='position';")?;
-            tx.commit()?;
-            return Ok(start.elapsed());
-        }
-        tx.execute("DELETE FROM ordering", [])?;
-        tx.execute_batch(&format!("INSERT INTO ordering SELECT row_number() OVER (ORDER BY {field} {dir}, id)-1,id FROM entries; UPDATE settings SET value=0 WHERE key='position';"))?;
-        tx.commit()?;
+        self.apply_order(order, descending, order == CatalogOrder::Shuffle)?;
         Ok(start.elapsed())
     }
+    fn apply_order(
+        &mut self,
+        order: CatalogOrder,
+        descending: bool,
+        reshuffle: bool,
+    ) -> Result<bool> {
+        let tx = self.conn.transaction()?;
+        if reshuffle {
+            tx.execute("UPDATE entries SET random=random()", [])?;
+        }
+        tx.execute_batch("CREATE TEMP TABLE desired_order(position INTEGER PRIMARY KEY, entry_id INTEGER NOT NULL);")?;
+        if order == CatalogOrder::Favorites {
+            tx.execute_batch("INSERT INTO desired_order SELECT row_number() OVER (ORDER BY e.favorite DESC, p.position)-1,e.id FROM entries e JOIN ordering p ON p.entry_id=e.id;")?;
+        } else {
+            let dir = if descending { "DESC" } else { "ASC" };
+            tx.execute_batch(&format!("INSERT INTO desired_order SELECT row_number() OVER (ORDER BY {} {dir}, id)-1,id FROM entries;", order.field()))?;
+        }
+        let changed: bool = tx.query_row("SELECT EXISTS(SELECT position,entry_id FROM desired_order EXCEPT SELECT position,entry_id FROM ordering) OR EXISTS(SELECT position,entry_id FROM ordering EXCEPT SELECT position,entry_id FROM desired_order)", [], |r| r.get(0))?;
+        if changed {
+            tx.execute_batch("DELETE FROM ordering; INSERT INTO ordering SELECT * FROM desired_order; UPDATE settings SET value=0 WHERE key='position';")?;
+        }
+        tx.execute_batch("DROP TABLE desired_order;")?;
+        write_order(&tx, order, descending)?;
+        tx.commit()?;
+        Ok(changed)
+    }
+}
+fn read_order(conn: &Connection) -> Result<Option<(CatalogOrder, bool)>> {
+    let kind: Option<i64> = conn
+        .query_row(
+            "SELECT value FROM settings WHERE key='order_kind'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let desc: Option<i64> = conn
+        .query_row(
+            "SELECT value FROM settings WHERE key='order_desc'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(match (kind.and_then(CatalogOrder::from_code), desc) {
+        (Some(order), Some(0)) => Some((order, false)),
+        (Some(order), Some(1)) => Some((order, true)),
+        _ => None,
+    })
+}
+fn write_order(conn: &Connection, order: CatalogOrder, descending: bool) -> Result<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO settings(key,value) VALUES('order_kind',?),('order_desc',?)",
+        params![order.code(), descending],
+    )?;
+    Ok(())
 }

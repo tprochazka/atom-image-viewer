@@ -126,3 +126,92 @@ fn open_rejects_missing_and_unrecognized_database() -> anyhow::Result<()> {
     assert!(Catalog::open_at(d.path(), &db).is_err());
     Ok(())
 }
+
+fn sequence(c: &Catalog) -> Vec<std::path::PathBuf> {
+    (0..c.len()).map(|i| c.get(i).unwrap().unwrap()).collect()
+}
+
+#[test]
+fn persistent_random_order_and_rescan() -> anyhow::Result<()> {
+    let d = tempfile::tempdir()?;
+    let root = d.path();
+    for i in 0..32 {
+        std::fs::write(root.join(format!("{i:02}.jpg")), b"x")?;
+    }
+    let cancel = AtomicBool::new(false);
+    Catalog::build(root, false, |_| {}, &cancel)?;
+    let mut c = Catalog::open(root)?;
+    assert_eq!(c.stored_order()?, Some((CatalogOrder::Name, false)));
+    c.ensure_order(CatalogOrder::Shuffle, false)?;
+    let random = sequence(&c);
+    c.set_position(17)?;
+    drop(c);
+    let mut c = Catalog::open(root)?;
+    for _ in 0..3 {
+        assert!(!c.ensure_order(CatalogOrder::Shuffle, false)?);
+    }
+    assert_eq!(sequence(&c), random);
+    assert_eq!(c.position(), 17);
+    c.ensure_order(CatalogOrder::Name, false)?;
+    c.ensure_order(CatalogOrder::Shuffle, false)?;
+    assert_eq!(sequence(&c), random);
+    drop(c);
+    std::fs::write(root.join("new.jpg"), b"x")?;
+    Catalog::build(root, false, |_| {}, &cancel)?;
+    let mut c = Catalog::open(root)?;
+    let retained: Vec<_> = sequence(&c)
+        .into_iter()
+        .filter(|p| p != &root.join("new.jpg"))
+        .collect();
+    assert_eq!(retained, random);
+    assert!(!c.ensure_order(CatalogOrder::Shuffle, false)?);
+    let db = rusqlite::Connection::open(root.join(".lumenview.sqlite"))?;
+    let keys_before: Vec<i64> = db
+        .prepare("SELECT random FROM entries ORDER BY id")?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    c.reorder(CatalogOrder::Shuffle, false)?;
+    let keys_after: Vec<i64> = db
+        .prepare("SELECT random FROM entries ORDER BY id")?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    assert_ne!(keys_before, keys_after);
+    Ok(())
+}
+
+#[test]
+fn legacy_scan_and_independent_catalogs() -> anyhow::Result<()> {
+    let d = tempfile::tempdir()?;
+    let a = d.path().join("a");
+    let b = d.path().join("b");
+    std::fs::create_dir(&a)?;
+    std::fs::create_dir(&b)?;
+    for root in [&a, &b] {
+        for i in 0..12 {
+            std::fs::write(root.join(format!("{i}.jpg")), b"x")?;
+        }
+        Catalog::build(root, false, |_| {}, &AtomicBool::new(false))?;
+    }
+    let mut ca = Catalog::open(&a)?;
+    ca.reorder(CatalogOrder::Shuffle, false)?;
+    let old = sequence(&ca);
+    drop(ca);
+    let db = rusqlite::Connection::open(a.join(".lumenview.sqlite"))?;
+    db.execute(
+        "DELETE FROM settings WHERE key IN ('order_kind','order_desc')",
+        [],
+    )?;
+    drop(db);
+    let mut cb = Catalog::open(&b)?;
+    let before_b = sequence(&cb);
+    Catalog::build(&a, false, |_| {}, &AtomicBool::new(false))?;
+    let mut ca = Catalog::open(&a)?;
+    assert_eq!(ca.stored_order()?, None);
+    assert_eq!(sequence(&ca), old);
+    assert!(!ca.ensure_order(CatalogOrder::Shuffle, false)?);
+    assert_eq!(sequence(&ca), old);
+    ca.reorder(CatalogOrder::Shuffle, false)?;
+    assert!(!cb.ensure_order(CatalogOrder::Name, false)?);
+    assert_eq!(sequence(&cb), before_b);
+    Ok(())
+}
