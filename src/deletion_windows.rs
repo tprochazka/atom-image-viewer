@@ -153,7 +153,13 @@ pub fn recycle(path: &Path) -> anyhow::Result<()> {
         }
     }
     let _apartment = Apartment;
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    // Shell parsing uses DOS paths; canonicalize returns the local verbatim form.
+    // Strip only the local-drive prefix, preserving all original UTF-16 units.
+    if wide.starts_with(&[92, 92, 63, 92]) {
+        wide.drain(..4);
+    }
+    wide.push(0);
     let result = Arc::new(Mutex::new(None));
     let sink: IFileOperationProgressSink = Sink {
         result: result.clone(),

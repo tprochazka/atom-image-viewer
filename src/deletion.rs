@@ -234,6 +234,10 @@ impl Actor {
             .unwrap_or(0)
             .saturating_add(1);
         for entry in self.entries.clone() {
+            if let Err(e) = validate_entry(&entry) {
+                self.error(Some(entry.id), entry.original, e, false);
+                continue;
+            }
             if entry.staged.exists() {
                 match rename_no_replace(&entry.staged, &entry.original) {
                     Ok(()) => {
@@ -276,7 +280,7 @@ impl Actor {
                 .unwrap_or(Duration::from_secs(3600));
             match commands.recv_timeout(timeout) {
                 Ok(Command::Delete { path, permanent }) => self.stage(path, permanent),
-                Ok(Command::Undo(id)) => self.restore(id),
+                Ok(Command::Undo(id)) => self.undo(id),
                 Err(RecvTimeoutError::Timeout) => {}
                 Ok(Command::Shutdown) | Err(RecvTimeoutError::Disconnected) => {
                     for id in self.pending.iter().map(|p| p.entry.id).collect::<Vec<_>>() {
@@ -306,6 +310,7 @@ impl Actor {
     }
     fn try_stage(&mut self, path: &Path, permanent: bool) -> anyhow::Result<()> {
         anyhow::ensure!(self.ready, "Záznam mazání nelze načíst");
+        anyhow::ensure!(self.allowed(path), "Soubor je chráněn");
         let meta = fs::symlink_metadata(path)?;
         anyhow::ensure!(
             meta.is_file() && !meta.file_type().is_symlink(),
@@ -367,11 +372,30 @@ impl Actor {
         });
         Ok(())
     }
+    fn undo(&mut self, id: u64) {
+        let Some(entry) = self
+            .pending
+            .iter()
+            .find(|p| p.entry.id == id)
+            .map(|p| p.entry.clone())
+        else {
+            return;
+        };
+        if !self.allowed(&entry.original) || !self.allowed(&entry.staged) {
+            self.error(Some(id), entry.original, "Soubor je chráněn", false);
+            return;
+        }
+        self.restore(id);
+    }
     fn restore(&mut self, id: u64) {
         let Some(index) = self.pending.iter().position(|p| p.entry.id == id) else {
             return;
         };
         let entry = self.pending.remove(index).entry;
+        if let Err(e) = validate_entry(&entry) {
+            self.error(Some(id), entry.original, e, false);
+            return;
+        }
         match rename_no_replace(&entry.staged, &entry.original) {
             Ok(()) => {
                 if let Err(e) = self.forget(id) {
@@ -390,6 +414,10 @@ impl Actor {
             return;
         };
         let entry = self.pending.remove(index).entry;
+        if let Err(e) = validate_entry(&entry) {
+            self.error(Some(id), entry.original, e, false);
+            return;
+        }
         if !self.allowed(&entry.original) || !self.allowed(&entry.staged) {
             self.pending.push(Pending {
                 entry,
@@ -445,6 +473,47 @@ impl Actor {
             }
         }
     }
+}
+fn validate_entry(entry: &Entry) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        entry.original.is_absolute() && entry.staged.is_absolute(),
+        "Neplatný záznam mazání"
+    );
+    anyhow::ensure!(
+        entry.original.parent() == entry.staged.parent(),
+        "Neplatná složka zálohy"
+    );
+    let name = entry
+        .staged
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| anyhow::anyhow!("Neplatný název zálohy"))?;
+    let token = name
+        .strip_prefix(".atomimageviewer-delete-")
+        .and_then(|s| s.strip_suffix(".pending"))
+        .ok_or_else(|| anyhow::anyhow!("Neplatný název zálohy"))?;
+    anyhow::ensure!(
+        token.len() == 32 && token.bytes().all(|b| b.is_ascii_hexdigit()),
+        "Neplatný název zálohy"
+    );
+    for path in [&entry.original, &entry.staged] {
+        match fs::symlink_metadata(path) {
+            Ok(meta) => {
+                anyhow::ensure!(
+                    meta.is_file() && !meta.file_type().is_symlink(),
+                    "Záznam ukazuje na odkaz nebo adresář"
+                );
+                reject_reparse(path)?;
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                if let Some(parent) = path.parent() {
+                    reject_reparse(parent)?;
+                }
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
 }
 fn reject_reparse(path: &Path) -> anyhow::Result<()> {
     for ancestor in path.ancestors().filter(|p| !p.as_os_str().is_empty()) {
@@ -565,6 +634,72 @@ mod tests {
         drop(worker);
         assert_eq!(fs::read(&path).unwrap(), b"pixels");
         drop(sender);
+    }
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Moves only a generated fixture into the real Recycle Bin"]
+    fn actor_recycles_canonical_fixture() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("atom-viewer-actor-fixture.txt");
+        fs::write(&path, b"synthetic fixture").unwrap();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            folders: vec![],
+            unlocked: true,
+        }));
+        let worker = Worker::new(egui::Context::default(), policy, dir.path().join("state"));
+        worker
+            .tx
+            .send(Command::Delete {
+                path: path.clone(),
+                permanent: false,
+            })
+            .unwrap();
+        match worker.rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+            Event::Staged { path, .. } => assert!(path.to_string_lossy().starts_with(r"\\?\")),
+            event => panic!("Unexpected event: {event:?}"),
+        }
+        assert!(matches!(
+            worker.rx.recv_timeout(Duration::from_secs(15)).unwrap(),
+            Event::Committed { .. }
+        ));
+        assert!(!path.exists());
+    }
+    #[test]
+    fn malformed_journal_entry_cannot_move_unowned_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("original.jpg");
+        let unrelated = dir.path().join("unrelated.jpg");
+        fs::write(&unrelated, b"unrelated").unwrap();
+        let mut first = actor(dir.path(), Box::new(|_| Ok(())));
+        first.entries.push(Entry {
+            id: 1,
+            original: original.clone(),
+            staged: unrelated.clone(),
+            permanent: true,
+        });
+        first.save().unwrap();
+        drop(first);
+        let _second = actor(dir.path(), Box::new(|_| Ok(())));
+        assert!(!original.exists());
+        assert_eq!(fs::read(unrelated).unwrap(), b"unrelated");
+    }
+    #[test]
+    fn undo_respects_locked_privacy() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        fs::write(&path, b"pixels").unwrap();
+        let mut a = actor(dir.path(), Box::new(|_| Ok(())));
+        a.try_stage(&path, true).unwrap();
+        let id = a.pending[0].entry.id;
+        *a.policy.write().unwrap() = PrivacySnapshot {
+            folders: vec![dir.path().to_path_buf()],
+            unlocked: false,
+        };
+        a.undo(id);
+        assert!(!path.exists());
+        assert_eq!(a.pending.len(), 1);
+        a.restore(id);
+        assert_eq!(fs::read(path).unwrap(), b"pixels");
     }
     #[test]
     fn interrupted_stage_recovers() {
