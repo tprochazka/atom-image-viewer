@@ -345,6 +345,10 @@ pub struct State {
     recenter_current: bool,
     revision: u64,
     policy_identity: Option<(bool, Vec<PathBuf>)>,
+    strip_offset: f32,
+    strip_rect: Option<egui::Rect>,
+    strip_hovered: bool,
+    strip_shift: i64,
 }
 impl Default for State {
     fn default() -> Self {
@@ -377,6 +381,10 @@ impl Default for State {
             recenter_current: false,
             revision: 0,
             policy_identity: None,
+            strip_offset: 0.0,
+            strip_rect: None,
+            strip_hovered: false,
+            strip_shift: 0,
         }
     }
 }
@@ -397,6 +405,10 @@ impl State {
         self.generation = self.generation.wrapping_add(1);
         self.page = None;
         self.source = None;
+        self.strip_offset = 0.0;
+        self.strip_rect = None;
+        self.strip_hovered = false;
+        self.strip_shift = 0;
         self.playback_pending = false;
         self.playback_grid = false;
         self.grid_demand = None;
@@ -440,11 +452,32 @@ impl State {
     ) {
         self.generation = self.generation.wrapping_add(1);
         self.playback_pending = false;
+        let was_playback_grid = self.playback_grid;
         self.playback_grid = false;
         self.requested = None;
         self.error = None;
         let current = snapshot.current_index;
         let selected = snapshot.photos[current].clone();
+        // The preview uses relative indexes. Anchor the occurrence selected in the old
+        // generation (not just a filename, which can occur repeatedly in playback).
+        if !was_playback_grid && let Some(page) = &self.page {
+            let matching = |item: &&Item| {
+                item.playback.as_ref().is_some_and(|pick| {
+                    pick.target.path == selected.path
+                        && pick.target.root == selected.root
+                        && pick.target.position == selected.position
+                })
+            };
+            let reference = self.selection.unwrap_or(page.current.unwrap_or(0));
+            if let Some(old) = page
+                .items
+                .iter()
+                .filter(matching)
+                .min_by_key(|item| item.index.abs_diff(reference))
+            {
+                self.strip_shift += current as i64 - old.index as i64;
+            }
+        }
         let items = snapshot
             .photos
             .iter()
@@ -866,22 +899,32 @@ impl State {
                         } else {
                             egui::ScrollArea::horizontal()
                         };
-                        if self.center
-                            && let Some(index) = self.selection
-                        {
-                            if full {
+                        if full {
+                            if self.center && let Some(index) = self.selection {
                                 scroll = scroll.vertical_scroll_offset(
                                     ((index / columns) as f32 * step.y - height / 2.0).max(0.0),
                                 );
-                            } else {
-                                scroll = scroll.horizontal_scroll_offset(
-                                    (index as f32 * step.x - width / 2.0).max(0.0),
-                                );
+                                self.center = false;
+                            }
+                        } else {
+                            let hovered = self.strip_rect.is_some_and(|rect| {
+                                ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| rect.contains(p)))
+                            });
+                            let left_strip = self.strip_hovered && !hovered;
+                            self.strip_hovered = hovered;
+                            let view_width = ui.available_width().max(0.0);
+                            let shifted = self.strip_offset + self.strip_shift as f32 * step.x;
+                            self.strip_shift = 0;
+                            let offset = strip_target(shifted, self.selection, total, step.x,
+                                                      cell.x, view_width, hovered,
+                                                      self.center || left_strip);
+                            if (offset - self.strip_offset).abs() > 0.01 || self.center || left_strip {
+                                scroll = scroll.horizontal_scroll_offset(offset);
                             }
                             self.center = false;
                         }
                         self.item_focused = false;
-                        scroll
+                        let output = scroll
                             .id_salt(if full {
                                 "gallery-grid"
                             } else {
@@ -1026,6 +1069,10 @@ impl State {
                                     batch.push((item.path.clone(), pixels.clamp(1, 512)));
                                 }
                             });
+                        if !full {
+                            self.strip_offset = output.state.clamped_offset().x;
+                            self.strip_rect = Some(output.inner_rect);
+                        }
                     });
             });
         self.fetch(ctx, policy, viewport.0, viewport.1, current);
@@ -1048,6 +1095,40 @@ impl State {
                 .request(self.generation, missing);
         }
         (chosen, context_change)
+    }
+}
+
+// Keep the target inside the actual content extent before passing it to egui.
+fn strip_target(
+    offset: f32,
+    selected: Option<u64>,
+    total: u64,
+    step: f32,
+    cell: f32,
+    viewport: f32,
+    hovered: bool,
+    reposition: bool,
+) -> f32 {
+    let max = (total as f32 * step - viewport).max(0.0);
+    let offset = offset.clamp(0.0, max);
+    let Some(index) = selected.filter(|_| total > 0) else {
+        return offset;
+    };
+    let left = index.min(total - 1) as f32 * step;
+    if hovered && reposition {
+        let margin = 3.0 * step;
+        let desired = if left < offset + margin {
+            left - margin
+        } else if left + cell > offset + viewport - margin {
+            left + cell + margin - viewport
+        } else {
+            offset
+        };
+        desired.clamp(0.0, max)
+    } else if reposition {
+        (left + cell / 2.0 - viewport / 2.0).clamp(0.0, max)
+    } else {
+        offset
     }
 }
 
@@ -1321,6 +1402,94 @@ mod tests {
         );
         assert!(state.thumb_batch.len() <= MAX_VISIBLE_THUMBNAILS);
         assert_eq!(state.columns, 23);
+    }
+    #[test]
+    fn strip_offsets_stay_clamped_and_hover_keeps_middle_stationary() {
+        let (step, cell, width, total) = (122.0, 112.0, 1220.0, 50);
+        let max = total as f32 * step - width;
+        assert_eq!(
+            strip_target(100.0, Some(25), total, step, cell, width, true, false),
+            100.0
+        );
+        assert_eq!(
+            strip_target(20.0 * step, Some(25), total, step, cell, width, true, true),
+            20.0 * step
+        );
+        assert!(
+            strip_target(20.0 * step, Some(21), total, step, cell, width, true, true) < 20.0 * step
+        );
+        assert!(
+            strip_target(20.0 * step, Some(29), total, step, cell, width, true, true) > 20.0 * step
+        );
+        assert_eq!(
+            strip_target(max, Some(49), total, step, cell, width, true, true),
+            max
+        );
+        assert_eq!(
+            strip_target(max, Some(48), total, step, cell, width, true, true),
+            max
+        );
+        assert_eq!(
+            strip_target(max, Some(49), total, step, cell, width, false, true),
+            max
+        );
+        assert_eq!(
+            strip_target(0.0, Some(0), total, step, cell, width, false, true),
+            0.0
+        );
+        assert_eq!(
+            strip_target(20.0 * step, Some(25), total, step, cell, width, false, true),
+            25.0 * step + cell / 2.0 - width / 2.0
+        );
+        assert_eq!(
+            strip_target(
+                max + 1000.0,
+                Some(49),
+                total,
+                step,
+                cell,
+                width,
+                true,
+                false
+            ),
+            max
+        );
+    }
+    #[test]
+    fn playback_refresh_anchors_selected_occurrence_and_keeps_pending_page() {
+        use crate::slideshow::{PlaybackPreview, PreviewPhoto};
+        let photo = |name: &str, offset: i32| PreviewPhoto {
+            root: PathBuf::from("root"),
+            path: PathBuf::from(name),
+            position: if name == "dup" { 3 } else { 7 },
+            offset,
+        };
+        let old = Arc::new(PlaybackPreview {
+            photos: vec![
+                photo("dup", -3),
+                photo("other", -2),
+                photo("dup", -1),
+                photo("other", 0),
+                photo("dup", 1),
+            ],
+            current_index: 3,
+            truncated: false,
+        });
+        let mut state = State::default();
+        state.replace_playback(old, 1);
+        state.selection = Some(4);
+        state.strip_offset = 244.0;
+        state.begin_playback();
+        assert_eq!(state.page.as_ref().unwrap().total, 5);
+        assert_eq!(state.strip_offset, 244.0);
+        let new = Arc::new(PlaybackPreview {
+            photos: vec![photo("other", -1), photo("dup", 0), photo("other", 1)],
+            current_index: 1,
+            truncated: false,
+        });
+        state.replace_playback(new, 2);
+        assert_eq!(state.strip_shift, -3);
+        assert_eq!(state.selection, Some(1));
     }
     #[test]
     fn playback_window_keeps_textures_and_aligns_current_and_offsets() {
