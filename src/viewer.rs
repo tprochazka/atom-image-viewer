@@ -1787,10 +1787,12 @@ impl eframe::App for Viewer {
                 Color32::from_gray(100),
             );
         }
-        if self.photo.is_some() && self.dialog == Dialog::None && !ctx.egui_wants_keyboard_input() {
-            if let Some(direction) = photo_click_direction(&r) {
-                self.navigate(direction);
-            }
+        if self.photo.is_some()
+            && self.dialog == Dialog::None
+            && !ctx.egui_wants_keyboard_input()
+            && let Some(direction) = photo_click_direction(&r)
+        {
+            self.navigate(direction);
         }
         if self.overlay {
             self.toolbar(&ctx, rect)
@@ -1887,6 +1889,14 @@ mod tests {
         let pos = egui::pos2(50.0, 50.0);
         let mut directions = Vec::new();
         let mut double_clicked = false;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.interact(
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(100.0, 100.0)),
+                egui::Id::unique("photo"),
+                egui::Sense::click_and_drag(),
+            );
+        });
+        output.textures_delta.clear();
         for (time, pressed) in [(0.01, true), (0.02, false), (0.10, true), (0.11, false)] {
             let input = egui::RawInput {
                 time: Some(time),
@@ -1901,17 +1911,16 @@ mod tests {
                 ],
                 ..Default::default()
             };
-            let _ = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    let response = ui.interact(
-                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(100.0, 100.0)),
-                        egui::Id::new("photo"),
-                        egui::Sense::click_and_drag(),
-                    );
-                    directions.extend(photo_click_direction(&response));
-                    double_clicked |= response.double_clicked();
-                });
+            let mut output = ctx.run_ui(input, |ui| {
+                let response = ui.interact(
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(100.0, 100.0)),
+                    egui::Id::unique("photo"),
+                    egui::Sense::click_and_drag(),
+                );
+                directions.extend(photo_click_direction(&response));
+                double_clicked |= response.double_clicked();
             });
+            output.textures_delta.clear();
         }
         assert_eq!(directions, [-1, -1]);
         assert!(
