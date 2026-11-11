@@ -264,7 +264,7 @@ impl Viewer {
             photo: None,
             status: "Připraveno".into(),
             busy: false,
-            overlay: true,
+            overlay: false,
             dialog: Dialog::None,
             rename: String::new(),
             move_target: String::new(),
@@ -346,6 +346,27 @@ impl Viewer {
             zoom
         };
         egui::Rect::from_center_size(viewport.center() + pan, native * factor)
+    }
+    fn keyboard_zoom_factor(event: &egui::Event) -> Option<f32> {
+        if let egui::Event::Key {
+            key,
+            pressed: true,
+            modifiers,
+            ..
+        } = event
+            && !modifiers.ctrl
+            && !modifiers.alt
+            && !modifiers.command
+            && !modifiers.mac_cmd
+        {
+            match key {
+                egui::Key::Plus => Some(1.2),
+                egui::Key::Minus => Some(1.0 / 1.2),
+                _ => None,
+            }
+        } else {
+            None
+        }
     }
     #[allow(clippy::too_many_arguments)]
     fn paint_layer(
@@ -1473,6 +1494,27 @@ impl Viewer {
         if key(egui::Key::Space) {
             self.set_playing(!self.playing);
         }
+        let zoom_steps = ctx.input(|i| {
+            i.events
+                .iter()
+                .filter_map(Self::keyboard_zoom_factor)
+                .collect::<Vec<_>>()
+        });
+        if !zoom_steps.is_empty()
+            && let (Some(_), Some(photo)) = (&self.texture, &self.photo)
+        {
+            if self.fit {
+                let native = Vec2::new(photo.original[0] as f32, photo.original[1] as f32)
+                    / ctx.pixels_per_point();
+                let viewport = ctx.content_rect();
+                self.zoom = (viewport.width() / native.x).min(viewport.height() / native.y);
+            }
+            for step in zoom_steps {
+                self.zoom = (self.zoom * step).clamp(0.01, 32.0);
+            }
+            self.finish_transition();
+            self.fit = false;
+        }
         if key(egui::Key::Num0) {
             self.finish_transition();
             self.fit = true;
@@ -1900,7 +1942,7 @@ if Instant::now()<self.retry_at{ui.label("Před dalším pokusem chvíli vyčkej
                 ui.checkbox(&mut self.include_exif,"Nový sken: číst EXIF data pořízení (pomalejší)");
                 if ui.button("Zrušit probíhající sken").clicked(){self.library.cancel.store(true,Ordering::Relaxed);}
             },
-            Dialog::Help=>{egui::Grid::new("shortcuts").striped(true).show(ui,|ui|{for(k,a)in[("Ctrl+O / Ctrl+Shift+O","Obrázek / složka"),("← → / Page Up, Down","Předchozí / další"),("Home / End","První / poslední"),("0 / 1","Fit / skutečné 1:1"),("Kolečko / tažení","Zoom obrázku / posun"),("Levé / pravé tlačítko myši","Předchozí / další fotografie"),("Mediální předchozí / další","Předchozí / další fotografie"),("F / F2 / M","Oblíbená / název / přesun"),("Delete / Ctrl+Z","Smazat / vrátit během 10 s"),("Ctrl+C","Obrázek do schránky"),("R / Shift+R","JPEG EXIF vpravo / vlevo"),("Mezerník / S","Přehrávat / indexy"),("H / F11 / Esc","Overlay / fullscreen / zavřít"),("Ctrl+L","Zamknout soukromé složky"),("Tab / Shift+Tab / Enter","Fokus / aktivace")]{ui.label(RichText::new(k).color(GOLD));ui.label(a);ui.end_row();}});ui.separator();ui.label("ATomImageViewer · ATomSoft · bez záruky");ui.hyperlink_to("GPL-3.0-or-later", "https://www.gnu.org/licenses/gpl-3.0.html");ui.label("Zdrojové soubory a sestavení: SOURCE.zip vedle aplikace.");},_=>{}
+            Dialog::Help=>{egui::Grid::new("shortcuts").striped(true).show(ui,|ui|{for(k,a)in[("Ctrl+O / Ctrl+Shift+O","Obrázek / složka"),("← → / Page Up, Down","Předchozí / další"),("Home / End","První / poslední"),("0 / 1","Fit / skutečné 1:1"),("+ / − / kolečko / tažení","Zoom obrázku / posun"),("Levé / pravé tlačítko myši","Předchozí / další fotografie"),("Mediální předchozí / další","Předchozí / další fotografie"),("F / F2 / M","Oblíbená / název / přesun"),("Delete / Ctrl+Z","Smazat / vrátit během 10 s"),("Ctrl+C","Obrázek do schránky"),("R / Shift+R","JPEG EXIF vpravo / vlevo"),("Mezerník / S","Přehrávat / indexy"),("H / F11 / Esc","Overlay / fullscreen / zavřít"),("Ctrl+L","Zamknout soukromé složky"),("Tab / Shift+Tab / Enter","Fokus / aktivace")]{ui.label(RichText::new(k).color(GOLD));ui.label(a);ui.end_row();}});ui.separator();ui.label("ATomImageViewer · ATomSoft · bez záruky");ui.hyperlink_to("GPL-3.0-or-later", "https://www.gnu.org/licenses/gpl-3.0.html");ui.label("Zdrojové soubory a sestavení: SOURCE.zip vedle aplikace.");},_=>{}
         }ui.separator();ui.label(RichText::new(&self.status).weak());});
         if !open {
             self.dialog = Dialog::None;
@@ -2112,6 +2154,62 @@ impl Drop for Viewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn keyboard_zoom_accepts_repeats_and_shift_but_not_shortcuts_or_equals() {
+        let event = |key, modifiers, pressed, repeat| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat,
+            modifiers,
+        };
+        assert_eq!(
+            Viewer::keyboard_zoom_factor(&event(
+                egui::Key::Plus,
+                egui::Modifiers::SHIFT,
+                true,
+                true
+            )),
+            Some(1.2)
+        );
+        assert_eq!(
+            Viewer::keyboard_zoom_factor(&event(
+                egui::Key::Minus,
+                egui::Modifiers::NONE,
+                true,
+                false
+            )),
+            Some(1.0 / 1.2)
+        );
+        for modifiers in [
+            egui::Modifiers::CTRL,
+            egui::Modifiers::ALT,
+            egui::Modifiers::COMMAND,
+        ] {
+            assert_eq!(
+                Viewer::keyboard_zoom_factor(&event(egui::Key::Plus, modifiers, true, false)),
+                None
+            );
+        }
+        assert_eq!(
+            Viewer::keyboard_zoom_factor(&event(
+                egui::Key::Equals,
+                egui::Modifiers::NONE,
+                true,
+                false
+            )),
+            None
+        );
+        assert_eq!(
+            Viewer::keyboard_zoom_factor(&event(
+                egui::Key::Plus,
+                egui::Modifiers::NONE,
+                false,
+                false
+            )),
+            None
+        );
+    }
     #[test]
     fn crossfade_does_not_dim_identical_images_in_the_overlap() {
         for progress in [0.0, 0.1, 0.5, 0.9, 1.0] {

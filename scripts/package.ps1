@@ -29,10 +29,11 @@ Spusťte ATomImageViewer.exe, otevřete fotografii nebo ji přetáhněte do okna
 Ponechte vcruntime140.dll ve stejné složce (Microsoft Visual C++ runtime).
 
 Ctrl+O: obrázek; Ctrl+Shift+O: složka; šipky: předchozí / další.
-0: Fit; 1 (také numerická): 1:1; kolečko: zoom; tažení: posun.
+0: Fit; 1 (také numerická): 1:1; + / - nebo kolečko: zoom; tažení: posun.
 F: oblíbená; F2: přejmenovat; M: přesun; R / Shift+R: JPEG EXIF otočení.
 Delete: smazat; Zpět / Ctrl+Z: vrátit během 10 sekund; Ctrl+C: kopírovat obrázek.
-H: overlay; F11: fullscreen; S: indexy slideshow; mezerník: přehrát / pauza.
+Start se skrytým overlayem. H: zobrazit / skrýt UI; F11: fullscreen.
+S: indexy slideshow; mezerník: přehrát / pauza.
 Ctrl+L: okamžitě zamknout soukromé složky; F1: nápověda.
 
 Nastavení nabízí měřítko UI, animace, režim mazání, PIN a Windows Hello.
