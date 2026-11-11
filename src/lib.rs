@@ -2,6 +2,8 @@
 pub mod animation;
 pub mod catalog;
 #[cfg(feature = "gui")]
+pub mod clipboard;
+#[cfg(feature = "gui")]
 pub mod deletion;
 #[cfg(all(feature = "gui", windows))]
 mod deletion_windows;

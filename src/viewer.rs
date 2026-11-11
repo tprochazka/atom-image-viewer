@@ -43,6 +43,7 @@ enum BrowseResult {
     Error,
 }
 enum Event {
+    Copied(Result<(), String>),
     SourceOrders(Vec<(PathBuf, SlideshowOrder, bool)>),
     Listing(u64, BrowseResult),
     FolderPicked(u64, u64, bool, Result<Option<PathBuf>, String>),
@@ -102,6 +103,7 @@ struct Viewer {
     library: library::Worker,
     deletion: crate::deletion::Worker,
     delete_pending: bool,
+    copy_pending: bool,
     delete_notices: Vec<DeleteNotice>,
     deferred_restores: Vec<PathBuf>,
     events: mpsc::Receiver<Event>,
@@ -118,6 +120,7 @@ struct Viewer {
     progress_dialog_open: bool,
     path: Option<PathBuf>,
     displayed_path: Option<PathBuf>,
+    displayed_pixels: Option<Arc<egui::ColorImage>>,
     texture: Option<egui::TextureHandle>,
     photo: Option<Arc<media::Photo>>,
     status: String,
@@ -209,6 +212,7 @@ impl Viewer {
             library,
             deletion,
             delete_pending: false,
+            copy_pending: false,
             delete_notices: vec![],
             deferred_restores: vec![],
             events,
@@ -225,6 +229,7 @@ impl Viewer {
             progress_dialog_open: false,
             path: None,
             displayed_path: None,
+            displayed_pixels: None,
             texture: None,
             photo: None,
             status: "Připraveno".into(),
@@ -310,6 +315,7 @@ impl Viewer {
         self.photo_request += 1;
         self.path = None;
         self.displayed_path = None;
+        self.displayed_pixels = None;
         self.photo = None;
         self.texture = None;
         self.pan = Vec2::ZERO;
@@ -825,6 +831,13 @@ impl Viewer {
         }
         while let Ok(e) = self.events.try_recv() {
             match e {
+                Event::Copied(result) => {
+                    self.copy_pending = false;
+                    self.status = match result {
+                        Ok(()) => "Obrázek zkopírován do schránky".into(),
+                        Err(e) => format!("Kopírování selhalo: {e}"),
+                    };
+                }
                 Event::SourceOrders(orders) => {
                     self.resolving_source_orders = false;
                     for (root, order, descending) in orders {
@@ -1001,6 +1014,7 @@ impl Viewer {
                         egui::TextureOptions::LINEAR,
                     ));
                     self.status = format!("Načteno za {:.0} ms", p.elapsed_ms);
+                    self.displayed_pixels = Some(p.pixels.clone());
                     self.photo = Some(p);
                     self.animation = Some(crate::animation::Stream::start(
                         r.path.clone(),
@@ -1014,6 +1028,8 @@ impl Viewer {
                 }
                 Err(e) => {
                     self.photo = None;
+                    self.displayed_path = None;
+                    self.displayed_pixels = None;
                     self.texture = None;
                     self.status = e;
                     self.slideshow_at = Instant::now();
@@ -1052,6 +1068,28 @@ impl Viewer {
             self.delete_pending = true;
             self.busy = true;
         }
+    }
+    fn copy_photo(&mut self) {
+        if self.copy_pending || self.path != self.displayed_path {
+            return;
+        }
+        let Some(path) = self.displayed_path.clone().filter(|p| self.allowed(p)) else {
+            return;
+        };
+        let Some(pixels) = self.displayed_pixels.clone() else {
+            return;
+        };
+        self.copy_pending = true;
+        let policy = self.policy.clone();
+        let hwnd = self.hwnd;
+        let send = self.send.clone();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let result = crate::clipboard::copy_image(&pixels, &path, hwnd, &policy)
+                .map_err(|e| e.to_string());
+            let _ = send.send(Event::Copied(result));
+            ctx.request_repaint();
+        });
     }
     fn delete_snackbar(&mut self, ctx: &egui::Context) {
         let now = Instant::now();
@@ -1144,6 +1182,9 @@ impl Viewer {
             return;
         }
         let key = |k| ctx.input(|i| i.key_pressed(k));
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::C)) {
+            self.copy_photo();
+        }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Z))
             && !self.delete_pending
             && let Some(notice) = self
@@ -1231,6 +1272,7 @@ impl Viewer {
                 match stream.rx.try_recv() {
                     Ok(frame) => {
                         if let Some(texture) = &mut self.texture {
+                            self.displayed_pixels = Some(frame.pixels.clone());
                             texture.set(frame.pixels, egui::TextureOptions::LINEAR);
                         }
                         self.animation_due += frame.delay;
@@ -1259,7 +1301,7 @@ impl Viewer {
         }
     }
     fn toolbar(&mut self, ctx: &egui::Context, rect: egui::Rect) {
-        egui::Area::new(egui::Id::unique("topbar"))
+        let topbar = egui::Area::new(egui::Id::unique("topbar"))
             .order(egui::Order::Foreground)
             .fixed_pos(rect.left_top() + Vec2::new(20.0, 18.0))
             .show(ctx, |ui| {
@@ -1313,6 +1355,38 @@ impl Viewer {
                         });
                     });
             });
+        if let Some(path) = self.displayed_path.as_ref().filter(|p| self.allowed(p)) {
+            let available = rect.right() - 32.0 - topbar.response.rect.right();
+            let beside = available >= 220.0;
+            let width = if beside {
+                available
+            } else {
+                (rect.width() - 64.0).max(100.0)
+            };
+            let y = if beside {
+                rect.top() + 18.0
+            } else {
+                topbar.response.rect.bottom() + 8.0
+            };
+            egui::Area::new(egui::Id::unique("photo-full-path"))
+                .order(egui::Order::Middle)
+                .movable(false)
+                .interactable(false)
+                .pivot(egui::Align2::RIGHT_TOP)
+                .fixed_pos(egui::pos2(rect.right() - 20.0, y))
+                .show(ctx, |ui| {
+                    egui::Frame::new()
+                        .fill(Color32::from_black_alpha(224))
+                        .corner_radius(12)
+                        .inner_margin(10)
+                        .show(ui, |ui| {
+                            ui.set_max_width(width);
+                            ui.add(
+                                egui::Label::new(RichText::new(display_path(path)).small()).wrap(),
+                            );
+                        });
+                });
+        }
         egui::Area::new(egui::Id::unique("bottombar"))
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -18.0))
@@ -1370,6 +1444,7 @@ impl Viewer {
                                 self.dialog = Dialog::Move;
                             }
                             if ui.add_enabled(!self.busy && !self.delete_pending && self.path.is_some() && self.path == self.displayed_path, egui::Button::new("Smazat")).on_hover_text("Delete · po smazání lze krátce použít Zpět").clicked() { self.delete_photo(); }
+                            if ui.add_enabled(!self.copy_pending && self.displayed_pixels.is_some() && self.path == self.displayed_path, egui::Button::new("Kopírovat")).on_hover_text("Ctrl+C · obrázek do schránky; u animace aktuální snímek").clicked() { self.copy_photo(); }
                             if self.collection_active {
                                 if ui.button("Řazení složek").clicked() {
                                     self.dialog = Dialog::Slideshow;
@@ -1583,7 +1658,7 @@ if Instant::now()<self.retry_at{ui.label("Před dalším pokusem chvíli vyčkej
                 ui.checkbox(&mut self.include_exif,"Nový sken: číst EXIF data pořízení (pomalejší)");
                 if ui.button("Zrušit probíhající sken").clicked(){self.library.cancel.store(true,Ordering::Relaxed);}
             },
-            Dialog::Help=>{egui::Grid::new("shortcuts").striped(true).show(ui,|ui|{for(k,a)in[("Ctrl+O / Ctrl+Shift+O","Obrázek / složka"),("← → / Page Up, Down","Předchozí / další"),("Home / End","První / poslední"),("0 / 1","Fit / skutečné 1:1"),("Kolečko / tažení","Zoom obrázku / posun"),("Levé / pravé tlačítko myši","Předchozí / další fotografie"),("Mediální předchozí / další","Předchozí / další fotografie"),("F / F2 / M","Oblíbená / název / přesun"),("Delete / Ctrl+Z","Smazat / vrátit během 10 s"),("R / Shift+R","JPEG EXIF vpravo / vlevo"),("Mezerník / S","Přehrávat / indexy"),("H / F11 / Esc","Overlay / fullscreen / zavřít"),("Ctrl+L","Zamknout soukromé složky"),("Tab / Shift+Tab / Enter","Fokus / aktivace")]{ui.label(RichText::new(k).color(GOLD));ui.label(a);ui.end_row();}});},_=>{}
+            Dialog::Help=>{egui::Grid::new("shortcuts").striped(true).show(ui,|ui|{for(k,a)in[("Ctrl+O / Ctrl+Shift+O","Obrázek / složka"),("← → / Page Up, Down","Předchozí / další"),("Home / End","První / poslední"),("0 / 1","Fit / skutečné 1:1"),("Kolečko / tažení","Zoom obrázku / posun"),("Levé / pravé tlačítko myši","Předchozí / další fotografie"),("Mediální předchozí / další","Předchozí / další fotografie"),("F / F2 / M","Oblíbená / název / přesun"),("Delete / Ctrl+Z","Smazat / vrátit během 10 s"),("Ctrl+C","Obrázek do schránky"),("R / Shift+R","JPEG EXIF vpravo / vlevo"),("Mezerník / S","Přehrávat / indexy"),("H / F11 / Esc","Overlay / fullscreen / zavřít"),("Ctrl+L","Zamknout soukromé složky"),("Tab / Shift+Tab / Enter","Fokus / aktivace")]{ui.label(RichText::new(k).color(GOLD));ui.label(a);ui.end_row();}});},_=>{}
         }ui.separator();ui.label(RichText::new(&self.status).weak());});
         if !open {
             self.dialog = Dialog::None;

@@ -65,7 +65,12 @@ fn dibv5(image: &ColorImage, rgba: &[u8]) -> Result<Vec<u8>> {
     put(&mut out, 52, 0xff000000);
     put(&mut out, 56, 0x73524742); // LCS_sRGB
     put(&mut out, 108, 4); // LCS_GM_IMAGES
-    for (dst, src) in out[124..].chunks_exact_mut(4).zip(rgba.chunks_exact(4)) {
+    for (dst, src) in out[124..]
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(rgba.as_chunks::<4>().0)
+    {
         dst.copy_from_slice(&[src[2], src[1], src[0], src[3]]);
     }
     Ok(out)
@@ -273,7 +278,9 @@ mod tests {
             assert_eq!(&bytes[0..4], &20u32.to_le_bytes());
             assert_eq!(&bytes[16..20], &1u32.to_le_bytes());
             let words: Vec<u16> = bytes[20..]
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|b| u16::from_le_bytes([b[0], b[1]]))
                 .collect();
             assert_eq!(
