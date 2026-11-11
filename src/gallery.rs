@@ -42,8 +42,12 @@ pub struct Reply {
     pub generation: u64,
     pub result: Result<Page, String>,
 }
+enum Work {
+    Page(Request),
+    Release(mpsc::Sender<()>),
+}
 pub struct Worker {
-    pub tx: mpsc::Sender<Request>,
+    tx: mpsc::Sender<Work>,
     pub rx: mpsc::Receiver<Reply>,
 }
 fn allowed(policy: &RwLock<PrivacySnapshot>, path: &std::path::Path) -> bool {
@@ -187,15 +191,38 @@ impl OpenGallery {
 }
 impl Worker {
     pub fn new(ctx: egui::Context, policy: Arc<RwLock<PrivacySnapshot>>) -> Self {
-        let (tx, commands) = mpsc::channel::<Request>();
+        let (tx, commands) = mpsc::channel::<Work>();
         let (replies, rx) = mpsc::channel();
         std::thread::Builder::new()
             .name("gallery-pages".into())
             .spawn(move || {
                 let mut open: Option<OpenGallery> = None;
-                while let Ok(mut r) = commands.recv() {
+                let mut pending = None;
+                loop {
+                    let work = match pending.take().or_else(|| commands.recv().ok()) {
+                        Some(work) => work,
+                        None => break,
+                    };
+                    let mut r = match work {
+                        Work::Release(ack) => {
+                            open = None;
+                            let _ = ack.send(());
+                            continue;
+                        }
+                        Work::Page(r) => r,
+                    };
                     while let Ok(next) = commands.try_recv() {
-                        r = next;
+                        match next {
+                            Work::Page(next) => r = next,
+                            release @ Work::Release(_) => {
+                                pending = Some(release);
+                                break;
+                            }
+                        }
+                    }
+                    // If a release is pending, discard the older request and close immediately.
+                    if pending.is_some() {
+                        continue;
                     }
                     let result = (|| -> anyhow::Result<Page> {
                         if open.as_ref().is_none_or(|s| s.generation != r.generation) {
@@ -288,6 +315,9 @@ impl State {
         false
     }
     pub fn invalidate(&mut self) {
+        let _ = self.invalidate_release();
+    }
+    pub fn invalidate_release(&mut self) -> mpsc::Receiver<()> {
         self.generation = self.generation.wrapping_add(1);
         self.page = None;
         self.source = None;
@@ -302,6 +332,13 @@ impl State {
         if let Some(t) = &mut self.thumbnails {
             t.request(self.generation, vec![]);
         }
+        let (ack, ready) = mpsc::channel();
+        if let Some(worker) = &self.worker {
+            let _ = worker.tx.send(Work::Release(ack));
+        } else {
+            let _ = ack.send(());
+        }
+        ready
     }
     pub fn set_current(&mut self, path: Option<&PathBuf>) {
         self.requested = None;
@@ -342,14 +379,14 @@ impl State {
             .worker
             .get_or_insert_with(|| Worker::new(ctx.clone(), policy.clone()));
         self.revision = self.revision.wrapping_add(1);
-        let _ = worker.tx.send(Request {
+        let _ = worker.tx.send(Work::Page(Request {
             revision: self.revision,
             generation: self.generation,
             start: request.0,
             pages: request.1,
             source,
             current,
-        });
+        }));
         self.requested = Some(request);
     }
     pub fn poll(&mut self, ctx: &egui::Context, policy: &Arc<RwLock<PrivacySnapshot>>) {
@@ -750,6 +787,54 @@ mod tests {
         })
     }
     #[test]
+    fn release_barrier_closes_catalog_before_windows_rebuild() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        synthetic_catalog(&root, 3);
+        let policy = Arc::new(unlocked());
+        let worker = Worker::new(egui::Context::default(), policy);
+        worker
+            .tx
+            .send(Work::Page(request(
+                Source::Catalogs(vec![root.clone()]),
+                None,
+                0,
+                1,
+            )))
+            .unwrap();
+        assert_eq!(
+            worker
+                .rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap()
+                .result
+                .unwrap()
+                .total,
+            3
+        );
+        let result = Catalog::build(
+            &root,
+            false,
+            |_| {},
+            &std::sync::atomic::AtomicBool::new(false),
+        );
+        #[cfg(windows)]
+        assert!(
+            result.is_err(),
+            "Windows should reject replacing an open index"
+        );
+        let (tx, rx) = mpsc::channel();
+        worker.tx.send(Work::Release(tx)).unwrap();
+        rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        Catalog::build(
+            &root,
+            false,
+            |_| {},
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap();
+    }
+    #[test]
     fn large_catalog_pages_are_bounded_centered_and_reuse_connection() {
         let temp = tempfile::tempdir().unwrap();
         let first = temp.path().join("first");
@@ -896,7 +981,7 @@ mod tests {
     fn stale_replies_are_discarded_and_current_change_keeps_textures() {
         let ctx = egui::Context::default();
         let policy = Arc::new(unlocked());
-        let (requests, _) = mpsc::channel();
+        let (requests, _) = mpsc::channel::<Work>();
         let (send, rx) = mpsc::channel();
         let mut state = State {
             generation: 5,

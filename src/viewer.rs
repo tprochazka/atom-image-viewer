@@ -824,8 +824,15 @@ impl Viewer {
                 | Command::Relocate(..)
                 | Command::Clear
         ) {
-            self.gallery.invalidate();
+            let ack = self.gallery.invalidate_release();
             self.gallery_dirty = true;
+            self.generation += 1;
+            self.busy = true;
+            let _ = self
+                .library
+                .tx
+                .send((self.generation, Command::GalleryGuarded(Box::new(c), ack)));
+            return;
         }
         self.generation += 1;
         self.busy = true;
@@ -1589,6 +1596,10 @@ impl Viewer {
                 }
                 Err(e) => {
                     self.playing = false;
+                    if self.gallery_dirty {
+                        self.gallery_dirty = false;
+                        self.gallery_reset(self.gallery.context);
+                    }
                     self.status = e;
                 }
             }
@@ -2669,7 +2680,10 @@ impl eframe::App for Viewer {
                     }
                 });
         }
-        if (self.overlay || self.gallery.expanded) && self.dialog == Dialog::None {
+        if (self.overlay || self.gallery.expanded)
+            && self.dialog == Dialog::None
+            && !self.gallery_dirty
+        {
             let (item, context) = self.gallery.show(&ctx, &self.policy, self.path.clone());
             if self.gallery.expanded {
                 self.playing = false;

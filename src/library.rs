@@ -71,6 +71,7 @@ struct Entry {
     size: u64,
 }
 pub enum Command {
+    GalleryGuarded(Box<Command>, mpsc::Receiver<()>),
     Open(PathBuf, Sort, bool),
     Catalog {
         root: PathBuf,
@@ -338,6 +339,20 @@ impl Worker {
                     (PathBuf, Entry, usize),
                 > = std::collections::HashMap::new();
                 for (id, command) in commands {
+                    let command = match command {
+                        Command::GalleryGuarded(command, ack) => {
+                            if ack.recv().is_err() {
+                                let _ = results.send(Reply {
+                                    id,
+                                    result: Err("Nelze uvolnit index galerie".into()),
+                                });
+                                ctx.request_repaint();
+                                continue;
+                            }
+                            *command
+                        }
+                        command => command,
+                    };
                     if let Command::GalleryFolderSnapshot {
                         path,
                         sort,
@@ -853,6 +868,9 @@ impl Worker {
                                         anyhow::bail!("Nejprve otevřete složku nebo prezentaci")
                                     }
                                 }
+                            }
+                            Command::GalleryGuarded(..) => {
+                                unreachable!("handled before navigation")
                             }
                             Command::GalleryFolderSnapshot { .. } => {
                                 unreachable!("handled before navigation")
