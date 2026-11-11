@@ -1,6 +1,6 @@
 {
   "date": "2026-11-11T20:44:26.84024+01:00",
-  "status": "prepared_not_executed",
+  "status": "executed_with_cache_residency_limitations",
   "application": {
     "exe_bytes": 13280768,
     "bundled_runtime_dlls": [
@@ -69,5 +69,22 @@
     "build_package_install_match": true,
     "installed_exe_sha256": "8FCAA994E9F9B2979E574F65DD958CD442F55FD0716F239D6DEBCB5740DE3A7C",
     "exe_hash_unchanged": true
+  },
+  "preparation_status": "prepared_not_executed",
+  "runtime_execution": {
+    "date": "2026-11-11",
+    "artifact": "cold-start-comparison-2026-11-11.json",
+    "measured_valid": 80,
+    "pilot_valid": 16,
+    "scopes": [
+      "ApplicationOnly",
+      "ApplicationAndImage"
+    ],
+    "competitor": "XnView MP 1.12.2.0",
+    "elevated": true,
+    "cache_operations_completed": true,
+    "cold_verified": false,
+    "target_file_residency_verified": false,
+    "note": "Earlier preparation fields describe historical state before execution; the linked artifact records the final balanced comparison."
   }
 }

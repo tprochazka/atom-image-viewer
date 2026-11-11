@@ -16,11 +16,15 @@ public sealed class StartupTrial
     public double? recognizableStartMs, recognizableEndMs, readyStartMs, readyEndMs;
     public double captureMeanMs, cadenceMeanMs;
     public int captures;
+    public string captureVisibilityGuard;
+    public uint readyForegroundPid, lastForegroundPid;
+    public int capturedWithoutForeground;
     public string error;
 }
 public static class StartupBench
 {
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
     [DllImport("gdi32.dll", CharSet = CharSet.Auto)] static extern IntPtr CreateDC(string driver, string device, string output, IntPtr data);
@@ -143,6 +147,13 @@ public static class StartupBench
     }
     public static void SelfTest(string fixtures)
     {
+        var ownershipTestImage = new Rectangle(100, 200, 1200, 900);
+        if (!AllProbePointsOwned(ownershipTestImage, 42, delegate(int x, int y) { return 42; }))
+            throw new Exception("probe ownership rejected matching PID");
+        int foreignX = (int)(ownershipTestImage.Left + ownershipTestImage.Width * .5 / 3) - 2;
+        int foreignY = (int)(ownershipTestImage.Top + ownershipTestImage.Height * .5 / 2) - 2;
+        if (AllProbePointsOwned(ownershipTestImage, 42, delegate(int x, int y) { return x == foreignX && y == foreignY ? 99u : 42u; }))
+            throw new Exception("probe ownership accepted foreign corner");
         var callbackTrial = new StartupTrial();
         bool called = false;
         InvokeBeforeLaunch(callbackTrial, delegate { called = true; });
@@ -218,6 +229,23 @@ public static class StartupBench
         }
         return s;
     }
+    static bool AllProbePointsOwned(Rectangle image, uint pid, Func<int, int, uint> ownerAt)
+    {
+        for (int i = 0; i < 6; i++)
+        {
+            int x = (int)(image.Left + image.Width * ((i % 3) + .5) / 3);
+            int y = (int)(image.Top + image.Height * ((i / 3) + .5) / 2);
+            if (ownerAt(x, y) != pid || ownerAt(x - 2, y - 2) != pid || ownerAt(x + 2, y - 2) != pid ||
+                ownerAt(x - 2, y + 2) != pid || ownerAt(x + 2, y + 2) != pid) return false;
+        }
+        return true;
+    }
+    static uint ProbeOwner(int x, int y)
+    {
+        uint pid;
+        GetWindowThreadProcessId(WindowFromPoint(new Point(x, y)), out pid);
+        return pid;
+    }
     static Rectangle FitImage(Rectangle screen)
     {
         int w = (int)Math.Min(screen.Width, screen.Height * 4.0 / 3.0), h = (int)(w * 3.0 / 4);
@@ -263,6 +291,7 @@ public static class StartupBench
     {
         var r = new StartupTrial();
         r.qpcFrequency = Stopwatch.Frequency;
+        r.captureVisibilityGuard = prepared ? "probe-window-ownership" : "foreground-pid";
         Process p = null;
         double lastNeg = 0, lastReadyNeg = 0, totalCost = 0, totalCadence = 0, prevStart = 0;
         bool foregroundSeen = false;
@@ -301,11 +330,13 @@ public static class StartupBench
                 }
                 uint pid;
                 GetWindowThreadProcessId(GetForegroundWindow(), out pid);
-                if (pid != (uint)p.Id)
+                r.lastForegroundPid = pid;
+                bool eligible = prepared ? AllProbePointsOwned(fitted, (uint)p.Id, ProbeOwner) : pid == (uint)p.Id;
+                if (!eligible)
                 {
                     if (foregroundSeen)
                     {
-                        r.status = "foreground_changed";
+                        r.status = prepared ? "probe_visibility_changed" : "foreground_changed";
                         break;
                     }
                     Thread.Sleep(5);
@@ -316,13 +347,14 @@ public static class StartupBench
                 graphics.CopyFromScreen(region.Left, region.Top, 0, 0, region.Size, CopyPixelOperation.SourceCopy);
                 double[,] samples = ReadSamples(bmp, fitted, region.Left, region.Top);
                 double end = ElapsedMilliseconds(r.launchQpc);
-                // Foreground could have changed during capture: never accept that sample.
                 GetWindowThreadProcessId(GetForegroundWindow(), out pid);
-                if (pid != (uint)p.Id)
+                r.lastForegroundPid = pid;
+                if (prepared ? !AllProbePointsOwned(fitted, (uint)p.Id, ProbeOwner) : pid != (uint)p.Id)
                 {
-                    r.status = "foreground_changed";
+                    r.status = prepared ? "probe_ownership_changed" : "foreground_changed";
                     break;
                 }
+                if (pid != (uint)p.Id) r.capturedWithoutForeground++;
                 r.captures++;
                 totalCost += end - start;
                 if (r.captures > 1) totalCadence += start - prevStart;
@@ -336,6 +368,7 @@ public static class StartupBench
                 else if (a < .08) lastNeg = start;
                 if (a >= .90)
                 {
+                    r.readyForegroundPid = pid;
                     r.readyStartMs = lastReadyNeg;
                     r.readyEndMs = end;
                     r.status = "valid";
@@ -344,7 +377,7 @@ public static class StartupBench
                 else lastReadyNeg = start;
                 Thread.Sleep(5);
             }
-            if (r.status == null) r.status = foregroundSeen ? "timeout" : "never_foreground";
+            if (r.status == null) r.status = foregroundSeen ? "timeout" : (prepared ? "never_probe_visible" : "never_foreground");
         }
         catch (Exception e)
         {

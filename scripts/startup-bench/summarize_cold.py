@@ -24,6 +24,7 @@ def analyze(directory):
     groups, pairs = defaultdict(list), defaultdict(dict)
     details = []
     fixture_sizes = {Path(f['path'].replace('\\','/')).name:f['bytes'] for f in metadata['plan']['fixtures']}
+    apps = {app['name']:app for app in metadata['plan']['apps']}
     for trial in raw['trials']:
         result, state = trial['result'], trial['cache_state']
         if result['status'] != 'valid':
@@ -48,29 +49,34 @@ def analyze(directory):
                 raise ValueError('Image was prewarmed in application-and-image cold mode')
         elif trial.get('purge') or result['beforeLaunchBeginQpc'] or result['beforeLaunchEndQpc']:
             raise ValueError('Warm trial unexpectedly invoked a cache callback')
-        trace = json.loads((directory/trial['trace']).read_text(encoding='utf-8-sig'))
-        if trace['pid'] != result['processId'] or trace['qpc_frequency'] != result['qpcFrequency'] or trace['dropped_count']:
-            raise ValueError('Startup trace provenance failed')
-        marks = {}
-        for event in sorted(trace['events'], key=lambda e:e['qpc_ticks']):
-            if event['phase'] == 'i':
-                marks.setdefault(event['name'], (event['qpc_ticks']-result['launchQpc'])*1000/trace['qpc_frequency'])
-        diagnostic = {}
-        spans = intervals(trace,result['launchQpc'],diagnostic)
-        media = next(s for s in spans if s['name'] == 'media_load')
         values = dict(
-            launch_to_main_ms=(trace['main_qpc_ticks']-result['launchQpc'])*1000/trace['qpc_frequency'],
-            framework_to_context_ms=marks['creation_context_ready']-marks['framework_run_begin'],
-            requested_media_load_ms=media['duration_ms'],
-            photo_paint_enqueued_ms=marks['first_photo_paint_enqueued'],
+            launch_to_main_ms=None,framework_to_context_ms=None,requested_media_load_ms=None,photo_paint_enqueued_ms=None,
             visibility_lower_ms=result['readyStartMs'], visibility_upper_ms=result['readyEndMs'],
             visibility_interval_ms=result['readyEndMs']-result['readyStartMs'],
         )
-        if min(values.values()) < 0 or values['photo_paint_enqueued_ms'] > values['visibility_upper_ms']:
+        diagnostic, framework_scopes = {}, None
+        if apps[trial['app']].get('supports_trace',trial['app']!='xnview'):
+            if not trial['trace']: raise ValueError('Missing required application trace')
+            trace = json.loads((directory/trial['trace']).read_text(encoding='utf-8-sig'))
+            if trace['pid'] != result['processId'] or trace['qpc_frequency'] != result['qpcFrequency'] or trace['dropped_count']:
+                raise ValueError('Startup trace provenance failed')
+            marks = {}
+            for event in sorted(trace['events'], key=lambda e:e['qpc_ticks']):
+                if event['phase'] == 'i':
+                    marks.setdefault(event['name'], (event['qpc_ticks']-result['launchQpc'])*1000/trace['qpc_frequency'])
+            spans = intervals(trace,result['launchQpc'],diagnostic)
+            media = next(s for s in spans if s['name'] == 'media_load')
+            values.update(launch_to_main_ms=(trace['main_qpc_ticks']-result['launchQpc'])*1000/trace['qpc_frequency'],
+                          framework_to_context_ms=marks['creation_context_ready']-marks['framework_run_begin'],
+                          requested_media_load_ms=media['duration_ms'],photo_paint_enqueued_ms=marks['first_photo_paint_enqueued'])
+            framework_scopes=trace['framework_scopes_enabled']
+        elif trial.get('trace'):
+            raise ValueError('External application unexpectedly claims an internal trace')
+        if min(value for value in values.values() if value is not None) < 0 or (values['photo_paint_enqueued_ms'] is not None and values['photo_paint_enqueued_ms'] > values['visibility_upper_ms']):
             raise ValueError('Invalid clock alignment or capture before photo preparation')
         record=dict(app=trial['app'],file=trial['file'],round=trial['round'],cache_state=state,metrics=values,
                     purge_to_launch_ms=trial['purge_to_launch_ms'],prepared_action_to_launch_ms=trial['prepared_action_to_launch_ms'],
-                    trace_diagnostics=diagnostic,framework_scopes_enabled=trace['framework_scopes_enabled'])
+                    trace_diagnostics=diagnostic,framework_scopes_enabled=framework_scopes)
         details.append(record)
         groups[(trial['app'],trial['file'],state)].append(record)
         key=(trial['app'],trial['file'],trial['round'])
@@ -82,9 +88,12 @@ def analyze(directory):
             raise ValueError('Unmatched cold/warm pair')
         cold, warm = pair['standby-purged-attempt'], pair['warm-after-purge']
         if cold[1] >= warm[1]: raise ValueError('Warm process must follow its purged partner')
-        deltas[(app,file)].append({key:cold[0]['metrics'][key]-warm[0]['metrics'][key] for key in cold[0]['metrics']})
-    summary=[dict(app=app,file=file,cache_state=state,n=len(rows),medians={key:statistics.median(r['metrics'][key] for r in rows) for key in rows[0]['metrics']}) for (app,file,state),rows in sorted(groups.items())]
-    paired=[dict(app=app,file=file,n=len(rows),purged_minus_warm_median_ms={key:statistics.median(row[key] for row in rows) for key in rows[0]}) for (app,file),rows in sorted(deltas.items())]
+        deltas[(app,file)].append({key:cold[0]['metrics'][key]-warm[0]['metrics'][key] if cold[0]['metrics'][key] is not None and warm[0]['metrics'][key] is not None else None for key in cold[0]['metrics']})
+    def median(values):
+        values=[value for value in values if value is not None]
+        return statistics.median(values) if values else None
+    summary=[dict(app=app,file=file,cache_state=state,n=len(rows),medians={key:median(r['metrics'][key] for r in rows) for key in rows[0]['metrics']}) for (app,file,state),rows in sorted(groups.items())]
+    paired=[dict(app=app,file=file,n=len(rows),purged_minus_warm_median_ms={key:median(row[key] for row in rows) for key in rows[0]}) for (app,file),rows in sorted(deltas.items())]
     return dict(mode=metadata['mode'],cache_scope=scope,cold_verified=False,target_file_residency_verified=False,
                 summary=summary,paired=paired,trials=details,
                 limitations=['The cache operations are global; active/shared pages and storage/driver caches may remain.',

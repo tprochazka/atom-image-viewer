@@ -70,4 +70,15 @@ with tempfile.TemporaryDirectory() as temporary:
     for t in both['trials']:
         if t['purge']: del t['purge']['image_prewarm']
     assert analyze(both)['cache_scope']=='ApplicationAndImage'
+    external=copy.deepcopy(raw)
+    external['metadata']['plan']['apps']=[dict(name='xnview',supports_trace=False)]
+    for t in external['trials']:
+        t['app']='xnview';t['trace']=None
+    measured=analyze(external)
+    assert measured['summary'][0]['medians']['launch_to_main_ms'] is None
+    assert measured['paired'][0]['purged_minus_warm_median_ms']['visibility_upper_ms']==20
+    external['trials'][0]['trace']='fabricated.json'
+    try: analyze(external)
+    except ValueError: pass
+    else: raise AssertionError('Fabricated external application instrumentation accepted')
 print('Cold pair timing, purge/prewarm provenance, refusal of false cold/warm claims: passed.')

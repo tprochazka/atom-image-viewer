@@ -3,6 +3,7 @@ param(
     [ValidateSet('Prepare','SelfTest','Pilot','Measure')][string]$Mode='Prepare',
     [ValidateRange(1,20)][int]$Runs=5,
     [switch]$ComparePrevious,
+    [switch]$IncludeXnView,
     [switch]$QuietMachine,
     [switch]$PilotVerified,
     [switch]$AllowSystemCacheEviction,
@@ -24,7 +25,7 @@ function Get-IsElevated {
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 function Assert-NoViewers {
-    if(Get-Process ATomImageViewer -ErrorAction SilentlyContinue){
+    if(Get-Process ATomImageViewer,xnviewmp -ErrorAction SilentlyContinue){
         throw 'A viewer is running. Close it before this test; no existing process was touched.'
     }
     if(Get-Process RAMMap,RAMMap64,RAMMap64a -ErrorAction SilentlyContinue){
@@ -47,18 +48,31 @@ function Get-FileEvidence($path) {
 }
 function Assert-PlanTargets($plan) {
     if($plan.schema -ne 1){throw 'Unsupported cold-start plan schema.'}
-    if(@($plan.apps).Count -lt 1 -or @($plan.apps).Count -gt 2 -or @($plan.fixtures).Count -ne 2){throw 'Unexpected plan targets.'}
+    if(@($plan.apps).Count -lt 1 -or @($plan.apps).Count -gt 3 -or @($plan.fixtures).Count -ne 2){throw 'Unexpected plan targets.'}
     foreach($app in $plan.apps) {
         $expectedExe=switch($app.name) {
             'current' {Join-Path $env:LOCALAPPDATA 'Programs/ATomSoft/ImageViewer/ATomImageViewer.exe'}
             'previous' {Join-Path $bench 'phase-production/ATomImageViewer.exe'}
+            'xnview' {'C:\Program Files\XnViewMP\xnviewmp.exe'}
             default {throw 'Unknown app in cold-start plan.'}
         }
-        $expectedConfig=Join-Path $bench "profiles/cold-$($app.name)"
-        $expectedRuntime=Join-Path (Split-Path $expectedExe) 'vcruntime140.dll'
-        if([IO.Path]::GetFullPath($app.exe) -ne [IO.Path]::GetFullPath($expectedExe) -or $app.evidence.path -ne $app.exe -or $app.runtime.path -ne $expectedRuntime -or $app.config -ne $expectedConfig){throw 'Plan target paths differ from the benchmark scope.'}
-        $settings=Get-Content -Raw (Join-Path $app.config 'settings.json') | ConvertFrom-Json
-        if(!$settings.fullscreen -or $settings.animate_opening -or !$settings.reduce_motion){throw 'Synthetic settings changed; run Prepare again.'}
+        if([IO.Path]::GetFullPath($app.exe) -ne [IO.Path]::GetFullPath($expectedExe) -or $app.evidence.path -ne $app.exe){throw 'Plan target paths differ from the benchmark scope.'}
+        if($app.name -eq 'xnview') {
+            $expectedConfig=Join-Path $bench 'profiles/xnview'
+            $expectedIni=Join-Path $expectedConfig 'xnview.ini'
+            if($app.config -ne $expectedConfig -or $app.ini -ne $expectedIni -or $app.supports_trace -ne $false -or !(Test-Path -LiteralPath $expectedIni -PathType Leaf)){throw 'XnView must use the benchmark-owned INI and no trace.'}
+            $actualPaths=@(Get-ChildItem -LiteralPath (Split-Path $expectedExe) -File -Recurse | Where-Object {$_.Extension -in @('.exe','.dll') -and ($_.Extension -eq '.dll' -or $_.FullName -eq $expectedExe)} | ForEach-Object FullName | Sort-Object)
+            $recordedPaths=@($app.dependencies | ForEach-Object path | Sort-Object)
+            if(($actualPaths -join "`n") -ne ($recordedPaths -join "`n")){throw 'XnView executable/dependency set changed; run Prepare again.'}
+            $ini=Get-Content -Raw -LiteralPath $expectedIni
+            foreach($setting in @('startInFull=1','startBrowser=false','updater=0','sessionFlag=2','sessionSave=false')){if($ini -notmatch ("(?m)^"+[regex]::Escape($setting)+"\s*$")){throw 'XnView benchmark INI settings changed.'}}
+        } else {
+            $expectedConfig=Join-Path $bench "profiles/cold-$($app.name)"
+            $expectedRuntime=Join-Path (Split-Path $expectedExe) 'vcruntime140.dll'
+            if($app.runtime.path -ne $expectedRuntime -or $app.config -ne $expectedConfig -or $app.supports_trace -ne $true){throw 'Plan target paths differ from the benchmark scope.'}
+            $settings=Get-Content -Raw (Join-Path $app.config 'settings.json') | ConvertFrom-Json
+            if(!$settings.fullscreen -or $settings.animate_opening -or !$settings.reduce_motion){throw 'Synthetic settings changed; run Prepare again.'}
+        }
     }
     foreach($fixture in $plan.fixtures) {
         $name=[IO.Path]::GetFileName($fixture.path)
@@ -95,8 +109,17 @@ if($Mode -eq 'Prepare') {
     if(!(Test-Path (Join-Path $fixtures 'fixture.jpg')) -or !(Test-Path (Join-Path $fixtures 'fixture.png'))){[StartupBench]::Fixtures($fixtures)}
     $apps=@(@{name='current';exe=(Join-Path $env:LOCALAPPDATA 'Programs/ATomSoft/ImageViewer/ATomImageViewer.exe')})
     if($ComparePrevious){$apps+=@{name='previous';exe=(Join-Path $bench 'phase-production/ATomImageViewer.exe')}}
+    if($IncludeXnView){$apps+=@{name='xnview';exe='C:\Program Files\XnViewMP\xnviewmp.exe'}}
     foreach($app in $apps) {
         $app.evidence=Get-FileEvidence $app.exe
+        if($app.name -eq 'xnview') {
+            $app.config=Join-Path $bench 'profiles/xnview'
+            $app.ini=Join-Path $app.config 'xnview.ini'
+            $app.supports_trace=$false
+            $app.dependencies=@(Get-ChildItem -LiteralPath (Split-Path $app.exe) -File -Recurse | Where-Object {$_.Extension -eq '.dll' -or $_.FullName -eq $app.exe} | Sort-Object FullName | ForEach-Object {Get-FileEvidence $_.FullName})
+            continue
+        }
+        $app.supports_trace=$true
         $app.runtime=Get-FileEvidence (Join-Path (Split-Path $app.exe) 'vcruntime140.dll')
         $app.config=Join-Path $bench "profiles/cold-$($app.name)"
         New-Item -ItemType Directory -Force $app.config | Out-Null
@@ -123,14 +146,19 @@ $plan=Get-Content -Raw $planPath | ConvertFrom-Json
 Assert-PlanTargets $plan
 if($PSBoundParameters.ContainsKey('CacheScope') -and $CacheScope -ne $plan.cache_scope){throw 'CacheScope differs from the prepared plan. Run Prepare again.'}
 if($PSBoundParameters.ContainsKey('ComparePrevious') -and [bool]$ComparePrevious -ne (@($plan.apps | Where-Object name -eq 'previous').Count -gt 0)){throw 'ComparePrevious differs from the prepared plan. Run Prepare again.'}
+if($PSBoundParameters.ContainsKey('IncludeXnView') -and [bool]$IncludeXnView -ne (@($plan.apps | Where-Object name -eq 'xnview').Count -gt 0)){throw 'IncludeXnView differs from the prepared plan. Run Prepare again.'}
 $script:RamMapExe=$plan.rammap_path
 $tool=Assert-RamMap $script:RamMapExe
 if($tool.sha256 -ne $plan.rammap.sha256){throw 'RAMMap changed since Prepare.'}
-$files=@($plan.fixtures)+@($plan.apps | ForEach-Object {$_.evidence;$_.runtime})
+$files=@($plan.fixtures)+@($plan.apps | ForEach-Object {if($_.name -eq 'xnview'){$_.dependencies}else{$_.evidence;$_.runtime}})
 foreach($file in $files){if((Get-FileHash -LiteralPath $file.path).Hash -ne $file.sha256){throw 'A planned file changed. Run Prepare again before measuring.'}}
 [StartupBench]::SelfTest((Join-Path $bench 'fixtures'))
 $dpi=[StartupBench]::InitializeDpi()
 $screen=[System.Windows.Forms.Screen]::PrimaryScreen
+# Establish a fresh provider baseline after setup/hashing before the three
+# measured CPU samples. The initial observation is not an idle-machine sample.
+$null=Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'"
+Start-Sleep -Seconds 1
 $cpuSamples=@(1..3 | ForEach-Object {
     (Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'").PercentProcessorTime
     Start-Sleep -Seconds 1
@@ -142,10 +170,13 @@ New-Item -ItemType Directory -Force $output | Out-Null
 $trials=New-Object System.Collections.Generic.List[object]
 $metadata=[ordered]@{
     mode=$Mode;runs=$(if($Mode -eq 'Pilot'){1}else{$Runs});cpu_preflight_average=$cpu
+    cpu_preflight_samples=$cpuSamples;cpu_preflight_initial_observation_discarded=$true
     plan=$plan;animation=$false;cold_verified=$false;controller_and_viewer_elevated=$true
     os=[Environment]::OSVersion.VersionString;dpi=$dpi;monitor_width=$screen.Bounds.Width;monitor_height=$screen.Bounds.Height
     refresh_hz=[StartupBench]::PrimaryRefresh();qpc_frequency=[Diagnostics.Stopwatch]::Frequency
     legacy_pre_present_metrics_disabled=$true;trace_written_after_close=$true
+    capture_visibility_guard='probe-window-ownership: centers and corners of all six 5x5 patches checked before and after capture'
+    foreground_required=$false
     controller_sha256=(Get-FileHash -LiteralPath $PSCommandPath).Hash
     capture_helper_sha256=(Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'startup-bench/StartupBench.cs')).Hash
     disk_io_etw_collected=$false;pre_main_metric='Process.Start -> Rust main entry includes loader/CRT/scheduling; not pure disk I/O time'
@@ -207,19 +238,24 @@ try {
             foreach($state in @('standby-purged-attempt','warm-after-purge')) {
                 $app=$pair.app;$fixture=$pair.fixture
                 $script:ImageToPrewarm=$fixture.path
-                $tracePath=Join-Path $output "$($app.name)-$round-$state-$([IO.Path]::GetFileName($fixture.path)).trace.json"
+                $tracePath=if($app.supports_trace){Join-Path $output "$($app.name)-$round-$state-$([IO.Path]::GetFileName($fixture.path)).trace.json"}else{$null}
+                $arguments=if($app.name -eq 'xnview'){'-ini "'+$app.ini+'" "'+$fixture.path+'"'}else{'"'+$fixture.path+'"'}
+                $trialConfig=if($app.supports_trace){$app.config}else{''}
                 $script:LastPurge=$null
                 $action=if($state -eq 'standby-purged-attempt'){[Action]{Invoke-CachePurge}}else{$null}
-                $result=[StartupBench]::RunPreparedTrial($app.exe,('"'+$fixture.path+'"'),$app.config,$tracePath,0,$action)
-                $trial=@{app=$app.name;file=[IO.Path]::GetFileName($fixture.path);round=$round;cache_state=$state;result=$result;purge=$script:LastPurge;trace=[IO.Path]::GetFileName($tracePath)}
+                $result=[StartupBench]::RunPreparedTrial($app.exe,$arguments,$trialConfig,$tracePath,0,$action)
+                $trial=@{app=$app.name;file=[IO.Path]::GetFileName($fixture.path);round=$round;cache_state=$state;result=$result;purge=$script:LastPurge;trace=$(if($tracePath){[IO.Path]::GetFileName($tracePath)}else{$null})}
                 $trials.Add($trial)
                 Save-ColdResults
                 if($result.status -ne 'valid'){throw "Invalid $state trial: $($result.status) $($result.error)"}
                 if($state -eq 'standby-purged-attempt' -and (!$script:LastPurge.success -or $result.beforeLaunchEndQpc -eq 0)){throw 'No successful purge evidence; refusing cold label.'}
+                $trial['launch_to_main_ms']=$null
+                if($app.supports_trace){
                 $trace=Get-Content -Raw $tracePath | ConvertFrom-Json
                 if($trace.pid -ne $result.processId -or $trace.qpc_frequency -ne $result.qpcFrequency -or $trace.dropped_count -ne 0){throw 'Invalid startup trace provenance.'}
                 if(!($trace.events | Where-Object name -eq 'first_photo_paint_enqueued')){throw 'Missing photo marker.'}
                 $trial['launch_to_main_ms']=($trace.main_qpc_ticks-$result.launchQpc)*1000.0/$result.qpcFrequency
+                }
                 $trial['prepared_action_to_launch_ms']=$(if($result.beforeLaunchEndQpc){($result.launchQpc-$result.beforeLaunchEndQpc)*1000.0/$result.qpcFrequency}else{$null})
                 $trial['purge_to_launch_ms']=$(if($script:LastPurge){($result.launchQpc-$script:LastPurge.standby_purge_end_qpc)*1000.0/$result.qpcFrequency}else{$null})
                 Save-ColdResults
@@ -234,6 +270,7 @@ try {
     $metadata['artifacts_unchanged']=$null
     if(!$purgeChildMayRun){
         $metadata.artifacts_unchanged=$true
+        try {Assert-PlanTargets $plan} catch {$metadata.artifacts_unchanged=$false}
         foreach($file in $files){if((Get-FileHash -LiteralPath $file.path).Hash -ne $file.sha256){$metadata.artifacts_unchanged=$false}}
     }
     Save-ColdResults
