@@ -1907,6 +1907,10 @@ impl Viewer {
                                         ui.label("Načítání aplikací…");
                                     } else if let Some(error) = &self.open_with_error {
                                         ui.label(error);
+                                        if ui.button("Zkusit znovu").clicked() {
+                                            self.open_with_path = None;
+                                            ui.ctx().request_repaint();
+                                        }
                                     } else if self.open_with_entries.is_empty() {
                                         ui.label("Žádné registrované aplikace");
                                     } else {
@@ -1915,21 +1919,27 @@ impl Viewer {
                                             ui,
                                             |ui| {
                                                 for entry in &self.open_with_entries {
-                                                    let clicked = ui
-                                                        .horizontal(|ui| {
-                                                            if let Some(texture) = &entry.texture {
-                                                                ui.image((
+                                                    let button =
+                                                        if let Some(texture) = &entry.texture {
+                                                            egui::Button::image_and_text(
+                                                                egui::Image::new((
                                                                     texture.id(),
                                                                     Vec2::splat(22.0),
-                                                                ));
-                                                            } else {
-                                                                ui.allocate_space(Vec2::splat(
-                                                                    22.0,
-                                                                ));
-                                                            }
-                                                            ui.button(&entry.handler.name).clicked()
-                                                        })
-                                                        .inner;
+                                                                )),
+                                                                &entry.handler.name,
+                                                            )
+                                                        } else {
+                                                            egui::Button::new(format!(
+                                                                "▣  {}",
+                                                                entry.handler.name
+                                                            ))
+                                                        };
+                                                    let clicked = ui
+                                                        .add_sized(
+                                                            [ui.available_width(), 28.0],
+                                                            button,
+                                                        )
+                                                        .clicked();
                                                     if clicked {
                                                         selected = Some(entry.handler.id.clone());
                                                     }

@@ -8,6 +8,31 @@ pub struct Handler {
     pub icon: Option<eframe::egui::ColorImage>,
 }
 
+fn is_own_handler(id: &str) -> bool {
+    let identity = crate::identity::app();
+    let candidate = id.trim().trim_matches('"');
+    let basename = candidate.rsplit(['\\', '/']).next().unwrap_or(candidate);
+    [
+        identity.app_id.as_str(),
+        identity.prog_id.as_str(),
+        identity.executable_name.as_str(),
+        "LumenView.Image",
+        "lumenview.exe",
+    ]
+    .iter()
+    .any(|ours| candidate.eq_ignore_ascii_case(ours) || basename.eq_ignore_ascii_case(ours))
+}
+
+fn repair_missing_alpha(rgba: &mut [u8]) {
+    if rgba.chunks_exact(4).all(|pixel| pixel[3] == 0) {
+        for pixel in rgba.chunks_exact_mut(4) {
+            if pixel[..3].iter().any(|channel| *channel != 0) {
+                pixel[3] = 255;
+            }
+        }
+    }
+}
+
 #[cfg(windows)]
 mod platform {
     use super::*;
@@ -135,6 +160,7 @@ mod platform {
                 SelectObject(dc, old);
                 DeleteObject(HGDIOBJ(bitmap.0));
             }
+            repair_missing_alpha(&mut rgba);
             drawn.then(|| eframe::egui::ColorImage::from_rgba_premultiplied([32, 32], &rgba))
         } else {
             None
@@ -152,7 +178,7 @@ mod platform {
             each_handler(path, |h| {
                 let id = h.GetName().map(|s| owned_string(s)).unwrap_or_default();
                 let name = h.GetUIName().map(|s| owned_string(s)).unwrap_or_default();
-                if !id.is_empty() && !name.is_empty() {
+                if !id.is_empty() && !name.is_empty() && !is_own_handler(&id) {
                     handlers.push(Handler {
                         id,
                         name,
@@ -198,4 +224,25 @@ pub fn enumerate(_: &Path) -> Result<Vec<Handler>, String> {
 #[cfg(not(windows))]
 pub fn invoke(_: &Path, _: &str) -> Result<(), String> {
     Err("Pouze Windows".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn identifies_only_own_registered_names_and_executable() {
+        assert!(is_own_handler("C:\\Apps\\ATOMIMAGEVIEWER.EXE"));
+        assert!(is_own_handler("atomsoft.atomimageviewer.image"));
+        assert!(is_own_handler("LumenView.Image"));
+        assert!(!is_own_handler("OtherImageViewer.exe"));
+    }
+    #[test]
+    fn repairs_only_completely_missing_alpha() {
+        let mut missing = [0, 0, 0, 0, 20, 10, 2, 0];
+        repair_missing_alpha(&mut missing);
+        assert_eq!(missing, [0, 0, 0, 0, 20, 10, 2, 255]);
+        let mut present = [10, 0, 0, 10, 20, 0, 0, 0];
+        repair_missing_alpha(&mut present);
+        assert_eq!(present, [10, 0, 0, 10, 20, 0, 0, 0]);
+    }
 }
