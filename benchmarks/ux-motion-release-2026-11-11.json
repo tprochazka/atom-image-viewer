@@ -1,0 +1,94 @@
+{
+  "package": {
+    "sha256": "3a8461e93055e0957e0e02a8678b1861fbdeed9a5b2eb931a30a1ff28cf61f50",
+    "bytes": 13222912
+  },
+  "build": {
+    "sha256": "3a8461e93055e0957e0e02a8678b1861fbdeed9a5b2eb931a30a1ff28cf61f50",
+    "bytes": 13222912
+  },
+  "deploy_exit": 1,
+  "installed": {
+    "deployment": {
+      "version": "0.1.0",
+      "commit": "0e7b574a4986241a8e0cf041f4f9fe5de4dfa495",
+      "source_sha256": "ba1be4394c60c378a183d9d29f5925256e137fd27fd95c5fd38449cdd4797ec5",
+      "app_id": "ATomSoft.ATomImageViewer",
+      "prog_id": "ATomSoft.ATomImageViewer.Image",
+      "executable_name": "ATomImageViewer.exe"
+    },
+    "sha256": "ba1be4394c60c378a183d9d29f5925256e137fd27fd95c5fd38449cdd4797ec5",
+    "bytes": 13015040
+  },
+  "source_zip": {
+    "sha256": "c7f5346c457b11a8aad16ba74bb168843dc8e093750483da25a25749b15ca276",
+    "required_entries": {
+      "LICENSE": true,
+      "src/viewer.rs": true,
+      "src/motion.rs": true,
+      "THIRD_PARTY_NOTICES.md": true
+    },
+    "bytes": 278690
+  },
+  "sha256sums": [
+    {
+      "match": true,
+      "actual": "3a8461e93055e0957e0e02a8678b1861fbdeed9a5b2eb931a30a1ff28cf61f50",
+      "file": "ATomImageViewer.exe",
+      "expected": "3a8461e93055e0957e0e02a8678b1861fbdeed9a5b2eb931a30a1ff28cf61f50"
+    },
+    {
+      "match": true,
+      "actual": "d5e4d9a3e835fa679450145d6a7d94e36573a509317111904d9b3712c30d9066",
+      "file": "vcruntime140.dll",
+      "expected": "d5e4d9a3e835fa679450145d6a7d94e36573a509317111904d9b3712c30d9066"
+    },
+    {
+      "match": true,
+      "actual": "4110a954d1a72f5c3deee69c5a62fc23bb6c0334203fd57384580b6d4305df63",
+      "file": "START.txt",
+      "expected": "4110a954d1a72f5c3deee69c5a62fc23bb6c0334203fd57384580b6d4305df63"
+    },
+    {
+      "match": true,
+      "actual": "83f49164fecc0c1f169ef1814ee6255be7d06d0238c8e587d10437814ae54f53",
+      "file": "LICENSE",
+      "expected": "83f49164fecc0c1f169ef1814ee6255be7d06d0238c8e587d10437814ae54f53"
+    },
+    {
+      "match": true,
+      "actual": "35ee98357eb8ff8d335b2b62c2da671a2dea6445f8beefdc152c0a32c0c8e418",
+      "file": "THIRD_PARTY_NOTICES.md",
+      "expected": "35ee98357eb8ff8d335b2b62c2da671a2dea6445f8beefdc152c0a32c0c8e418"
+    },
+    {
+      "match": true,
+      "actual": "c7f5346c457b11a8aad16ba74bb168843dc8e093750483da25a25749b15ca276",
+      "file": "SOURCE.zip",
+      "expected": "c7f5346c457b11a8aad16ba74bb168843dc8e093750483da25a25749b15ca276"
+    }
+  ],
+  "source_commit": "2c400507f98a5ca70708d7c8415b0b58e6a7edc1",
+  "date": "2026-11-11",
+  "checks": {
+    "tests_passed": 71,
+    "tests_failed": 0,
+    "tests_ignored": 2,
+    "clippy": "pass",
+    "fmt": "pass",
+    "powershell_release_success_and_rollback": "pass",
+    "ux_headless_interactions": "pass",
+    "ux_widths": [
+      1440,
+      850,
+      390
+    ],
+    "documentation_links_filters_and_layout": "pass"
+  },
+  "limitations": [
+    "Native GPU appearance, 4K DPI and startup/performance of transitions not measured.",
+    "Production UI redesign is a separate proposal; animation settings are implemented.",
+    "Installed version unchanged: running PID 54756 blocked deployment. No UI automation resumed after user Escape stop.",
+    "SOURCE.zip contains project sources; external dependency distribution compliance audit remains open."
+  ]
+}
