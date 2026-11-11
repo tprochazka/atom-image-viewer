@@ -15,6 +15,16 @@ use std::{
     time::{Duration, Instant},
 };
 const GOLD: Color32 = Color32::from_rgb(225, 190, 116);
+
+fn photo_click_direction(response: &egui::Response) -> Option<i64> {
+    if response.clicked_by(egui::PointerButton::Primary) {
+        Some(-1)
+    } else if response.clicked_by(egui::PointerButton::Secondary) {
+        Some(1)
+    } else {
+        None
+    }
+}
 #[derive(Clone, Copy, PartialEq)]
 enum Dialog {
     None,
@@ -1729,11 +1739,6 @@ impl eframe::App for Viewer {
             if r.dragged() && self.dialog == Dialog::None {
                 self.pan += r.drag_delta();
             }
-            if r.double_clicked() {
-                self.fit = !self.fit;
-                self.zoom = 1.0;
-                self.pan = Vec2::ZERO;
-            }
             let image_rect = egui::Rect::from_center_size(
                 rect.center() + self.pan,
                 native * if self.fit { fit } else { self.zoom },
@@ -1783,11 +1788,8 @@ impl eframe::App for Viewer {
             );
         }
         if self.photo.is_some() && self.dialog == Dialog::None && !ctx.egui_wants_keyboard_input() {
-            if r.clicked_by(egui::PointerButton::Primary) && !r.double_clicked() {
-                self.navigate(-1);
-            }
-            if r.clicked_by(egui::PointerButton::Secondary) {
-                self.navigate(1);
+            if let Some(direction) = photo_click_direction(&r) {
+                self.navigate(direction);
             }
         }
         if self.overlay {
@@ -1872,5 +1874,49 @@ impl Drop for Viewer {
             }
         }
         let _ = self.config.save();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rapid_primary_clicks_each_navigate_even_when_double_clicked() {
+        let ctx = egui::Context::default();
+        let pos = egui::pos2(50.0, 50.0);
+        let mut directions = Vec::new();
+        let mut double_clicked = false;
+        for (time, pressed) in [(0.01, true), (0.02, false), (0.10, true), (0.11, false)] {
+            let input = egui::RawInput {
+                time: Some(time),
+                events: vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let response = ui.interact(
+                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(100.0, 100.0)),
+                        egui::Id::new("photo"),
+                        egui::Sense::click_and_drag(),
+                    );
+                    directions.extend(photo_click_direction(&response));
+                    double_clicked |= response.double_clicked();
+                });
+            });
+        }
+        assert_eq!(directions, [-1, -1]);
+        assert!(
+            double_clicked,
+            "egui must recognize the second click as a double-click"
+        );
     }
 }
