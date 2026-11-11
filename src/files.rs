@@ -51,7 +51,9 @@ pub fn rename_photo(path: &Path, name: &str) -> Result<PathBuf> {
         return Ok(dest);
     }
     ensure!(!dest.exists(), "Cílový soubor už existuje");
-    rename_no_replace(path, &dest).context("Přejmenování se nezdařilo")?;
+    with_companion(path, &dest, |_| {
+        rename_no_replace(path, &dest).context("Přejmenování se nezdařilo")
+    })?;
     Ok(dest)
 }
 pub fn move_photo(path: &Path, folder: &Path) -> Result<PathBuf> {
@@ -66,19 +68,35 @@ pub fn move_photo(path: &Path, folder: &Path) -> Result<PathBuf> {
         meta.is_file() && !meta.file_type().is_symlink(),
         "Nelze přesouvat odkaz nebo adresář"
     );
+    with_companion(path, &dest, |has_companion| {
+        move_photo_inner(path, &dest, folder, &meta, has_companion)
+    })?;
+    Ok(dest)
+}
+fn move_photo_inner(
+    path: &Path,
+    dest: &Path,
+    folder: &Path,
+    meta: &fs::Metadata,
+    has_companion: bool,
+) -> Result<()> {
     #[cfg(windows)]
-    if rename_no_replace(path, &dest).is_ok() {
-        return Ok(dest);
+    if rename_no_replace(path, dest).is_ok() {
+        return Ok(());
     }
-    // create_new also prevents overwrite across volumes and SMB shares.
-    // Keep source until destination is completely copied and flushed.
+    // Cross-volume: stage, preserve source timestamp, then publish without replacement.
     let mut tmp = tempfile::NamedTempFile::new_in(folder)?;
     let mut input = fs::File::open(path)?;
     std::io::copy(&mut input, &mut tmp)?;
     tmp.as_file()
         .set_times(fs::FileTimes::new().set_modified(meta.modified()?))?;
     tmp.as_file().sync_all()?;
-    tmp.persist_noclobber(&dest).map_err(|e| e.error)?;
+    let staged = crate::crop::SourceIdentity::from_metadata(&tmp.as_file().metadata()?);
+    ensure!(
+        !has_companion || staged == crate::crop::SourceIdentity::from_metadata(meta),
+        "Cílový svazek nedokáže zachovat čas souboru"
+    );
+    tmp.persist_noclobber(dest).map_err(|e| e.error)?;
     let current = fs::metadata(path)?;
     ensure!(
         current.len() == meta.len() && current.modified()? == meta.modified()?,
@@ -86,7 +104,199 @@ pub fn move_photo(path: &Path, folder: &Path) -> Result<PathBuf> {
     );
     fs::remove_file(path)
         .context("Kopie je uložena, ale původní soubor se nepodařilo odstranit")?;
-    Ok(dest)
+    Ok(())
+}
+
+// Publish a validated companion first. A collision or malformed source companion
+// stops the operation before the original image is touched.
+fn companion_path(path: &Path) -> Result<PathBuf> {
+    let mut name = path
+        .file_name()
+        .context("Chybí název obrázku")?
+        .to_os_string();
+    name.push(".atomimage.json");
+    Ok(path.with_file_name(name))
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OwnedSidecar {
+    app: String,
+    version: u8,
+    source_identity: crate::crop::SourceIdentity,
+    original: [u32; 2],
+    orientation: u8,
+    crop: crate::crop::Bounds,
+}
+struct Companion {
+    path: PathBuf,
+    bytes: Vec<u8>,
+    stamp: crate::crop::SourceIdentity,
+}
+fn read_companion(path: &Path) -> Result<Option<Companion>> {
+    use std::io::Read;
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    ensure!(
+        meta.is_file() && !meta.file_type().is_symlink() && meta.len() <= 64 * 1024,
+        "Soubor úprav není běžný soubor nebo je příliš velký"
+    );
+    let stamp = crate::crop::SourceIdentity::from_metadata(&meta);
+    ensure!(stamp.modified_ns.is_some(), "Nelze ověřit soubor úprav");
+    let mut file = fs::File::open(path)?;
+    ensure!(
+        crate::crop::SourceIdentity::from_metadata(&file.metadata()?) == stamp,
+        "Soubor úprav se změnil"
+    );
+    let mut bytes = Vec::new();
+    (&mut file).take(64 * 1024 + 1).read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 <= 64 * 1024
+            && crate::crop::SourceIdentity::from_metadata(&file.metadata()?) == stamp,
+        "Soubor úprav se změnil"
+    );
+    let now = fs::symlink_metadata(path)?;
+    ensure!(
+        now.is_file()
+            && !now.file_type().is_symlink()
+            && crate::crop::SourceIdentity::from_metadata(&now) == stamp,
+        "Soubor úprav se změnil"
+    );
+    let json: serde_json::Value =
+        serde_json::from_slice(&bytes).context("Soubor úprav není platný")?;
+    let exact = |v: &serde_json::Value, keys: &[&str]| {
+        v.as_object()
+            .is_some_and(|o| o.len() == keys.len() && keys.iter().all(|k| o.contains_key(*k)))
+    };
+    ensure!(
+        exact(
+            &json,
+            &[
+                "app",
+                "version",
+                "source_identity",
+                "original",
+                "orientation",
+                "crop"
+            ]
+        ) && exact(&json["source_identity"], &["len", "modified_ns"])
+            && exact(&json["crop"], &["x", "y", "width", "height"]),
+        "Soubor úprav má neznámá pole"
+    );
+    let edit: OwnedSidecar = serde_json::from_value(json).context("Soubor úprav není platný")?;
+    let b = edit.crop;
+    ensure!(
+        edit.app == "ATomImageViewer"
+            && edit.version == 1
+            && edit.source_identity.modified_ns.is_some()
+            && (1..=8).contains(&edit.orientation)
+            && b.width > 0
+            && b.height > 0
+            && b.x
+                .checked_add(b.width)
+                .is_some_and(|v| v <= edit.original[0])
+            && b.y
+                .checked_add(b.height)
+                .is_some_and(|v| v <= edit.original[1]),
+        "Soubor úprav není platný nebo patří jiné aplikaci"
+    );
+    Ok(Some(Companion {
+        path: path.to_owned(),
+        bytes,
+        stamp,
+    }))
+}
+fn unchanged_companion(c: &Companion) -> bool {
+    read_companion(&c.path)
+        .ok()
+        .flatten()
+        .is_some_and(|now| now.stamp == c.stamp && now.bytes == c.bytes)
+}
+fn same_file_contents(a: &Path, b: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut a) = fs::File::open(a) else {
+        return false;
+    };
+    let Ok(mut b) = fs::File::open(b) else {
+        return false;
+    };
+    let (Ok(am), Ok(bm)) = (a.metadata(), b.metadata()) else {
+        return false;
+    };
+    if !am.is_file() || !bm.is_file() || am.len() != bm.len() {
+        return false;
+    }
+    let mut x = [0; 65536];
+    let mut y = [0; 65536];
+    loop {
+        let (Ok(n), Ok(m)) = (a.read(&mut x), b.read(&mut y)) else {
+            return false;
+        };
+        if n != m || x[..n] != y[..m] {
+            return false;
+        }
+        if n == 0 {
+            return true;
+        }
+    }
+}
+fn with_companion<F>(source: &Path, dest: &Path, operation: F) -> Result<()>
+where
+    F: FnOnce(bool) -> Result<()>,
+{
+    use std::io::Write;
+    let old_path = companion_path(source)?;
+    let new_path = companion_path(dest)?;
+    ensure!(
+        fs::symlink_metadata(&new_path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
+        "Cílový soubor úprav již existuje nebo není přístupný"
+    );
+    let source_image = crate::crop::source_identity(source)?;
+    let old = read_companion(&old_path)?;
+    let new = if let Some(ref old) = old {
+        let mut tmp =
+            tempfile::NamedTempFile::new_in(dest.parent().context("Chybí cílová složka")?)?;
+        tmp.write_all(&old.bytes)?;
+        tmp.flush()?;
+        tmp.as_file().sync_all()?;
+        ensure!(
+            unchanged_companion(old) && crate::crop::source_identity(source)? == source_image,
+            "Zdroj nebo soubor úprav se změnil"
+        );
+        tmp.persist_noclobber(&new_path).map_err(|e| e.error)?;
+        Some(read_companion(&new_path)?.context("Nelze ověřit vytvořený soubor úprav")?)
+    } else {
+        None
+    };
+    let result = operation(old.is_some());
+    match result {
+        Ok(()) => {
+            // If an external process has changed either side, retain both copies.
+            if let (Some(old), Some(new)) = (&old, &new) {
+                if unchanged_companion(old) && unchanged_companion(new) {
+                    let _ = fs::remove_file(&old.path);
+                }
+            }
+            Ok(())
+        }
+        Err(e) => {
+            // A cross-volume copy can succeed even if removing the source fails.
+            // Keep the companion with both byte-identical images in that case.
+            let both_images_match = same_file_contents(source, dest)
+                && crate::crop::source_identity(source).ok().as_ref() == Some(&source_image)
+                && crate::crop::source_identity(dest).ok().as_ref() == Some(&source_image);
+            if !both_images_match {
+                if let Some(new) = &new {
+                    if unchanged_companion(new) {
+                        let _ = fs::remove_file(&new.path);
+                    }
+                }
+            }
+            Err(e)
+        }
+    }
 }
 
 // Unlike std::fs::rename, this operation cannot replace an existing target,
@@ -132,5 +342,87 @@ mod tests {
         assert!(rename_no_replace(&a, &b).is_err());
         assert_eq!(fs::read(&a).unwrap(), b"source");
         assert_eq!(fs::read(&b).unwrap(), b"target");
+    }
+    fn fixture(path: &Path) -> Vec<u8> {
+        fs::write(path, b"original photo bytes").unwrap();
+        let identity = crate::crop::source_identity(path).unwrap();
+        let json = serde_json::json!({"app":"ATomImageViewer", "version":1, "source_identity":identity, "original":[20,10], "orientation":1, "crop":{"x":2,"y":1,"width":8,"height":6}});
+        let bytes = serde_json::to_vec(&json).unwrap();
+        fs::write(companion_path(path).unwrap(), &bytes).unwrap();
+        bytes
+    }
+    #[test]
+    fn rename_and_move_keep_owned_companion() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("a.png");
+        let bytes = fixture(&src);
+        let renamed = rename_photo(&src, "b.png").unwrap();
+        assert!(!src.exists());
+        assert!(!companion_path(&src).unwrap().exists());
+        assert_eq!(fs::read(companion_path(&renamed).unwrap()).unwrap(), bytes);
+        let folder = d.path().join("folder");
+        fs::create_dir(&folder).unwrap();
+        let moved = move_photo(&renamed, &folder).unwrap();
+        assert!(!renamed.exists());
+        assert!(!companion_path(&renamed).unwrap().exists());
+        assert_eq!(fs::read(&moved).unwrap(), b"original photo bytes");
+        assert_eq!(fs::read(companion_path(&moved).unwrap()).unwrap(), bytes);
+    }
+    #[test]
+    fn companion_collision_and_bad_source_leave_originals() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("a.png");
+        let bytes = fixture(&src);
+        let dest = d.path().join("b.png");
+        let collision = companion_path(&dest).unwrap();
+        fs::write(&collision, b"foreign").unwrap();
+        assert!(rename_photo(&src, "b.png").is_err());
+        assert!(!dest.exists());
+        assert_eq!(fs::read(&src).unwrap(), b"original photo bytes");
+        assert_eq!(fs::read(companion_path(&src).unwrap()).unwrap(), bytes);
+        assert_eq!(fs::read(&collision).unwrap(), b"foreign");
+        let folder = d.path().join("folder");
+        fs::create_dir(&folder).unwrap();
+        let move_dest = folder.join("a.png");
+        let move_collision = companion_path(&move_dest).unwrap();
+        fs::write(&move_collision, b"foreign move").unwrap();
+        assert!(move_photo(&src, &folder).is_err());
+        assert!(!move_dest.exists());
+        assert_eq!(fs::read(&src).unwrap(), b"original photo bytes");
+        assert_eq!(fs::read(companion_path(&src).unwrap()).unwrap(), bytes);
+        assert_eq!(fs::read(move_collision).unwrap(), b"foreign move");
+        fs::remove_file(&collision).unwrap();
+        fs::write(companion_path(&src).unwrap(), b"foreign or malformed").unwrap();
+        assert!(rename_photo(&src, "b.png").is_err());
+        assert!(!dest.exists());
+        assert_eq!(fs::read(&src).unwrap(), b"original photo bytes");
+        assert_eq!(
+            fs::read(companion_path(&src).unwrap()).unwrap(),
+            b"foreign or malformed"
+        );
+    }
+    #[test]
+    fn image_operation_failure_cleans_only_own_companion() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("a.png");
+        let bytes = fixture(&src);
+        let dest = d.path().join("b.png");
+        assert!(with_companion(&src, &dest, |_| anyhow::bail!("failure")).is_err());
+        assert!(!companion_path(&dest).unwrap().exists());
+        assert_eq!(fs::read(companion_path(&src).unwrap()).unwrap(), bytes);
+        assert!(
+            with_companion(&src, &dest, |_| {
+                fs::copy(&src, &dest)?;
+                let m = fs::metadata(&src)?.modified()?;
+                fs::File::options()
+                    .write(true)
+                    .open(&dest)?
+                    .set_times(fs::FileTimes::new().set_modified(m))?;
+                anyhow::bail!("source unlink failed")
+            })
+            .is_err()
+        );
+        assert_eq!(fs::read(companion_path(&src).unwrap()).unwrap(), bytes);
+        assert_eq!(fs::read(companion_path(&dest).unwrap()).unwrap(), bytes);
     }
 }
