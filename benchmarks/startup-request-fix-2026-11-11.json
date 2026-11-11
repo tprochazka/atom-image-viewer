@@ -1,0 +1,5839 @@
+{
+  "metadata": {
+    "timestamp": "2026-11-11T20:15:32.4434373+01:00",
+    "mode": "Measure",
+    "runs": 10,
+    "seed": 71126,
+    "comparison": "RequestFix",
+    "cpu_preflight_average": 6.333333333333333,
+    "dpi": "per-monitor-v2",
+    "monitor_width": 2560,
+    "monitor_height": 1440,
+    "refresh_hz": 59,
+    "qpc_frequency": 10000000,
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "cpu": "13th Gen Intel(R) Core(TM) i9-13900K",
+    "display_adapters": [
+      {
+        "Name": "NVIDIA GeForce RTX 4090",
+        "DriverVersion": "32.0.16.1742"
+      }
+    ],
+    "animation": false,
+    "cold": false,
+    "cache": "Uncontrolled OS cache; warmed repeated fresh processes",
+    "hold_after_photo_ms": 350,
+    "apps": [
+      {
+        "name": "before_production",
+        "exe": "before_production/ATomImageViewer.exe",
+        "trace": false,
+        "bindings": "",
+        "sha256": "ACDB33DDA3B56E945C4519F3EC5333499AAABA92B66ECA96877002A9731FDB68"
+      },
+      {
+        "name": "after_production",
+        "exe": "after_production/ATomImageViewer.exe",
+        "trace": false,
+        "bindings": "",
+        "sha256": "8FCAA994E9F9B2979E574F65DD958CD442F55FD0716F239D6DEBCB5740DE3A7C"
+      },
+      {
+        "name": "before_profiled",
+        "exe": "before_profiled/ATomImageViewer.exe",
+        "trace": true,
+        "bindings": "",
+        "sha256": "81D07B416B42AB103E814447B6F87915E4DF75B0C64FDF1D8E8307110DBC7D93"
+      },
+      {
+        "name": "dedup_original_heap",
+        "exe": "dedup_original_heap/ATomImageViewer.exe",
+        "trace": true,
+        "bindings": "1000000",
+        "sha256": "5184D00613A52835BF8AE0C8CF5FB07F663995E0724606A1893CFC1B5BCD5E09"
+      },
+      {
+        "name": "dedup_small_heap",
+        "exe": "dedup_small_heap/ATomImageViewer.exe",
+        "trace": true,
+        "bindings": "4096",
+        "sha256": "5184D00613A52835BF8AE0C8CF5FB07F663995E0724606A1893CFC1B5BCD5E09"
+      }
+    ],
+    "fixtures": [
+      {
+        "sha256": "3EC6786099616B15AA9D23B7CD6E0421D0EB05FF866245B2549BE114C5D84491",
+        "name": "fixture.jpg"
+      },
+      {
+        "sha256": "900D3166DB5B5734DE6CE708D020436AB62A3EB953521C9F33693D21A5C9D475",
+        "name": "fixture.png"
+      }
+    ],
+    "git_commit": "69451982ac1cc24bdcef429eacf17f1ea5ae4fa8",
+    "source_files": [
+      {
+        "sha256": "65C72EE291E67AEA0B068590227B717681AB7E60378EA2609B9AC82587947BB9",
+        "name": "Cargo.toml"
+      },
+      {
+        "sha256": "9D3C8875120B94ADE2FA86976EAF08720B0D8EA3AFBD443A9B98A6A16F36A5DD",
+        "name": "Cargo.lock"
+      },
+      {
+        "sha256": "39D404E3DE83DA36A748C0B26F9ACFDB2A59FE5712AA2CC2E96251FF909E3AA7",
+        "name": "src/main.rs"
+      },
+      {
+        "sha256": "D679D185680DABBD325ECDF90432843AF274950043B3944A1C137AECBE36810E",
+        "name": "src/startup_profile.rs"
+      },
+      {
+        "sha256": "CCAE03EC9C59883CC713C5CE3D5943951F0B7F2156133CB3C325DF7AD06FA630",
+        "name": "src/media.rs"
+      },
+      {
+        "sha256": "FEE94248F5196E46D2A1394BA620B3862A49A857898B406EC28200A9A649FAEC",
+        "name": "src/viewer.rs"
+      },
+      {
+        "sha256": "BD9D15C739E206BBB27FFD7822E188779A0A5862046958FF2CC2765B014D0D36",
+        "name": "src/gpu_options.rs"
+      },
+      {
+        "sha256": "BA4F5E96C76313699A3BC40ED8B9D1CAC1EB2C3353D4AFB5E2253A99B817A764",
+        "name": "scripts/startup-bench/StartupBench.cs"
+      }
+    ],
+    "artifacts_unchanged": true
+  },
+  "visibility": [
+    {
+      "app": "after_production",
+      "file": "fixture.jpg",
+      "n": 10,
+      "lower_median_ms": 321.92825000000005,
+      "upper_median_ms": 377.45355,
+      "bracket_median_ms": 50.9358
+    },
+    {
+      "app": "after_production",
+      "file": "fixture.png",
+      "n": 10,
+      "lower_median_ms": 331.38985,
+      "upper_median_ms": 382.63045,
+      "bracket_median_ms": 52.396649999999994
+    },
+    {
+      "app": "before_production",
+      "file": "fixture.jpg",
+      "n": 10,
+      "lower_median_ms": 339.25485000000003,
+      "upper_median_ms": 393.4091,
+      "bracket_median_ms": 54.36069999999998
+    },
+    {
+      "app": "before_production",
+      "file": "fixture.png",
+      "n": 10,
+      "lower_median_ms": 330.95465,
+      "upper_median_ms": 386.7325,
+      "bracket_median_ms": 52.0316
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.jpg",
+      "n": 10,
+      "lower_median_ms": 330.06705,
+      "upper_median_ms": 388.0545,
+      "bracket_median_ms": 55.5196
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.png",
+      "n": 10,
+      "lower_median_ms": 338.39135,
+      "upper_median_ms": 396.91675000000004,
+      "bracket_median_ms": 53.05935000000002
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.jpg",
+      "n": 10,
+      "lower_median_ms": 324.2899,
+      "upper_median_ms": 376.80915000000005,
+      "bracket_median_ms": 52.78985
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.png",
+      "n": 10,
+      "lower_median_ms": 341.42600000000004,
+      "upper_median_ms": 395.84485,
+      "bracket_median_ms": 53.98444999999998
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.jpg",
+      "n": 10,
+      "lower_median_ms": 326.0644,
+      "upper_median_ms": 380.27965000000006,
+      "bracket_median_ms": 49.22075000000001
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.png",
+      "n": 10,
+      "lower_median_ms": 320.72975,
+      "upper_median_ms": 368.36120000000005,
+      "bracket_median_ms": 49.29445000000001
+    }
+  ],
+  "phases": [
+    {
+      "app": "before_profiled",
+      "file": "fixture.jpg",
+      "n": 10,
+      "metrics": {
+        "framework_to_context_ms": 337.85505,
+        "first_ui_to_photo_ms": 15.690150000000017,
+        "photo_paint_from_launch_ms": 368.18605,
+        "ID3D12Device::create_device": 163.21720000000002,
+        "ID3D12Device::CreateDescriptorHeap": 12.123000000000005,
+        "request_device": 62.89034999999997,
+        "create_render_pipeline": 39.15535,
+        "media_load": 63.21085000000001,
+        "viewer_construct": 0.2250500000000102,
+        "photo_present_from_launch_ms": 372.85
+      },
+      "accepted_ids": [
+        2
+      ]
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.png",
+      "n": 10,
+      "metrics": {
+        "framework_to_context_ms": 330.30830000000003,
+        "first_ui_to_photo_ms": 14.773750000000007,
+        "photo_paint_from_launch_ms": 359.74025,
+        "ID3D12Device::create_device": 164.89605,
+        "ID3D12Device::CreateDescriptorHeap": 12.138699999999986,
+        "request_device": 64.10080000000004,
+        "create_render_pipeline": 40.04235,
+        "media_load": 106.28825,
+        "viewer_construct": 0.23349999999999227,
+        "photo_present_from_launch_ms": 365.72475000000003
+      },
+      "accepted_ids": [
+        2
+      ]
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.jpg",
+      "n": 10,
+      "metrics": {
+        "framework_to_context_ms": 326.55215,
+        "first_ui_to_photo_ms": 0.0691500000000076,
+        "photo_paint_from_launch_ms": 340.58235,
+        "ID3D12Device::create_device": 156.50215000000003,
+        "ID3D12Device::CreateDescriptorHeap": 12.3994,
+        "request_device": 63.30605000000003,
+        "create_render_pipeline": 39.16750000000002,
+        "media_load": 58.38015,
+        "viewer_construct": 0.22290000000000987,
+        "photo_present_from_launch_ms": 349.15049999999997
+      },
+      "accepted_ids": [
+        1
+      ]
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.png",
+      "n": 10,
+      "metrics": {
+        "framework_to_context_ms": 337.52819999999997,
+        "first_ui_to_photo_ms": 0.07165000000000532,
+        "photo_paint_from_launch_ms": 352.8259,
+        "ID3D12Device::create_device": 164.59025,
+        "ID3D12Device::CreateDescriptorHeap": 12.257400000000018,
+        "request_device": 66.07205000000002,
+        "create_render_pipeline": 39.79804999999999,
+        "media_load": 108.53895000000001,
+        "viewer_construct": 0.22149999999999181,
+        "photo_present_from_launch_ms": 360.29235000000006
+      },
+      "accepted_ids": [
+        1
+      ]
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.jpg",
+      "n": 10,
+      "metrics": {
+        "framework_to_context_ms": 315.24205,
+        "first_ui_to_photo_ms": 0.07849999999999113,
+        "photo_paint_from_launch_ms": 329.9717,
+        "ID3D12Device::create_device": 158.115,
+        "ID3D12Device::CreateDescriptorHeap": 0.2923499999999848,
+        "request_device": 50.8331,
+        "create_render_pipeline": 39.51804999999999,
+        "media_load": 62.30050000000001,
+        "viewer_construct": 0.23054999999999382,
+        "photo_present_from_launch_ms": 337.6766
+      },
+      "accepted_ids": [
+        1
+      ]
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.png",
+      "n": 10,
+      "metrics": {
+        "framework_to_context_ms": 320.0132,
+        "first_ui_to_photo_ms": 0.07494999999997276,
+        "photo_paint_from_launch_ms": 333.72204999999997,
+        "ID3D12Device::create_device": 159.71590000000003,
+        "ID3D12Device::CreateDescriptorHeap": 0.2689500000000038,
+        "request_device": 52.782900000000026,
+        "create_render_pipeline": 39.28944999999999,
+        "media_load": 105.44115000000001,
+        "viewer_construct": 0.21910000000002583,
+        "photo_present_from_launch_ms": 340.48995
+      },
+      "accepted_ids": [
+        1
+      ]
+    }
+  ],
+  "profiled_trials": [
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.png",
+      "round": 1,
+      "metrics": {
+        "framework_to_context_ms": 353.694,
+        "first_ui_to_photo_ms": 0.08999999999997499,
+        "photo_paint_from_launch_ms": 370.1898,
+        "ID3D12Device::create_device": 167.30720000000002,
+        "ID3D12Device::CreateDescriptorHeap": 13.753199999999993,
+        "request_device": 67.47220000000002,
+        "create_render_pipeline": 43.11810000000003,
+        "media_load": 111.46260000000001,
+        "viewer_construct": 0.25420000000002574,
+        "photo_present_from_launch_ms": 379.7225
+      },
+      "marks": {
+        "main_entry": 10.7112,
+        "viewer_run_begin": 10.745,
+        "args_ready": 10.7511,
+        "prime_queued": 10.9471,
+        "framework_run_begin": 10.9728,
+        "photo_ready_channel_send": 122.6109,
+        "creation_context_ready": 364.6668,
+        "viewer_construct_end_closure": 364.9217,
+        "cache_hit": 365.0315,
+        "first_ui_begin": 370.0998,
+        "media_ready_accepted": 370.1169,
+        "first_photo_paint_enqueued": 370.1898,
+        "first_ui_restore_paint": 570.5642
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 122.6109
+        },
+        {
+          "id": 1,
+          "time_ms": 365.0326
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 378.7615,
+        "end_ms": 379.7225,
+        "duration_ms": 0.9610000000000127
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.jpg",
+      "round": 1,
+      "metrics": {
+        "framework_to_context_ms": 315.4527,
+        "first_ui_to_photo_ms": 0.11169999999998481,
+        "photo_paint_from_launch_ms": 329.5883,
+        "ID3D12Device::create_device": 157.83249999999998,
+        "ID3D12Device::CreateDescriptorHeap": 0.30349999999998545,
+        "request_device": 51.22580000000002,
+        "create_render_pipeline": 39.686999999999955,
+        "media_load": 61.36160000000001,
+        "viewer_construct": 0.22440000000000282,
+        "photo_present_from_launch_ms": 337.74330000000003
+      },
+      "marks": {
+        "main_entry": 8.356,
+        "viewer_run_begin": 8.3867,
+        "args_ready": 8.3928,
+        "prime_queued": 8.5657,
+        "framework_run_begin": 8.591,
+        "photo_ready_channel_send": 70.084,
+        "creation_context_ready": 324.0437,
+        "viewer_construct_end_closure": 324.2707,
+        "cache_hit": 324.3729,
+        "first_ui_begin": 329.4766,
+        "media_ready_accepted": 329.4964,
+        "first_photo_paint_enqueued": 329.5883,
+        "first_ui_restore_paint": 530.1625
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 70.084
+        },
+        {
+          "id": 1,
+          "time_ms": 324.3738
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 336.80920000000003,
+        "end_ms": 337.74330000000003,
+        "duration_ms": 0.9341000000000008
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.jpg",
+      "round": 1,
+      "metrics": {
+        "framework_to_context_ms": 340.7184,
+        "first_ui_to_photo_ms": 14.077500000000043,
+        "photo_paint_from_launch_ms": 368.6453,
+        "ID3D12Device::create_device": 172.2052,
+        "ID3D12Device::CreateDescriptorHeap": 12.148799999999994,
+        "request_device": 63.08379999999997,
+        "create_render_pipeline": 39.14699999999999,
+        "media_load": 65.0565,
+        "viewer_construct": 0.24750000000000227,
+        "photo_present_from_launch_ms": 373.012
+      },
+      "marks": {
+        "main_entry": 8.9287,
+        "viewer_run_begin": 8.9605,
+        "args_ready": 8.9673,
+        "prime_queued": 9.1421,
+        "framework_run_begin": 9.1623,
+        "photo_ready_channel_send": 74.3493,
+        "creation_context_ready": 349.8807,
+        "viewer_construct_end_closure": 350.129,
+        "cache_hit": 350.2307,
+        "first_ui_begin": 354.5678,
+        "media_ready_accepted": 368.5947,
+        "first_photo_paint_enqueued": 368.6453,
+        "first_ui_restore_paint": 569.1795
+      },
+      "accepted_ids": [
+        2
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 74.3493
+        },
+        {
+          "id": 1,
+          "time_ms": 350.2319
+        },
+        {
+          "id": 2,
+          "time_ms": 354.6936
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 372.3066,
+        "end_ms": 373.012,
+        "duration_ms": 0.7053999999999974
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.jpg",
+      "round": 1,
+      "metrics": {
+        "framework_to_context_ms": 339.5345,
+        "first_ui_to_photo_ms": 0.07519999999999527,
+        "photo_paint_from_launch_ms": 355.5073,
+        "ID3D12Device::create_device": 165.26250000000002,
+        "ID3D12Device::CreateDescriptorHeap": 12.385800000000017,
+        "request_device": 68.22029999999998,
+        "create_render_pipeline": 40.22919999999999,
+        "media_load": 63.9465,
+        "viewer_construct": 0.22500000000002274,
+        "photo_present_from_launch_ms": 362.6213
+      },
+      "marks": {
+        "main_entry": 10.4415,
+        "viewer_run_begin": 10.4728,
+        "args_ready": 10.4785,
+        "prime_queued": 10.6348,
+        "framework_run_begin": 10.6619,
+        "photo_ready_channel_send": 74.7598,
+        "creation_context_ready": 350.1964,
+        "viewer_construct_end_closure": 350.4224,
+        "cache_hit": 350.5488,
+        "first_ui_begin": 355.4321,
+        "media_ready_accepted": 355.4466,
+        "first_photo_paint_enqueued": 355.5073,
+        "first_ui_restore_paint": 555.8899
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 74.7598
+        },
+        {
+          "id": 1,
+          "time_ms": 350.5504
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 361.933,
+        "end_ms": 362.6213,
+        "duration_ms": 0.6883000000000266
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.png",
+      "round": 1,
+      "metrics": {
+        "framework_to_context_ms": 331.38899999999995,
+        "first_ui_to_photo_ms": 0.10370000000000346,
+        "photo_paint_from_launch_ms": 350.3739,
+        "ID3D12Device::create_device": 165.4919,
+        "ID3D12Device::CreateDescriptorHeap": 0.2656000000000063,
+        "request_device": 52.08560000000003,
+        "create_render_pipeline": 42.22000000000003,
+        "media_load": 111.42830000000001,
+        "viewer_construct": 0.23500000000001364,
+        "photo_present_from_launch_ms": 359.37080000000003
+      },
+      "marks": {
+        "main_entry": 12.3949,
+        "viewer_run_begin": 12.4292,
+        "args_ready": 12.4353,
+        "prime_queued": 12.7242,
+        "framework_run_begin": 12.7533,
+        "photo_ready_channel_send": 124.356,
+        "creation_context_ready": 344.1423,
+        "viewer_construct_end_closure": 344.378,
+        "cache_hit": 344.493,
+        "first_ui_begin": 350.2702,
+        "media_ready_accepted": 350.2895,
+        "first_photo_paint_enqueued": 350.3739,
+        "first_ui_restore_paint": 550.8546
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 124.356
+        },
+        {
+          "id": 1,
+          "time_ms": 344.4939
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 358.54830000000004,
+        "end_ms": 359.37080000000003,
+        "duration_ms": 0.8224999999999909
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.png",
+      "round": 1,
+      "metrics": {
+        "framework_to_context_ms": 347.22749999999996,
+        "first_ui_to_photo_ms": 14.9495,
+        "photo_paint_from_launch_ms": 375.4573,
+        "ID3D12Device::create_device": 168.0756,
+        "ID3D12Device::CreateDescriptorHeap": 11.915300000000002,
+        "request_device": 76.01150000000001,
+        "create_render_pipeline": 39.90620000000001,
+        "media_load": 109.6285,
+        "viewer_construct": 0.24020000000001573,
+        "photo_present_from_launch_ms": 380.617
+      },
+      "marks": {
+        "main_entry": 8.3249,
+        "viewer_run_begin": 8.3543,
+        "args_ready": 8.3608,
+        "prime_queued": 8.5096,
+        "framework_run_begin": 8.5262,
+        "photo_ready_channel_send": 118.2869,
+        "creation_context_ready": 355.7537,
+        "viewer_construct_end_closure": 355.9962,
+        "cache_hit": 356.0944,
+        "first_ui_begin": 360.5078,
+        "media_ready_accepted": 375.4085,
+        "first_photo_paint_enqueued": 375.4573,
+        "first_ui_restore_paint": 576.0884
+      },
+      "accepted_ids": [
+        2
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 118.2869
+        },
+        {
+          "id": 1,
+          "time_ms": 356.0956
+        },
+        {
+          "id": 2,
+          "time_ms": 360.6407
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 379.7341,
+        "end_ms": 380.617,
+        "duration_ms": 0.8829000000000065
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.png",
+      "round": 2,
+      "metrics": {
+        "framework_to_context_ms": 324.8594,
+        "first_ui_to_photo_ms": 0.07279999999997244,
+        "photo_paint_from_launch_ms": 338.8972,
+        "ID3D12Device::create_device": 159.07840000000002,
+        "ID3D12Device::CreateDescriptorHeap": 0.39280000000002246,
+        "request_device": 55.347500000000025,
+        "create_render_pipeline": 39.13929999999999,
+        "media_load": 103.23200000000001,
+        "viewer_construct": 0.22120000000001028,
+        "photo_present_from_launch_ms": 346.79670000000004
+      },
+      "marks": {
+        "main_entry": 8.7559,
+        "viewer_run_begin": 8.7885,
+        "args_ready": 8.7947,
+        "prime_queued": 8.9695,
+        "framework_run_begin": 8.9928,
+        "photo_ready_channel_send": 112.3757,
+        "creation_context_ready": 333.8522,
+        "viewer_construct_end_closure": 334.0741,
+        "cache_hit": 334.1925,
+        "first_ui_begin": 338.8244,
+        "media_ready_accepted": 338.8387,
+        "first_photo_paint_enqueued": 338.8972,
+        "first_ui_restore_paint": 539.9744
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 112.3757
+        },
+        {
+          "id": 1,
+          "time_ms": 334.194
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 345.8297,
+        "end_ms": 346.79670000000004,
+        "duration_ms": 0.9670000000000414
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.jpg",
+      "round": 2,
+      "metrics": {
+        "framework_to_context_ms": 337.25390000000004,
+        "first_ui_to_photo_ms": 14.524400000000014,
+        "photo_paint_from_launch_ms": 367.7268,
+        "ID3D12Device::create_device": 170.1054,
+        "ID3D12Device::CreateDescriptorHeap": 12.177399999999977,
+        "request_device": 62.693400000000025,
+        "create_render_pipeline": 39.23580000000004,
+        "media_load": 61.68270000000001,
+        "viewer_construct": 0.2828999999999837,
+        "photo_present_from_launch_ms": 372.68800000000005
+      },
+      "marks": {
+        "main_entry": 10.5934,
+        "viewer_run_begin": 10.6255,
+        "args_ready": 10.6326,
+        "prime_queued": 10.8102,
+        "framework_run_begin": 10.8316,
+        "photo_ready_channel_send": 72.6645,
+        "creation_context_ready": 348.0855,
+        "viewer_construct_end_closure": 348.3709,
+        "cache_hit": 348.47,
+        "first_ui_begin": 353.2024,
+        "media_ready_accepted": 367.6739,
+        "first_photo_paint_enqueued": 367.7268,
+        "first_ui_restore_paint": 567.9165
+      },
+      "accepted_ids": [
+        2
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 72.6645
+        },
+        {
+          "id": 1,
+          "time_ms": 348.4713
+        },
+        {
+          "id": 2,
+          "time_ms": 353.3265
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 371.9762,
+        "end_ms": 372.68800000000005,
+        "duration_ms": 0.7118000000000393
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.jpg",
+      "round": 2,
+      "metrics": {
+        "framework_to_context_ms": 315.0314,
+        "first_ui_to_photo_ms": 0.07459999999997535,
+        "photo_paint_from_launch_ms": 330.3551,
+        "ID3D12Device::create_device": 157.9018,
+        "ID3D12Device::CreateDescriptorHeap": 0.24279999999998836,
+        "request_device": 49.882499999999965,
+        "create_render_pipeline": 39.34910000000002,
+        "media_load": 62.20540000000001,
+        "viewer_construct": 0.23519999999996344,
+        "photo_present_from_launch_ms": 337.60990000000004
+      },
+      "marks": {
+        "main_entry": 10.267,
+        "viewer_run_begin": 10.2993,
+        "args_ready": 10.3053,
+        "prime_queued": 10.4622,
+        "framework_run_begin": 10.49,
+        "photo_ready_channel_send": 72.8439,
+        "creation_context_ready": 325.5214,
+        "viewer_construct_end_closure": 325.759,
+        "cache_hit": 325.8551,
+        "first_ui_begin": 330.2805,
+        "media_ready_accepted": 330.2948,
+        "first_photo_paint_enqueued": 330.3551,
+        "first_ui_restore_paint": 530.9618
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 72.8439
+        },
+        {
+          "id": 1,
+          "time_ms": 325.8561
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 336.7629,
+        "end_ms": 337.60990000000004,
+        "duration_ms": 0.8470000000000368
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.png",
+      "round": 2,
+      "metrics": {
+        "framework_to_context_ms": 332.3645,
+        "first_ui_to_photo_ms": 15.896000000000015,
+        "photo_paint_from_launch_ms": 362.4427,
+        "ID3D12Device::create_device": 160.94580000000002,
+        "ID3D12Device::CreateDescriptorHeap": 12.8005,
+        "request_device": 63.89220000000003,
+        "create_render_pipeline": 40.7244,
+        "media_load": 104.2539,
+        "viewer_construct": 0.2487000000000421,
+        "photo_present_from_launch_ms": 368.06870000000004
+      },
+      "marks": {
+        "main_entry": 8.7527,
+        "viewer_run_begin": 8.7837,
+        "args_ready": 8.7907,
+        "prime_queued": 8.9535,
+        "framework_run_begin": 8.9747,
+        "photo_ready_channel_send": 113.3668,
+        "creation_context_ready": 341.3392,
+        "viewer_construct_end_closure": 341.5888,
+        "cache_hit": 341.7028,
+        "first_ui_begin": 346.5467,
+        "media_ready_accepted": 362.3905,
+        "first_photo_paint_enqueued": 362.4427,
+        "first_ui_restore_paint": 562.635
+      },
+      "accepted_ids": [
+        2
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 113.3668
+        },
+        {
+          "id": 1,
+          "time_ms": 341.7042
+        },
+        {
+          "id": 2,
+          "time_ms": 346.8344
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 367.2724,
+        "end_ms": 368.06870000000004,
+        "duration_ms": 0.7963000000000306
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.jpg",
+      "round": 2,
+      "metrics": {
+        "framework_to_context_ms": 326.6943,
+        "first_ui_to_photo_ms": 0.11880000000002156,
+        "photo_paint_from_launch_ms": 340.8929,
+        "ID3D12Device::create_device": 156.79880000000003,
+        "ID3D12Device::CreateDescriptorHeap": 12.412999999999982,
+        "request_device": 62.98920000000001,
+        "create_render_pipeline": 40.460999999999956,
+        "media_load": 58.4176,
+        "viewer_construct": 0.21330000000000382,
+        "photo_present_from_launch_ms": 349.1642
+      },
+      "marks": {
+        "main_entry": 8.5908,
+        "viewer_run_begin": 8.6242,
+        "args_ready": 8.6301,
+        "prime_queued": 8.8072,
+        "framework_run_begin": 8.83,
+        "photo_ready_channel_send": 67.4019,
+        "creation_context_ready": 335.5243,
+        "viewer_construct_end_closure": 335.7383,
+        "cache_hit": 335.8386,
+        "first_ui_begin": 340.7741,
+        "media_ready_accepted": 340.7972,
+        "first_photo_paint_enqueued": 340.8929,
+        "first_ui_restore_paint": 541.2779
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 67.4019
+        },
+        {
+          "id": 1,
+          "time_ms": 335.8394
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 348.33750000000003,
+        "end_ms": 349.1642,
+        "duration_ms": 0.8266999999999598
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.png",
+      "round": 2,
+      "metrics": {
+        "framework_to_context_ms": 327.2569,
+        "first_ui_to_photo_ms": 0.11939999999998463,
+        "photo_paint_from_launch_ms": 342.1773,
+        "ID3D12Device::create_device": 160.5277,
+        "ID3D12Device::CreateDescriptorHeap": 12.423399999999987,
+        "request_device": 62.3117,
+        "create_render_pipeline": 39.62889999999999,
+        "media_load": 109.4656,
+        "viewer_construct": 0.22849999999999682,
+        "photo_present_from_launch_ms": 349.5355
+      },
+      "marks": {
+        "main_entry": 9.4905,
+        "viewer_run_begin": 9.5423,
+        "args_ready": 9.5519,
+        "prime_queued": 9.8451,
+        "framework_run_begin": 9.903,
+        "photo_ready_channel_send": 119.5641,
+        "creation_context_ready": 337.1599,
+        "viewer_construct_end_closure": 337.3908,
+        "cache_hit": 337.4924,
+        "first_ui_begin": 342.0579,
+        "media_ready_accepted": 342.0859,
+        "first_photo_paint_enqueued": 342.1773,
+        "first_ui_restore_paint": 542.7461
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 119.5641
+        },
+        {
+          "id": 1,
+          "time_ms": 337.4934
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 348.774,
+        "end_ms": 349.5355,
+        "duration_ms": 0.7615000000000123
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.jpg",
+      "round": 3,
+      "metrics": {
+        "framework_to_context_ms": 334.201,
+        "first_ui_to_photo_ms": 0.0665000000000191,
+        "photo_paint_from_launch_ms": 349.8415,
+        "ID3D12Device::create_device": 159.83890000000002,
+        "ID3D12Device::CreateDescriptorHeap": 13.73720000000003,
+        "request_device": 69.79250000000002,
+        "create_render_pipeline": 39.63530000000003,
+        "media_load": 62.132099999999994,
+        "viewer_construct": 0.220799999999997,
+        "photo_present_from_launch_ms": 356.1447
+      },
+      "marks": {
+        "main_entry": 10.7406,
+        "viewer_run_begin": 10.7819,
+        "args_ready": 10.7892,
+        "prime_queued": 11.0331,
+        "framework_run_begin": 11.072,
+        "photo_ready_channel_send": 73.4046,
+        "creation_context_ready": 345.273,
+        "viewer_construct_end_closure": 345.4946,
+        "cache_hit": 345.6087,
+        "first_ui_begin": 349.775,
+        "media_ready_accepted": 349.7878,
+        "first_photo_paint_enqueued": 349.8415,
+        "first_ui_restore_paint": 550.0122
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 73.4046
+        },
+        {
+          "id": 1,
+          "time_ms": 345.6097
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 355.4789,
+        "end_ms": 356.1447,
+        "duration_ms": 0.6657999999999902
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.png",
+      "round": 3,
+      "metrics": {
+        "framework_to_context_ms": 362.7455,
+        "first_ui_to_photo_ms": 23.996700000000033,
+        "photo_paint_from_launch_ms": 400.9617,
+        "ID3D12Device::create_device": 186.7498,
+        "ID3D12Device::CreateDescriptorHeap": 12.563199999999995,
+        "request_device": 63.37639999999999,
+        "create_render_pipeline": 40.178499999999985,
+        "media_load": 111.2187,
+        "viewer_construct": 0.23519999999996344,
+        "photo_present_from_launch_ms": 406.9524
+      },
+      "marks": {
+        "main_entry": 9.315,
+        "viewer_run_begin": 9.3473,
+        "args_ready": 9.3543,
+        "prime_queued": 9.5159,
+        "framework_run_begin": 9.5331,
+        "photo_ready_channel_send": 120.9106,
+        "creation_context_ready": 372.2786,
+        "viewer_construct_end_closure": 372.5145,
+        "cache_hit": 372.7496,
+        "first_ui_begin": 376.965,
+        "media_ready_accepted": 400.8992,
+        "first_photo_paint_enqueued": 400.9617,
+        "first_ui_restore_paint": 601.627
+      },
+      "accepted_ids": [
+        2
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 120.9106
+        },
+        {
+          "id": 1,
+          "time_ms": 372.7511
+        },
+        {
+          "id": 2,
+          "time_ms": 377.138
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 406.08230000000003,
+        "end_ms": 406.9524,
+        "duration_ms": 0.8700999999999794
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.jpg",
+      "round": 3,
+      "metrics": {
+        "framework_to_context_ms": 323.91159999999996,
+        "first_ui_to_photo_ms": 13.087800000000016,
+        "photo_paint_from_launch_ms": 352.9033,
+        "ID3D12Device::create_device": 153.41910000000001,
+        "ID3D12Device::CreateDescriptorHeap": 12.055700000000002,
+        "request_device": 64.09860000000003,
+        "create_render_pipeline": 39.02799999999996,
+        "media_load": 66.16250000000001,
+        "viewer_construct": 0.2085999999999899,
+        "photo_present_from_launch_ms": 357.5568
+      },
+      "marks": {
+        "main_entry": 10.8771,
+        "viewer_run_begin": 10.9101,
+        "args_ready": 10.9169,
+        "prime_queued": 11.0936,
+        "framework_run_begin": 11.1168,
+        "photo_ready_channel_send": 77.4393,
+        "creation_context_ready": 335.0284,
+        "viewer_construct_end_closure": 335.2382,
+        "cache_hit": 335.3376,
+        "first_ui_begin": 339.8155,
+        "media_ready_accepted": 352.8516,
+        "first_photo_paint_enqueued": 352.9033,
+        "first_ui_restore_paint": 553.725
+      },
+      "accepted_ids": [
+        2
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 77.4393
+        },
+        {
+          "id": 1,
+          "time_ms": 335.3384
+        },
+        {
+          "id": 2,
+          "time_ms": 339.9489
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 356.38300000000004,
+        "end_ms": 357.5568,
+        "duration_ms": 1.1737999999999715
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.png",
+      "round": 3,
+      "metrics": {
+        "framework_to_context_ms": 322.6452,
+        "first_ui_to_photo_ms": 0.06209999999998672,
+        "photo_paint_from_launch_ms": 336.652,
+        "ID3D12Device::create_device": 161.93800000000002,
+        "ID3D12Device::CreateDescriptorHeap": 0.2977000000000203,
+        "request_device": 53.480200000000025,
+        "create_render_pipeline": 39.323800000000006,
+        "media_load": 111.63130000000001,
+        "viewer_construct": 0.20479999999997744,
+        "photo_present_from_launch_ms": 343.007
+      },
+      "marks": {
+        "main_entry": 9.1146,
+        "viewer_run_begin": 9.1478,
+        "args_ready": 9.1542,
+        "prime_queued": 9.3257,
+        "framework_run_begin": 9.3499,
+        "photo_ready_channel_send": 121.1195,
+        "creation_context_ready": 331.9951,
+        "viewer_construct_end_closure": 332.2005,
+        "cache_hit": 332.2891,
+        "first_ui_begin": 336.5899,
+        "media_ready_accepted": 336.6023,
+        "first_photo_paint_enqueued": 336.652,
+        "first_ui_restore_paint": 536.993
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 121.1195
+        },
+        {
+          "id": 1,
+          "time_ms": 332.2908
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 342.32710000000003,
+        "end_ms": 343.007,
+        "duration_ms": 0.6798999999999751
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.png",
+      "round": 3,
+      "metrics": {
+        "framework_to_context_ms": 344.80449999999996,
+        "first_ui_to_photo_ms": 0.06219999999996162,
+        "photo_paint_from_launch_ms": 359.174,
+        "ID3D12Device::create_device": 168.05020000000002,
+        "ID3D12Device::CreateDescriptorHeap": 11.910599999999988,
+        "request_device": 71.93149999999997,
+        "create_render_pipeline": 38.657399999999996,
+        "media_load": 108.49740000000001,
+        "viewer_construct": 0.211400000000026,
+        "photo_present_from_launch_ms": 365.9121
+      },
+      "marks": {
+        "main_entry": 9.6867,
+        "viewer_run_begin": 9.7189,
+        "args_ready": 9.7248,
+        "prime_queued": 9.9115,
+        "framework_run_begin": 9.9426,
+        "photo_ready_channel_send": 118.6158,
+        "creation_context_ready": 354.7471,
+        "viewer_construct_end_closure": 354.9591,
+        "cache_hit": 355.0513,
+        "first_ui_begin": 359.1118,
+        "media_ready_accepted": 359.124,
+        "first_photo_paint_enqueued": 359.174,
+        "first_ui_restore_paint": 560.2118
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 118.6158
+        },
+        {
+          "id": 1,
+          "time_ms": 355.0523
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 365.262,
+        "end_ms": 365.9121,
+        "duration_ms": 0.650100000000009
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.jpg",
+      "round": 3,
+      "metrics": {
+        "framework_to_context_ms": 338.8646,
+        "first_ui_to_photo_ms": 0.13299999999998136,
+        "photo_paint_from_launch_ms": 354.758,
+        "ID3D12Device::create_device": 162.42020000000002,
+        "ID3D12Device::CreateDescriptorHeap": 0.34070000000002665,
+        "request_device": 54.63890000000001,
+        "create_render_pipeline": 40.40969999999999,
+        "media_load": 62.3956,
+        "viewer_construct": 0.5242999999999824,
+        "photo_present_from_launch_ms": 363.3338
+      },
+      "marks": {
+        "main_entry": 9.4713,
+        "viewer_run_begin": 9.5052,
+        "args_ready": 9.5118,
+        "prime_queued": 9.699,
+        "framework_run_begin": 9.7249,
+        "photo_ready_channel_send": 72.2641,
+        "creation_context_ready": 348.5895,
+        "viewer_construct_end_closure": 349.1151,
+        "cache_hit": 349.212,
+        "first_ui_begin": 354.625,
+        "media_ready_accepted": 354.6543,
+        "first_photo_paint_enqueued": 354.758,
+        "first_ui_restore_paint": 555.6067
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 72.2641
+        },
+        {
+          "id": 1,
+          "time_ms": 349.2129
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 362.5344,
+        "end_ms": 363.3338,
+        "duration_ms": 0.7993999999999915
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.jpg",
+      "round": 4,
+      "metrics": {
+        "framework_to_context_ms": 339.53200000000004,
+        "first_ui_to_photo_ms": 19.291999999999973,
+        "photo_paint_from_launch_ms": 372.9783,
+        "ID3D12Device::create_device": 162.05200000000002,
+        "ID3D12Device::CreateDescriptorHeap": 11.984499999999969,
+        "request_device": 62.69689999999997,
+        "create_render_pipeline": 38.88900000000001,
+        "media_load": 62.750600000000006,
+        "viewer_construct": 0.20589999999998554,
+        "photo_present_from_launch_ms": 379.0445
+      },
+      "marks": {
+        "main_entry": 9.347,
+        "viewer_run_begin": 9.3789,
+        "args_ready": 9.3858,
+        "prime_queued": 9.5525,
+        "framework_run_begin": 9.5723,
+        "photo_ready_channel_send": 72.4758,
+        "creation_context_ready": 349.1043,
+        "viewer_construct_end_closure": 349.3108,
+        "cache_hit": 349.3986,
+        "first_ui_begin": 353.6863,
+        "media_ready_accepted": 372.9214,
+        "first_photo_paint_enqueued": 372.9783,
+        "first_ui_restore_paint": 573.1772
+      },
+      "accepted_ids": [
+        2
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 72.4758
+        },
+        {
+          "id": 1,
+          "time_ms": 349.3994
+        },
+        {
+          "id": 2,
+          "time_ms": 353.8127
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 377.88190000000003,
+        "end_ms": 379.0445,
+        "duration_ms": 1.1625999999999976
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.png",
+      "round": 4,
+      "metrics": {
+        "framework_to_context_ms": 343.0725,
+        "first_ui_to_photo_ms": 13.271400000000028,
+        "photo_paint_from_launch_ms": 371.5004,
+        "ID3D12Device::create_device": 171.8678,
+        "ID3D12Device::CreateDescriptorHeap": 12.148199999999974,
+        "request_device": 64.76909999999998,
+        "create_render_pipeline": 39.43119999999999,
+        "media_load": 113.6371,
+        "viewer_construct": 0.2318000000000211,
+        "photo_present_from_launch_ms": 375.72180000000003
+      },
+      "marks": {
+        "main_entry": 10.2459,
+        "viewer_run_begin": 10.2769,
+        "args_ready": 10.2836,
+        "prime_queued": 10.4491,
+        "framework_run_begin": 10.4703,
+        "photo_ready_channel_send": 124.2427,
+        "creation_context_ready": 353.5428,
+        "viewer_construct_end_closure": 353.7775,
+        "cache_hit": 353.8833,
+        "first_ui_begin": 358.229,
+        "media_ready_accepted": 371.4509,
+        "first_photo_paint_enqueued": 371.5004,
+        "first_ui_restore_paint": 571.7931
+      },
+      "accepted_ids": [
+        2
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 124.2427
+        },
+        {
+          "id": 1,
+          "time_ms": 353.8843
+        },
+        {
+          "id": 2,
+          "time_ms": 358.3462
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 375.0615,
+        "end_ms": 375.72180000000003,
+        "duration_ms": 0.6603000000000065
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.jpg",
+      "round": 4,
+      "metrics": {
+        "framework_to_context_ms": 306.6315,
+        "first_ui_to_photo_ms": 0.07670000000001664,
+        "photo_paint_from_launch_ms": 321.6268,
+        "ID3D12Device::create_device": 154.18,
+        "ID3D12Device::CreateDescriptorHeap": 0.28119999999998413,
+        "request_device": 50.44039999999998,
+        "create_render_pipeline": 40.667100000000005,
+        "media_load": 63.047200000000004,
+        "viewer_construct": 0.23239999999998417,
+        "photo_present_from_launch_ms": 329.0085
+      },
+      "marks": {
+        "main_entry": 9.7981,
+        "viewer_run_begin": 9.8286,
+        "args_ready": 9.8342,
+        "prime_queued": 9.9852,
+        "framework_run_begin": 10.0078,
+        "photo_ready_channel_send": 73.1992,
+        "creation_context_ready": 316.6393,
+        "viewer_construct_end_closure": 316.8724,
+        "cache_hit": 316.9736,
+        "first_ui_begin": 321.5501,
+        "media_ready_accepted": 321.5655,
+        "first_photo_paint_enqueued": 321.6268,
+        "first_ui_restore_paint": 522.2155
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 73.1992
+        },
+        {
+          "id": 1,
+          "time_ms": 316.9747
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 328.2169,
+        "end_ms": 329.0085,
+        "duration_ms": 0.7916000000000167
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.png",
+      "round": 4,
+      "metrics": {
+        "framework_to_context_ms": 350.3401,
+        "first_ui_to_photo_ms": 0.0957000000000221,
+        "photo_paint_from_launch_ms": 365.2112,
+        "ID3D12Device::create_device": 165.2627,
+        "ID3D12Device::CreateDescriptorHeap": 12.179700000000025,
+        "request_device": 68.0744,
+        "create_render_pipeline": 39.90119999999996,
+        "media_load": 115.0378,
+        "viewer_construct": 0.28359999999997854,
+        "photo_present_from_launch_ms": 374.3612
+      },
+      "marks": {
+        "main_entry": 9.4161,
+        "viewer_run_begin": 9.4491,
+        "args_ready": 9.4552,
+        "prime_queued": 9.6224,
+        "framework_run_begin": 9.6463,
+        "photo_ready_channel_send": 124.8313,
+        "creation_context_ready": 359.9864,
+        "viewer_construct_end_closure": 360.2755,
+        "cache_hit": 360.3763,
+        "first_ui_begin": 365.1155,
+        "media_ready_accepted": 365.1324,
+        "first_photo_paint_enqueued": 365.2112,
+        "first_ui_restore_paint": 565.7784
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 124.8313
+        },
+        {
+          "id": 1,
+          "time_ms": 360.3775
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 373.458,
+        "end_ms": 374.3612,
+        "duration_ms": 0.9031999999999698
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.png",
+      "round": 4,
+      "metrics": {
+        "framework_to_context_ms": 314.3696,
+        "first_ui_to_photo_ms": 0.07720000000000482,
+        "photo_paint_from_launch_ms": 328.5254,
+        "ID3D12Device::create_device": 159.0003,
+        "ID3D12Device::CreateDescriptorHeap": 0.2510000000000048,
+        "request_device": 54.404600000000016,
+        "create_render_pipeline": 39.87310000000002,
+        "media_load": 105.68270000000001,
+        "viewer_construct": 0.33799999999996544,
+        "photo_present_from_launch_ms": 337.8496
+      },
+      "marks": {
+        "main_entry": 8.6264,
+        "viewer_run_begin": 8.6579,
+        "args_ready": 8.6636,
+        "prime_queued": 8.8255,
+        "framework_run_begin": 8.8507,
+        "photo_ready_channel_send": 114.6712,
+        "creation_context_ready": 323.2203,
+        "viewer_construct_end_closure": 323.562,
+        "cache_hit": 323.6729,
+        "first_ui_begin": 328.4482,
+        "media_ready_accepted": 328.4636,
+        "first_photo_paint_enqueued": 328.5254,
+        "first_ui_restore_paint": 529.3188
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 114.6712
+        },
+        {
+          "id": 1,
+          "time_ms": 323.674
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 336.927,
+        "end_ms": 337.8496,
+        "duration_ms": 0.9225999999999885
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.jpg",
+      "round": 4,
+      "metrics": {
+        "framework_to_context_ms": 326.40999999999997,
+        "first_ui_to_photo_ms": 0.07839999999998781,
+        "photo_paint_from_launch_ms": 340.2718,
+        "ID3D12Device::create_device": 155.7346,
+        "ID3D12Device::CreateDescriptorHeap": 12.368099999999998,
+        "request_device": 63.622900000000044,
+        "create_render_pipeline": 40.12349999999998,
+        "media_load": 60.130500000000005,
+        "viewer_construct": 0.3125,
+        "photo_present_from_launch_ms": 349.1368
+      },
+      "marks": {
+        "main_entry": 8.6642,
+        "viewer_run_begin": 8.6959,
+        "args_ready": 8.7015,
+        "prime_queued": 8.8598,
+        "framework_run_begin": 8.8829,
+        "photo_ready_channel_send": 69.1505,
+        "creation_context_ready": 335.2929,
+        "viewer_construct_end_closure": 335.6063,
+        "cache_hit": 335.7279,
+        "first_ui_begin": 340.1934,
+        "media_ready_accepted": 340.2076,
+        "first_photo_paint_enqueued": 340.2718,
+        "first_ui_restore_paint": 540.7391
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 69.1505
+        },
+        {
+          "id": 1,
+          "time_ms": 335.7302
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 347.7423,
+        "end_ms": 349.1368,
+        "duration_ms": 1.3944999999999936
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.png",
+      "round": 5,
+      "metrics": {
+        "framework_to_context_ms": 317.3812,
+        "first_ui_to_photo_ms": 0.09000000000003183,
+        "photo_paint_from_launch_ms": 330.7921,
+        "ID3D12Device::create_device": 160.35340000000002,
+        "ID3D12Device::CreateDescriptorHeap": 0.24580000000000268,
+        "request_device": 49.655399999999986,
+        "create_render_pipeline": 39.942999999999984,
+        "media_load": 105.1996,
+        "viewer_construct": 0.28239999999999554,
+        "photo_present_from_launch_ms": 337.97290000000004
+      },
+      "marks": {
+        "main_entry": 8.2203,
+        "viewer_run_begin": 8.2515,
+        "args_ready": 8.2571,
+        "prime_queued": 8.4104,
+        "framework_run_begin": 8.434,
+        "photo_ready_channel_send": 113.7722,
+        "creation_context_ready": 325.8152,
+        "viewer_construct_end_closure": 326.0987,
+        "cache_hit": 326.1981,
+        "first_ui_begin": 330.7021,
+        "media_ready_accepted": 330.717,
+        "first_photo_paint_enqueued": 330.7921,
+        "first_ui_restore_paint": 531.2341
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 113.7722
+        },
+        {
+          "id": 1,
+          "time_ms": 326.1991
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 337.2753,
+        "end_ms": 337.97290000000004,
+        "duration_ms": 0.6976000000000226
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.png",
+      "round": 5,
+      "metrics": {
+        "framework_to_context_ms": 328.2521,
+        "first_ui_to_photo_ms": 14.702400000000011,
+        "photo_paint_from_launch_ms": 357.0378,
+        "ID3D12Device::create_device": 163.10670000000002,
+        "ID3D12Device::CreateDescriptorHeap": 12.387200000000007,
+        "request_device": 65.01390000000004,
+        "create_render_pipeline": 40.24849999999998,
+        "media_load": 107.43,
+        "viewer_construct": 0.22359999999997626,
+        "photo_present_from_launch_ms": 363.3808
+      },
+      "marks": {
+        "main_entry": 9.1694,
+        "viewer_run_begin": 9.2046,
+        "args_ready": 9.2124,
+        "prime_queued": 9.3867,
+        "framework_run_begin": 9.4035,
+        "photo_ready_channel_send": 116.9767,
+        "creation_context_ready": 337.6556,
+        "viewer_construct_end_closure": 337.8799,
+        "cache_hit": 337.9845,
+        "first_ui_begin": 342.3354,
+        "media_ready_accepted": 356.9785,
+        "first_photo_paint_enqueued": 357.0378,
+        "first_ui_restore_paint": 557.5832
+      },
+      "accepted_ids": [
+        2
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 116.9767
+        },
+        {
+          "id": 1,
+          "time_ms": 337.9858
+        },
+        {
+          "id": 2,
+          "time_ms": 342.4504
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 362.51410000000004,
+        "end_ms": 363.3808,
+        "duration_ms": 0.8666999999999803
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.png",
+      "round": 5,
+      "metrics": {
+        "framework_to_context_ms": 333.8195,
+        "first_ui_to_photo_ms": 0.08859999999998536,
+        "photo_paint_from_launch_ms": 348.9402,
+        "ID3D12Device::create_device": 166.1756,
+        "ID3D12Device::CreateDescriptorHeap": 12.89409999999998,
+        "request_device": 64.67190000000002,
+        "create_render_pipeline": 40.65960000000001,
+        "media_load": 108.58050000000001,
+        "viewer_construct": 0.21369999999996026,
+        "photo_present_from_launch_ms": 357.18510000000003
+      },
+      "marks": {
+        "main_entry": 9.3975,
+        "viewer_run_begin": 9.4506,
+        "args_ready": 9.4611,
+        "prime_queued": 9.7333,
+        "framework_run_begin": 9.7789,
+        "photo_ready_channel_send": 118.492,
+        "creation_context_ready": 343.5984,
+        "viewer_construct_end_closure": 343.8128,
+        "cache_hit": 343.9239,
+        "first_ui_begin": 348.8516,
+        "media_ready_accepted": 348.8674,
+        "first_photo_paint_enqueued": 348.9402,
+        "first_ui_restore_paint": 549.8229
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 118.492
+        },
+        {
+          "id": 1,
+          "time_ms": 343.9249
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 356.42080000000004,
+        "end_ms": 357.18510000000003,
+        "duration_ms": 0.7642999999999915
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.jpg",
+      "round": 5,
+      "metrics": {
+        "framework_to_context_ms": 339.5571,
+        "first_ui_to_photo_ms": 0.08080000000001064,
+        "photo_paint_from_launch_ms": 352.9238,
+        "ID3D12Device::create_device": 166.1646,
+        "ID3D12Device::CreateDescriptorHeap": 0.255800000000022,
+        "request_device": 51.56129999999999,
+        "create_render_pipeline": 42.39639999999997,
+        "media_load": 65.00059999999999,
+        "viewer_construct": 0.2340000000000373,
+        "photo_present_from_launch_ms": 362.15610000000004
+      },
+      "marks": {
+        "main_entry": 8.0786,
+        "viewer_run_begin": 8.1091,
+        "args_ready": 8.1147,
+        "prime_queued": 8.2772,
+        "framework_run_begin": 8.3013,
+        "photo_ready_channel_send": 73.4464,
+        "creation_context_ready": 347.8584,
+        "viewer_construct_end_closure": 348.0932,
+        "cache_hit": 348.1999,
+        "first_ui_begin": 352.843,
+        "media_ready_accepted": 352.8586,
+        "first_photo_paint_enqueued": 352.9238,
+        "first_ui_restore_paint": 553.4532
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 73.4464
+        },
+        {
+          "id": 1,
+          "time_ms": 348.2007
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 361.0768,
+        "end_ms": 362.15610000000004,
+        "duration_ms": 1.0793000000000461
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.jpg",
+      "round": 5,
+      "metrics": {
+        "framework_to_context_ms": 338.4562,
+        "first_ui_to_photo_ms": 17.15179999999998,
+        "photo_paint_from_launch_ms": 368.731,
+        "ID3D12Device::create_device": 164.38240000000002,
+        "ID3D12Device::CreateDescriptorHeap": 12.105500000000006,
+        "request_device": 65.24390000000002,
+        "create_render_pipeline": 40.630600000000015,
+        "media_load": 65.05030000000001,
+        "viewer_construct": 0.22640000000001237,
+        "photo_present_from_launch_ms": 373.9373
+      },
+      "marks": {
+        "main_entry": 7.9569,
+        "viewer_run_begin": 7.9903,
+        "args_ready": 7.9977,
+        "prime_queued": 8.1677,
+        "framework_run_begin": 8.1898,
+        "photo_ready_channel_send": 73.5241,
+        "creation_context_ready": 346.646,
+        "viewer_construct_end_closure": 346.8762,
+        "cache_hit": 346.9751,
+        "first_ui_begin": 351.5792,
+        "media_ready_accepted": 368.6766,
+        "first_photo_paint_enqueued": 368.731,
+        "first_ui_restore_paint": 568.9765
+      },
+      "accepted_ids": [
+        2
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 73.5241
+        },
+        {
+          "id": 1,
+          "time_ms": 346.9768
+        },
+        {
+          "id": 2,
+          "time_ms": 351.7255
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 373.21680000000003,
+        "end_ms": 373.9373,
+        "duration_ms": 0.7204999999999586
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.jpg",
+      "round": 5,
+      "metrics": {
+        "framework_to_context_ms": 332.4644,
+        "first_ui_to_photo_ms": 0.07560000000000855,
+        "photo_paint_from_launch_ms": 346.475,
+        "ID3D12Device::create_device": 162.9248,
+        "ID3D12Device::CreateDescriptorHeap": 12.456200000000024,
+        "request_device": 64.61759999999998,
+        "create_render_pipeline": 41.73440000000005,
+        "media_load": 56.8656,
+        "viewer_construct": 0.22699999999997544,
+        "photo_present_from_launch_ms": 354.7439
+      },
+      "marks": {
+        "main_entry": 8.7591,
+        "viewer_run_begin": 8.7898,
+        "args_ready": 8.7956,
+        "prime_queued": 9.0057,
+        "framework_run_begin": 9.031,
+        "photo_ready_channel_send": 66.0405,
+        "creation_context_ready": 341.4954,
+        "viewer_construct_end_closure": 341.723,
+        "cache_hit": 341.8303,
+        "first_ui_begin": 346.3994,
+        "media_ready_accepted": 346.4142,
+        "first_photo_paint_enqueued": 346.475,
+        "first_ui_restore_paint": 546.8163
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 66.0405
+        },
+        {
+          "id": 1,
+          "time_ms": 341.8325
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 353.6771,
+        "end_ms": 354.7439,
+        "duration_ms": 1.0668000000000006
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.png",
+      "round": 6,
+      "metrics": {
+        "framework_to_context_ms": 337.4669,
+        "first_ui_to_photo_ms": 0.07149999999995771,
+        "photo_paint_from_launch_ms": 353.8323,
+        "ID3D12Device::create_device": 163.9178,
+        "ID3D12Device::CreateDescriptorHeap": 12.294500000000028,
+        "request_device": 63.61850000000001,
+        "create_render_pipeline": 40.19499999999999,
+        "media_load": 108.26280000000001,
+        "viewer_construct": 0.2144999999999868,
+        "photo_present_from_launch_ms": 362.6136
+      },
+      "marks": {
+        "main_entry": 11.3326,
+        "viewer_run_begin": 11.3641,
+        "args_ready": 11.3704,
+        "prime_queued": 11.5465,
+        "framework_run_begin": 11.5845,
+        "photo_ready_channel_send": 120.0021,
+        "creation_context_ready": 349.0514,
+        "viewer_construct_end_closure": 349.2666,
+        "cache_hit": 349.4851,
+        "first_ui_begin": 353.7608,
+        "media_ready_accepted": 353.7746,
+        "first_photo_paint_enqueued": 353.8323,
+        "first_ui_restore_paint": 554.1259
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 120.0021
+        },
+        {
+          "id": 1,
+          "time_ms": 349.4863
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 361.5926,
+        "end_ms": 362.6136,
+        "duration_ms": 1.021000000000015
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.png",
+      "round": 6,
+      "metrics": {
+        "framework_to_context_ms": 340.6657,
+        "first_ui_to_photo_ms": 15.66210000000001,
+        "photo_paint_from_launch_ms": 373.0546,
+        "ID3D12Device::create_device": 166.68540000000002,
+        "ID3D12Device::CreateDescriptorHeap": 12.347800000000007,
+        "request_device": 64.30940000000004,
+        "create_render_pipeline": 42.44630000000001,
+        "media_load": 110.2422,
+        "viewer_construct": 0.23730000000000473,
+        "photo_present_from_launch_ms": 380.3913
+      },
+      "marks": {
+        "main_entry": 11.3044,
+        "viewer_run_begin": 11.3381,
+        "args_ready": 11.3455,
+        "prime_queued": 11.5382,
+        "framework_run_begin": 11.5576,
+        "photo_ready_channel_send": 121.9899,
+        "creation_context_ready": 352.2233,
+        "viewer_construct_end_closure": 352.4613,
+        "cache_hit": 352.5748,
+        "first_ui_begin": 357.3925,
+        "media_ready_accepted": 372.9949,
+        "first_photo_paint_enqueued": 373.0546,
+        "first_ui_restore_paint": 573.2243
+      },
+      "accepted_ids": [
+        2
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 121.9899
+        },
+        {
+          "id": 1,
+          "time_ms": 352.576
+        },
+        {
+          "id": 2,
+          "time_ms": 357.5399
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 378.4527,
+        "end_ms": 380.3913,
+        "duration_ms": 1.938600000000008
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.jpg",
+      "round": 6,
+      "metrics": {
+        "framework_to_context_ms": 346.3472,
+        "first_ui_to_photo_ms": 16.85590000000002,
+        "photo_paint_from_launch_ms": 381.0389,
+        "ID3D12Device::create_device": 166.72140000000002,
+        "ID3D12Device::CreateDescriptorHeap": 12.997400000000027,
+        "request_device": 65.07979999999998,
+        "create_render_pipeline": 42.05540000000002,
+        "media_load": 63.67110000000001,
+        "viewer_construct": 0.24679999999995061,
+        "photo_present_from_launch_ms": 385.4753
+      },
+      "marks": {
+        "main_entry": 10.8469,
+        "viewer_run_begin": 10.8789,
+        "args_ready": 10.8854,
+        "prime_queued": 11.0648,
+        "framework_run_begin": 11.0818,
+        "photo_ready_channel_send": 74.9073,
+        "creation_context_ready": 357.429,
+        "viewer_construct_end_closure": 357.6764,
+        "cache_hit": 357.9441,
+        "first_ui_begin": 364.183,
+        "media_ready_accepted": 380.991,
+        "first_photo_paint_enqueued": 381.0389,
+        "first_ui_restore_paint": 581.39
+      },
+      "accepted_ids": [
+        2
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 74.9073
+        },
+        {
+          "id": 1,
+          "time_ms": 357.9468
+        },
+        {
+          "id": 2,
+          "time_ms": 364.3625
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 384.78790000000004,
+        "end_ms": 385.4753,
+        "duration_ms": 0.6873999999999683
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.jpg",
+      "round": 6,
+      "metrics": {
+        "framework_to_context_ms": 336.5412,
+        "first_ui_to_photo_ms": 0.06430000000000291,
+        "photo_paint_from_launch_ms": 354.5429,
+        "ID3D12Device::create_device": 165.41610000000003,
+        "ID3D12Device::CreateDescriptorHeap": 12.836999999999989,
+        "request_device": 64.07910000000001,
+        "create_render_pipeline": 38.69970000000001,
+        "media_load": 66.3296,
+        "viewer_construct": 0.24930000000000518,
+        "photo_present_from_launch_ms": 361.6134
+      },
+      "marks": {
+        "main_entry": 13.0394,
+        "viewer_run_begin": 13.0744,
+        "args_ready": 13.0805,
+        "prime_queued": 13.2851,
+        "framework_run_begin": 13.3145,
+        "photo_ready_channel_send": 79.9769,
+        "creation_context_ready": 349.8557,
+        "viewer_construct_end_closure": 350.1056,
+        "cache_hit": 350.2146,
+        "first_ui_begin": 354.4786,
+        "media_ready_accepted": 354.4914,
+        "first_photo_paint_enqueued": 354.5429,
+        "first_ui_restore_paint": 554.9892
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 79.9769
+        },
+        {
+          "id": 1,
+          "time_ms": 350.2154
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 360.9409,
+        "end_ms": 361.6134,
+        "duration_ms": 0.6725000000000136
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.jpg",
+      "round": 6,
+      "metrics": {
+        "framework_to_context_ms": 324.16139999999996,
+        "first_ui_to_photo_ms": 0.07429999999999382,
+        "photo_paint_from_launch_ms": 338.9395,
+        "ID3D12Device::create_device": 161.9288,
+        "ID3D12Device::CreateDescriptorHeap": 0.3048999999999751,
+        "request_device": 51.59850000000003,
+        "create_render_pipeline": 39.23579999999998,
+        "media_load": 65.3286,
+        "viewer_construct": 0.22870000000000346,
+        "photo_present_from_launch_ms": 347.8038
+      },
+      "marks": {
+        "main_entry": 9.6919,
+        "viewer_run_begin": 9.7281,
+        "args_ready": 9.7348,
+        "prime_queued": 9.9146,
+        "framework_run_begin": 9.9381,
+        "photo_ready_channel_send": 75.4979,
+        "creation_context_ready": 334.0995,
+        "viewer_construct_end_closure": 334.3293,
+        "cache_hit": 334.4277,
+        "first_ui_begin": 338.8652,
+        "media_ready_accepted": 338.8803,
+        "first_photo_paint_enqueued": 338.9395,
+        "first_ui_restore_paint": 539.1126
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 75.4979
+        },
+        {
+          "id": 1,
+          "time_ms": 334.4286
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 346.97810000000004,
+        "end_ms": 347.8038,
+        "duration_ms": 0.8256999999999834
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.png",
+      "round": 6,
+      "metrics": {
+        "framework_to_context_ms": 342.411,
+        "first_ui_to_photo_ms": 0.07709999999997308,
+        "photo_paint_from_launch_ms": 359.0897,
+        "ID3D12Device::create_device": 168.23560000000003,
+        "ID3D12Device::CreateDescriptorHeap": 0.2880999999999858,
+        "request_device": 55.05770000000001,
+        "create_render_pipeline": 39.830600000000004,
+        "media_load": 111.5106,
+        "viewer_construct": 0.2500999999999749,
+        "photo_present_from_launch_ms": 366.7216
+      },
+      "marks": {
+        "main_entry": 11.4041,
+        "viewer_run_begin": 11.4382,
+        "args_ready": 11.4449,
+        "prime_queued": 11.6247,
+        "framework_run_begin": 11.6495,
+        "photo_ready_channel_send": 123.3251,
+        "creation_context_ready": 354.0605,
+        "viewer_construct_end_closure": 354.3113,
+        "cache_hit": 354.3877,
+        "first_ui_begin": 359.0126,
+        "media_ready_accepted": 359.0272,
+        "first_photo_paint_enqueued": 359.0897,
+        "first_ui_restore_paint": 559.4012
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 123.3251
+        },
+        {
+          "id": 1,
+          "time_ms": 354.3887
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 365.86850000000004,
+        "end_ms": 366.7216,
+        "duration_ms": 0.8530999999999835
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.jpg",
+      "round": 7,
+      "metrics": {
+        "framework_to_context_ms": 339.1286,
+        "first_ui_to_photo_ms": 17.998400000000004,
+        "photo_paint_from_launch_ms": 373.4826,
+        "ID3D12Device::create_device": 167.43920000000003,
+        "ID3D12Device::CreateDescriptorHeap": 12.194000000000017,
+        "request_device": 61.38659999999999,
+        "create_render_pipeline": 40.200199999999995,
+        "media_load": 64.62519999999999,
+        "viewer_construct": 0.223700000000008,
+        "photo_present_from_launch_ms": 380.531
+      },
+      "marks": {
+        "main_entry": 10.8282,
+        "viewer_run_begin": 10.8606,
+        "args_ready": 10.8673,
+        "prime_queued": 11.0307,
+        "framework_run_begin": 11.0485,
+        "photo_ready_channel_send": 75.8331,
+        "creation_context_ready": 350.1771,
+        "viewer_construct_end_closure": 350.4014,
+        "cache_hit": 350.5064,
+        "first_ui_begin": 355.4842,
+        "media_ready_accepted": 373.4283,
+        "first_photo_paint_enqueued": 373.4826,
+        "first_ui_restore_paint": 573.9522
+      },
+      "accepted_ids": [
+        2
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 75.8331
+        },
+        {
+          "id": 1,
+          "time_ms": 350.5076
+        },
+        {
+          "id": 2,
+          "time_ms": 355.6837
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 379.7239,
+        "end_ms": 380.531,
+        "duration_ms": 0.8070999999999913
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.jpg",
+      "round": 7,
+      "metrics": {
+        "framework_to_context_ms": 319.99289999999996,
+        "first_ui_to_photo_ms": 0.07179999999999609,
+        "photo_paint_from_launch_ms": 334.3412,
+        "ID3D12Device::create_device": 156.20550000000003,
+        "ID3D12Device::CreateDescriptorHeap": 12.43070000000003,
+        "request_device": 61.60300000000001,
+        "create_render_pipeline": 38.5138,
+        "media_load": 58.34270000000001,
+        "viewer_construct": 0.20920000000000982,
+        "photo_present_from_launch_ms": 341.6662
+      },
+      "marks": {
+        "main_entry": 8.8956,
+        "viewer_run_begin": 8.9264,
+        "args_ready": 8.932,
+        "prime_queued": 9.0874,
+        "framework_run_begin": 9.1138,
+        "photo_ready_channel_send": 67.5695,
+        "creation_context_ready": 329.1067,
+        "viewer_construct_end_closure": 329.3167,
+        "cache_hit": 329.4321,
+        "first_ui_begin": 334.2694,
+        "media_ready_accepted": 334.2832,
+        "first_photo_paint_enqueued": 334.3412,
+        "first_ui_restore_paint": 534.5711
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 67.5695
+        },
+        {
+          "id": 1,
+          "time_ms": 329.433
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 340.9166,
+        "end_ms": 341.6662,
+        "duration_ms": 0.7495999999999867
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.png",
+      "round": 7,
+      "metrics": {
+        "framework_to_context_ms": 325.68,
+        "first_ui_to_photo_ms": 14.416500000000042,
+        "photo_paint_from_launch_ms": 353.2071,
+        "ID3D12Device::create_device": 159.8489,
+        "ID3D12Device::CreateDescriptorHeap": 11.683099999999996,
+        "request_device": 59.731300000000005,
+        "create_render_pipeline": 39.1293,
+        "media_load": 103.97000000000001,
+        "viewer_construct": 0.27789999999998827,
+        "photo_present_from_launch_ms": 359.1205
+      },
+      "marks": {
+        "main_entry": 8.18,
+        "viewer_run_begin": 8.2112,
+        "args_ready": 8.218,
+        "prime_queued": 8.3751,
+        "framework_run_begin": 8.3996,
+        "photo_ready_channel_send": 112.5049,
+        "creation_context_ready": 334.0796,
+        "viewer_construct_end_closure": 334.3598,
+        "cache_hit": 334.4593,
+        "first_ui_begin": 338.7906,
+        "media_ready_accepted": 353.1602,
+        "first_photo_paint_enqueued": 353.2071,
+        "first_ui_restore_paint": 553.498
+      },
+      "accepted_ids": [
+        2
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 112.5049
+        },
+        {
+          "id": 1,
+          "time_ms": 334.4605
+        },
+        {
+          "id": 2,
+          "time_ms": 338.9588
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 358.2939,
+        "end_ms": 359.1205,
+        "duration_ms": 0.8265999999999849
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.png",
+      "round": 7,
+      "metrics": {
+        "framework_to_context_ms": 331.41810000000004,
+        "first_ui_to_photo_ms": 0.07789999999999964,
+        "photo_paint_from_launch_ms": 346.2567,
+        "ID3D12Device::create_device": 169.1832,
+        "ID3D12Device::CreateDescriptorHeap": 0.21289999999999054,
+        "request_device": 54.32760000000002,
+        "create_render_pipeline": 39.25509999999997,
+        "media_load": 108.1474,
+        "viewer_construct": 0.2074999999999818,
+        "photo_present_from_launch_ms": 352.8484
+      },
+      "marks": {
+        "main_entry": 9.4698,
+        "viewer_run_begin": 9.5023,
+        "args_ready": 9.5092,
+        "prime_queued": 9.7169,
+        "framework_run_begin": 9.7512,
+        "photo_ready_channel_send": 118.0976,
+        "creation_context_ready": 341.1693,
+        "viewer_construct_end_closure": 341.3774,
+        "cache_hit": 341.4751,
+        "first_ui_begin": 346.1788,
+        "media_ready_accepted": 346.1938,
+        "first_photo_paint_enqueued": 346.2567,
+        "first_ui_restore_paint": 546.6218
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 118.0976
+        },
+        {
+          "id": 1,
+          "time_ms": 341.4762
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 352.15950000000004,
+        "end_ms": 352.8484,
+        "duration_ms": 0.6888999999999896
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.png",
+      "round": 7,
+      "metrics": {
+        "framework_to_context_ms": 359.777,
+        "first_ui_to_photo_ms": 0.07180000000005293,
+        "photo_paint_from_launch_ms": 375.7379,
+        "ID3D12Device::create_device": 169.88860000000003,
+        "ID3D12Device::CreateDescriptorHeap": 12.636599999999987,
+        "request_device": 72.37190000000004,
+        "create_render_pipeline": 40.46600000000001,
+        "media_load": 110.23740000000001,
+        "viewer_construct": 0.24450000000001637,
+        "photo_present_from_launch_ms": 385.0898
+      },
+      "marks": {
+        "main_entry": 10.6633,
+        "viewer_run_begin": 10.6986,
+        "args_ready": 10.7051,
+        "prime_queued": 10.8806,
+        "framework_run_begin": 10.9091,
+        "photo_ready_channel_send": 121.2917,
+        "creation_context_ready": 370.6861,
+        "viewer_construct_end_closure": 370.9311,
+        "cache_hit": 371.0392,
+        "first_ui_begin": 375.6661,
+        "media_ready_accepted": 375.6803,
+        "first_photo_paint_enqueued": 375.7379,
+        "first_ui_restore_paint": 576.2794
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 121.2917
+        },
+        {
+          "id": 1,
+          "time_ms": 371.0402
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 384.21680000000003,
+        "end_ms": 385.0898,
+        "duration_ms": 0.8729999999999905
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.jpg",
+      "round": 7,
+      "metrics": {
+        "framework_to_context_ms": 330.40790000000004,
+        "first_ui_to_photo_ms": 0.08029999999996562,
+        "photo_paint_from_launch_ms": 348.7686,
+        "ID3D12Device::create_device": 161.31900000000002,
+        "ID3D12Device::CreateDescriptorHeap": 0.3503999999999792,
+        "request_device": 58.61079999999998,
+        "create_render_pipeline": 39.760400000000004,
+        "media_load": 64.0415,
+        "viewer_construct": 0.2255999999999858,
+        "photo_present_from_launch_ms": 356.6359
+      },
+      "marks": {
+        "main_entry": 10.9302,
+        "viewer_run_begin": 10.9623,
+        "args_ready": 10.9683,
+        "prime_queued": 11.1337,
+        "framework_run_begin": 11.1647,
+        "photo_ready_channel_send": 75.339,
+        "creation_context_ready": 341.5726,
+        "viewer_construct_end_closure": 341.7994,
+        "cache_hit": 341.916,
+        "first_ui_begin": 348.6883,
+        "media_ready_accepted": 348.7041,
+        "first_photo_paint_enqueued": 348.7686,
+        "first_ui_restore_paint": 549.3918
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 75.339
+        },
+        {
+          "id": 1,
+          "time_ms": 341.9168
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 355.8295,
+        "end_ms": 356.6359,
+        "duration_ms": 0.8063999999999965
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.png",
+      "round": 8,
+      "metrics": {
+        "framework_to_context_ms": 325.8795,
+        "first_ui_to_photo_ms": 14.845100000000002,
+        "photo_paint_from_launch_ms": 354.7035,
+        "ID3D12Device::create_device": 166.9571,
+        "ID3D12Device::CreateDescriptorHeap": 12.129199999999997,
+        "request_device": 62.362900000000025,
+        "create_render_pipeline": 40.24899999999997,
+        "media_load": 105.1465,
+        "viewer_construct": 0.2045999999999708,
+        "photo_present_from_launch_ms": 359.9485
+      },
+      "marks": {
+        "main_entry": 8.8654,
+        "viewer_run_begin": 8.8959,
+        "args_ready": 8.9027,
+        "prime_queued": 9.0666,
+        "framework_run_begin": 9.0826,
+        "photo_ready_channel_send": 114.3652,
+        "creation_context_ready": 334.9621,
+        "viewer_construct_end_closure": 335.1673,
+        "cache_hit": 335.2758,
+        "first_ui_begin": 339.8584,
+        "media_ready_accepted": 354.6258,
+        "first_photo_paint_enqueued": 354.7035,
+        "first_ui_restore_paint": 555.0972
+      },
+      "accepted_ids": [
+        2
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 114.3652
+        },
+        {
+          "id": 1,
+          "time_ms": 335.277
+        },
+        {
+          "id": 2,
+          "time_ms": 339.9919
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 359.2643,
+        "end_ms": 359.9485,
+        "duration_ms": 0.6842000000000326
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.png",
+      "round": 8,
+      "metrics": {
+        "framework_to_context_ms": 294.1046,
+        "first_ui_to_photo_ms": 0.06409999999999627,
+        "photo_paint_from_launch_ms": 307.6759,
+        "ID3D12Device::create_device": 154.56740000000002,
+        "ID3D12Device::CreateDescriptorHeap": 0.2723000000000013,
+        "request_device": 46.551300000000026,
+        "create_render_pipeline": 38.13580000000002,
+        "media_load": 102.50600000000001,
+        "viewer_construct": 0.21300000000002228,
+        "photo_present_from_launch_ms": 314.1748
+      },
+      "marks": {
+        "main_entry": 8.8267,
+        "viewer_run_begin": 8.8558,
+        "args_ready": 8.8615,
+        "prime_queued": 9.0139,
+        "framework_run_begin": 9.0354,
+        "photo_ready_channel_send": 111.6897,
+        "creation_context_ready": 303.14,
+        "viewer_construct_end_closure": 303.3539,
+        "cache_hit": 303.4502,
+        "first_ui_begin": 307.6118,
+        "media_ready_accepted": 307.6244,
+        "first_photo_paint_enqueued": 307.6759,
+        "first_ui_restore_paint": 508.147
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 111.6897
+        },
+        {
+          "id": 1,
+          "time_ms": 303.451
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 313.4845,
+        "end_ms": 314.1748,
+        "duration_ms": 0.6902999999999793
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.jpg",
+      "round": 8,
+      "metrics": {
+        "framework_to_context_ms": 307.93260000000004,
+        "first_ui_to_photo_ms": 12.584599999999966,
+        "photo_paint_from_launch_ms": 334.0028,
+        "ID3D12Device::create_device": 152.7945,
+        "ID3D12Device::CreateDescriptorHeap": 12.140500000000003,
+        "request_device": 60.65940000000003,
+        "create_render_pipeline": 39.163700000000006,
+        "media_load": 57.368399999999994,
+        "viewer_construct": 0.2008999999999901,
+        "photo_present_from_launch_ms": 339.13530000000003
+      },
+      "marks": {
+        "main_entry": 8.4949,
+        "viewer_run_begin": 8.5225,
+        "args_ready": 8.5293,
+        "prime_queued": 8.691,
+        "framework_run_begin": 8.7098,
+        "photo_ready_channel_send": 66.2215,
+        "creation_context_ready": 316.6424,
+        "viewer_construct_end_closure": 316.8441,
+        "cache_hit": 316.9711,
+        "first_ui_begin": 321.4182,
+        "media_ready_accepted": 333.9573,
+        "first_photo_paint_enqueued": 334.0028,
+        "first_ui_restore_paint": 534.5575
+      },
+      "accepted_ids": [
+        2
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 66.2215
+        },
+        {
+          "id": 1,
+          "time_ms": 316.9722
+        },
+        {
+          "id": 2,
+          "time_ms": 321.5239
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 338.3544,
+        "end_ms": 339.13530000000003,
+        "duration_ms": 0.780900000000031
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.jpg",
+      "round": 8,
+      "metrics": {
+        "framework_to_context_ms": 295.5065,
+        "first_ui_to_photo_ms": 0.07159999999998945,
+        "photo_paint_from_launch_ms": 309.0937,
+        "ID3D12Device::create_device": 150.104,
+        "ID3D12Device::CreateDescriptorHeap": 0.32980000000000587,
+        "request_device": 49.5762,
+        "create_render_pipeline": 38.38259999999997,
+        "media_load": 55.6166,
+        "viewer_construct": 0.206799999999987,
+        "photo_present_from_launch_ms": 315.1196
+      },
+      "marks": {
+        "main_entry": 8.8223,
+        "viewer_run_begin": 8.8506,
+        "args_ready": 8.8563,
+        "prime_queued": 9.0134,
+        "framework_run_begin": 9.0363,
+        "photo_ready_channel_send": 64.769,
+        "creation_context_ready": 304.5428,
+        "viewer_construct_end_closure": 304.7503,
+        "cache_hit": 304.8294,
+        "first_ui_begin": 309.0221,
+        "media_ready_accepted": 309.0341,
+        "first_photo_paint_enqueued": 309.0937,
+        "first_ui_restore_paint": 509.255
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 64.769
+        },
+        {
+          "id": 1,
+          "time_ms": 304.8303
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 314.4878,
+        "end_ms": 315.1196,
+        "duration_ms": 0.6317999999999984
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.jpg",
+      "round": 8,
+      "metrics": {
+        "framework_to_context_ms": 307.1182,
+        "first_ui_to_photo_ms": 0.0654999999999859,
+        "photo_paint_from_launch_ms": 319.4264,
+        "ID3D12Device::create_device": 151.00920000000002,
+        "ID3D12Device::CreateDescriptorHeap": 11.61099999999999,
+        "request_device": 61.55869999999999,
+        "create_render_pipeline": 38.49459999999999,
+        "media_load": 57.519000000000005,
+        "viewer_construct": 0.21620000000001482,
+        "photo_present_from_launch_ms": 325.32390000000004
+      },
+      "marks": {
+        "main_entry": 7.502,
+        "viewer_run_begin": 7.53,
+        "args_ready": 7.5355,
+        "prime_queued": 7.6768,
+        "framework_run_begin": 7.6988,
+        "photo_ready_channel_send": 65.3568,
+        "creation_context_ready": 314.817,
+        "viewer_construct_end_closure": 315.0339,
+        "cache_hit": 315.1428,
+        "first_ui_begin": 319.3609,
+        "media_ready_accepted": 319.374,
+        "first_photo_paint_enqueued": 319.4264,
+        "first_ui_restore_paint": 519.9324
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 65.3568
+        },
+        {
+          "id": 1,
+          "time_ms": 315.1438
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 324.70300000000003,
+        "end_ms": 325.32390000000004,
+        "duration_ms": 0.620900000000006
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.png",
+      "round": 8,
+      "metrics": {
+        "framework_to_context_ms": 305.20480000000003,
+        "first_ui_to_photo_ms": 0.06610000000000582,
+        "photo_paint_from_launch_ms": 319.8071,
+        "ID3D12Device::create_device": 153.7454,
+        "ID3D12Device::CreateDescriptorHeap": 12.218700000000013,
+        "request_device": 58.63699999999997,
+        "create_render_pipeline": 38.35239999999999,
+        "media_load": 100.9471,
+        "viewer_construct": 0.20589999999998554,
+        "photo_present_from_launch_ms": 325.88530000000003
+      },
+      "marks": {
+        "main_entry": 9.6277,
+        "viewer_run_begin": 9.6562,
+        "args_ready": 9.6617,
+        "prime_queued": 9.8119,
+        "framework_run_begin": 9.8413,
+        "photo_ready_channel_send": 110.9161,
+        "creation_context_ready": 315.0461,
+        "viewer_construct_end_closure": 315.2553,
+        "cache_hit": 315.3459,
+        "first_ui_begin": 319.741,
+        "media_ready_accepted": 319.754,
+        "first_photo_paint_enqueued": 319.8071,
+        "first_ui_restore_paint": 521.5293
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 110.9161
+        },
+        {
+          "id": 1,
+          "time_ms": 315.3469
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 325.2369,
+        "end_ms": 325.88530000000003,
+        "duration_ms": 0.6484000000000378
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.png",
+      "round": 9,
+      "metrics": {
+        "framework_to_context_ms": 318.419,
+        "first_ui_to_photo_ms": 11.954200000000014,
+        "photo_paint_from_launch_ms": 344.284,
+        "ID3D12Device::create_device": 152.485,
+        "ID3D12Device::CreateDescriptorHeap": 11.864899999999977,
+        "request_device": 65.61860000000001,
+        "create_render_pipeline": 38.489300000000014,
+        "media_load": 102.6538,
+        "viewer_construct": 0.21340000000003556,
+        "photo_present_from_launch_ms": 348.1614
+      },
+      "marks": {
+        "main_entry": 9.3435,
+        "viewer_run_begin": 9.3739,
+        "args_ready": 9.3803,
+        "prime_queued": 9.5514,
+        "framework_run_begin": 9.5684,
+        "photo_ready_channel_send": 112.3862,
+        "creation_context_ready": 327.9874,
+        "viewer_construct_end_closure": 328.2015,
+        "cache_hit": 328.3365,
+        "first_ui_begin": 332.3298,
+        "media_ready_accepted": 344.2394,
+        "first_photo_paint_enqueued": 344.284,
+        "first_ui_restore_paint": 544.7238
+      },
+      "accepted_ids": [
+        2
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 112.3862
+        },
+        {
+          "id": 1,
+          "time_ms": 328.3377
+        },
+        {
+          "id": 2,
+          "time_ms": 332.4271
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 347.5684,
+        "end_ms": 348.1614,
+        "duration_ms": 0.5930000000000177
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.png",
+      "round": 9,
+      "metrics": {
+        "framework_to_context_ms": 337.5895,
+        "first_ui_to_photo_ms": 0.07100000000002638,
+        "photo_paint_from_launch_ms": 351.8195,
+        "ID3D12Device::create_device": 155.5525,
+        "ID3D12Device::CreateDescriptorHeap": 12.220300000000009,
+        "request_device": 85.29920000000001,
+        "create_render_pipeline": 39.69490000000002,
+        "media_load": 100.71010000000001,
+        "viewer_construct": 0.24320000000000164,
+        "photo_present_from_launch_ms": 357.97110000000004
+      },
+      "marks": {
+        "main_entry": 9.2743,
+        "viewer_run_begin": 9.3033,
+        "args_ready": 9.3092,
+        "prime_queued": 9.4571,
+        "framework_run_begin": 9.4784,
+        "photo_ready_channel_send": 110.3298,
+        "creation_context_ready": 347.0679,
+        "viewer_construct_end_closure": 347.3117,
+        "cache_hit": 347.4469,
+        "first_ui_begin": 351.7485,
+        "media_ready_accepted": 351.7618,
+        "first_photo_paint_enqueued": 351.8195,
+        "first_ui_restore_paint": 552.082
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 110.3298
+        },
+        {
+          "id": 1,
+          "time_ms": 347.4497
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 357.2268,
+        "end_ms": 357.97110000000004,
+        "duration_ms": 0.7443000000000097
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.jpg",
+      "round": 9,
+      "metrics": {
+        "framework_to_context_ms": 295.2058,
+        "first_ui_to_photo_ms": 0.06099999999997863,
+        "photo_paint_from_launch_ms": 308.5997,
+        "ID3D12Device::create_device": 151.48989999999998,
+        "ID3D12Device::CreateDescriptorHeap": 0.27770000000001005,
+        "request_device": 49.40799999999999,
+        "create_render_pipeline": 38.314599999999984,
+        "media_load": 56.0441,
+        "viewer_construct": 0.20429999999998927,
+        "photo_present_from_launch_ms": 315.1178
+      },
+      "marks": {
+        "main_entry": 8.7149,
+        "viewer_run_begin": 8.7442,
+        "args_ready": 8.7497,
+        "prime_queued": 8.8936,
+        "framework_run_begin": 8.9174,
+        "photo_ready_channel_send": 65.1234,
+        "creation_context_ready": 304.1232,
+        "viewer_construct_end_closure": 304.3284,
+        "cache_hit": 304.4379,
+        "first_ui_begin": 308.5387,
+        "media_ready_accepted": 308.5507,
+        "first_photo_paint_enqueued": 308.5997,
+        "first_ui_restore_paint": 509.1882
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 65.1234
+        },
+        {
+          "id": 1,
+          "time_ms": 304.439
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 314.4306,
+        "end_ms": 315.1178,
+        "duration_ms": 0.6871999999999616
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.jpg",
+      "round": 9,
+      "metrics": {
+        "framework_to_context_ms": 309.4241,
+        "first_ui_to_photo_ms": 0.06340000000000146,
+        "photo_paint_from_launch_ms": 322.928,
+        "ID3D12Device::create_device": 153.0068,
+        "ID3D12Device::CreateDescriptorHeap": 11.767200000000003,
+        "request_device": 60.99379999999999,
+        "create_render_pipeline": 38.21969999999999,
+        "media_load": 56.61260000000001,
+        "viewer_construct": 0.26310000000000855,
+        "photo_present_from_launch_ms": 328.9682
+      },
+      "marks": {
+        "main_entry": 8.6868,
+        "viewer_run_begin": 8.7156,
+        "args_ready": 8.721,
+        "prime_queued": 8.8583,
+        "framework_run_begin": 8.8809,
+        "photo_ready_channel_send": 65.6252,
+        "creation_context_ready": 318.305,
+        "viewer_construct_end_closure": 318.5688,
+        "cache_hit": 318.6702,
+        "first_ui_begin": 322.8646,
+        "media_ready_accepted": 322.877,
+        "first_photo_paint_enqueued": 322.928,
+        "first_ui_restore_paint": 523.1712
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 65.6252
+        },
+        {
+          "id": 1,
+          "time_ms": 318.6711
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 328.3569,
+        "end_ms": 328.9682,
+        "duration_ms": 0.6113000000000284
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.png",
+      "round": 9,
+      "metrics": {
+        "framework_to_context_ms": 294.8796,
+        "first_ui_to_photo_ms": 0.06630000000001246,
+        "photo_paint_from_launch_ms": 308.2807,
+        "ID3D12Device::create_device": 153.8172,
+        "ID3D12Device::CreateDescriptorHeap": 0.22150000000002024,
+        "request_device": 46.59269999999998,
+        "create_render_pipeline": 38.22019999999998,
+        "media_load": 100.8758,
+        "viewer_construct": 0.1997000000000071,
+        "photo_present_from_launch_ms": 314.4852
+      },
+      "marks": {
+        "main_entry": 8.4014,
+        "viewer_run_begin": 8.4297,
+        "args_ready": 8.435,
+        "prime_queued": 8.5884,
+        "framework_run_begin": 8.6127,
+        "photo_ready_channel_send": 109.6203,
+        "creation_context_ready": 303.4923,
+        "viewer_construct_end_closure": 303.6943,
+        "cache_hit": 303.8115,
+        "first_ui_begin": 308.2144,
+        "media_ready_accepted": 308.2264,
+        "first_photo_paint_enqueued": 308.2807,
+        "first_ui_restore_paint": 509.1824
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 109.6203
+        },
+        {
+          "id": 1,
+          "time_ms": 303.8123
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 313.8481,
+        "end_ms": 314.4852,
+        "duration_ms": 0.6371000000000322
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.jpg",
+      "round": 9,
+      "metrics": {
+        "framework_to_context_ms": 304.0586,
+        "first_ui_to_photo_ms": 12.699799999999982,
+        "photo_paint_from_launch_ms": 329.8008,
+        "ID3D12Device::create_device": 151.2533,
+        "ID3D12Device::CreateDescriptorHeap": 11.646299999999997,
+        "request_device": 58.97120000000004,
+        "create_render_pipeline": 38.13650000000001,
+        "media_load": 56.4067,
+        "viewer_construct": 0.21640000000002146,
+        "photo_present_from_launch_ms": 333.547
+      },
+      "marks": {
+        "main_entry": 8.4689,
+        "viewer_run_begin": 8.4963,
+        "args_ready": 8.5027,
+        "prime_queued": 8.6459,
+        "framework_run_begin": 8.6656,
+        "photo_ready_channel_send": 65.22,
+        "creation_context_ready": 312.7242,
+        "viewer_construct_end_closure": 312.9412,
+        "cache_hit": 313.0377,
+        "first_ui_begin": 317.101,
+        "media_ready_accepted": 329.7495,
+        "first_photo_paint_enqueued": 329.8008,
+        "first_ui_restore_paint": 530.3266
+      },
+      "accepted_ids": [
+        2
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 65.22
+        },
+        {
+          "id": 1,
+          "time_ms": 313.0386
+        },
+        {
+          "id": 2,
+          "time_ms": 317.2026
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 332.94390000000004,
+        "end_ms": 333.547,
+        "duration_ms": 0.6030999999999835
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.png",
+      "round": 10,
+      "metrics": {
+        "framework_to_context_ms": 304.9015,
+        "first_ui_to_photo_ms": 11.612599999999986,
+        "photo_paint_from_launch_ms": 329.1381,
+        "ID3D12Device::create_device": 153.9814,
+        "ID3D12Device::CreateDescriptorHeap": 11.58759999999998,
+        "request_device": 58.722800000000035,
+        "create_render_pipeline": 38.547199999999975,
+        "media_load": 101.9338,
+        "viewer_construct": 0.20819999999997663,
+        "photo_present_from_launch_ms": 333.3217
+      },
+      "marks": {
+        "main_entry": 7.9663,
+        "viewer_run_begin": 7.9946,
+        "args_ready": 8.0011,
+        "prime_queued": 8.1485,
+        "framework_run_begin": 8.1652,
+        "photo_ready_channel_send": 110.2334,
+        "creation_context_ready": 313.0667,
+        "viewer_construct_end_closure": 313.2755,
+        "cache_hit": 313.3818,
+        "first_ui_begin": 317.5255,
+        "media_ready_accepted": 329.0919,
+        "first_photo_paint_enqueued": 329.1381,
+        "first_ui_restore_paint": 529.6622
+      },
+      "accepted_ids": [
+        2
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 110.2334
+        },
+        {
+          "id": 1,
+          "time_ms": 313.3829
+        },
+        {
+          "id": 2,
+          "time_ms": 317.6274
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 332.5751,
+        "end_ms": 333.3217,
+        "duration_ms": 0.7466000000000008
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.jpg",
+      "round": 10,
+      "metrics": {
+        "framework_to_context_ms": 322.6637,
+        "first_ui_to_photo_ms": 17.292100000000005,
+        "photo_paint_from_launch_ms": 353.1822,
+        "ID3D12Device::create_device": 157.5027,
+        "ID3D12Device::CreateDescriptorHeap": 12.06529999999998,
+        "request_device": 67.72019999999998,
+        "create_render_pipeline": 38.9923,
+        "media_load": 56.0103,
+        "viewer_construct": 0.23039999999997463,
+        "photo_present_from_launch_ms": 358.8376
+      },
+      "marks": {
+        "main_entry": 8.3686,
+        "viewer_run_begin": 8.3974,
+        "args_ready": 8.4036,
+        "prime_queued": 8.5717,
+        "framework_run_begin": 8.5875,
+        "photo_ready_channel_send": 64.7439,
+        "creation_context_ready": 331.2512,
+        "viewer_construct_end_closure": 331.482,
+        "cache_hit": 331.5943,
+        "first_ui_begin": 335.8901,
+        "media_ready_accepted": 353.1343,
+        "first_photo_paint_enqueued": 353.1822,
+        "first_ui_restore_paint": 553.5141
+      },
+      "accepted_ids": [
+        2
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 64.7439
+        },
+        {
+          "id": 1,
+          "time_ms": 331.5955
+        },
+        {
+          "id": 2,
+          "time_ms": 336.0115
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 356.35740000000004,
+        "end_ms": 358.8376,
+        "duration_ms": 2.480199999999968
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.png",
+      "round": 10,
+      "metrics": {
+        "framework_to_context_ms": 306.6429,
+        "first_ui_to_photo_ms": 0.06499999999999773,
+        "photo_paint_from_launch_ms": 319.4438,
+        "ID3D12Device::create_device": 153.1049,
+        "ID3D12Device::CreateDescriptorHeap": 12.084000000000003,
+        "request_device": 59.48599999999999,
+        "create_render_pipeline": 38.5686,
+        "media_load": 102.2237,
+        "viewer_construct": 0.20799999999997,
+        "photo_present_from_launch_ms": 326.15270000000004
+      },
+      "marks": {
+        "main_entry": 8.0681,
+        "viewer_run_begin": 8.0967,
+        "args_ready": 8.1025,
+        "prime_queued": 8.262,
+        "framework_run_begin": 8.2859,
+        "photo_ready_channel_send": 110.6491,
+        "creation_context_ready": 314.9288,
+        "viewer_construct_end_closure": 315.1391,
+        "cache_hit": 315.2169,
+        "first_ui_begin": 319.3788,
+        "media_ready_accepted": 319.3915,
+        "first_photo_paint_enqueued": 319.4438,
+        "first_ui_restore_paint": 520.0362
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 110.6491
+        },
+        {
+          "id": 1,
+          "time_ms": 315.2179
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 325.4304,
+        "end_ms": 326.15270000000004,
+        "duration_ms": 0.7223000000000184
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.png",
+      "round": 10,
+      "metrics": {
+        "framework_to_context_ms": 300.9992,
+        "first_ui_to_photo_ms": 0.06049999999999045,
+        "photo_paint_from_launch_ms": 313.4164,
+        "ID3D12Device::create_device": 150.4216,
+        "ID3D12Device::CreateDescriptorHeap": 0.2820000000000107,
+        "request_device": 49.01830000000001,
+        "create_render_pipeline": 38.879099999999994,
+        "media_load": 101.721,
+        "viewer_construct": 0.21700000000004138,
+        "photo_present_from_launch_ms": 319.7884
+      },
+      "marks": {
+        "main_entry": 7.6736,
+        "viewer_run_begin": 7.7042,
+        "args_ready": 7.7101,
+        "prime_queued": 7.8698,
+        "framework_run_begin": 7.8924,
+        "photo_ready_channel_send": 109.7829,
+        "creation_context_ready": 308.8916,
+        "viewer_construct_end_closure": 309.1092,
+        "cache_hit": 309.2165,
+        "first_ui_begin": 313.3559,
+        "media_ready_accepted": 313.3677,
+        "first_photo_paint_enqueued": 313.4164,
+        "first_ui_restore_paint": 513.884
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 109.7829
+        },
+        {
+          "id": 1,
+          "time_ms": 309.2174
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 319.1224,
+        "end_ms": 319.7884,
+        "duration_ms": 0.6659999999999968
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.jpg",
+      "round": 10,
+      "metrics": {
+        "framework_to_context_ms": 310.1357,
+        "first_ui_to_photo_ms": 0.09309999999999263,
+        "photo_paint_from_launch_ms": 324.4431,
+        "ID3D12Device::create_device": 158.3282,
+        "ID3D12Device::CreateDescriptorHeap": 0.22629999999998063,
+        "request_device": 47.86250000000004,
+        "create_render_pipeline": 38.97199999999998,
+        "media_load": 58.1826,
+        "viewer_construct": 0.2499000000000251,
+        "photo_present_from_launch_ms": 331.8697
+      },
+      "marks": {
+        "main_entry": 8.8717,
+        "viewer_run_begin": 8.9015,
+        "args_ready": 8.9073,
+        "prime_queued": 9.0737,
+        "framework_run_begin": 9.096,
+        "photo_ready_channel_send": 67.45,
+        "creation_context_ready": 319.2317,
+        "viewer_construct_end_closure": 319.4823,
+        "cache_hit": 319.6035,
+        "first_ui_begin": 324.35,
+        "media_ready_accepted": 324.3662,
+        "first_photo_paint_enqueued": 324.4431,
+        "first_ui_restore_paint": 524.6399
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 67.45
+        },
+        {
+          "id": 1,
+          "time_ms": 319.6054
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 331.11490000000003,
+        "end_ms": 331.8697,
+        "duration_ms": 0.7547999999999888
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.jpg",
+      "round": 10,
+      "metrics": {
+        "framework_to_context_ms": 305.1975,
+        "first_ui_to_photo_ms": 0.05969999999996389,
+        "photo_paint_from_launch_ms": 318.2052,
+        "ID3D12Device::create_device": 152.49190000000002,
+        "ID3D12Device::CreateDescriptorHeap": 11.682000000000016,
+        "request_device": 58.118300000000005,
+        "create_render_pipeline": 38.139099999999985,
+        "media_load": 56.55200000000001,
+        "viewer_construct": 0.21340000000003556,
+        "photo_present_from_launch_ms": 324.4604
+      },
+      "marks": {
+        "main_entry": 8.3247,
+        "viewer_run_begin": 8.3552,
+        "args_ready": 8.3611,
+        "prime_queued": 8.5159,
+        "framework_run_begin": 8.5383,
+        "photo_ready_channel_send": 65.2336,
+        "creation_context_ready": 313.7358,
+        "viewer_construct_end_closure": 313.9502,
+        "cache_hit": 314.0376,
+        "first_ui_begin": 318.1455,
+        "media_ready_accepted": 318.1578,
+        "first_photo_paint_enqueued": 318.2052,
+        "first_ui_restore_paint": 518.8129
+      },
+      "accepted_ids": [
+        1
+      ],
+      "ready": [
+        {
+          "id": 0,
+          "time_ms": 65.2336
+        },
+        {
+          "id": 1,
+          "time_ms": 314.0386
+        }
+      ],
+      "photo_present": {
+        "name": "present",
+        "target": "egui_wgpu::winit",
+        "thread": "ThreadId(1)",
+        "request_id": null,
+        "start_ms": 323.8336,
+        "end_ms": 324.4604,
+        "duration_ms": 0.6268000000000029
+      }
+    }
+  ],
+  "trials": [
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.png",
+      "round": 0,
+      "warmup": true,
+      "result": {
+        "launchQpc": 9947487082318,
+        "qpcFrequency": 10000000,
+        "processId": 158184,
+        "status": "valid",
+        "recognizableStartMs": 314.7697,
+        "recognizableEndMs": 368.757,
+        "readyStartMs": 314.7697,
+        "readyEndMs": 368.757,
+        "captureMeanMs": 17.921572727272732,
+        "cadenceMeanMs": 31.29787,
+        "captures": 11,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.png",
+      "round": 0,
+      "warmup": true,
+      "result": {
+        "launchQpc": 9947507887629,
+        "qpcFrequency": 10000000,
+        "processId": 48672,
+        "status": "valid",
+        "recognizableStartMs": 323.33250000000004,
+        "recognizableEndMs": 374.4373,
+        "readyStartMs": 323.33250000000004,
+        "readyEndMs": 374.4373,
+        "captureMeanMs": 15.624558333333335,
+        "cadenceMeanMs": 28.691581818181817,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.jpg",
+      "round": 0,
+      "warmup": true,
+      "result": {
+        "launchQpc": 9947528239862,
+        "qpcFrequency": 10000000,
+        "processId": 45824,
+        "status": "valid",
+        "recognizableStartMs": 338.31280000000004,
+        "recognizableEndMs": 390.9119,
+        "readyStartMs": 338.31280000000004,
+        "readyEndMs": 390.9119,
+        "captureMeanMs": 16.263783333333325,
+        "cadenceMeanMs": 29.523236363636364,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.png",
+      "round": 0,
+      "warmup": true,
+      "result": {
+        "launchQpc": 9947548659386,
+        "qpcFrequency": 10000000,
+        "processId": 121888,
+        "status": "valid",
+        "recognizableStartMs": 323.5478,
+        "recognizableEndMs": 382.6798,
+        "readyStartMs": 323.5478,
+        "readyEndMs": 382.6798,
+        "captureMeanMs": 17.24922727272728,
+        "cadenceMeanMs": 32.29726,
+        "captures": 11,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.jpg",
+      "round": 0,
+      "warmup": true,
+      "result": {
+        "launchQpc": 9947568680640,
+        "qpcFrequency": 10000000,
+        "processId": 25480,
+        "status": "valid",
+        "recognizableStartMs": 291.8012,
+        "recognizableEndMs": 350.2517,
+        "readyStartMs": 291.8012,
+        "readyEndMs": 350.2517,
+        "captureMeanMs": 17.87099000000001,
+        "cadenceMeanMs": 31.17942222222222,
+        "captures": 10,
+        "error": null
+      }
+    },
+    {
+      "app": "before_production",
+      "file": "fixture.png",
+      "round": 0,
+      "warmup": true,
+      "result": {
+        "launchQpc": 9947589519510,
+        "qpcFrequency": 10000000,
+        "processId": 25976,
+        "status": "valid",
+        "recognizableStartMs": 333.3969,
+        "recognizableEndMs": 384.5937,
+        "readyStartMs": 333.3969,
+        "readyEndMs": 384.5937,
+        "captureMeanMs": 15.009161538461543,
+        "cadenceMeanMs": 27.172325,
+        "captures": 13,
+        "error": null
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.jpg",
+      "round": 0,
+      "warmup": true,
+      "result": {
+        "launchQpc": 9947598119046,
+        "qpcFrequency": 10000000,
+        "processId": 125564,
+        "status": "valid",
+        "recognizableStartMs": 313.67920000000004,
+        "recognizableEndMs": 372.4248,
+        "readyStartMs": 313.67920000000004,
+        "readyEndMs": 372.4248,
+        "captureMeanMs": 17.820983333333327,
+        "cadenceMeanMs": 28.397972727272734,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "before_production",
+      "file": "fixture.jpg",
+      "round": 0,
+      "warmup": true,
+      "result": {
+        "launchQpc": 9947618015047,
+        "qpcFrequency": 10000000,
+        "processId": 160676,
+        "status": "valid",
+        "recognizableStartMs": 331.3876,
+        "recognizableEndMs": 385.5989,
+        "readyStartMs": 331.3876,
+        "readyEndMs": 385.5989,
+        "captureMeanMs": 16.755525,
+        "cadenceMeanMs": 29.565172727272728,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "after_production",
+      "file": "fixture.png",
+      "round": 0,
+      "warmup": true,
+      "result": {
+        "launchQpc": 9947626745845,
+        "qpcFrequency": 10000000,
+        "processId": 115932,
+        "status": "valid",
+        "recognizableStartMs": 344.44820000000004,
+        "recognizableEndMs": 395.27180000000004,
+        "readyStartMs": 344.44820000000004,
+        "readyEndMs": 395.27180000000004,
+        "captureMeanMs": 16.018218181818188,
+        "cadenceMeanMs": 31.07376,
+        "captures": 11,
+        "error": null
+      }
+    },
+    {
+      "app": "after_production",
+      "file": "fixture.jpg",
+      "round": 0,
+      "warmup": true,
+      "result": {
+        "launchQpc": 9947635621400,
+        "qpcFrequency": 10000000,
+        "processId": 132556,
+        "status": "valid",
+        "recognizableStartMs": 313.5254,
+        "recognizableEndMs": 359.1078,
+        "readyStartMs": 313.5254,
+        "readyEndMs": 359.1078,
+        "captureMeanMs": 16.46875833333333,
+        "cadenceMeanMs": 27.96771818181818,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.png",
+      "round": 1,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9947644396928,
+        "qpcFrequency": 10000000,
+        "processId": 127464,
+        "status": "valid",
+        "recognizableStartMs": 368.8822,
+        "recognizableEndMs": 417.8079,
+        "readyStartMs": 368.8822,
+        "readyEndMs": 417.8079,
+        "captureMeanMs": 18.596872727272725,
+        "cadenceMeanMs": 34.212630000000004,
+        "captures": 11,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.jpg",
+      "round": 1,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9947665200328,
+        "qpcFrequency": 10000000,
+        "processId": 31232,
+        "status": "valid",
+        "recognizableStartMs": 312.64050000000003,
+        "recognizableEndMs": 370.3492,
+        "readyStartMs": 312.64050000000003,
+        "readyEndMs": 370.3492,
+        "captureMeanMs": 16.080375,
+        "cadenceMeanMs": 28.011445454545456,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "after_production",
+      "file": "fixture.png",
+      "round": 1,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9947685315090,
+        "qpcFrequency": 10000000,
+        "processId": 145740,
+        "status": "valid",
+        "recognizableStartMs": 330.872,
+        "recognizableEndMs": 377.5451,
+        "readyStartMs": 330.872,
+        "readyEndMs": 377.5451,
+        "captureMeanMs": 15.075484615384612,
+        "cadenceMeanMs": 27.043516666666665,
+        "captures": 13,
+        "error": null
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.jpg",
+      "round": 1,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9947694054769,
+        "qpcFrequency": 10000000,
+        "processId": 157844,
+        "status": "valid",
+        "recognizableStartMs": 328.34680000000003,
+        "recognizableEndMs": 387.6945,
+        "readyStartMs": 328.34680000000003,
+        "readyEndMs": 387.6945,
+        "captureMeanMs": 18.34969166666666,
+        "cadenceMeanMs": 28.204072727272727,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "after_production",
+      "file": "fixture.jpg",
+      "round": 1,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9947713481766,
+        "qpcFrequency": 10000000,
+        "processId": 38052,
+        "status": "valid",
+        "recognizableStartMs": 320.03700000000003,
+        "recognizableEndMs": 380.12030000000004,
+        "readyStartMs": 320.03700000000003,
+        "readyEndMs": 380.12030000000004,
+        "captureMeanMs": 18.413418181818177,
+        "cadenceMeanMs": 32.63624,
+        "captures": 11,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.jpg",
+      "round": 1,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9947722341180,
+        "qpcFrequency": 10000000,
+        "processId": 147892,
+        "status": "valid",
+        "recognizableStartMs": 348.35400000000004,
+        "recognizableEndMs": 379.2705,
+        "readyStartMs": 348.35400000000004,
+        "readyEndMs": 379.2705,
+        "captureMeanMs": 17.840158333333335,
+        "cadenceMeanMs": 29.845418181818186,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "before_production",
+      "file": "fixture.png",
+      "round": 1,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9947742315369,
+        "qpcFrequency": 10000000,
+        "processId": 129720,
+        "status": "valid",
+        "recognizableStartMs": 345.44530000000003,
+        "recognizableEndMs": 419.63120000000004,
+        "readyStartMs": 345.44530000000003,
+        "readyEndMs": 419.63120000000004,
+        "captureMeanMs": 18.981775000000003,
+        "cadenceMeanMs": 32.51501818181818,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.png",
+      "round": 1,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9947751583480,
+        "qpcFrequency": 10000000,
+        "processId": 93588,
+        "status": "valid",
+        "recognizableStartMs": 349.52430000000004,
+        "recognizableEndMs": 405.2787,
+        "readyStartMs": 349.52430000000004,
+        "readyEndMs": 405.2787,
+        "captureMeanMs": 17.630174999999998,
+        "cadenceMeanMs": 30.049463636363637,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.png",
+      "round": 1,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9947772542695,
+        "qpcFrequency": 10000000,
+        "processId": 52424,
+        "status": "valid",
+        "recognizableStartMs": 364.36760000000004,
+        "recognizableEndMs": 412.5736,
+        "readyStartMs": 364.36760000000004,
+        "readyEndMs": 412.5736,
+        "captureMeanMs": 16.203099999999996,
+        "cadenceMeanMs": 27.561215384615387,
+        "captures": 14,
+        "error": null
+      }
+    },
+    {
+      "app": "before_production",
+      "file": "fixture.jpg",
+      "round": 1,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9947792461326,
+        "qpcFrequency": 10000000,
+        "processId": 104508,
+        "status": "valid",
+        "recognizableStartMs": 356.4298,
+        "recognizableEndMs": 405.3503,
+        "readyStartMs": 356.4298,
+        "readyEndMs": 405.3503,
+        "captureMeanMs": 16.34418461538461,
+        "cadenceMeanMs": 29.477958333333337,
+        "captures": 13,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.png",
+      "round": 2,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9947801328340,
+        "qpcFrequency": 10000000,
+        "processId": 58076,
+        "status": "valid",
+        "recognizableStartMs": 322.44960000000003,
+        "recognizableEndMs": 370.15290000000005,
+        "readyStartMs": 322.44960000000003,
+        "readyEndMs": 370.15290000000005,
+        "captureMeanMs": 17.22415454545454,
+        "cadenceMeanMs": 30.89132,
+        "captures": 11,
+        "error": null
+      }
+    },
+    {
+      "app": "before_production",
+      "file": "fixture.jpg",
+      "round": 2,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9947821809252,
+        "qpcFrequency": 10000000,
+        "processId": 141096,
+        "status": "valid",
+        "recognizableStartMs": 330.33250000000004,
+        "recognizableEndMs": 390.0711,
+        "readyStartMs": 330.33250000000004,
+        "readyEndMs": 390.0711,
+        "captureMeanMs": 17.881175000000002,
+        "cadenceMeanMs": 29.57417272727273,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.jpg",
+      "round": 2,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9947830832774,
+        "qpcFrequency": 10000000,
+        "processId": 43576,
+        "status": "valid",
+        "recognizableStartMs": 331.7873,
+        "recognizableEndMs": 388.41450000000003,
+        "readyStartMs": 331.7873,
+        "readyEndMs": 388.41450000000003,
+        "captureMeanMs": 16.67825833333333,
+        "cadenceMeanMs": 29.61604545454546,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.jpg",
+      "round": 2,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9947851055283,
+        "qpcFrequency": 10000000,
+        "processId": 6924,
+        "status": "valid",
+        "recognizableStartMs": 335.7926,
+        "recognizableEndMs": 384.1444,
+        "readyStartMs": 335.7926,
+        "readyEndMs": 384.1444,
+        "captureMeanMs": 14.780223076923086,
+        "cadenceMeanMs": 26.955750000000005,
+        "captures": 13,
+        "error": null
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.png",
+      "round": 2,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9947871406716,
+        "qpcFrequency": 10000000,
+        "processId": 7136,
+        "status": "valid",
+        "recognizableStartMs": 339.3197,
+        "recognizableEndMs": 400.18440000000004,
+        "readyStartMs": 339.3197,
+        "readyEndMs": 400.18440000000004,
+        "captureMeanMs": 16.195446153846152,
+        "cadenceMeanMs": 28.549325,
+        "captures": 13,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.jpg",
+      "round": 2,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9947891932823,
+        "qpcFrequency": 10000000,
+        "processId": 85308,
+        "status": "valid",
+        "recognizableStartMs": 326.02500000000003,
+        "recognizableEndMs": 382.26820000000004,
+        "readyStartMs": 326.02500000000003,
+        "readyEndMs": 382.26820000000004,
+        "captureMeanMs": 18.714490909090905,
+        "cadenceMeanMs": 32.07497,
+        "captures": 11,
+        "error": null
+      }
+    },
+    {
+      "app": "after_production",
+      "file": "fixture.png",
+      "round": 2,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9947912461213,
+        "qpcFrequency": 10000000,
+        "processId": 163628,
+        "status": "valid",
+        "recognizableStartMs": 350.2726,
+        "recognizableEndMs": 397.9621,
+        "readyStartMs": 350.2726,
+        "readyEndMs": 397.9621,
+        "captureMeanMs": 15.790907692307687,
+        "cadenceMeanMs": 28.353183333333334,
+        "captures": 13,
+        "error": null
+      }
+    },
+    {
+      "app": "after_production",
+      "file": "fixture.jpg",
+      "round": 2,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9947921336292,
+        "qpcFrequency": 10000000,
+        "processId": 163460,
+        "status": "valid",
+        "recognizableStartMs": 332.7828,
+        "recognizableEndMs": 377.3073,
+        "readyStartMs": 332.7828,
+        "readyEndMs": 377.3073,
+        "captureMeanMs": 16.840774999999997,
+        "cadenceMeanMs": 28.20480909090909,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "before_production",
+      "file": "fixture.png",
+      "round": 2,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9947930329612,
+        "qpcFrequency": 10000000,
+        "processId": 159836,
+        "status": "valid",
+        "recognizableStartMs": 347.3836,
+        "recognizableEndMs": 394.6463,
+        "readyStartMs": 347.3836,
+        "readyEndMs": 394.6463,
+        "captureMeanMs": 14.83173571428571,
+        "cadenceMeanMs": 26.18297692307692,
+        "captures": 14,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.png",
+      "round": 2,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9947939104960,
+        "qpcFrequency": 10000000,
+        "processId": 152208,
+        "status": "valid",
+        "recognizableStartMs": 319.83500000000004,
+        "recognizableEndMs": 368.1523,
+        "readyStartMs": 319.83500000000004,
+        "readyEndMs": 368.1523,
+        "captureMeanMs": 15.87167272727272,
+        "cadenceMeanMs": 31.508520000000004,
+        "captures": 11,
+        "error": null
+      }
+    },
+    {
+      "app": "after_production",
+      "file": "fixture.png",
+      "round": 3,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9947958491042,
+        "qpcFrequency": 10000000,
+        "processId": 33376,
+        "status": "valid",
+        "recognizableStartMs": 331.17740000000003,
+        "recognizableEndMs": 382.6372,
+        "readyStartMs": 331.17740000000003,
+        "readyEndMs": 382.6372,
+        "captureMeanMs": 15.092392307692307,
+        "cadenceMeanMs": 26.949825,
+        "captures": 13,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.jpg",
+      "round": 3,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9947967307578,
+        "qpcFrequency": 10000000,
+        "processId": 162684,
+        "status": "valid",
+        "recognizableStartMs": 354.8124,
+        "recognizableEndMs": 383.8243,
+        "readyStartMs": 354.8124,
+        "readyEndMs": 383.8243,
+        "captureMeanMs": 16.773133333333334,
+        "cadenceMeanMs": 30.055481818181818,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.png",
+      "round": 3,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9947987836667,
+        "qpcFrequency": 10000000,
+        "processId": 89332,
+        "status": "valid",
+        "recognizableStartMs": 380.96410000000003,
+        "recognizableEndMs": 450.75550000000004,
+        "readyStartMs": 380.96410000000003,
+        "readyEndMs": 450.75550000000004,
+        "captureMeanMs": 18.53286153846154,
+        "cadenceMeanMs": 32.167825,
+        "captures": 13,
+        "error": null
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.jpg",
+      "round": 3,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948009553311,
+        "qpcFrequency": 10000000,
+        "processId": 83652,
+        "status": "valid",
+        "recognizableStartMs": 320.9734,
+        "recognizableEndMs": 379.0898,
+        "readyStartMs": 320.9734,
+        "readyEndMs": 379.0898,
+        "captureMeanMs": 15.558853846153848,
+        "cadenceMeanMs": 25.787633333333332,
+        "captures": 13,
+        "error": null
+      }
+    },
+    {
+      "app": "before_production",
+      "file": "fixture.jpg",
+      "round": 3,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948029487041,
+        "qpcFrequency": 10000000,
+        "processId": 145344,
+        "status": "valid",
+        "recognizableStartMs": 331.2678,
+        "recognizableEndMs": 386.74580000000003,
+        "readyStartMs": 331.2678,
+        "readyEndMs": 386.74580000000003,
+        "captureMeanMs": 16.798049999999993,
+        "cadenceMeanMs": 29.540372727272725,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.png",
+      "round": 3,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948038470058,
+        "qpcFrequency": 10000000,
+        "processId": 119836,
+        "status": "valid",
+        "recognizableStartMs": 340.3731,
+        "recognizableEndMs": 391.25870000000003,
+        "readyStartMs": 340.3731,
+        "readyEndMs": 391.25870000000003,
+        "captureMeanMs": 16.039275000000004,
+        "cadenceMeanMs": 29.78937272727273,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "before_production",
+      "file": "fixture.png",
+      "round": 3,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948059559834,
+        "qpcFrequency": 10000000,
+        "processId": 22516,
+        "status": "valid",
+        "recognizableStartMs": 329.7065,
+        "recognizableEndMs": 383.3274,
+        "readyStartMs": 329.7065,
+        "readyEndMs": 383.3274,
+        "captureMeanMs": 16.034416666666665,
+        "cadenceMeanMs": 29.10830909090909,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.png",
+      "round": 3,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948068401202,
+        "qpcFrequency": 10000000,
+        "processId": 30212,
+        "status": "valid",
+        "recognizableStartMs": 361.9277,
+        "recognizableEndMs": 417.1791,
+        "readyStartMs": 361.9277,
+        "readyEndMs": 417.1791,
+        "captureMeanMs": 18.111625,
+        "cadenceMeanMs": 32.27866363636364,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "after_production",
+      "file": "fixture.jpg",
+      "round": 3,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948089770894,
+        "qpcFrequency": 10000000,
+        "processId": 160772,
+        "status": "valid",
+        "recognizableStartMs": 331.1983,
+        "recognizableEndMs": 381.88280000000003,
+        "readyStartMs": 331.1983,
+        "readyEndMs": 381.88280000000003,
+        "captureMeanMs": 15.916918181818188,
+        "cadenceMeanMs": 31.12608,
+        "captures": 11,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.jpg",
+      "round": 3,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948098560415,
+        "qpcFrequency": 10000000,
+        "processId": 32532,
+        "status": "valid",
+        "recognizableStartMs": 339.91360000000003,
+        "recognizableEndMs": 390.8428,
+        "readyStartMs": 339.91360000000003,
+        "readyEndMs": 390.8428,
+        "captureMeanMs": 16.960874999999998,
+        "cadenceMeanMs": 29.7016,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.jpg",
+      "round": 4,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948119255422,
+        "qpcFrequency": 10000000,
+        "processId": 115656,
+        "status": "valid",
+        "recognizableStartMs": 345.738,
+        "recognizableEndMs": 402.9608,
+        "readyStartMs": 345.738,
+        "readyEndMs": 402.9608,
+        "captureMeanMs": 18.24709166666667,
+        "cadenceMeanMs": 29.93586363636364,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "after_production",
+      "file": "fixture.png",
+      "round": 4,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948139290700,
+        "qpcFrequency": 10000000,
+        "processId": 156032,
+        "status": "valid",
+        "recognizableStartMs": 331.6023,
+        "recognizableEndMs": 382.62370000000004,
+        "readyStartMs": 331.6023,
+        "readyEndMs": 382.62370000000004,
+        "captureMeanMs": 15.521733333333339,
+        "cadenceMeanMs": 27.130690909090912,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.png",
+      "round": 4,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948148227688,
+        "qpcFrequency": 10000000,
+        "processId": 122340,
+        "status": "valid",
+        "recognizableStartMs": 337.463,
+        "recognizableEndMs": 393.64910000000003,
+        "readyStartMs": 337.463,
+        "readyEndMs": 393.64910000000003,
+        "captureMeanMs": 17.66897272727274,
+        "cadenceMeanMs": 32.59241,
+        "captures": 11,
+        "error": null
+      }
+    },
+    {
+      "app": "before_production",
+      "file": "fixture.png",
+      "round": 4,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948168351446,
+        "qpcFrequency": 10000000,
+        "processId": 134032,
+        "status": "valid",
+        "recognizableStartMs": 329.30150000000003,
+        "recognizableEndMs": 379.7438,
+        "readyStartMs": 329.30150000000003,
+        "readyEndMs": 379.7438,
+        "captureMeanMs": 16.10622500000001,
+        "cadenceMeanMs": 29.620263636363635,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "after_production",
+      "file": "fixture.jpg",
+      "round": 4,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948177037069,
+        "qpcFrequency": 10000000,
+        "processId": 107336,
+        "status": "valid",
+        "recognizableStartMs": 314.6134,
+        "recognizableEndMs": 361.4637,
+        "readyStartMs": 314.6134,
+        "readyEndMs": 361.4637,
+        "captureMeanMs": 14.92805,
+        "cadenceMeanMs": 28.368245454545455,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "before_production",
+      "file": "fixture.jpg",
+      "round": 4,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948185465257,
+        "qpcFrequency": 10000000,
+        "processId": 30028,
+        "status": "valid",
+        "recognizableStartMs": 354.9937,
+        "recognizableEndMs": 400.1478,
+        "readyStartMs": 354.9937,
+        "readyEndMs": 400.1478,
+        "captureMeanMs": 17.439658333333327,
+        "cadenceMeanMs": 31.15151818181818,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.jpg",
+      "round": 4,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948194224174,
+        "qpcFrequency": 10000000,
+        "processId": 64780,
+        "status": "valid",
+        "recognizableStartMs": 315.6076,
+        "recognizableEndMs": 360.5758,
+        "readyStartMs": 315.6076,
+        "readyEndMs": 360.5758,
+        "captureMeanMs": 16.95755833333334,
+        "cadenceMeanMs": 26.761818181818185,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.png",
+      "round": 4,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948214665761,
+        "qpcFrequency": 10000000,
+        "processId": 148540,
+        "status": "valid",
+        "recognizableStartMs": 354.1024,
+        "recognizableEndMs": 402.1854,
+        "readyStartMs": 354.1024,
+        "readyEndMs": 402.1854,
+        "captureMeanMs": 16.42364615384615,
+        "cadenceMeanMs": 28.297125000000005,
+        "captures": 13,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.png",
+      "round": 4,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948234892846,
+        "qpcFrequency": 10000000,
+        "processId": 21836,
+        "status": "valid",
+        "recognizableStartMs": 316.3761,
+        "recognizableEndMs": 362.78610000000003,
+        "readyStartMs": 316.3761,
+        "readyEndMs": 362.78610000000003,
+        "captureMeanMs": 13.881792857142866,
+        "cadenceMeanMs": 23.878384615384615,
+        "captures": 14,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.jpg",
+      "round": 4,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948255130094,
+        "qpcFrequency": 10000000,
+        "processId": 121324,
+        "status": "valid",
+        "recognizableStartMs": 347.9089,
+        "recognizableEndMs": 407.40500000000003,
+        "readyStartMs": 347.9089,
+        "readyEndMs": 407.40500000000003,
+        "captureMeanMs": 17.177875000000004,
+        "cadenceMeanMs": 32.28062727272727,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.png",
+      "round": 5,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948276718185,
+        "qpcFrequency": 10000000,
+        "processId": 2548,
+        "status": "valid",
+        "recognizableStartMs": 313.1325,
+        "recognizableEndMs": 367.42900000000003,
+        "readyStartMs": 313.1325,
+        "readyEndMs": 367.42900000000003,
+        "captureMeanMs": 14.775191666666672,
+        "cadenceMeanMs": 27.89539090909091,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.png",
+      "round": 5,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948297055234,
+        "qpcFrequency": 10000000,
+        "processId": 35808,
+        "status": "valid",
+        "recognizableStartMs": 351.1275,
+        "recognizableEndMs": 422.2038,
+        "readyStartMs": 351.1275,
+        "readyEndMs": 422.2038,
+        "captureMeanMs": 17.908699999999996,
+        "cadenceMeanMs": 32.48260909090909,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "before_production",
+      "file": "fixture.png",
+      "round": 5,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948318161820,
+        "qpcFrequency": 10000000,
+        "processId": 170808,
+        "status": "valid",
+        "recognizableStartMs": 363.94910000000004,
+        "recognizableEndMs": 409.0835,
+        "readyStartMs": 363.94910000000004,
+        "readyEndMs": 409.0835,
+        "captureMeanMs": 19.279083333333336,
+        "cadenceMeanMs": 32.42502727272728,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.png",
+      "round": 5,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948327214251,
+        "qpcFrequency": 10000000,
+        "processId": 120764,
+        "status": "valid",
+        "recognizableStartMs": 328.74960000000004,
+        "recognizableEndMs": 389.5043,
+        "readyStartMs": 328.74960000000004,
+        "readyEndMs": 389.5043,
+        "captureMeanMs": 18.549275,
+        "cadenceMeanMs": 29.64353636363637,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.jpg",
+      "round": 5,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948347905674,
+        "qpcFrequency": 10000000,
+        "processId": 124052,
+        "status": "valid",
+        "recognizableStartMs": 355.9657,
+        "recognizableEndMs": 404.45480000000003,
+        "readyStartMs": 355.9657,
+        "readyEndMs": 404.45480000000003,
+        "captureMeanMs": 17.284366666666664,
+        "cadenceMeanMs": 31.193036363636363,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.jpg",
+      "round": 5,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948368613268,
+        "qpcFrequency": 10000000,
+        "processId": 78604,
+        "status": "valid",
+        "recognizableStartMs": 348.5507,
+        "recognizableEndMs": 401.3442,
+        "readyStartMs": 348.5507,
+        "readyEndMs": 401.3442,
+        "captureMeanMs": 14.74073846153846,
+        "cadenceMeanMs": 28.686400000000003,
+        "captures": 13,
+        "error": null
+      }
+    },
+    {
+      "app": "after_production",
+      "file": "fixture.png",
+      "round": 5,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948389131361,
+        "qpcFrequency": 10000000,
+        "processId": 31472,
+        "status": "valid",
+        "recognizableStartMs": 343.12800000000004,
+        "recognizableEndMs": 400.3997,
+        "readyStartMs": 343.12800000000004,
+        "readyEndMs": 400.3997,
+        "captureMeanMs": 17.908691666666666,
+        "cadenceMeanMs": 30.871872727272727,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "before_production",
+      "file": "fixture.jpg",
+      "round": 5,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948398276763,
+        "qpcFrequency": 10000000,
+        "processId": 34304,
+        "status": "valid",
+        "recognizableStartMs": 354.7022,
+        "recognizableEndMs": 402.96360000000004,
+        "readyStartMs": 354.7022,
+        "readyEndMs": 402.96360000000004,
+        "captureMeanMs": 17.954318181818184,
+        "cadenceMeanMs": 34.03559,
+        "captures": 11,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.jpg",
+      "round": 5,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948407100180,
+        "qpcFrequency": 10000000,
+        "processId": 95752,
+        "status": "valid",
+        "recognizableStartMs": 322.5548,
+        "recognizableEndMs": 374.3478,
+        "readyStartMs": 322.5548,
+        "readyEndMs": 374.3478,
+        "captureMeanMs": 18.99152,
+        "cadenceMeanMs": 34.49748888888889,
+        "captures": 10,
+        "error": null
+      }
+    },
+    {
+      "app": "after_production",
+      "file": "fixture.jpg",
+      "round": 5,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948427035722,
+        "qpcFrequency": 10000000,
+        "processId": 126840,
+        "status": "valid",
+        "recognizableStartMs": 333.4576,
+        "recognizableEndMs": 381.567,
+        "readyStartMs": 333.4576,
+        "readyEndMs": 381.567,
+        "captureMeanMs": 17.226490909090906,
+        "cadenceMeanMs": 32.59485,
+        "captures": 11,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.png",
+      "round": 6,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948435936125,
+        "qpcFrequency": 10000000,
+        "processId": 2352,
+        "status": "valid",
+        "recognizableStartMs": 359.5208,
+        "recognizableEndMs": 407.8985,
+        "readyStartMs": 359.5208,
+        "readyEndMs": 407.8985,
+        "captureMeanMs": 15.739650000000005,
+        "cadenceMeanMs": 31.043509090909094,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "after_production",
+      "file": "fixture.png",
+      "round": 6,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948457399700,
+        "qpcFrequency": 10000000,
+        "processId": 141432,
+        "status": "valid",
+        "recognizableStartMs": 342.4096,
+        "recognizableEndMs": 399.456,
+        "readyStartMs": 342.4096,
+        "readyEndMs": 399.456,
+        "captureMeanMs": 17.406624999999995,
+        "cadenceMeanMs": 30.869490909090914,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.png",
+      "round": 6,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948466721562,
+        "qpcFrequency": 10000000,
+        "processId": 41484,
+        "status": "valid",
+        "recognizableStartMs": 353.6066,
+        "recognizableEndMs": 402.6899,
+        "readyStartMs": 353.6066,
+        "readyEndMs": 402.6899,
+        "captureMeanMs": 18.10833333333335,
+        "cadenceMeanMs": 31.18552727272727,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "before_production",
+      "file": "fixture.png",
+      "round": 6,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948486078141,
+        "qpcFrequency": 10000000,
+        "processId": 105096,
+        "status": "valid",
+        "recognizableStartMs": 320.09540000000004,
+        "recognizableEndMs": 386.3285,
+        "readyStartMs": 320.09540000000004,
+        "readyEndMs": 386.3285,
+        "captureMeanMs": 18.620345454545454,
+        "cadenceMeanMs": 32.87933,
+        "captures": 11,
+        "error": null
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.jpg",
+      "round": 6,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948495083992,
+        "qpcFrequency": 10000000,
+        "processId": 115228,
+        "status": "valid",
+        "recognizableStartMs": 344.2558,
+        "recognizableEndMs": 397.9957,
+        "readyStartMs": 344.2558,
+        "readyEndMs": 397.9957,
+        "captureMeanMs": 16.651941666666673,
+        "cadenceMeanMs": 29.72957272727273,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "after_production",
+      "file": "fixture.jpg",
+      "round": 6,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948514646817,
+        "qpcFrequency": 10000000,
+        "processId": 141748,
+        "status": "valid",
+        "recognizableStartMs": 335.211,
+        "recognizableEndMs": 397.51210000000003,
+        "readyStartMs": 335.211,
+        "readyEndMs": 397.51210000000003,
+        "captureMeanMs": 17.961458333333333,
+        "cadenceMeanMs": 28.54546363636364,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.jpg",
+      "round": 6,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948523760110,
+        "qpcFrequency": 10000000,
+        "processId": 67212,
+        "status": "valid",
+        "recognizableStartMs": 358.09430000000003,
+        "recognizableEndMs": 414.4286,
+        "readyStartMs": 358.09430000000003,
+        "readyEndMs": 414.4286,
+        "captureMeanMs": 18.12011666666666,
+        "cadenceMeanMs": 32.61761818181819,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.jpg",
+      "round": 6,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948545596543,
+        "qpcFrequency": 10000000,
+        "processId": 82612,
+        "status": "valid",
+        "recognizableStartMs": 327.706,
+        "recognizableEndMs": 384.346,
+        "readyStartMs": 327.706,
+        "readyEndMs": 384.346,
+        "captureMeanMs": 17.192458333333335,
+        "cadenceMeanMs": 28.766700000000004,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "before_production",
+      "file": "fixture.jpg",
+      "round": 6,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948566245613,
+        "qpcFrequency": 10000000,
+        "processId": 161736,
+        "status": "valid",
+        "recognizableStartMs": 334.2307,
+        "recognizableEndMs": 387.5847,
+        "readyStartMs": 334.2307,
+        "readyEndMs": 387.5847,
+        "captureMeanMs": 17.088525000000004,
+        "cadenceMeanMs": 30.0557,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.png",
+      "round": 6,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948575357039,
+        "qpcFrequency": 10000000,
+        "processId": 71416,
+        "status": "valid",
+        "recognizableStartMs": 358.43870000000004,
+        "recognizableEndMs": 415.0435,
+        "readyStartMs": 358.43870000000004,
+        "readyEndMs": 415.0435,
+        "captureMeanMs": 18.300008333333334,
+        "cadenceMeanMs": 31.336445454545455,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.jpg",
+      "round": 7,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948596644687,
+        "qpcFrequency": 10000000,
+        "processId": 90432,
+        "status": "valid",
+        "recognizableStartMs": 350.9742,
+        "recognizableEndMs": 401.7939,
+        "readyStartMs": 350.9742,
+        "readyEndMs": 401.7939,
+        "captureMeanMs": 16.701023076923075,
+        "cadenceMeanMs": 28.24985,
+        "captures": 13,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.jpg",
+      "round": 7,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948616246154,
+        "qpcFrequency": 10000000,
+        "processId": 14200,
+        "status": "valid",
+        "recognizableStartMs": 321.4893,
+        "recognizableEndMs": 373.4374,
+        "readyStartMs": 321.4893,
+        "readyEndMs": 373.4374,
+        "captureMeanMs": 14.34185833333333,
+        "cadenceMeanMs": 28.373372727272734,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.png",
+      "round": 7,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948636953966,
+        "qpcFrequency": 10000000,
+        "processId": 10052,
+        "status": "valid",
+        "recognizableStartMs": 324.4737,
+        "recognizableEndMs": 374.40630000000004,
+        "readyStartMs": 324.4737,
+        "readyEndMs": 374.40630000000004,
+        "captureMeanMs": 15.951325000000006,
+        "cadenceMeanMs": 28.17978181818182,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "after_production",
+      "file": "fixture.jpg",
+      "round": 7,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948656144237,
+        "qpcFrequency": 10000000,
+        "processId": 70808,
+        "status": "valid",
+        "recognizableStartMs": 307.4476,
+        "recognizableEndMs": 356.4336,
+        "readyStartMs": 307.4476,
+        "readyEndMs": 356.4336,
+        "captureMeanMs": 14.862366666666667,
+        "cadenceMeanMs": 26.740145454545452,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.png",
+      "round": 7,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948664667255,
+        "qpcFrequency": 10000000,
+        "processId": 164244,
+        "status": "valid",
+        "recognizableStartMs": 326.9329,
+        "recognizableEndMs": 369.2934,
+        "readyStartMs": 326.9329,
+        "readyEndMs": 369.2934,
+        "captureMeanMs": 17.706599999999995,
+        "cadenceMeanMs": 31.123830000000005,
+        "captures": 11,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.png",
+      "round": 7,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948684834952,
+        "qpcFrequency": 10000000,
+        "processId": 102064,
+        "status": "valid",
+        "recognizableStartMs": 366.2019,
+        "recognizableEndMs": 439.4425,
+        "readyStartMs": 366.2019,
+        "readyEndMs": 439.4425,
+        "captureMeanMs": 17.600200000000005,
+        "cadenceMeanMs": 30.873375,
+        "captures": 13,
+        "error": null
+      }
+    },
+    {
+      "app": "before_production",
+      "file": "fixture.jpg",
+      "round": 7,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948706960823,
+        "qpcFrequency": 10000000,
+        "processId": 62892,
+        "status": "valid",
+        "recognizableStartMs": 341.3689,
+        "recognizableEndMs": 396.74710000000005,
+        "readyStartMs": 341.3689,
+        "readyEndMs": 396.74710000000005,
+        "captureMeanMs": 16.87215454545455,
+        "cadenceMeanMs": 30.976060000000007,
+        "captures": 11,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.jpg",
+      "round": 7,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948715957326,
+        "qpcFrequency": 10000000,
+        "processId": 102104,
+        "status": "valid",
+        "recognizableStartMs": 344.1965,
+        "recognizableEndMs": 394.1489,
+        "readyStartMs": 344.1965,
+        "readyEndMs": 394.1489,
+        "captureMeanMs": 16.473316666666665,
+        "cadenceMeanMs": 29.88320909090909,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "after_production",
+      "file": "fixture.png",
+      "round": 7,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948736602059,
+        "qpcFrequency": 10000000,
+        "processId": 95716,
+        "status": "valid",
+        "recognizableStartMs": 356.58270000000005,
+        "recognizableEndMs": 416.1521,
+        "readyStartMs": 356.58270000000005,
+        "readyEndMs": 416.1521,
+        "captureMeanMs": 16.441999999999993,
+        "cadenceMeanMs": 29.50689166666667,
+        "captures": 13,
+        "error": null
+      }
+    },
+    {
+      "app": "before_production",
+      "file": "fixture.png",
+      "round": 7,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948746022341,
+        "qpcFrequency": 10000000,
+        "processId": 24888,
+        "status": "valid",
+        "recognizableStartMs": 362.67420000000004,
+        "recognizableEndMs": 407.2837,
+        "readyStartMs": 362.67420000000004,
+        "readyEndMs": 407.2837,
+        "captureMeanMs": 19.084216666666666,
+        "cadenceMeanMs": 31.01020909090909,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.png",
+      "round": 8,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948754981056,
+        "qpcFrequency": 10000000,
+        "processId": 101548,
+        "status": "valid",
+        "recognizableStartMs": 320.8141,
+        "recognizableEndMs": 381.1243,
+        "readyStartMs": 320.8141,
+        "readyEndMs": 381.1243,
+        "captureMeanMs": 19.65497272727273,
+        "cadenceMeanMs": 31.237180000000002,
+        "captures": 11,
+        "error": null
+      }
+    },
+    {
+      "app": "after_production",
+      "file": "fixture.jpg",
+      "round": 8,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948774724177,
+        "qpcFrequency": 10000000,
+        "processId": 40628,
+        "status": "valid",
+        "recognizableStartMs": 318.7634,
+        "recognizableEndMs": 370.41270000000003,
+        "readyStartMs": 318.7634,
+        "readyEndMs": 370.41270000000003,
+        "captureMeanMs": 15.017208333333329,
+        "cadenceMeanMs": 28.006327272727276,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.png",
+      "round": 8,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948783329430,
+        "qpcFrequency": 10000000,
+        "processId": 104980,
+        "status": "valid",
+        "recognizableStartMs": 292.5639,
+        "recognizableEndMs": 345.471,
+        "readyStartMs": 292.5639,
+        "readyEndMs": 345.471,
+        "captureMeanMs": 15.75222727272728,
+        "cadenceMeanMs": 29.25933,
+        "captures": 11,
+        "error": null
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.jpg",
+      "round": 8,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948801687134,
+        "qpcFrequency": 10000000,
+        "processId": 107192,
+        "status": "valid",
+        "recognizableStartMs": 321.6725,
+        "recognizableEndMs": 377.7919,
+        "readyStartMs": 321.6725,
+        "readyEndMs": 377.7919,
+        "captureMeanMs": 16.783516666666667,
+        "cadenceMeanMs": 29.287000000000003,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.jpg",
+      "round": 8,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948822043042,
+        "qpcFrequency": 10000000,
+        "processId": 45916,
+        "status": "valid",
+        "recognizableStartMs": 301.677,
+        "recognizableEndMs": 343.94480000000004,
+        "readyStartMs": 301.677,
+        "readyEndMs": 343.94480000000004,
+        "captureMeanMs": 15.00710833333334,
+        "cadenceMeanMs": 26.93759090909091,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.jpg",
+      "round": 8,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948841641470,
+        "qpcFrequency": 10000000,
+        "processId": 12204,
+        "status": "valid",
+        "recognizableStartMs": 315.812,
+        "recognizableEndMs": 368.7212,
+        "readyStartMs": 315.812,
+        "readyEndMs": 368.7212,
+        "captureMeanMs": 14.248815384615376,
+        "cadenceMeanMs": 25.811525,
+        "captures": 13,
+        "error": null
+      }
+    },
+    {
+      "app": "after_production",
+      "file": "fixture.png",
+      "round": 8,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948861951126,
+        "qpcFrequency": 10000000,
+        "processId": 159100,
+        "status": "valid",
+        "recognizableStartMs": 301.8866,
+        "recognizableEndMs": 355.2201,
+        "readyStartMs": 301.8866,
+        "readyEndMs": 355.2201,
+        "captureMeanMs": 14.571358333333336,
+        "cadenceMeanMs": 26.686027272727276,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "before_production",
+      "file": "fixture.jpg",
+      "round": 8,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948870355742,
+        "qpcFrequency": 10000000,
+        "processId": 129660,
+        "status": "valid",
+        "recognizableStartMs": 337.1408,
+        "recognizableEndMs": 387.5368,
+        "readyStartMs": 337.1408,
+        "readyEndMs": 387.5368,
+        "captureMeanMs": 16.08015833333334,
+        "cadenceMeanMs": 28.510645454545458,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "before_production",
+      "file": "fixture.png",
+      "round": 8,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948879128438,
+        "qpcFrequency": 10000000,
+        "processId": 168196,
+        "status": "valid",
+        "recognizableStartMs": 316.37690000000003,
+        "recognizableEndMs": 373.35200000000003,
+        "readyStartMs": 316.37690000000003,
+        "readyEndMs": 373.35200000000003,
+        "captureMeanMs": 15.180515384615383,
+        "cadenceMeanMs": 26.02455,
+        "captures": 13,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.png",
+      "round": 8,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948887622758,
+        "qpcFrequency": 10000000,
+        "processId": 32364,
+        "status": "valid",
+        "recognizableStartMs": 318.8075,
+        "recognizableEndMs": 374.0034,
+        "readyStartMs": 318.8075,
+        "readyEndMs": 374.0034,
+        "captureMeanMs": 15.233184615384621,
+        "cadenceMeanMs": 26.5073,
+        "captures": 13,
+        "error": null
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.png",
+      "round": 9,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948907918008,
+        "qpcFrequency": 10000000,
+        "processId": 87284,
+        "status": "valid",
+        "recognizableStartMs": 333.9488,
+        "recognizableEndMs": 380.18280000000004,
+        "readyStartMs": 333.9488,
+        "readyEndMs": 380.18280000000004,
+        "captureMeanMs": 16.067516666666673,
+        "cadenceMeanMs": 29.515663636363637,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "after_production",
+      "file": "fixture.jpg",
+      "round": 9,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948927438890,
+        "qpcFrequency": 10000000,
+        "processId": 114976,
+        "status": "valid",
+        "recognizableStartMs": 311.55780000000004,
+        "recognizableEndMs": 362.74490000000003,
+        "readyStartMs": 311.55780000000004,
+        "readyEndMs": 362.74490000000003,
+        "captureMeanMs": 16.133518181818182,
+        "cadenceMeanMs": 30.45807,
+        "captures": 11,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.png",
+      "round": 9,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948936118598,
+        "qpcFrequency": 10000000,
+        "processId": 142648,
+        "status": "valid",
+        "recognizableStartMs": 326.5067,
+        "recognizableEndMs": 379.2797,
+        "readyStartMs": 326.5067,
+        "readyEndMs": 379.2797,
+        "captureMeanMs": 17.123063636363636,
+        "cadenceMeanMs": 32.65835,
+        "captures": 11,
+        "error": null
+      }
+    },
+    {
+      "app": "before_production",
+      "file": "fixture.jpg",
+      "round": 9,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948955752452,
+        "qpcFrequency": 10000000,
+        "processId": 32784,
+        "status": "valid",
+        "recognizableStartMs": 310.5323,
+        "recognizableEndMs": 365.9494,
+        "readyStartMs": 310.5323,
+        "readyEndMs": 365.9494,
+        "captureMeanMs": 15.954733333333335,
+        "cadenceMeanMs": 28.472700000000007,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.jpg",
+      "round": 9,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948964184835,
+        "qpcFrequency": 10000000,
+        "processId": 158352,
+        "status": "valid",
+        "recognizableStartMs": 310.7266,
+        "recognizableEndMs": 355.89430000000004,
+        "readyStartMs": 310.7266,
+        "readyEndMs": 355.89430000000004,
+        "captureMeanMs": 15.169150000000002,
+        "cadenceMeanMs": 28.210772727272726,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.jpg",
+      "round": 9,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9948983875497,
+        "qpcFrequency": 10000000,
+        "processId": 35476,
+        "status": "valid",
+        "recognizableStartMs": 302.218,
+        "recognizableEndMs": 355.7138,
+        "readyStartMs": 302.218,
+        "readyEndMs": 355.7138,
+        "captureMeanMs": 14.009191666666661,
+        "cadenceMeanMs": 26.768909090909094,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.png",
+      "round": 9,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9949003793710,
+        "qpcFrequency": 10000000,
+        "processId": 108184,
+        "status": "valid",
+        "recognizableStartMs": 307.7674,
+        "recognizableEndMs": 350.4604,
+        "readyStartMs": 307.7674,
+        "readyEndMs": 350.4604,
+        "captureMeanMs": 14.186499999999999,
+        "cadenceMeanMs": 25.580225000000002,
+        "captures": 13,
+        "error": null
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.jpg",
+      "round": 9,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9949023116722,
+        "qpcFrequency": 10000000,
+        "processId": 139936,
+        "status": "valid",
+        "recognizableStartMs": 296.24330000000003,
+        "recognizableEndMs": 350.3901,
+        "readyStartMs": 296.24330000000003,
+        "readyEndMs": 350.3901,
+        "captureMeanMs": 14.566866666666668,
+        "cadenceMeanMs": 26.57732727272727,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "after_production",
+      "file": "fixture.png",
+      "round": 9,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9949041677037,
+        "qpcFrequency": 10000000,
+        "processId": 52880,
+        "status": "valid",
+        "recognizableStartMs": 315.3109,
+        "recognizableEndMs": 365.18510000000003,
+        "readyStartMs": 315.3109,
+        "readyEndMs": 365.18510000000003,
+        "captureMeanMs": 14.88281666666667,
+        "cadenceMeanMs": 28.30900909090909,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "before_production",
+      "file": "fixture.png",
+      "round": 9,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9949050200110,
+        "qpcFrequency": 10000000,
+        "processId": 84664,
+        "status": "valid",
+        "recognizableStartMs": 316.2599,
+        "recognizableEndMs": 361.8541,
+        "readyStartMs": 316.2599,
+        "readyEndMs": 361.8541,
+        "captureMeanMs": 16.134483333333332,
+        "cadenceMeanMs": 27.871563636363636,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.png",
+      "round": 10,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9949058615540,
+        "qpcFrequency": 10000000,
+        "processId": 108132,
+        "status": "valid",
+        "recognizableStartMs": 324.4066,
+        "recognizableEndMs": 372.0011,
+        "readyStartMs": 324.4066,
+        "readyEndMs": 372.0011,
+        "captureMeanMs": 15.089199999999996,
+        "cadenceMeanMs": 26.930500000000006,
+        "captures": 13,
+        "error": null
+      }
+    },
+    {
+      "app": "before_production",
+      "file": "fixture.jpg",
+      "round": 10,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9949077879021,
+        "qpcFrequency": 10000000,
+        "processId": 100008,
+        "status": "valid",
+        "recognizableStartMs": 341.59380000000004,
+        "recognizableEndMs": 396.9612,
+        "readyStartMs": 341.59380000000004,
+        "readyEndMs": 396.9612,
+        "captureMeanMs": 15.4421,
+        "cadenceMeanMs": 28.43508333333334,
+        "captures": 13,
+        "error": null
+      }
+    },
+    {
+      "app": "before_profiled",
+      "file": "fixture.jpg",
+      "round": 10,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9949086835187,
+        "qpcFrequency": 10000000,
+        "processId": 86548,
+        "status": "valid",
+        "recognizableStartMs": 314.4303,
+        "recognizableEndMs": 369.3501,
+        "readyStartMs": 314.4303,
+        "readyEndMs": 369.3501,
+        "captureMeanMs": 15.551391666666667,
+        "cadenceMeanMs": 28.472818181818184,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.png",
+      "round": 10,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9949106249581,
+        "qpcFrequency": 10000000,
+        "processId": 16408,
+        "status": "valid",
+        "recognizableStartMs": 323.6637,
+        "recognizableEndMs": 379.2939,
+        "readyStartMs": 323.6637,
+        "readyEndMs": 379.2939,
+        "captureMeanMs": 16.809141666666672,
+        "cadenceMeanMs": 29.397481818181816,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.png",
+      "round": 10,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9949127079013,
+        "qpcFrequency": 10000000,
+        "processId": 22684,
+        "status": "valid",
+        "recognizableStartMs": 319.0099,
+        "recognizableEndMs": 363.7509,
+        "readyStartMs": 319.0099,
+        "readyEndMs": 363.7509,
+        "captureMeanMs": 15.15570833333333,
+        "cadenceMeanMs": 28.13709090909091,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "after_production",
+      "file": "fixture.png",
+      "round": 10,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9949146701120,
+        "qpcFrequency": 10000000,
+        "processId": 86788,
+        "status": "valid",
+        "recognizableStartMs": 314.4182,
+        "recognizableEndMs": 373.75280000000004,
+        "readyStartMs": 314.4182,
+        "readyEndMs": 373.75280000000004,
+        "captureMeanMs": 16.964233333333336,
+        "cadenceMeanMs": 28.602100000000004,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_small_heap",
+      "file": "fixture.jpg",
+      "round": 10,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9949155465258,
+        "qpcFrequency": 10000000,
+        "processId": 77408,
+        "status": "valid",
+        "recognizableStartMs": 324.4228,
+        "recognizableEndMs": 376.41490000000005,
+        "readyStartMs": 324.4228,
+        "readyEndMs": 376.41490000000005,
+        "captureMeanMs": 16.470754545454543,
+        "cadenceMeanMs": 30.97278,
+        "captures": 11,
+        "error": null
+      }
+    },
+    {
+      "app": "before_production",
+      "file": "fixture.png",
+      "round": 10,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9949175890294,
+        "qpcFrequency": 10000000,
+        "processId": 169032,
+        "status": "valid",
+        "recognizableStartMs": 332.2028,
+        "recognizableEndMs": 387.1365,
+        "readyStartMs": 332.2028,
+        "readyEndMs": 387.1365,
+        "captureMeanMs": 16.46953333333333,
+        "cadenceMeanMs": 29.724263636363638,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "after_production",
+      "file": "fixture.jpg",
+      "round": 10,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9949184657595,
+        "qpcFrequency": 10000000,
+        "processId": 89540,
+        "status": "valid",
+        "recognizableStartMs": 323.8195,
+        "recognizableEndMs": 377.5998,
+        "readyStartMs": 323.8195,
+        "readyEndMs": 377.5998,
+        "captureMeanMs": 15.719558333333337,
+        "cadenceMeanMs": 27.96888181818182,
+        "captures": 12,
+        "error": null
+      }
+    },
+    {
+      "app": "dedup_original_heap",
+      "file": "fixture.jpg",
+      "round": 10,
+      "warmup": false,
+      "result": {
+        "launchQpc": 9949193440041,
+        "qpcFrequency": 10000000,
+        "processId": 36236,
+        "status": "valid",
+        "recognizableStartMs": 296.7335,
+        "recognizableEndMs": 349.404,
+        "readyStartMs": 296.7335,
+        "readyEndMs": 349.404,
+        "captureMeanMs": 15.759163636363633,
+        "cadenceMeanMs": 29.352720000000005,
+        "captures": 11,
+        "error": null
+      }
+    }
+  ],
+  "note": "Warm repeated fresh processes; animation disabled. CPU inclusive wall scopes, not GPU execution or photon timestamps. Diagnostic old/new heap comparison uses the same executable with feature-gated benchmark override."
+}

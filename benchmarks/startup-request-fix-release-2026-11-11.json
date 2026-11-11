@@ -25,20 +25,30 @@
     "timings_accepted": false
   },
   "performance": {
-    "status": "pending_quiet_machine",
+    "status": "measured",
     "gate_maximum": 10,
-    "no_speedup_claim": true,
     "rejected_cpu_preflights": [
       15,
       14.3333333333333
-    ]
+    ],
+    "measurement_artifact": "startup-request-fix-2026-11-11.json",
+    "measured_valid": 100,
+    "warmup_valid": 10,
+    "cpu_preflight_average": 6.333333333333333,
+    "later_preflight_rejected_before_cooldown": 12.3333333333333,
+    "cold_cache": false,
+    "animation": false,
+    "interpretation": "CPU scopes confirm removal of one-frame photo delay and reduction of descriptor heap creation by about12ms. Production desktop upper medians improved15.96ms JPEG and4.10ms PNG; capture brackets roughly50ms and n10 do not establish precise photon latency or a stable percentage."
   },
   "native_api_probe": {
-    "timings_discarded": true,
-    "functional_check": "D3D12 and D3D11 succeeded; D3D12 second call returned same interface pointer"
+    "functional_check": "D3D12 and D3D11 succeeded; D3D12 second call returned same interface pointer",
+    "initial_busy_functional_timing_discarded": true,
+    "measured_artifact": "native-d3d-device-2026-11-11.json",
+    "fresh_processes_per_api": 10,
+    "d3d12_first_median_ms": 160.8598,
+    "d3d12_held_second_median_ms": 0.28445
   },
   "limitations": [
-    "Performance A/B awaits quiet computer",
     "No cold-cache or NAS measurements",
     "No native 4K/multi-monitor acceptance in this run",
     "Stable user-settings GUI not launched after deployment; identical production binary passed isolated pixel pilot"

@@ -1,0 +1,298 @@
+﻿{
+    "timestamp":  "2026-11-11T20:14:13.0866931+01:00",
+    "cpu_preflight_average":  10,
+    "probe_sha256":  "754F6FE9763634FB0D1302A92B8BB51EAF72DB4E243B387E5A0BCE8662EEBD7A",
+    "probe_source_sha256":  "ED5BF90EF2091D2108BA5590BC64B0A0003941CA4E26D8EBBD7F3FF96E6EEA75",
+    "display_adapters":  [
+                             {
+                                 "Name":  "NVIDIA GeForce RTX 4090",
+                                 "DriverVersion":  "32.0.16.1742"
+                             }
+                         ],
+    "cache":  "Fresh process per trial; uncontrolled warmed OS cache; no system cache changes",
+    "method":  "Direct native API; default hardware adapter; feature level11_0; no debug flag; no window/renderer/shader creation. Second call while first device is still alive. API timings exclude process launch and include native driver initialization inside the call.",
+    "summary":  [
+                    {
+                        "held_device_second_call_median_ms":  0.284450,
+                        "first_device_median_ms":  160.859800,
+                        "n":  10,
+                        "all_second_calls_same_pointer":  true,
+                        "library_median_ms":  0.410600,
+                        "api":  "d3d12"
+                    },
+                    {
+                        "held_device_second_call_median_ms":  18.365200,
+                        "first_device_median_ms":  141.189000,
+                        "n":  10,
+                        "all_second_calls_same_pointer":  false,
+                        "library_median_ms":  2.236200,
+                        "api":  "d3d11"
+                    }
+                ],
+    "trials":  [
+                   {
+                       "result":  {
+                                      "api":  "d3d11",
+                                      "load_library_ms":  2.125400,
+                                      "first_device_ms":  144.189900,
+                                      "second_device_while_first_alive_ms":  29.066800,
+                                      "same_interface_pointer":  false,
+                                      "pid":  143892
+                                  },
+                       "round":  0,
+                       "warmup":  true
+                   },
+                   {
+                       "result":  {
+                                      "api":  "d3d12",
+                                      "load_library_ms":  0.421600,
+                                      "first_device_ms":  156.639400,
+                                      "second_device_while_first_alive_ms":  0.287200,
+                                      "same_interface_pointer":  true,
+                                      "pid":  142052
+                                  },
+                       "round":  0,
+                       "warmup":  true
+                   },
+                   {
+                       "result":  {
+                                      "api":  "d3d12",
+                                      "load_library_ms":  0.410700,
+                                      "first_device_ms":  160.988500,
+                                      "second_device_while_first_alive_ms":  0.370700,
+                                      "same_interface_pointer":  true,
+                                      "pid":  146880
+                                  },
+                       "round":  1,
+                       "warmup":  false
+                   },
+                   {
+                       "result":  {
+                                      "api":  "d3d11",
+                                      "load_library_ms":  2.179100,
+                                      "first_device_ms":  141.645600,
+                                      "second_device_while_first_alive_ms":  15.965100,
+                                      "same_interface_pointer":  false,
+                                      "pid":  160732
+                                  },
+                       "round":  1,
+                       "warmup":  false
+                   },
+                   {
+                       "result":  {
+                                      "api":  "d3d11",
+                                      "load_library_ms":  2.210400,
+                                      "first_device_ms":  148.030800,
+                                      "second_device_while_first_alive_ms":  17.028100,
+                                      "same_interface_pointer":  false,
+                                      "pid":  75176
+                                  },
+                       "round":  2,
+                       "warmup":  false
+                   },
+                   {
+                       "result":  {
+                                      "api":  "d3d12",
+                                      "load_library_ms":  0.419200,
+                                      "first_device_ms":  160.731100,
+                                      "second_device_while_first_alive_ms":  0.270700,
+                                      "same_interface_pointer":  true,
+                                      "pid":  146116
+                                  },
+                       "round":  2,
+                       "warmup":  false
+                   },
+                   {
+                       "result":  {
+                                      "api":  "d3d11",
+                                      "load_library_ms":  2.227200,
+                                      "first_device_ms":  144.619300,
+                                      "second_device_while_first_alive_ms":  20.971600,
+                                      "same_interface_pointer":  false,
+                                      "pid":  152372
+                                  },
+                       "round":  3,
+                       "warmup":  false
+                   },
+                   {
+                       "result":  {
+                                      "api":  "d3d12",
+                                      "load_library_ms":  0.404900,
+                                      "first_device_ms":  158.901900,
+                                      "second_device_while_first_alive_ms":  0.306400,
+                                      "same_interface_pointer":  true,
+                                      "pid":  53120
+                                  },
+                       "round":  3,
+                       "warmup":  false
+                   },
+                   {
+                       "result":  {
+                                      "api":  "d3d12",
+                                      "load_library_ms":  0.410500,
+                                      "first_device_ms":  165.216100,
+                                      "second_device_while_first_alive_ms":  0.282400,
+                                      "same_interface_pointer":  true,
+                                      "pid":  111104
+                                  },
+                       "round":  4,
+                       "warmup":  false
+                   },
+                   {
+                       "result":  {
+                                      "api":  "d3d11",
+                                      "load_library_ms":  2.519700,
+                                      "first_device_ms":  140.857600,
+                                      "second_device_while_first_alive_ms":  18.511200,
+                                      "same_interface_pointer":  false,
+                                      "pid":  38552
+                                  },
+                       "round":  4,
+                       "warmup":  false
+                   },
+                   {
+                       "result":  {
+                                      "api":  "d3d11",
+                                      "load_library_ms":  2.245200,
+                                      "first_device_ms":  140.761700,
+                                      "second_device_while_first_alive_ms":  16.537300,
+                                      "same_interface_pointer":  false,
+                                      "pid":  112312
+                                  },
+                       "round":  5,
+                       "warmup":  false
+                   },
+                   {
+                       "result":  {
+                                      "api":  "d3d12",
+                                      "load_library_ms":  0.410000,
+                                      "first_device_ms":  177.452700,
+                                      "second_device_while_first_alive_ms":  0.267500,
+                                      "same_interface_pointer":  true,
+                                      "pid":  85312
+                                  },
+                       "round":  5,
+                       "warmup":  false
+                   },
+                   {
+                       "result":  {
+                                      "api":  "d3d11",
+                                      "load_library_ms":  2.292900,
+                                      "first_device_ms":  140.966900,
+                                      "second_device_while_first_alive_ms":  18.219200,
+                                      "same_interface_pointer":  false,
+                                      "pid":  93692
+                                  },
+                       "round":  6,
+                       "warmup":  false
+                   },
+                   {
+                       "result":  {
+                                      "api":  "d3d12",
+                                      "load_library_ms":  0.393400,
+                                      "first_device_ms":  165.983200,
+                                      "second_device_while_first_alive_ms":  0.281400,
+                                      "same_interface_pointer":  true,
+                                      "pid":  170000
+                                  },
+                       "round":  6,
+                       "warmup":  false
+                   },
+                   {
+                       "result":  {
+                                      "api":  "d3d12",
+                                      "load_library_ms":  0.434600,
+                                      "first_device_ms":  163.592700,
+                                      "second_device_while_first_alive_ms":  0.313700,
+                                      "same_interface_pointer":  true,
+                                      "pid":  144108
+                                  },
+                       "round":  7,
+                       "warmup":  false
+                   },
+                   {
+                       "result":  {
+                                      "api":  "d3d11",
+                                      "load_library_ms":  2.343300,
+                                      "first_device_ms":  140.490200,
+                                      "second_device_while_first_alive_ms":  22.904500,
+                                      "same_interface_pointer":  false,
+                                      "pid":  168184
+                                  },
+                       "round":  7,
+                       "warmup":  false
+                   },
+                   {
+                       "result":  {
+                                      "api":  "d3d11",
+                                      "load_library_ms":  2.076900,
+                                      "first_device_ms":  140.429300,
+                                      "second_device_while_first_alive_ms":  17.319700,
+                                      "same_interface_pointer":  false,
+                                      "pid":  61764
+                                  },
+                       "round":  8,
+                       "warmup":  false
+                   },
+                   {
+                       "result":  {
+                                      "api":  "d3d12",
+                                      "load_library_ms":  0.409400,
+                                      "first_device_ms":  157.041300,
+                                      "second_device_while_first_alive_ms":  0.272700,
+                                      "same_interface_pointer":  true,
+                                      "pid":  161240
+                                  },
+                       "round":  8,
+                       "warmup":  false
+                   },
+                   {
+                       "result":  {
+                                      "api":  "d3d12",
+                                      "load_library_ms":  0.420400,
+                                      "first_device_ms":  159.630100,
+                                      "second_device_while_first_alive_ms":  0.323300,
+                                      "same_interface_pointer":  true,
+                                      "pid":  5940
+                                  },
+                       "round":  9,
+                       "warmup":  false
+                   },
+                   {
+                       "result":  {
+                                      "api":  "d3d11",
+                                      "load_library_ms":  2.615800,
+                                      "first_device_ms":  150.593800,
+                                      "second_device_while_first_alive_ms":  19.473800,
+                                      "same_interface_pointer":  false,
+                                      "pid":  49148
+                                  },
+                       "round":  9,
+                       "warmup":  false
+                   },
+                   {
+                       "result":  {
+                                      "api":  "d3d11",
+                                      "load_library_ms":  2.145100,
+                                      "first_device_ms":  141.411100,
+                                      "second_device_while_first_alive_ms":  22.739200,
+                                      "same_interface_pointer":  false,
+                                      "pid":  87476
+                                  },
+                       "round":  10,
+                       "warmup":  false
+                   },
+                   {
+                       "result":  {
+                                      "api":  "d3d12",
+                                      "load_library_ms":  0.464400,
+                                      "first_device_ms":  159.320600,
+                                      "second_device_while_first_alive_ms":  0.286500,
+                                      "same_interface_pointer":  true,
+                                      "pid":  129732
+                                  },
+                       "round":  10,
+                       "warmup":  false
+                   }
+               ]
+}
