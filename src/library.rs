@@ -4,7 +4,10 @@ use crate::{
     files,
     privacy::PrivacySnapshot,
     settings::SlideshowSource,
-    slideshow::{DeleteAction, MixedSlideshow, SourceProgress, update_catalog_delete},
+    slideshow::{
+        DeleteAction, MixedSlideshow, PlaybackPreview, PreviewPhoto, SourceProgress,
+        update_catalog_delete,
+    },
     slideshow_options::SlideshowOrder,
 };
 use eframe::egui;
@@ -104,6 +107,10 @@ pub enum Command {
     UndoDelete(PathBuf, Vec<PathBuf>),
     CommitDelete(PathBuf, Vec<PathBuf>),
     ReadSourceProgress(Vec<PathBuf>),
+    PlaybackPreview {
+        before: usize,
+        after: usize,
+    },
     GalleryFolderSnapshot {
         path: Option<PathBuf>,
         sort: Sort,
@@ -112,6 +119,11 @@ pub enum Command {
     ResetSource(PathBuf),
     Favorites(Vec<PathBuf>),
     Step(i64),
+    StepPreview {
+        version: u64,
+        current: PreviewPhoto,
+        target: PreviewPhoto,
+    },
     Jump(u64),
     GalleryJump {
         path: PathBuf,
@@ -126,6 +138,11 @@ pub enum Command {
 pub struct Reply {
     pub id: u64,
     pub result: Result<View, String>,
+}
+pub struct PreviewReply {
+    pub id: u64,
+    pub version: u64,
+    pub result: Result<PlaybackPreview, String>,
 }
 pub struct View {
     pub source_progress: Vec<SourceProgress>,
@@ -142,6 +159,7 @@ pub struct Worker {
     pub tx: mpsc::Sender<(u64, Command)>,
     pub rx: mpsc::Receiver<Reply>,
     pub source_progress_rx: mpsc::Receiver<(u64, Vec<SourceProgress>)>,
+    pub playback_preview_rx: mpsc::Receiver<PreviewReply>,
     pub gallery_folder_rx: mpsc::Receiver<(u64, crate::gallery::Source)>,
     pub progress: Arc<std::sync::atomic::AtomicU64>,
     pub cancel: Arc<AtomicBool>,
@@ -238,6 +256,114 @@ fn load_cursor(root: &Path) -> u64 {
     crate::slideshow::load_cursor(root).unwrap_or(0)
 }
 impl Session {
+    fn playback_preview(
+        &self,
+        before: usize,
+        after: usize,
+        policy: &RwLock<PrivacySnapshot>,
+    ) -> anyhow::Result<PlaybackPreview> {
+        if let Session::Mixed(mixed) = self {
+            return mixed.preview(before, after, policy);
+        }
+        let before = before.min(127);
+        let after = after.min(127 - before);
+        let (root, len, current, catalog): (&PathBuf, u64, u64, bool) = match self {
+            Session::Folder { root, entries, pos } => {
+                (root, entries.len() as u64, *pos as u64, false)
+            }
+            Session::Index { root, db, pos } => (root, db.len(), *pos, true),
+            _ => anyhow::bail!("Žádná aktivní knihovna"),
+        };
+        anyhow::ensure!(len > 0, "Žádné fotografie");
+        let get = |pos: u64| -> anyhow::Result<Option<PathBuf>> {
+            match self {
+                Session::Folder { entries, .. } => {
+                    Ok(entries.get(pos as usize).map(|e| e.path.clone()))
+                }
+                Session::Index { db, .. } => db.get(pos),
+                _ => unreachable!(),
+            }
+        };
+        let path = get(current)?
+            .filter(|p| allowed(policy, p))
+            .ok_or_else(|| anyhow::anyhow!("Aktuální fotografie není dostupná"))?;
+        let mut previous = Vec::new();
+        let mut next = Vec::new();
+        for (direction, limit, out) in [(-1i64, before, &mut previous), (1, after, &mut next)] {
+            let mut pos = current;
+            for _ in 0..limit {
+                let mut found = None;
+                for _ in 0..len {
+                    pos = if direction < 0 {
+                        (pos + len - 1) % len
+                    } else {
+                        (pos + 1) % len
+                    };
+                    if let Some(path) = get(pos)?
+                        && allowed(policy, &path)
+                    {
+                        found = Some((pos, path));
+                        break;
+                    }
+                    // Folder stepping does not skip locked paths.
+                    if !catalog {
+                        break;
+                    }
+                }
+                let Some((position, path)) = found else { break };
+                out.push(PreviewPhoto {
+                    path,
+                    root: root.clone(),
+                    position,
+                    offset: 0,
+                });
+            }
+        }
+        previous.reverse();
+        let current_index = previous.len();
+        let mut photos = previous;
+        photos.push(PreviewPhoto {
+            path,
+            root: root.clone(),
+            position: current,
+            offset: 0,
+        });
+        photos.extend(next);
+        for (i, photo) in photos.iter_mut().enumerate() {
+            photo.offset = i as i32 - current_index as i32;
+        }
+        Ok(PlaybackPreview {
+            photos,
+            current_index,
+        })
+    }
+    fn advance_preview(
+        &mut self,
+        delta: i64,
+        policy: &RwLock<PrivacySnapshot>,
+    ) -> anyhow::Result<()> {
+        let direction = delta.signum();
+        for _ in 0..delta.unsigned_abs() {
+            match self {
+                Session::Folder { entries, pos, .. } if !entries.is_empty() => {
+                    *pos = ((*pos as i64 + direction).rem_euclid(entries.len() as i64)) as usize
+                }
+                Session::Index { db, pos, root } if !db.is_empty() => {
+                    *pos = ((*pos as i64 + direction).rem_euclid(db.len() as i64)) as u64;
+                    for _ in 0..db.len() {
+                        if db.get(*pos)?.is_some_and(|p| allowed(policy, &p)) {
+                            break;
+                        }
+                        *pos = ((*pos as i64 + direction).rem_euclid(db.len() as i64)) as u64;
+                    }
+                    save_cursor(root, *pos);
+                }
+                Session::Mixed(mixed) => mixed.step(direction, policy)?,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
     fn skip_locked(
         &mut self,
         policy: &RwLock<PrivacySnapshot>,
@@ -325,6 +451,7 @@ impl Worker {
         let (tx, commands) = mpsc::channel::<(u64, Command)>();
         let (results, rx) = mpsc::channel();
         let (source_progress_tx, source_progress_rx) = mpsc::channel();
+        let (playback_preview_tx, playback_preview_rx) = mpsc::channel();
         let (gallery_folder_tx, gallery_folder_rx) = mpsc::channel();
         let progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let scan_progress = progress.clone();
@@ -334,11 +461,29 @@ impl Worker {
             .name("photo-library".into())
             .spawn(move || {
                 let mut session = Session::Empty;
+                let mut session_version = 0u64;
                 let mut deleted_folder_entries: std::collections::HashMap<
                     PathBuf,
                     (PathBuf, Entry, usize),
                 > = std::collections::HashMap::new();
-                for (id, command) in commands {
+                let mut pending = None;
+                loop {
+                    let Some((mut id, mut command)) =
+                        pending.take().or_else(|| commands.recv().ok())
+                    else {
+                        break;
+                    };
+                    if matches!(&command, Command::PlaybackPreview { .. }) {
+                        while let Ok((next_id, next)) = commands.try_recv() {
+                            if matches!(&next, Command::PlaybackPreview { .. }) {
+                                id = next_id;
+                                command = next;
+                            } else {
+                                pending = Some((next_id, next));
+                                break;
+                            }
+                        }
+                    }
                     let command = match command {
                         Command::GalleryGuarded(command, ack) => {
                             if ack.into_inner().map_or(true, |ack| ack.recv().is_err()) {
@@ -353,6 +498,23 @@ impl Worker {
                         }
                         command => command,
                     };
+                    if let Command::PlaybackPreview { before, after } = &command {
+                        let result = session
+                            .playback_preview(*before, *after, &policy)
+                            .map_err(|e| e.to_string());
+                        if playback_preview_tx
+                            .send(PreviewReply {
+                                id,
+                                version: session_version,
+                                result,
+                            })
+                            .is_err()
+                        {
+                            break;
+                        }
+                        ctx.request_repaint();
+                        continue;
+                    }
                     if let Command::GalleryFolderSnapshot {
                         path,
                         sort,
@@ -448,6 +610,66 @@ impl Worker {
                         ctx.request_repaint();
                         continue;
                     }
+                    let command = if let Command::StepPreview {
+                        version,
+                        current,
+                        target,
+                    } = command
+                    {
+                        let valid = (|| -> anyhow::Result<i64> {
+                            anyhow::ensure!(version == session_version, "Náhled již není aktuální");
+                            let offset = target.offset as i64;
+                            anyhow::ensure!(
+                                (-127..=127).contains(&offset),
+                                "Neplatný posun náhledu"
+                            );
+                            let check = session.playback_preview(
+                                (-offset).max(0) as usize,
+                                offset.max(0) as usize,
+                                &policy,
+                            )?;
+                            let actual = &check.photos[check.current_index];
+                            anyhow::ensure!(
+                                actual.path == current.path
+                                    && actual.root == current.root
+                                    && actual.position == current.position,
+                                "Aktuální fotografie se změnila"
+                            );
+                            anyhow::ensure!(
+                                check.photos.iter().any(|p| p.offset == target.offset
+                                    && p.path == target.path
+                                    && p.root == target.root
+                                    && p.position == target.position),
+                                "Cíl náhledu se změnil"
+                            );
+                            Ok(offset)
+                        })();
+                        match valid {
+                            Ok(delta) => {
+                                session_version = session_version.wrapping_add(1);
+                                let result = session
+                                    .advance_preview(delta, &policy)
+                                    .and_then(|_| session.view(&policy))
+                                    .map_err(|error| error.to_string());
+                                if results.send(Reply { id, result }).is_err() {
+                                    break;
+                                }
+                                ctx.request_repaint();
+                                continue;
+                            }
+                            Err(error) => {
+                                let _ = results.send(Reply {
+                                    id,
+                                    result: Err(error.to_string()),
+                                });
+                                ctx.request_repaint();
+                                continue;
+                            }
+                        }
+                    } else {
+                        command
+                    };
+                    session_version = session_version.wrapping_add(1);
                     let direction = if matches!(&command,Command::Step(d) if *d<0) {
                         -1
                     } else {
@@ -869,6 +1091,9 @@ impl Worker {
                                     }
                                 }
                             }
+                            Command::PlaybackPreview { .. } | Command::StepPreview { .. } => {
+                                unreachable!("handled before navigation")
+                            }
                             Command::GalleryGuarded(..) => {
                                 unreachable!("handled before navigation")
                             }
@@ -936,9 +1161,122 @@ impl Worker {
             tx,
             rx,
             source_progress_rx,
+            playback_preview_rx,
             gallery_folder_rx,
             progress,
             cancel,
         }
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn preview_step_rejects_stale_version_then_advances_atomically() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for i in 0..4 {
+            std::fs::write(root.join(format!("{i}.jpg")), b"x").unwrap();
+        }
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            folders: vec![],
+            unlocked: false,
+        }));
+        let worker = Worker::new(egui::Context::default(), policy);
+        worker
+            .tx
+            .send((1, Command::Open(root.clone(), Sort::Name, false)))
+            .unwrap();
+        worker
+            .rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .result
+            .unwrap();
+        worker
+            .tx
+            .send((
+                2,
+                Command::PlaybackPreview {
+                    before: 0,
+                    after: 2,
+                },
+            ))
+            .unwrap();
+        let first = worker
+            .playback_preview_rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+        let first_preview = first.result.unwrap();
+        let original = first_preview.photos[first_preview.current_index].clone();
+        let target = first_preview.photos[first_preview.current_index + 2].clone();
+        worker.tx.send((3, Command::Step(1))).unwrap();
+        let current = worker
+            .rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .result
+            .unwrap()
+            .path;
+        worker
+            .tx
+            .send((
+                4,
+                Command::StepPreview {
+                    version: first.version,
+                    current: original,
+                    target,
+                },
+            ))
+            .unwrap();
+        assert!(
+            worker
+                .rx
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .result
+                .is_err()
+        );
+        worker
+            .tx
+            .send((
+                5,
+                Command::PlaybackPreview {
+                    before: 0,
+                    after: 2,
+                },
+            ))
+            .unwrap();
+        let second = worker
+            .playback_preview_rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+        let preview = second.result.unwrap();
+        assert_eq!(
+            Some(preview.photos[preview.current_index].path.clone()),
+            current
+        );
+        let target = preview.photos[preview.current_index + 2].clone();
+        worker
+            .tx
+            .send((
+                6,
+                Command::StepPreview {
+                    version: second.version,
+                    current: preview.photos[preview.current_index].clone(),
+                    target: target.clone(),
+                },
+            ))
+            .unwrap();
+        let view = worker
+            .rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .result
+            .unwrap();
+        assert_eq!(view.path, Some(target.path));
     }
 }

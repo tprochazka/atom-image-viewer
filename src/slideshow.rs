@@ -208,6 +208,32 @@ impl ReplayQueue {
         Ok(Some(photo))
     }
 }
+/// An exact relative playback position, not the browsing order of source indexes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreviewPhoto {
+    pub path: PathBuf,
+    pub root: PathBuf,
+    pub position: u64,
+    pub offset: i32,
+}
+#[derive(Clone, Debug)]
+pub struct PlaybackPreview {
+    pub photos: Vec<PreviewPhoto>,
+    pub current_index: usize,
+}
+impl PreviewPhoto {
+    fn from_photo(photo: &Photo, offset: i32) -> Self {
+        Self {
+            path: photo.path.clone(),
+            root: photo.root.clone(),
+            position: photo.position,
+            offset,
+        }
+    }
+}
+fn visible_photo(photo: &Photo, policy: &RwLock<PrivacySnapshot>) -> bool {
+    allowed(policy, &photo.root) && allowed(policy, &photo.path) && photo.path.is_file()
+}
 pub struct MixedSlideshow {
     sources: Vec<Source>,
     history: VecDeque<Photo>,
@@ -622,6 +648,136 @@ impl MixedSlideshow {
             }
         }
         Ok(())
+    }
+    /// Inspect a bounded playback sequence without advancing cursors, scores, replay or history.
+    /// Backward entries are limited to known in-memory history; no speculative backfill.
+    pub fn preview(
+        &self,
+        before: usize,
+        after: usize,
+        policy: &RwLock<PrivacySnapshot>,
+    ) -> Result<PlaybackPreview> {
+        const LIMIT: usize = 128;
+        let before = before.min(LIMIT - 1);
+        let after = after.min(LIMIT - 1 - before);
+        let current = self
+            .history
+            .get(self.index)
+            .context("Prezentace neobsahuje fotografie")?;
+        anyhow::ensure!(
+            visible_photo(current, policy),
+            "Aktuální fotografie není dostupná"
+        );
+        let mut previous: Vec<_> = self
+            .history
+            .iter()
+            .take(self.index)
+            .rev()
+            .filter(|photo| visible_photo(photo, policy))
+            .take(before)
+            .collect();
+        previous.reverse();
+        let mut photos: Vec<_> = previous
+            .iter()
+            .enumerate()
+            .map(|(i, photo)| PreviewPhoto::from_photo(photo, i as i32 - previous.len() as i32))
+            .collect();
+        let current_index = photos.len();
+        photos.push(PreviewPhoto::from_photo(current, 0));
+        let mut remaining = after;
+        for photo in self.history.iter().skip(self.index + 1) {
+            if remaining == 0 {
+                break;
+            }
+            if visible_photo(photo, policy) {
+                let offset = (photos.len() - current_index) as i32;
+                photos.push(PreviewPhoto::from_photo(photo, offset));
+                remaining -= 1;
+            }
+        }
+        if remaining > 0
+            && let Some(queue) = &self.replay
+        {
+            let mut stmt = queue
+                .db
+                .prepare("SELECT photo FROM replay WHERE id >= ?1 AND id < ?2 ORDER BY id")?;
+            let mut rows = stmt.query(rusqlite::params![queue.front, queue.back])?;
+            while remaining > 0 {
+                let Some(row) = rows.next()? else { break };
+                let bytes: Vec<u8> = row.get(0)?;
+                let photo: Photo = serde_json::from_slice(&bytes)?;
+                if self.sources.iter().any(|s| s.root == photo.root)
+                    && visible_photo(&photo, policy)
+                {
+                    let offset = (photos.len() - current_index) as i32;
+                    photos.push(PreviewPhoto::from_photo(&photo, offset));
+                    remaining -= 1;
+                }
+            }
+        }
+        let mut scores: Vec<i64> = self.sources.iter().map(|s| s.score).collect();
+        let mut last: Vec<Option<u64>> = self.sources.iter().map(|s| s.last).collect();
+        while remaining > 0 {
+            let mut eligible: Vec<usize> = self
+                .sources
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| s.weight > 0 && !s.db.is_empty() && allowed(policy, &s.root))
+                .map(|(i, _)| i)
+                .collect();
+            let chosen = loop {
+                let Some(&winner) = eligible.iter().max_by(|&&a, &&b| {
+                    (scores[a] + self.sources[a].weight as i64)
+                        .cmp(&(scores[b] + self.sources[b].weight as i64))
+                        .then_with(|| b.cmp(&a))
+                }) else {
+                    break None;
+                };
+                let source = &self.sources[winner];
+                let len = source.db.len();
+                let start = last[winner].map(|n| (n % len + 1) % len).unwrap_or(0);
+                let mut candidate = None;
+                for n in 0..len {
+                    let pos = (start + n) % len;
+                    match source.db.get(pos) {
+                        Ok(Some(path)) if allowed(policy, &path) && path.is_file() => {
+                            candidate = Some((pos, path));
+                            break;
+                        }
+                        Err(_) => break,
+                        _ => {}
+                    }
+                }
+                if let Some((pos, path)) = candidate {
+                    break Some((winner, pos, path));
+                }
+                eligible.retain(|i| *i != winner);
+            };
+            let Some((winner, pos, path)) = chosen else {
+                break;
+            };
+            let sum: i64 = eligible
+                .iter()
+                .map(|i| self.sources[*i].weight as i64)
+                .sum();
+            for i in eligible {
+                scores[i] += self.sources[i].weight as i64;
+            }
+            scores[winner] -= sum;
+            last[winner] = Some(pos);
+            let offset = (photos.len() - current_index) as i32;
+            photos.push(PreviewPhoto {
+                path,
+                root: self.sources[winner].root.clone(),
+                position: pos,
+                offset,
+            });
+            remaining -= 1;
+        }
+        Ok(PlaybackPreview {
+            photos,
+            current_index,
+        })
     }
     pub fn view(&self, policy: &RwLock<PrivacySnapshot>) -> Result<MixedView> {
         let Some(p) = self.history.get(self.index) else {
@@ -1092,6 +1248,225 @@ mod tests {
         assert_eq!(load_cursor(&roots[1]), before);
         mix.jump_path(&target, &policy).unwrap();
         assert_eq!(mix.view(&policy).unwrap().path, Some(target));
+        cleanup(&roots);
+    }
+    fn assert_preview_matches_steps(weights: [u32; 2], random: bool, backwards: usize) {
+        let (_dir, roots) = fixture();
+        let policy = policy();
+        let mut mix = open(&roots, weights, &policy);
+        if random {
+            for source in &mut mix.sources {
+                source.db.reorder(CatalogOrder::Shuffle, false).unwrap();
+            }
+        }
+        for _ in 0..24 {
+            mix.step(1, &policy).unwrap();
+        }
+        for _ in 0..backwards {
+            mix.step(-1, &policy).unwrap();
+        }
+        let cursors: Vec<_> = roots.iter().map(|r| load_cursor(r)).collect();
+        let state: Vec<_> = mix.sources.iter().map(|s| (s.score, s.last)).collect();
+        let history_len = mix.history.len();
+        let index = mix.index;
+        let preview = mix.preview(5, 12, &policy).unwrap();
+        assert_eq!(
+            roots.iter().map(|r| load_cursor(r)).collect::<Vec<_>>(),
+            cursors
+        );
+        assert_eq!(
+            mix.sources
+                .iter()
+                .map(|s| (s.score, s.last))
+                .collect::<Vec<_>>(),
+            state
+        );
+        assert_eq!((mix.history.len(), mix.index), (history_len, index));
+        let future: Vec<_> = preview
+            .photos
+            .iter()
+            .skip(preview.current_index + 1)
+            .map(|p| (p.root.clone(), p.path.clone(), p.position))
+            .collect();
+        for expected in future {
+            mix.step(1, &policy).unwrap();
+            let actual = mix.view(&policy).unwrap();
+            assert_eq!(
+                (actual.root, actual.path.unwrap(), actual.position),
+                expected
+            );
+        }
+        cleanup(&roots);
+    }
+    #[test]
+    fn preview_64_large_catalog_is_bounded_and_preserves_cursor_bytes() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        for i in 0..65 {
+            std::fs::write(root.join(format!("{i:06}.jpg")), b"x").unwrap();
+        }
+        let mut connection = rusqlite::Connection::open(root.join(".lumenview.sqlite")).unwrap();
+        connection.execute_batch("PRAGMA application_id=1280721729; PRAGMA user_version=1; CREATE TABLE entries(id INTEGER PRIMARY KEY,path BLOB NOT NULL UNIQUE); CREATE TABLE ordering(position INTEGER PRIMARY KEY,entry_id INTEGER NOT NULL); CREATE INDEX ordering_entry ON ordering(entry_id);").unwrap();
+        let tx = connection.transaction().unwrap();
+        {
+            let mut e = tx
+                .prepare("INSERT INTO entries(id,path) VALUES(?1,?2)")
+                .unwrap();
+            let mut o = tx
+                .prepare("INSERT INTO ordering(position,entry_id) VALUES(?1,?1)")
+                .unwrap();
+            for i in 0..262_144i64 {
+                let name = format!("{i:06}.jpg");
+                #[cfg(windows)]
+                let bytes: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
+                #[cfg(unix)]
+                let bytes: Vec<u8> = name.as_bytes().to_vec();
+                e.execute(rusqlite::params![i, bytes]).unwrap();
+                o.execute([i]).unwrap();
+            }
+        }
+        tx.commit().unwrap();
+        drop(connection);
+        let db = Catalog::open(&root).unwrap();
+        save_cursor(&root, 0).unwrap();
+        let cursor_before = std::fs::read(cursor_path(&root)).unwrap();
+        let mix = MixedSlideshow {
+            sources: vec![Source {
+                root: root.clone(),
+                db,
+                weight: 1,
+                score: 0,
+                reverse_score: 0,
+                reverse_frontier: None,
+                last: Some(0),
+                order: SlideshowOrder::Name,
+                descending: false,
+            }],
+            history: VecDeque::from([Photo {
+                root: root.clone(),
+                path: root.join("000000.jpg"),
+                position: 0,
+            }]),
+            index: 0,
+            replay: None,
+        };
+        let db_ptr = &mix.sources[0].db as *const Catalog;
+        let start = std::time::Instant::now();
+        let preview = mix.preview(0, 64, &policy()).unwrap();
+        let elapsed = start.elapsed();
+        assert_eq!(preview.photos.len(), 65);
+        assert_eq!(preview.photos.last().unwrap().position, 64);
+        assert_eq!(&mix.sources[0].db as *const Catalog, db_ptr);
+        assert_eq!(std::fs::read(cursor_path(&root)).unwrap(), cursor_before);
+        println!(
+            "64 preview steps over 262144 catalog records: wall={:.3} ms; open connections=1 retained, no reopen by preview",
+            elapsed.as_secs_f64() * 1000.0
+        );
+        cleanup(&[root]);
+    }
+    #[test]
+    fn preview_order_starts_with_exact_weighted_round_robin() {
+        let (_dir, roots) = fixture();
+        let policy = policy();
+        for (weights, expected) in [
+            ([1, 1], vec![(0, 0), (1, 0), (0, 1), (1, 1)]),
+            ([2, 1], vec![(0, 0), (1, 0), (0, 1), (0, 2), (1, 1)]),
+        ] {
+            cleanup(&roots);
+            let mix = open(&roots, weights, &policy);
+            let preview = mix.preview(0, expected.len() - 1, &policy).unwrap();
+            let actual: Vec<_> = preview
+                .photos
+                .iter()
+                .map(|p| (roots.iter().position(|r| r == &p.root).unwrap(), p.position))
+                .collect();
+            assert_eq!(actual, expected);
+        }
+        cleanup(&roots);
+    }
+    #[test]
+    fn preview_tracks_weighted_scheduler_and_saved_random_order() {
+        for weights in [[1, 1], [2, 1]] {
+            assert_preview_matches_steps(weights, false, 0);
+            assert_preview_matches_steps(weights, false, 7);
+        }
+        assert_preview_matches_steps([2, 1], true, 4);
+    }
+    #[test]
+    fn preview_spilled_replay_and_missing_files_are_exact_without_mutation() {
+        let (_dir, roots) = fixture();
+        let policy = policy();
+        let mut mix = open(&roots, [1, 1], &policy);
+        for _ in 0..550 {
+            mix.step(1, &policy).unwrap();
+        }
+        for _ in 0..520 {
+            mix.step(-1, &policy).unwrap();
+        }
+        assert!(mix.replay.is_some());
+        for _ in 0..500 {
+            mix.step(1, &policy).unwrap();
+        }
+        assert!(mix.replay.is_some());
+        let front = mix.replay.as_ref().unwrap().front;
+        let cursors: Vec<_> = roots.iter().map(|r| load_cursor(r)).collect();
+        let preview = mix.preview(2, 80, &policy).unwrap();
+        assert_eq!(mix.replay.as_ref().unwrap().front, front);
+        assert_eq!(
+            roots.iter().map(|r| load_cursor(r)).collect::<Vec<_>>(),
+            cursors
+        );
+        for expected in preview.photos.iter().skip(preview.current_index + 1) {
+            mix.step(1, &policy).unwrap();
+            let actual = mix.view(&policy).unwrap();
+            assert_eq!(
+                (actual.root, actual.path.unwrap(), actual.position),
+                (
+                    expected.root.clone(),
+                    expected.path.clone(),
+                    expected.position
+                )
+            );
+        }
+        cleanup(&roots);
+    }
+    #[test]
+    fn preview_skips_locked_and_missing_future_candidates() {
+        let (_dir, roots) = fixture();
+        let policy = policy();
+        let mut mix = open(&roots, [1, 1], &policy);
+        let current = mix.view(&policy).unwrap();
+        let other = roots.iter().find(|r| **r != current.root).unwrap().clone();
+        let deleted = mix
+            .sources
+            .iter()
+            .find(|s| s.root == current.root)
+            .unwrap()
+            .db
+            .get(1)
+            .unwrap()
+            .unwrap();
+        std::fs::remove_file(&deleted).unwrap();
+        *policy.write().unwrap() = PrivacySnapshot {
+            folders: vec![other],
+            unlocked: false,
+        };
+        let before: Vec<_> = roots.iter().map(|r| load_cursor(r)).collect();
+        let preview = mix.preview(0, 6, &policy).unwrap();
+        assert!(
+            preview
+                .photos
+                .iter()
+                .all(|p| p.root == current.root && p.path != deleted)
+        );
+        assert_eq!(
+            roots.iter().map(|r| load_cursor(r)).collect::<Vec<_>>(),
+            before
+        );
+        for photo in preview.photos.iter().skip(1) {
+            mix.step(1, &policy).unwrap();
+            assert_eq!(mix.view(&policy).unwrap().path, Some(photo.path.clone()));
+        }
         cleanup(&roots);
     }
     #[test]
