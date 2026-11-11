@@ -287,13 +287,20 @@ impl Session {
         let path = get(current)?
             .filter(|p| allowed(policy, p))
             .ok_or_else(|| anyhow::anyhow!("Aktuální fotografie není dostupná"))?;
+        let mut budget = crate::slideshow::PreviewBudget::new();
         let mut previous = Vec::new();
         let mut next = Vec::new();
         for (direction, limit, out) in [(-1i64, before, &mut previous), (1, after, &mut next)] {
             let mut pos = current;
             for _ in 0..limit {
+                if budget.truncated {
+                    break;
+                }
                 let mut found = None;
                 for _ in 0..len {
+                    if !budget.take() {
+                        break;
+                    }
                     pos = if direction < 0 {
                         (pos + len - 1) % len
                     } else {
@@ -335,6 +342,7 @@ impl Session {
         Ok(PlaybackPreview {
             photos,
             current_index,
+            truncated: budget.truncated,
         })
     }
     fn advance_preview(
@@ -1174,6 +1182,56 @@ mod preview_tests {
     use super::*;
     use std::time::Duration;
 
+    #[test]
+    fn index_preview_truncates_locked_candidate_scan_without_writing_cursor() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let private = root.join("private");
+        std::fs::create_dir(&private).unwrap();
+        std::fs::write(root.join("current.jpg"), b"x").unwrap();
+        let mut conn = rusqlite::Connection::open(root.join(".lumenview.sqlite")).unwrap();
+        conn.execute_batch("PRAGMA application_id=1280721729;PRAGMA user_version=1;CREATE TABLE entries(id INTEGER PRIMARY KEY,path BLOB NOT NULL UNIQUE);CREATE TABLE ordering(position INTEGER PRIMARY KEY,entry_id INTEGER NOT NULL);CREATE INDEX ordering_entry ON ordering(entry_id);").unwrap();
+        let tx = conn.transaction().unwrap();
+        {
+            let mut entries = tx
+                .prepare("INSERT INTO entries(id,path) VALUES(?1,?2)")
+                .unwrap();
+            let mut order = tx
+                .prepare("INSERT INTO ordering(position,entry_id) VALUES(?1,?1)")
+                .unwrap();
+            for i in 0..2000i64 {
+                let name = if i == 0 {
+                    "current.jpg".to_owned()
+                } else {
+                    format!("private/{i:06}.jpg")
+                };
+                #[cfg(windows)]
+                let bytes: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
+                #[cfg(unix)]
+                let bytes: Vec<u8> = name.as_bytes().to_vec();
+                entries.execute(rusqlite::params![i, bytes]).unwrap();
+                order.execute([i]).unwrap();
+            }
+        }
+        tx.commit().unwrap();
+        drop(conn);
+        let policy = RwLock::new(PrivacySnapshot {
+            folders: vec![private],
+            unlocked: false,
+        });
+        let db = Catalog::open(&root).unwrap();
+        crate::slideshow::save_cursor(&root, 7).unwrap();
+        let session = Session::Index {
+            root: root.clone(),
+            db,
+            pos: 0,
+        };
+        let preview = session.playback_preview(0, 1, &policy).unwrap();
+        assert_eq!(crate::slideshow::load_cursor(&root), Some(7));
+        assert!(preview.truncated);
+        assert_eq!(preview.photos.len(), 1);
+        assert_eq!(preview.photos[0].offset, 0);
+    }
     #[test]
     fn preview_step_rejects_stale_version_then_advances_atomically() {
         let dir = tempfile::tempdir().unwrap();

@@ -220,6 +220,7 @@ pub struct PreviewPhoto {
 pub struct PlaybackPreview {
     pub photos: Vec<PreviewPhoto>,
     pub current_index: usize,
+    pub truncated: bool,
 }
 impl PreviewPhoto {
     fn from_photo(photo: &Photo, offset: i32) -> Self {
@@ -229,6 +230,28 @@ impl PreviewPhoto {
             position: photo.position,
             offset,
         }
+    }
+}
+pub(crate) struct PreviewBudget {
+    started: std::time::Instant,
+    used: usize,
+    pub truncated: bool,
+}
+impl PreviewBudget {
+    pub fn new() -> Self {
+        Self {
+            started: std::time::Instant::now(),
+            used: 0,
+            truncated: false,
+        }
+    }
+    pub fn take(&mut self) -> bool {
+        if self.used >= 512 || self.started.elapsed() >= std::time::Duration::from_millis(20) {
+            self.truncated = true;
+            return false;
+        }
+        self.used += 1;
+        true
     }
 }
 fn visible_photo(photo: &Photo, policy: &RwLock<PrivacySnapshot>) -> bool {
@@ -668,14 +691,19 @@ impl MixedSlideshow {
             visible_photo(current, policy),
             "Aktuální fotografie není dostupná"
         );
-        let mut previous: Vec<_> = self
-            .history
-            .iter()
-            .take(self.index)
-            .rev()
-            .filter(|photo| visible_photo(photo, policy))
-            .take(before)
-            .collect();
+        let mut budget = PreviewBudget::new();
+        let mut previous = Vec::new();
+        for photo in self.history.iter().take(self.index).rev() {
+            if previous.len() == before {
+                break;
+            }
+            if !budget.take() {
+                break;
+            }
+            if visible_photo(photo, policy) {
+                previous.push(photo);
+            }
+        }
         previous.reverse();
         let mut photos: Vec<_> = previous
             .iter()
@@ -686,7 +714,10 @@ impl MixedSlideshow {
         photos.push(PreviewPhoto::from_photo(current, 0));
         let mut remaining = after;
         for photo in self.history.iter().skip(self.index + 1) {
-            if remaining == 0 {
+            if remaining == 0 || budget.truncated {
+                break;
+            }
+            if !budget.take() {
                 break;
             }
             if visible_photo(photo, policy) {
@@ -696,6 +727,7 @@ impl MixedSlideshow {
             }
         }
         if remaining > 0
+            && !budget.truncated
             && let Some(queue) = &self.replay
         {
             let mut stmt = queue
@@ -703,6 +735,9 @@ impl MixedSlideshow {
                 .prepare("SELECT photo FROM replay WHERE id >= ?1 AND id < ?2 ORDER BY id")?;
             let mut rows = stmt.query(rusqlite::params![queue.front, queue.back])?;
             while remaining > 0 {
+                if !budget.take() {
+                    break;
+                }
                 let Some(row) = rows.next()? else { break };
                 let bytes: Vec<u8> = row.get(0)?;
                 let photo: Photo = serde_json::from_slice(&bytes)?;
@@ -717,14 +752,22 @@ impl MixedSlideshow {
         }
         let mut scores: Vec<i64> = self.sources.iter().map(|s| s.score).collect();
         let mut last: Vec<Option<u64>> = self.sources.iter().map(|s| s.last).collect();
-        while remaining > 0 {
-            let mut eligible: Vec<usize> = self
-                .sources
-                .iter()
-                .enumerate()
-                .filter(|(_, s)| s.weight > 0 && !s.db.is_empty() && allowed(policy, &s.root))
-                .map(|(i, _)| i)
-                .collect();
+        while remaining > 0 && !budget.truncated {
+            let mut eligible = Vec::new();
+            for (i, source) in self.sources.iter().enumerate() {
+                if source.weight == 0 || source.db.is_empty() {
+                    continue;
+                }
+                if !budget.take() {
+                    break;
+                }
+                if allowed(policy, &source.root) {
+                    eligible.push(i);
+                }
+            }
+            if budget.truncated {
+                break;
+            }
             let chosen = loop {
                 let Some(&winner) = eligible.iter().max_by(|&&a, &&b| {
                     (scores[a] + self.sources[a].weight as i64)
@@ -738,6 +781,9 @@ impl MixedSlideshow {
                 let start = last[winner].map(|n| (n % len + 1) % len).unwrap_or(0);
                 let mut candidate = None;
                 for n in 0..len {
+                    if !budget.take() {
+                        break;
+                    }
                     let pos = (start + n) % len;
                     match source.db.get(pos) {
                         Ok(Some(path)) if allowed(policy, &path) && path.is_file() => {
@@ -750,6 +796,9 @@ impl MixedSlideshow {
                 }
                 if let Some((pos, path)) = candidate {
                     break Some((winner, pos, path));
+                }
+                if budget.truncated {
+                    break None;
                 }
                 eligible.retain(|i| *i != winner);
             };
@@ -777,6 +826,7 @@ impl MixedSlideshow {
         Ok(PlaybackPreview {
             photos,
             current_index,
+            truncated: budget.truncated,
         })
     }
     pub fn view(&self, policy: &RwLock<PrivacySnapshot>) -> Result<MixedView> {
@@ -1362,6 +1412,14 @@ mod tests {
             "64 preview steps over 262144 catalog records: wall={:.3} ms; open connections=1 retained, no reopen by preview",
             elapsed.as_secs_f64() * 1000.0
         );
+        for i in 1..65 {
+            std::fs::remove_file(root.join(format!("{i:06}.jpg"))).unwrap();
+        }
+        let limited = mix.preview(0, 1, &policy()).unwrap();
+        assert!(limited.truncated);
+        assert_eq!(limited.photos.len(), 1);
+        assert_eq!(std::fs::read(cursor_path(&root)).unwrap(), cursor_before);
+
         cleanup(&[root]);
     }
     #[test]

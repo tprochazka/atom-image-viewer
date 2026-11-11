@@ -318,6 +318,7 @@ pub enum Context {
 pub struct State {
     pub context: Context,
     pub expanded: bool,
+    playback_pending: bool,
     pub generation: u64,
     pub source: Option<Source>,
     worker: Option<Worker>,
@@ -342,6 +343,7 @@ impl Default for State {
         Self {
             context: Context::Folder,
             expanded: false,
+            playback_pending: false,
             generation: 0,
             source: None,
             worker: None,
@@ -380,6 +382,7 @@ impl State {
         self.generation = self.generation.wrapping_add(1);
         self.page = None;
         self.source = None;
+        self.playback_pending = false;
         self.requested = None;
         self.selection = None;
         self.center = true;
@@ -401,23 +404,55 @@ impl State {
     }
     pub fn begin_playback(&mut self) {
         self.generation = self.generation.wrapping_add(1);
-        self.page = None;
-        self.source = None;
+        self.playback_pending = true;
         self.requested = None;
-        self.selection = None;
-        self.center = true;
-        self.thumb_batch.clear();
-        self.error = None;
+        if !self.is_playback() {
+            self.page = None;
+            self.source = None;
+            self.selection = None;
+        }
         if let Some(t) = &mut self.thumbnails {
             t.request(self.generation, vec![]);
         }
+        self.thumb_batch.clear();
     }
     pub fn replace_playback(
         &mut self,
         snapshot: Arc<crate::slideshow::PlaybackPreview>,
         version: u64,
     ) {
-        self.begin_playback();
+        self.generation = self.generation.wrapping_add(1);
+        self.playback_pending = false;
+        self.requested = None;
+        self.error = None;
+        let current = snapshot.current_index;
+        let selected = snapshot.photos[current].clone();
+        let items = snapshot
+            .photos
+            .iter()
+            .enumerate()
+            .map(|(i, photo)| Item {
+                index: i as u64,
+                path: photo.path.clone(),
+                root: Some(photo.root.clone()),
+                source_position: photo.position,
+                playback: Some(PlaybackPick {
+                    version,
+                    current: selected.clone(),
+                    target: photo.clone(),
+                }),
+            })
+            .collect();
+        self.selection = Some(current as u64);
+        self.center = true;
+        self.page = Some(Page {
+            generation: self.generation,
+            start: 0,
+            total: snapshot.photos.len() as u64,
+            current: Some(current as u64),
+            items,
+            unavailable: 0,
+        });
         self.source = Some(Source::Playback { snapshot, version });
     }
     pub fn is_playback(&self) -> bool {
@@ -454,6 +489,9 @@ impl State {
         let Some(source) = self.source.clone() else {
             return;
         };
+        if matches!(source, Source::Playback { .. }) || self.playback_pending {
+            return;
+        }
         let request = (start / PAGE_SIZE * PAGE_SIZE, pages.clamp(1, MAX_PAGES));
         if self.requested == Some(request) {
             return;
@@ -525,7 +563,7 @@ impl State {
         let _ = policy;
     }
     pub fn key(&mut self, ctx: &egui::Context) -> Option<Item> {
-        if !self.expanded || !self.item_focused {
+        if !self.expanded || !self.item_focused || self.playback_pending {
             return None;
         }
         let Some(page) = &self.page else { return None };
@@ -600,6 +638,10 @@ impl State {
                             let playback = self.is_playback() && !full;
                             if playback {
                                 ui.label("Pořadí přehrávání · minulost / další");
+                                if self.playback_pending {ui.label("Aktualizuji…");}
+                                if let Some(Source::Playback {snapshot,..})=&self.source && snapshot.truncated {
+                                    ui.label("Další pořadí zatím neověřeno").on_hover_text("Náhled skončil po dosažení limitu práce; další soubory mohou být pomalé nebo nedostupné.");
+                                }
                             }
                             for (kind, label) in [
                                 (Context::Folder, "Aktivní složka"),
@@ -816,7 +858,7 @@ impl State {
                                             egui::StrokeKind::Inside,
                                         );
                                     }
-                                    if response.clicked() {
+                                    if response.clicked() && !self.playback_pending {
                                         self.selection = Some(item.index);
                                         chosen = Some(item.clone());
                                     }
@@ -1139,6 +1181,7 @@ mod tests {
         let snapshot = Arc::new(PlaybackPreview {
             photos: vec![a.clone(), b.clone(), c.clone()],
             current_index: 1,
+            truncated: false,
         });
         let mut state = State::default();
         state.generation = 2;
@@ -1168,6 +1211,11 @@ mod tests {
             ),
             (41, &b.path, &c.path, 1)
         );
+        state.begin_playback();
+        assert!(state.playback_pending);
+        assert!(state.page.is_some());
+        assert!(state.textures.contains_key(&b.path));
+        assert!(state.key(&ctx).is_none());
         let next = Arc::new(PlaybackPreview {
             photos: vec![
                 PreviewPhoto {
@@ -1180,10 +1228,12 @@ mod tests {
                 },
             ],
             current_index: 1,
+            truncated: false,
         });
         state.replace_playback(next, 42);
+        assert!(!state.playback_pending);
         assert!(state.textures.contains_key(&b.path));
-        assert_eq!(state.selection, None);
+        assert_eq!(state.selection, Some(1));
         assert!(state.center);
     }
     #[test]

@@ -861,6 +861,17 @@ impl Viewer {
         }
     }
     fn command(&mut self, c: Command) {
+        if self.gallery.is_playback()
+            && matches!(
+                &c,
+                Command::Step(..)
+                    | Command::StepPreview { .. }
+                    | Command::Jump(..)
+                    | Command::GalleryJump { .. }
+            )
+        {
+            self.gallery.begin_playback();
+        }
         if matches!(
             &c,
             Command::Open(..)
