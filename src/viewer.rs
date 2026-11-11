@@ -729,31 +729,78 @@ impl Viewer {
         sample.new_alpha > 0.0
     }
     fn gallery_reset(&mut self, context: crate::gallery::Context) {
-        self.gallery.invalidate(); self.gallery.context=context;
+        self.gallery.invalidate();
+        self.gallery.context = context;
         match context {
-            crate::gallery::Context::Folder => {let _=self.library.tx.send((self.gallery.generation, Command::GalleryFolderSnapshot {path:self.path.clone(),sort:self.sort,descending:self.descending}));}
-            crate::gallery::Context::Favorites => self.gallery.set_source(crate::gallery::Source::Paths(Arc::new(self.config.favorites.clone()))),
-            crate::gallery::Context::Slideshow => self.gallery.set_source(crate::gallery::Source::Catalogs(self.config.slideshow_sources.iter().filter(|s|s.enabled && s.weight>0).map(|s|s.root.clone()).collect())),
+            crate::gallery::Context::Folder => {
+                let _ = self.library.tx.send((
+                    self.gallery.generation,
+                    Command::GalleryFolderSnapshot {
+                        path: self.path.clone(),
+                        sort: self.sort,
+                        descending: self.descending,
+                    },
+                ));
+            }
+            crate::gallery::Context::Favorites => {
+                self.gallery
+                    .set_source(crate::gallery::Source::Paths(Arc::new(
+                        self.config.favorites.clone(),
+                    )))
+            }
+            crate::gallery::Context::Slideshow => {
+                self.gallery.set_source(crate::gallery::Source::Catalogs(
+                    self.config
+                        .slideshow_sources
+                        .iter()
+                        .filter(|s| s.enabled && s.weight > 0)
+                        .map(|s| s.root.clone())
+                        .collect(),
+                ))
+            }
         }
     }
     fn gallery_select(&mut self, item: crate::gallery::Item) {
-        self.playing=false; self.gallery.expanded=false;
-        if self.gallery.context==crate::gallery::Context::Folder && self.view.as_ref().is_some_and(|v|v.catalog || v.mixed || v.root.as_os_str().is_empty()) {
-            self.collection_active=false;
-            self.command(Command::Open(item.path,self.sort,self.descending));
+        self.playing = false;
+        self.gallery.expanded = false;
+        if self.gallery.context == crate::gallery::Context::Folder
+            && self
+                .view
+                .as_ref()
+                .is_some_and(|v| v.catalog || v.mixed || v.root.as_os_str().is_empty())
+        {
+            self.collection_active = false;
+            self.command(Command::Open(item.path, self.sort, self.descending));
             return;
         }
         match self.gallery.context {
-            crate::gallery::Context::Favorites => {self.collection_active=false;self.command(Command::Favorites(self.config.favorites.clone()));}
-            crate::gallery::Context::Slideshow if !self.collection_active || !self.view.as_ref().is_some_and(|v|v.mixed) => {
-                let Some(root)=item.root.clone() else {self.status="Chybí zdroj".into();return};
-                self.collection_active=true;
-                self.command(Command::GalleryMix {sources:self.config.slideshow_sources.clone(),exif:self.include_exif,favorites:self.config.favorites.clone(),target:(item.path,root,item.source_position)});
+            crate::gallery::Context::Favorites => {
+                self.collection_active = false;
+                self.command(Command::Favorites(self.config.favorites.clone()));
+            }
+            crate::gallery::Context::Slideshow
+                if !self.collection_active || !self.view.as_ref().is_some_and(|v| v.mixed) =>
+            {
+                let Some(root) = item.root.clone() else {
+                    self.status = "Chybí zdroj".into();
+                    return;
+                };
+                self.collection_active = true;
+                self.command(Command::GalleryMix {
+                    sources: self.config.slideshow_sources.clone(),
+                    exif: self.include_exif,
+                    favorites: self.config.favorites.clone(),
+                    target: (item.path, root, item.source_position),
+                });
                 return;
             }
-            _=>{}
+            _ => {}
         }
-        self.command(Command::GalleryJump {path:item.path,root:item.root,position:item.source_position});
+        self.command(Command::GalleryJump {
+            path: item.path,
+            root: item.root,
+            position: item.source_position,
+        });
     }
     fn save(&mut self) {
         if let Err(e) = self.config.save() {
@@ -761,8 +808,24 @@ impl Viewer {
         }
     }
     fn command(&mut self, c: Command) {
-        if matches!(&c, Command::Open(..) | Command::Catalog {..} | Command::Mix {..} | Command::GalleryMix {..} | Command::SourceOrder {..} | Command::StageDelete(..) | Command::UndoDelete(..) | Command::CommitDelete(..) | Command::Favorites(..) | Command::Sort(..) | Command::Star(..) | Command::Relocate(..) | Command::Clear) {
-            self.gallery.invalidate(); self.gallery_dirty=true;
+        if matches!(
+            &c,
+            Command::Open(..)
+                | Command::Catalog { .. }
+                | Command::Mix { .. }
+                | Command::GalleryMix { .. }
+                | Command::SourceOrder { .. }
+                | Command::StageDelete(..)
+                | Command::UndoDelete(..)
+                | Command::CommitDelete(..)
+                | Command::Favorites(..)
+                | Command::Sort(..)
+                | Command::Star(..)
+                | Command::Relocate(..)
+                | Command::Clear
+        ) {
+            self.gallery.invalidate();
+            self.gallery_dirty = true;
         }
         self.generation += 1;
         self.busy = true;
@@ -1168,8 +1231,8 @@ impl Viewer {
     }
     fn lock(&mut self) {
         self.gallery.invalidate();
-        self.gallery.expanded=false;
-        self.gallery_current=None;
+        self.gallery.expanded = false;
+        self.gallery_current = None;
         self.unlocked = false;
         self.collection_active = false;
         *self.policy.write().unwrap() = privacy::snapshot(&self.config.privacy, false);
@@ -1341,11 +1404,10 @@ impl Viewer {
                         }
                     }
                 }
-                Event::OpenWithInvoked(result) => {
-                    if let Err(error) = result {
-                        self.status = format!("Otevření v aplikaci selhalo: {error}");
-                    }
+                Event::OpenWithInvoked(Err(error)) => {
+                    self.status = format!("Otevření v aplikaci selhalo: {error}")
                 }
+                Event::OpenWithInvoked(Ok(())) => {}
                 Event::Copied(result) => {
                     self.copy_pending = false;
                     self.status = match result {
@@ -1500,7 +1562,10 @@ impl Viewer {
                     let path = v.path.clone();
                     let next = v.next.clone();
                     self.view = Some(v);
-                    if self.gallery_dirty {self.gallery_dirty=false;self.gallery_reset(self.gallery.context);}
+                    if self.gallery_dirty {
+                        self.gallery_dirty = false;
+                        self.gallery_reset(self.gallery.context);
+                    }
                     if let Some(p) = path {
                         if !self.allowed(&p) {
                             self.clear();
@@ -1757,8 +1822,13 @@ impl Viewer {
             return;
         }
         if self.gallery.expanded {
-            if ctx.input(|i|i.key_pressed(egui::Key::G)) {self.gallery.expanded=false;return;}
-            if let Some(item)=self.gallery.key(ctx) { self.gallery_select(item); }
+            if ctx.input(|i| i.key_pressed(egui::Key::G)) {
+                self.gallery.expanded = false;
+                return;
+            }
+            if let Some(item) = self.gallery.key(ctx) {
+                self.gallery_select(item);
+            }
             return;
         }
         if self.dialog != Dialog::None || ctx.egui_wants_keyboard_input() {
@@ -1810,8 +1880,14 @@ impl Viewer {
         if key(egui::Key::End) {
             self.command(Command::Jump(u64::MAX));
         }
-        if key(egui::Key::H) { self.overlay = !self.overlay; }
-        if key(egui::Key::G) { self.gallery.expanded = true; self.playing=false; self.gallery_reset(self.gallery.context); }
+        if key(egui::Key::H) {
+            self.overlay = !self.overlay;
+        }
+        if key(egui::Key::G) {
+            self.gallery.expanded = true;
+            self.playing = false;
+            self.gallery_reset(self.gallery.context);
+        }
         if key(egui::Key::F) {
             self.star();
         }
@@ -2023,7 +2099,9 @@ impl Viewer {
                                 self.pick(true, false)
                             }
                             if ui.button("Galerie").on_hover_text("G").clicked() {
-                                self.gallery.expanded=true; self.playing=false; self.gallery_reset(self.gallery.context);
+                                self.gallery.expanded = true;
+                                self.playing = false;
+                                self.gallery_reset(self.gallery.context);
                             }
                             if ui.button("Slideshow").on_hover_text("S").clicked() {
                                 self.dialog = Dialog::Slideshow;
@@ -2401,37 +2479,48 @@ impl eframe::App for Viewer {
         self.ui_frames = self.ui_frames.saturating_add(1);
         let ctx = ui.ctx().clone();
         self.drain();
-        while let Ok((generation,source))=self.library.gallery_folder_rx.try_recv() {
-            if generation==self.gallery.generation && self.gallery.context==crate::gallery::Context::Folder { self.gallery.set_source(source); }
+        while let Ok((generation, source)) = self.library.gallery_folder_rx.try_recv() {
+            if generation == self.gallery.generation
+                && self.gallery.context == crate::gallery::Context::Folder
+            {
+                self.gallery.set_source(source);
+            }
         }
-        if (self.overlay || self.gallery.expanded) && self.gallery.sync_policy(&self.policy) { self.gallery_reset(self.gallery.context); }
-        if (self.overlay || self.gallery.expanded) && self.gallery_current!=self.path {
-            let changed_folder=self.gallery_current.as_ref().and_then(|p|p.parent()) != self.path.as_ref().and_then(|p|p.parent());
-            self.gallery_current=self.path.clone();
-            if changed_folder && self.gallery.context==crate::gallery::Context::Folder {self.gallery_reset(self.gallery.context);}
-            else {self.gallery.set_current(self.path.as_ref());}
+        if (self.overlay || self.gallery.expanded) && self.gallery.sync_policy(&self.policy) {
+            self.gallery_reset(self.gallery.context);
+        }
+        if (self.overlay || self.gallery.expanded) && self.gallery_current != self.path {
+            let changed_folder = self.gallery_current.as_ref().and_then(|p| p.parent())
+                != self.path.as_ref().and_then(|p| p.parent());
+            self.gallery_current = self.path.clone();
+            if changed_folder && self.gallery.context == crate::gallery::Context::Folder {
+                self.gallery_reset(self.gallery.context);
+            } else {
+                self.gallery.set_current(self.path.as_ref());
+            }
         }
         self.tick_transition();
         #[cfg(feature = "motion-benchmark")]
         let probe_frame =
             {
-                if self.motion_probe.is_some() && self.motion_alternate.is_none() {
-                    if let Some(pixels) = &self.displayed_pixels {
-                        let mut alternate = (**pixels).clone();
-                        for pixel in &mut alternate.pixels {
-                            *pixel = Color32::from_rgba_unmultiplied(
-                                255 - pixel.r(),
-                                255 - pixel.g(),
-                                255 - pixel.b(),
-                                pixel.a(),
-                            );
-                        }
-                        self.motion_alternate = Some(ctx.load_texture(
-                            "motion-benchmark-alternate",
-                            alternate,
-                            egui::TextureOptions::LINEAR,
-                        ));
+                if self.motion_probe.is_some()
+                    && self.motion_alternate.is_none()
+                    && let Some(pixels) = &self.displayed_pixels
+                {
+                    let mut alternate = (**pixels).clone();
+                    for pixel in &mut alternate.pixels {
+                        *pixel = Color32::from_rgba_unmultiplied(
+                            255 - pixel.r(),
+                            255 - pixel.g(),
+                            255 - pixel.b(),
+                            pixel.a(),
+                        );
                     }
+                    self.motion_alternate = Some(ctx.load_texture(
+                        "motion-benchmark-alternate",
+                        alternate,
+                        egui::TextureOptions::LINEAR,
+                    ));
                 }
                 let probe_frame = self.motion_probe.as_mut().zip(probe_clock).and_then(
                     |(p, (now, unix_us, qpc))| {
@@ -2491,12 +2580,15 @@ impl eframe::App for Viewer {
         let rect = ui.max_rect();
         ui.painter().rect_filled(rect, 0, Color32::BLACK);
         let r = ui.allocate_rect(rect, egui::Sense::click_and_drag());
-        if !self.gallery.expanded && self.dialog == Dialog::None
+        if !self.gallery.expanded
+            && self.dialog == Dialog::None
             && (r.dragged() || r.hovered() && ctx.input(|i| i.smooth_scroll_delta.y) != 0.0)
         {
             self.finish_transition();
         }
-        if !self.gallery.expanded && let (Some(_texture), Some(photo)) = (&self.texture, &self.photo) {
+        if !self.gallery.expanded
+            && let (Some(_texture), Some(photo)) = (&self.texture, &self.photo)
+        {
             let native = Vec2::new(photo.original[0] as f32, photo.original[1] as f32)
                 / ctx.pixels_per_point();
             let fit = (rect.width() / native.x).min(rect.height() / native.y);
@@ -2513,7 +2605,7 @@ impl eframe::App for Viewer {
             if r.dragged() && self.dialog == Dialog::None && !self.gallery.expanded {
                 self.pan += r.drag_delta();
             }
-            let visible = self.paint_photo(ui, rect);
+            let visible = !self.gallery.expanded && self.paint_photo(ui, rect);
             if !self.first_drawn && visible {
                 crate::startup_profile::mark("first_photo_paint_enqueued");
                 self.first_drawn = true;
@@ -2577,10 +2669,17 @@ impl eframe::App for Viewer {
                     }
                 });
         }
-        if (self.overlay || self.gallery.expanded) && self.dialog==Dialog::None {
-            let (item,context)=self.gallery.show(&ctx,&self.policy,self.path.clone());
-            if let Some(context)=context {self.gallery_reset(context);}
-            if let Some(item)=item {self.gallery_select(item);}
+        if (self.overlay || self.gallery.expanded) && self.dialog == Dialog::None {
+            let (item, context) = self.gallery.show(&ctx, &self.policy, self.path.clone());
+            if self.gallery.expanded {
+                self.playing = false;
+            }
+            if let Some(context) = context {
+                self.gallery_reset(context);
+            }
+            if let Some(item) = item {
+                self.gallery_select(item);
+            }
         }
         self.dialogs(&ctx);
         self.delete_snackbar(&ctx);

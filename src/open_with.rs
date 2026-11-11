@@ -24,8 +24,8 @@ fn is_own_handler(id: &str) -> bool {
 }
 
 fn repair_missing_alpha(rgba: &mut [u8]) {
-    if rgba.chunks_exact(4).all(|pixel| pixel[3] == 0) {
-        for pixel in rgba.chunks_exact_mut(4) {
+    if rgba.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0) {
+        for pixel in rgba.as_chunks_mut::<4>().0 {
             if pixel[..3].iter().any(|channel| *channel != 0) {
                 pixel[3] = 255;
             }
@@ -153,7 +153,7 @@ mod platform {
             let drawn = unsafe { DrawIconEx(dc, 0, 0, icon, 32, 32, 0, None, DI_NORMAL) }.is_ok();
             let data = unsafe { std::slice::from_raw_parts(bits.cast::<u8>(), 32 * 32 * 4) };
             let mut rgba = data.to_vec();
-            for pixel in rgba.chunks_exact_mut(4) {
+            for pixel in rgba.as_chunks_mut::<4>().0 {
                 pixel.swap(0, 2);
             }
             unsafe {

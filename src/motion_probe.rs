@@ -161,13 +161,13 @@ fn phase(t: f64) -> &'static str {
     }
 }
 pub fn workload(t: f64) -> Workload {
-    let (style, progress, two_layers) = if t >= ZOOM_END && t < FADE_END {
+    let (style, progress, two_layers) = if (ZOOM_END..FADE_END).contains(&t) {
         (
             TransitionStyle::CrossFade,
             ((t - ZOOM_END) % 1.0) as f32,
             true,
         )
-    } else if t >= FADE_END && t < END {
+    } else if (FADE_END..END).contains(&t) {
         (TransitionStyle::Slide, ((t - FADE_END) % 1.0) as f32, true)
     } else {
         (TransitionStyle::None, 1.0, false)

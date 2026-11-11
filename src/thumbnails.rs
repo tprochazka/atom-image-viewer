@@ -182,10 +182,8 @@ fn run(
 }
 fn load(path: &Path, size: u32, private: bool) -> anyhow::Result<ColorImage> {
     #[cfg(windows)]
-    if !private {
-        if let Some(image) = shell::thumbnail(path, size) {
-            return Ok(image);
-        }
+    if !private && let Some(image) = shell::thumbnail(path, size) {
+        return Ok(image);
     }
     #[cfg(not(windows))]
     let _ = private;
@@ -310,8 +308,8 @@ mod shell {
             {
                 return None;
             }
-            let opaque = bgra.chunks_exact(4).all(|p| p[3] == 0);
-            for p in bgra.chunks_exact_mut(4) {
+            let opaque = bgra.as_chunks::<4>().0.iter().all(|p| p[3] == 0);
+            for p in bgra.as_chunks_mut::<4>().0 {
                 p.swap(0, 2);
                 if opaque {
                     p[3] = 255;

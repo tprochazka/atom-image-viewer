@@ -1,0 +1,3618 @@
+{
+  "date": "2026-11-11",
+  "status": "completed",
+  "measured_startups": 100,
+  "startup_warmups": 10,
+  "measured_motion_runs": 12,
+  "pilot_startups": 10,
+  "pilot_motion_runs": 4,
+  "metadata": {
+    "mode": "Measure",
+    "runs": 10,
+    "seed": 71126,
+    "timestamp": "2026-11-11T22:01:17.5948017+01:00",
+    "exe": "isolated experiment/ATomImageViewer.exe",
+    "exe_sha256": "28E02D48596BF7B7E221E0DBEBF71B64E2A4F7B4387A809588D1BEEFB06D609C",
+    "controller_sha256": "90D34A4F56FED717B4A4989C1E75BCC4441A7507908F5680584CF85B04E688C3",
+    "helper_sha256": "635C5B6A44D4FC17834374E385FFB071567423D0E39F72E95C28E95B78FBD030",
+    "git_commit": "107a4ee561e29e5c901a76732269d6b804581b4a",
+    "cpu_preflight_samples": [
+      19,
+      2,
+      5
+    ],
+    "cpu_preflight_average": 8.666666666666666,
+    "cpu": "13th Gen Intel(R) Core(TM) i9-13900K",
+    "display_adapters": [
+      {
+        "Name": "NVIDIA GeForce RTX 4090",
+        "DriverVersion": "32.0.16.1742"
+      }
+    ],
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "dpi": "per-monitor-v2",
+    "monitor_width": 2560,
+    "monitor_height": 1440,
+    "refresh_hz": 59,
+    "qpc_frequency": 10000000,
+    "cache": "uncontrolled; fixtures and executables read before runs",
+    "cold": false,
+    "animation": false,
+    "backends": [
+      "dx12",
+      "vulkan",
+      "gl",
+      "software-dx12"
+    ],
+    "fixtures": [
+      {
+        "sha256": "3EC6786099616B15AA9D23B7CD6E0421D0EB05FF866245B2549BE114C5D84491",
+        "name": "fixture.jpg"
+      },
+      {
+        "sha256": "900D3166DB5B5734DE6CE708D020436AB62A3EB953521C9F33693D21A5C9D475",
+        "name": "fixture.png"
+      }
+    ],
+    "presentmon": {
+      "sha256": "B2A706BC6AD475749E3B7E3409263AA1E6906D45BDCF993F6DBC0F660188F1AF",
+      "path": "PresentMon-2.6.0-x64.exe"
+    },
+    "artifacts_unchanged": true,
+    "experimental_features_add_binary_bytes": true,
+    "cpu_preflight_initial_observation_discarded": true,
+    "motion_runs": 3,
+    "exe_bytes": 14666240,
+    "vcrt": [
+      {
+        "sha256": "D5E4D9A3E835FA679450145D6A7D94E36573A509317111904D9B3712C30D9066",
+        "path": "vcruntime140.dll"
+      }
+    ],
+    "software_vulkan_icd": null,
+    "production_control": {
+      "sha256": "8FCAA994E9F9B2979E574F65DD958CD442F55FD0716F239D6DEBCB5740DE3A7C",
+      "path": "ATomImageViewer.exe"
+    }
+  },
+  "adapters": {
+    "dx12": {
+      "backend": "Dx12",
+      "device_type": "DiscreteGpu",
+      "name": "NVIDIA GeForce RTX 4090"
+    },
+    "vulkan": {
+      "backend": "Vulkan",
+      "device_type": "DiscreteGpu",
+      "name": "NVIDIA GeForce RTX 4090"
+    },
+    "gl": {
+      "backend": "Gl",
+      "device_type": "Other",
+      "name": "NVIDIA GeForce RTX 4090/PCIe/SSE2"
+    },
+    "software-dx12": {
+      "backend": "Dx12",
+      "device_type": "Cpu",
+      "name": "Microsoft Basic Render Driver"
+    },
+    "production-control": {
+      "backend": "Dx12",
+      "device_type": "DiscreteGpu",
+      "name": "NVIDIA GeForce RTX 4090"
+    }
+  },
+  "startup": [
+    {
+      "backend": "dx12",
+      "file": "fixture.jpg",
+      "n": 10,
+      "visibility_upper_ms": {
+        "n": 10,
+        "median_ms": 332.15485,
+        "p95_ms": 343.8938,
+        "max_ms": 343.8938
+      },
+      "visibility_lower_ms": {
+        "n": 10,
+        "median_ms": 0.0,
+        "p95_ms": 0,
+        "max_ms": 0
+      },
+      "single_positive_capture_count": 10,
+      "cpu_phase_medians": {
+        "launch_to_main_ms": 8.74385,
+        "framework_to_context_ms": 282.30420000000004,
+        "photo_paint_enqueued_ms": 296.72310000000004
+      },
+      "samples": [
+        {
+          "result": {
+            "launchQpc": 10011094127680,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 21156,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 332.6743,
+            "readyStartMs": 0,
+            "readyEndMs": 332.6743,
+            "captureMeanMs": 21.75970000000001,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 21156,
+            "lastForegroundPid": 21156,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.552800000000001,
+            "framework_to_context_ms": 277.416,
+            "photo_paint_enqueued_ms": 291.0072
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011103938963,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 128132,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 335.71270000000004,
+            "readyStartMs": 0,
+            "readyEndMs": 335.71270000000004,
+            "captureMeanMs": 12.678200000000004,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 128132,
+            "lastForegroundPid": 128132,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.0684,
+            "framework_to_context_ms": 290.128,
+            "photo_paint_enqueued_ms": 303.1026
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011213598143,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 31196,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 328.4022,
+            "readyStartMs": 0,
+            "readyEndMs": 328.4022,
+            "captureMeanMs": 16.892299999999977,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 31196,
+            "lastForegroundPid": 31196,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.8069,
+            "framework_to_context_ms": 282.9785,
+            "photo_paint_enqueued_ms": 296.8353
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011285129749,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 148448,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 331.0138,
+            "readyStartMs": 0,
+            "readyEndMs": 331.0138,
+            "captureMeanMs": 21.38639999999998,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 148448,
+            "lastForegroundPid": 148448,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.4727,
+            "framework_to_context_ms": 280.2658,
+            "photo_paint_enqueued_ms": 294.2575
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011388219841,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 159928,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 329.35310000000004,
+            "readyStartMs": 0,
+            "readyEndMs": 329.35310000000004,
+            "captureMeanMs": 15.663200000000018,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 159928,
+            "lastForegroundPid": 159928,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.3635,
+            "framework_to_context_ms": 289.2948,
+            "photo_paint_enqueued_ms": 302.72110000000004
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011489040137,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 159432,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 339.3336,
+            "readyStartMs": 0,
+            "readyEndMs": 339.3336,
+            "captureMeanMs": 21.524,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 159432,
+            "lastForegroundPid": 159432,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 9.3359,
+            "framework_to_context_ms": 282.3226,
+            "photo_paint_enqueued_ms": 296.6109
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011558823802,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 92280,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 332.01140000000004,
+            "readyStartMs": 0,
+            "readyEndMs": 332.01140000000004,
+            "captureMeanMs": 25.022000000000048,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 92280,
+            "lastForegroundPid": 92280,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 10.494100000000001,
+            "framework_to_context_ms": 279.25780000000003,
+            "photo_paint_enqueued_ms": 295.60290000000003
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011630760891,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 81864,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 312.79380000000003,
+            "readyStartMs": 0,
+            "readyEndMs": 312.79380000000003,
+            "captureMeanMs": 11.739100000000008,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 81864,
+            "lastForegroundPid": 81864,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.6808,
+            "framework_to_context_ms": 275.3193,
+            "photo_paint_enqueued_ms": 289.6094
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011691600091,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 79752,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 332.29830000000004,
+            "readyStartMs": 0,
+            "readyEndMs": 332.29830000000004,
+            "captureMeanMs": 16.94980000000004,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 79752,
+            "lastForegroundPid": 79752,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 9.1478,
+            "framework_to_context_ms": 282.2858,
+            "photo_paint_enqueued_ms": 297.08480000000003
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011746189158,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 30664,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 343.8938,
+            "readyStartMs": 0,
+            "readyEndMs": 343.8938,
+            "captureMeanMs": 15.20859999999999,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 30664,
+            "lastForegroundPid": 30664,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 9.017000000000001,
+            "framework_to_context_ms": 295.4185,
+            "photo_paint_enqueued_ms": 309.56890000000004
+          }
+        }
+      ]
+    },
+    {
+      "backend": "dx12",
+      "file": "fixture.png",
+      "n": 10,
+      "visibility_upper_ms": {
+        "n": 10,
+        "median_ms": 326.8787,
+        "p95_ms": 338.1292,
+        "max_ms": 338.1292
+      },
+      "visibility_lower_ms": {
+        "n": 10,
+        "median_ms": 0.0,
+        "p95_ms": 0,
+        "max_ms": 0
+      },
+      "single_positive_capture_count": 10,
+      "cpu_phase_medians": {
+        "launch_to_main_ms": 8.270050000000001,
+        "framework_to_context_ms": 282.62425,
+        "photo_paint_enqueued_ms": 295.8433
+      },
+      "samples": [
+        {
+          "result": {
+            "launchQpc": 10011079767651,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 147896,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 334.075,
+            "readyStartMs": 0,
+            "readyEndMs": 334.075,
+            "captureMeanMs": 15.115599999999972,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 147896,
+            "lastForegroundPid": 147896,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.2386,
+            "framework_to_context_ms": 287.4454,
+            "photo_paint_enqueued_ms": 300.95390000000003
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011153999665,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 159296,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 333.0475,
+            "readyStartMs": 0,
+            "readyEndMs": 333.0475,
+            "captureMeanMs": 25.707400000000007,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 159296,
+            "lastForegroundPid": 159296,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.5897,
+            "framework_to_context_ms": 283.2515,
+            "photo_paint_enqueued_ms": 297.2697
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011223665219,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 119868,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 324.3482,
+            "readyStartMs": 0,
+            "readyEndMs": 324.3482,
+            "captureMeanMs": 12.762900000000002,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 119868,
+            "lastForegroundPid": 119868,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.3675,
+            "framework_to_context_ms": 287.3009,
+            "photo_paint_enqueued_ms": 300.77840000000003
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011273960772,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 125252,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 329.3276,
+            "readyStartMs": 0,
+            "readyEndMs": 329.3276,
+            "captureMeanMs": 25.74380000000002,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 125252,
+            "lastForegroundPid": 125252,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 9.2035,
+            "framework_to_context_ms": 279.7848,
+            "photo_paint_enqueued_ms": 294.0741
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011348292028,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 152288,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 338.1292,
+            "readyStartMs": 0,
+            "readyEndMs": 338.1292,
+            "captureMeanMs": 22.904800000000023,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 152288,
+            "lastForegroundPid": 152288,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.0789,
+            "framework_to_context_ms": 282.2703,
+            "photo_paint_enqueued_ms": 295.5786
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011448876729,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 143108,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 335.6411,
+            "readyStartMs": 0,
+            "readyEndMs": 335.6411,
+            "captureMeanMs": 21.98109999999997,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 143108,
+            "lastForegroundPid": 143108,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 7.9888,
+            "framework_to_context_ms": 281.2034,
+            "photo_paint_enqueued_ms": 294.1395
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011574758584,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 103212,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 324.4298,
+            "readyStartMs": 0,
+            "readyEndMs": 324.4298,
+            "captureMeanMs": 10.823800000000006,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 103212,
+            "lastForegroundPid": 103212,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.6594,
+            "framework_to_context_ms": 285.62010000000004,
+            "photo_paint_enqueued_ms": 299.95550000000003
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011635852740,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 175176,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 321.1198,
+            "readyStartMs": 0,
+            "readyEndMs": 321.1198,
+            "captureMeanMs": 14.137699999999995,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 175176,
+            "lastForegroundPid": 175176,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 7.8791,
+            "framework_to_context_ms": 282.9782,
+            "photo_paint_enqueued_ms": 296.108
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011736567252,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 161352,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 322.3671,
+            "readyStartMs": 0,
+            "readyEndMs": 322.3671,
+            "captureMeanMs": 17.88579999999996,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 161352,
+            "lastForegroundPid": 161352,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.2545,
+            "framework_to_context_ms": 279.5014,
+            "photo_paint_enqueued_ms": 292.6646
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011790592316,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 25976,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 324.21450000000004,
+            "readyStartMs": 0,
+            "readyEndMs": 324.21450000000004,
+            "captureMeanMs": 17.630200000000002,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 25976,
+            "lastForegroundPid": 25976,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.2856,
+            "framework_to_context_ms": 276.4903,
+            "photo_paint_enqueued_ms": 289.7669
+          }
+        }
+      ]
+    },
+    {
+      "backend": "vulkan",
+      "file": "fixture.jpg",
+      "n": 10,
+      "visibility_upper_ms": {
+        "n": 10,
+        "median_ms": 387.81280000000004,
+        "p95_ms": 396.30150000000003,
+        "max_ms": 396.30150000000003
+      },
+      "visibility_lower_ms": {
+        "n": 10,
+        "median_ms": 0.0,
+        "p95_ms": 0,
+        "max_ms": 0
+      },
+      "single_positive_capture_count": 10,
+      "cpu_phase_medians": {
+        "launch_to_main_ms": 8.5806,
+        "framework_to_context_ms": 335.04415,
+        "photo_paint_enqueued_ms": 348.68855
+      },
+      "samples": [
+        {
+          "result": {
+            "launchQpc": 10011054526383,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 89716,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 389.2631,
+            "readyStartMs": 0,
+            "readyEndMs": 389.2631,
+            "captureMeanMs": 12.543499999999995,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 89716,
+            "lastForegroundPid": 89716,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 10.4419,
+            "framework_to_context_ms": 345.1999,
+            "photo_paint_enqueued_ms": 361.1807
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011147711697,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 46312,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 396.30150000000003,
+            "readyStartMs": 0,
+            "readyEndMs": 396.30150000000003,
+            "captureMeanMs": 19.91669999999999,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 46312,
+            "lastForegroundPid": 46312,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 9.6348,
+            "framework_to_context_ms": 349.829,
+            "photo_paint_enqueued_ms": 364.5944
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011247650415,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 151352,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 390.5512,
+            "readyStartMs": 0,
+            "readyEndMs": 390.5512,
+            "captureMeanMs": 23.10979999999995,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 151352,
+            "lastForegroundPid": 151352,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 7.7408,
+            "framework_to_context_ms": 331.375,
+            "photo_paint_enqueued_ms": 344.18670000000003
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011279050504,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 32992,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 373.06190000000004,
+            "readyStartMs": 0,
+            "readyEndMs": 373.06190000000004,
+            "captureMeanMs": 15.838799999999992,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 32992,
+            "lastForegroundPid": 32992,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.187000000000001,
+            "framework_to_context_ms": 329.3625,
+            "photo_paint_enqueued_ms": 342.632
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011413122405,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 128860,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 390.8731,
+            "readyStartMs": 0,
+            "readyEndMs": 390.8731,
+            "captureMeanMs": 11.87299999999999,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 128860,
+            "lastForegroundPid": 128860,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.813600000000001,
+            "framework_to_context_ms": 352.49600000000004,
+            "photo_paint_enqueued_ms": 367.0031
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011458197014,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 105752,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 386.3625,
+            "readyStartMs": 0,
+            "readyEndMs": 386.3625,
+            "captureMeanMs": 23.373899999999992,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 105752,
+            "lastForegroundPid": 105752,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.6343,
+            "framework_to_context_ms": 338.7133,
+            "photo_paint_enqueued_ms": 352.7269
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011527912534,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 30028,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 371.67130000000003,
+            "readyStartMs": 0,
+            "readyEndMs": 371.67130000000003,
+            "captureMeanMs": 11.450300000000027,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 30028,
+            "lastForegroundPid": 30028,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.3062,
+            "framework_to_context_ms": 331.1248,
+            "photo_paint_enqueued_ms": 344.65020000000004
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011584325410,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 142372,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 370.8784,
+            "readyStartMs": 0,
+            "readyEndMs": 370.8784,
+            "captureMeanMs": 16.702399999999955,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 142372,
+            "lastForegroundPid": 142372,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.4574,
+            "framework_to_context_ms": 330.5597,
+            "photo_paint_enqueued_ms": 344.2002
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011665305792,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 174528,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 375.43260000000004,
+            "readyStartMs": 0,
+            "readyEndMs": 375.43260000000004,
+            "captureMeanMs": 9.313900000000046,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 174528,
+            "lastForegroundPid": 174528,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.526900000000001,
+            "framework_to_context_ms": 327.567,
+            "photo_paint_enqueued_ms": 341.4587
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011795723880,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 152428,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 395.0199,
+            "readyStartMs": 0,
+            "readyEndMs": 395.0199,
+            "captureMeanMs": 11.263199999999983,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 152428,
+            "lastForegroundPid": 152428,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.8069,
+            "framework_to_context_ms": 349.2978,
+            "photo_paint_enqueued_ms": 363.22220000000004
+          }
+        }
+      ]
+    },
+    {
+      "backend": "vulkan",
+      "file": "fixture.png",
+      "n": 10,
+      "visibility_upper_ms": {
+        "n": 10,
+        "median_ms": 387.7573,
+        "p95_ms": 403.93370000000004,
+        "max_ms": 403.93370000000004
+      },
+      "visibility_lower_ms": {
+        "n": 10,
+        "median_ms": 0.0,
+        "p95_ms": 0,
+        "max_ms": 0
+      },
+      "single_positive_capture_count": 10,
+      "cpu_phase_medians": {
+        "launch_to_main_ms": 8.626850000000001,
+        "framework_to_context_ms": 339.4877,
+        "photo_paint_enqueued_ms": 353.33215
+      },
+      "samples": [
+        {
+          "result": {
+            "launchQpc": 10011043984587,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 68828,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 393.4343,
+            "readyStartMs": 0,
+            "readyEndMs": 393.4343,
+            "captureMeanMs": 16.46909999999997,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 68828,
+            "lastForegroundPid": 68828,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.7317,
+            "framework_to_context_ms": 344.91790000000003,
+            "photo_paint_enqueued_ms": 360.2576
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011141239790,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 104272,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 394.5611,
+            "readyStartMs": 0,
+            "readyEndMs": 394.5611,
+            "captureMeanMs": 23.727899999999977,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 104272,
+            "lastForegroundPid": 104272,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.535,
+            "framework_to_context_ms": 334.9581,
+            "photo_paint_enqueued_ms": 348.8664
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011179166321,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 151788,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 402.2072,
+            "readyStartMs": 0,
+            "readyEndMs": 402.2072,
+            "captureMeanMs": 16.357100000000003,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 151788,
+            "lastForegroundPid": 151788,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.310500000000001,
+            "framework_to_context_ms": 357.8981,
+            "photo_paint_enqueued_ms": 371.76550000000003
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011263214150,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 102860,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 386.315,
+            "readyStartMs": 0,
+            "readyEndMs": 386.315,
+            "captureMeanMs": 20.887399999999957,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 102860,
+            "lastForegroundPid": 102860,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.5832,
+            "framework_to_context_ms": 339.0874,
+            "photo_paint_enqueued_ms": 352.9468
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011381640516,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 116804,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 387.65270000000004,
+            "readyStartMs": 0,
+            "readyEndMs": 387.65270000000004,
+            "captureMeanMs": 11.3082,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 116804,
+            "lastForegroundPid": 116804,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.8061,
+            "framework_to_context_ms": 349.78360000000004,
+            "photo_paint_enqueued_ms": 363.8878
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011438387888,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 76920,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 382.72610000000003,
+            "readyStartMs": 0,
+            "readyEndMs": 382.72610000000003,
+            "captureMeanMs": 16.632000000000005,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 76920,
+            "lastForegroundPid": 76920,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.4847,
+            "framework_to_context_ms": 334.7991,
+            "photo_paint_enqueued_ms": 349.0192
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011568623213,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 89444,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 403.93370000000004,
+            "readyStartMs": 0,
+            "readyEndMs": 403.93370000000004,
+            "captureMeanMs": 16.446200000000033,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 89444,
+            "lastForegroundPid": 89444,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 24.126,
+            "framework_to_context_ms": 340.1145,
+            "photo_paint_enqueued_ms": 369.93100000000004
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011624663903,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 109652,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 387.2715,
+            "readyStartMs": 0,
+            "readyEndMs": 387.2715,
+            "captureMeanMs": 18.73939999999999,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 109652,
+            "lastForegroundPid": 109652,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.6426,
+            "framework_to_context_ms": 339.88800000000003,
+            "photo_paint_enqueued_ms": 353.71750000000003
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011730443727,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 147728,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 383.9252,
+            "readyStartMs": 0,
+            "readyEndMs": 383.9252,
+            "captureMeanMs": 12.066500000000019,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 147728,
+            "lastForegroundPid": 147728,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 10.6585,
+            "framework_to_context_ms": 333.1986,
+            "photo_paint_enqueued_ms": 349.5052
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011779767708,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 61364,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 387.8619,
+            "readyStartMs": 0,
+            "readyEndMs": 387.8619,
+            "captureMeanMs": 21.08239999999995,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 61364,
+            "lastForegroundPid": 61364,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.6111,
+            "framework_to_context_ms": 335.23740000000004,
+            "photo_paint_enqueued_ms": 349.0194
+          }
+        }
+      ]
+    },
+    {
+      "backend": "gl",
+      "file": "fixture.jpg",
+      "n": 10,
+      "visibility_upper_ms": {
+        "n": 10,
+        "median_ms": 244.45215000000002,
+        "p95_ms": 257.43760000000003,
+        "max_ms": 257.43760000000003
+      },
+      "visibility_lower_ms": {
+        "n": 10,
+        "median_ms": 196.76160000000002,
+        "p95_ms": 208.3955,
+        "max_ms": 208.3955
+      },
+      "single_positive_capture_count": 4,
+      "cpu_phase_medians": {
+        "launch_to_main_ms": 8.581900000000001,
+        "framework_to_context_ms": 167.24225,
+        "photo_paint_enqueued_ms": 181.17600000000002
+      },
+      "samples": [
+        {
+          "result": {
+            "launchQpc": 10011050309715,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 156280,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 229.2692,
+            "readyStartMs": 0,
+            "readyEndMs": 229.2692,
+            "captureMeanMs": 21.743899999999996,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 156280,
+            "lastForegroundPid": 156280,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.9969,
+            "framework_to_context_ms": 168.0705,
+            "photo_paint_enqueued_ms": 182.30710000000002
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011109243225,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 73924,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 220.8813,
+            "readyStartMs": 0,
+            "readyEndMs": 220.8813,
+            "captureMeanMs": 19.35390000000001,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 73924,
+            "lastForegroundPid": 73924,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.5115,
+            "framework_to_context_ms": 163.45950000000002,
+            "photo_paint_enqueued_ms": 177.13320000000002
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011209212547,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 34276,
+            "status": "valid",
+            "recognizableStartMs": 199.4293,
+            "recognizableEndMs": 248.0312,
+            "readyStartMs": 199.4293,
+            "readyEndMs": 248.0312,
+            "captureMeanMs": 18.608250000000012,
+            "cadenceMeanMs": 28.058699999999988,
+            "captures": 2,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 34276,
+            "lastForegroundPid": 34276,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.7356,
+            "framework_to_context_ms": 162.37560000000002,
+            "photo_paint_enqueued_ms": 176.3692
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011258844613,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 119452,
+            "status": "valid",
+            "recognizableStartMs": 208.3955,
+            "recognizableEndMs": 256.3849,
+            "readyStartMs": 208.3955,
+            "readyEndMs": 256.3849,
+            "captureMeanMs": 17.783050000000003,
+            "cadenceMeanMs": 29.471400000000017,
+            "captures": 2,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 119452,
+            "lastForegroundPid": 119452,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.593300000000001,
+            "framework_to_context_ms": 179.99110000000002,
+            "photo_paint_enqueued_ms": 193.7871
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011377317968,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 37092,
+            "status": "valid",
+            "recognizableStartMs": 207.3681,
+            "recognizableEndMs": 252.239,
+            "readyStartMs": 207.3681,
+            "readyEndMs": 252.239,
+            "captureMeanMs": 13.90925,
+            "cadenceMeanMs": 29.082600000000014,
+            "captures": 2,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 37092,
+            "lastForegroundPid": 37092,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.570500000000001,
+            "framework_to_context_ms": 170.72060000000002,
+            "photo_paint_enqueued_ms": 184.63830000000002
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011454136464,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 53276,
+            "status": "valid",
+            "recognizableStartMs": 194.09390000000002,
+            "recognizableEndMs": 240.87310000000002,
+            "readyStartMs": 194.09390000000002,
+            "readyEndMs": 240.87310000000002,
+            "captureMeanMs": 17.610950000000003,
+            "cadenceMeanMs": 27.790599999999984,
+            "captures": 2,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 53276,
+            "lastForegroundPid": 53276,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.6343,
+            "framework_to_context_ms": 164.6404,
+            "photo_paint_enqueued_ms": 178.5694
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011499365051,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 23176,
+            "status": "valid",
+            "recognizableStartMs": 200.9496,
+            "recognizableEndMs": 257.43760000000003,
+            "readyStartMs": 200.9496,
+            "readyEndMs": 257.43760000000003,
+            "captureMeanMs": 23.22845000000001,
+            "cadenceMeanMs": 31.741500000000002,
+            "captures": 2,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 23176,
+            "lastForegroundPid": 23176,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.6117,
+            "framework_to_context_ms": 166.41400000000002,
+            "photo_paint_enqueued_ms": 180.0449
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011595138139,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 38180,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 236.6663,
+            "readyStartMs": 0,
+            "readyEndMs": 236.6663,
+            "captureMeanMs": 19.39670000000001,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 38180,
+            "lastForegroundPid": 38180,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.291400000000001,
+            "framework_to_context_ms": 180.562,
+            "photo_paint_enqueued_ms": 194.1103
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011726263151,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 28024,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 234.4206,
+            "readyStartMs": 0,
+            "readyEndMs": 234.4206,
+            "captureMeanMs": 13.347999999999985,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 28024,
+            "lastForegroundPid": 28024,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.2203,
+            "framework_to_context_ms": 184.01010000000002,
+            "photo_paint_enqueued_ms": 197.3283
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011751414275,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 92416,
+            "status": "valid",
+            "recognizableStartMs": 199.9385,
+            "recognizableEndMs": 254.3433,
+            "readyStartMs": 199.9385,
+            "readyEndMs": 254.3433,
+            "captureMeanMs": 16.220699999999994,
+            "cadenceMeanMs": 44.196200000000005,
+            "captures": 2,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 92416,
+            "lastForegroundPid": 92416,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.1625,
+            "framework_to_context_ms": 165.65460000000002,
+            "photo_paint_enqueued_ms": 179.47670000000002
+          }
+        }
+      ]
+    },
+    {
+      "backend": "gl",
+      "file": "fixture.png",
+      "n": 10,
+      "visibility_upper_ms": {
+        "n": 10,
+        "median_ms": 240.08795,
+        "p95_ms": 264.8514,
+        "max_ms": 264.8514
+      },
+      "visibility_lower_ms": {
+        "n": 10,
+        "median_ms": 193.26980000000003,
+        "p95_ms": 219.3553,
+        "max_ms": 219.3553
+      },
+      "single_positive_capture_count": 2,
+      "cpu_phase_medians": {
+        "launch_to_main_ms": 8.6721,
+        "framework_to_context_ms": 162.37435,
+        "photo_paint_enqueued_ms": 176.9162
+      },
+      "samples": [
+        {
+          "result": {
+            "launchQpc": 10011089630442,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 14232,
+            "status": "valid",
+            "recognizableStartMs": 216.18970000000002,
+            "recognizableEndMs": 264.8514,
+            "readyStartMs": 216.18970000000002,
+            "readyEndMs": 264.8514,
+            "captureMeanMs": 18.103650000000002,
+            "cadenceMeanMs": 29.1926,
+            "captures": 2,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 14232,
+            "lastForegroundPid": 14232,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 10.6058,
+            "framework_to_context_ms": 177.2645,
+            "photo_paint_enqueued_ms": 193.3694
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011118174007,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 44028,
+            "status": "valid",
+            "recognizableStartMs": 219.3553,
+            "recognizableEndMs": 262.6531,
+            "readyStartMs": 219.3553,
+            "readyEndMs": 262.6531,
+            "captureMeanMs": 13.600650000000002,
+            "cadenceMeanMs": 27.164000000000016,
+            "captures": 2,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 44028,
+            "lastForegroundPid": 44028,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 10.2796,
+            "framework_to_context_ms": 178.79430000000002,
+            "photo_paint_enqueued_ms": 194.452
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011204851880,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 152420,
+            "status": "valid",
+            "recognizableStartMs": 197.9155,
+            "recognizableEndMs": 250.26700000000002,
+            "readyStartMs": 197.9155,
+            "readyEndMs": 250.26700000000002,
+            "captureMeanMs": 21.13130000000001,
+            "cadenceMeanMs": 30.564300000000003,
+            "captures": 2,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 152420,
+            "lastForegroundPid": 152420,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.1835,
+            "framework_to_context_ms": 166.49530000000001,
+            "photo_paint_enqueued_ms": 179.7707
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011269636545,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 142480,
+            "status": "valid",
+            "recognizableStartMs": 190.7004,
+            "recognizableEndMs": 261.9139,
+            "readyStartMs": 190.7004,
+            "readyEndMs": 261.9139,
+            "captureMeanMs": 23.687250000000006,
+            "cadenceMeanMs": 45.49510000000001,
+            "captures": 2,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 142480,
+            "lastForegroundPid": 142480,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.6814,
+            "framework_to_context_ms": 159.74110000000002,
+            "photo_paint_enqueued_ms": 174.31640000000002
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011343929787,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 153000,
+            "status": "valid",
+            "recognizableStartMs": 192.4212,
+            "recognizableEndMs": 237.9643,
+            "readyStartMs": 192.4212,
+            "readyEndMs": 237.9643,
+            "captureMeanMs": 16.55295000000001,
+            "cadenceMeanMs": 30.37360000000001,
+            "captures": 2,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 153000,
+            "lastForegroundPid": 153000,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.4003,
+            "framework_to_context_ms": 156.73170000000002,
+            "photo_paint_enqueued_ms": 171.043
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011444637349,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 165924,
+            "status": "valid",
+            "recognizableStartMs": 192.8617,
+            "recognizableEndMs": 242.2116,
+            "readyStartMs": 192.8617,
+            "readyEndMs": 242.2116,
+            "captureMeanMs": 18.22229999999999,
+            "cadenceMeanMs": 31.168800000000005,
+            "captures": 2,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 165924,
+            "lastForegroundPid": 165924,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 9.0313,
+            "framework_to_context_ms": 158.0414,
+            "photo_paint_enqueued_ms": 172.23340000000002
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011523753635,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 119532,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 219.28640000000001,
+            "readyStartMs": 0,
+            "readyEndMs": 219.28640000000001,
+            "captureMeanMs": 19.426500000000004,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 119532,
+            "lastForegroundPid": 119532,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.1775,
+            "framework_to_context_ms": 162.7433,
+            "photo_paint_enqueued_ms": 176.0542
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011580010837,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 124272,
+            "status": "valid",
+            "recognizableStartMs": 193.67790000000002,
+            "recognizableEndMs": 230.9729,
+            "readyStartMs": 193.67790000000002,
+            "readyEndMs": 230.9729,
+            "captureMeanMs": 15.14564999999999,
+            "cadenceMeanMs": 27.976499999999987,
+            "captures": 2,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 124272,
+            "lastForegroundPid": 124272,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.6628,
+            "framework_to_context_ms": 162.0054,
+            "photo_paint_enqueued_ms": 175.6559
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011661041497,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 168640,
+            "status": "valid",
+            "recognizableStartMs": 197.5244,
+            "recognizableEndMs": 234.4417,
+            "readyStartMs": 197.5244,
+            "readyEndMs": 234.4417,
+            "captureMeanMs": 14.257149999999996,
+            "cadenceMeanMs": 28.904799999999994,
+            "captures": 2,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 168640,
+            "lastForegroundPid": 168640,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.6343,
+            "framework_to_context_ms": 163.7713,
+            "photo_paint_enqueued_ms": 177.7782
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011741813581,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 88716,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 230.73170000000002,
+            "readyStartMs": 0,
+            "readyEndMs": 230.73170000000002,
+            "captureMeanMs": 19.418599999999998,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 88716,
+            "lastForegroundPid": 88716,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 24.5974,
+            "framework_to_context_ms": 155.3737,
+            "photo_paint_enqueued_ms": 185.1091
+          }
+        }
+      ]
+    },
+    {
+      "backend": "software-dx12",
+      "file": "fixture.jpg",
+      "n": 10,
+      "visibility_upper_ms": {
+        "n": 10,
+        "median_ms": 1286.7887500000002,
+        "p95_ms": 1380.4439,
+        "max_ms": 1380.4439
+      },
+      "visibility_lower_ms": {
+        "n": 10,
+        "median_ms": 1181.68245,
+        "p95_ms": 1255.4739,
+        "max_ms": 1255.4739
+      },
+      "single_positive_capture_count": 0,
+      "cpu_phase_medians": {
+        "launch_to_main_ms": 8.51275,
+        "framework_to_context_ms": 249.65875,
+        "photo_paint_enqueued_ms": 263.35555
+      },
+      "samples": [
+        {
+          "result": {
+            "launchQpc": 10011060677691,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 64484,
+            "status": "valid",
+            "recognizableStartMs": 1171.7252,
+            "recognizableEndMs": 1236.9375,
+            "readyStartMs": 1171.7252,
+            "readyEndMs": 1236.9375,
+            "captureMeanMs": 14.803249999999988,
+            "cadenceMeanMs": 27.283587878787884,
+            "captures": 34,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 64484,
+            "lastForegroundPid": 64484,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 25.2082,
+            "framework_to_context_ms": 252.6817,
+            "photo_paint_enqueued_ms": 283.0827
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011122457957,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 80232,
+            "status": "valid",
+            "recognizableStartMs": 1170.9611,
+            "recognizableEndMs": 1280.1033,
+            "readyStartMs": 1170.9611,
+            "readyEndMs": 1280.1033,
+            "captureMeanMs": 15.627631428571425,
+            "cadenceMeanMs": 27.818773529411768,
+            "captures": 35,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 80232,
+            "lastForegroundPid": 80232,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.535,
+            "framework_to_context_ms": 244.0642,
+            "photo_paint_enqueued_ms": 257.623
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011185479086,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 133132,
+            "status": "valid",
+            "recognizableStartMs": 1186.3065000000001,
+            "recognizableEndMs": 1243.5338000000002,
+            "readyStartMs": 1186.3065000000001,
+            "readyEndMs": 1243.5338000000002,
+            "captureMeanMs": 15.027954285714266,
+            "cadenceMeanMs": 27.483523529411766,
+            "captures": 35,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 133132,
+            "lastForegroundPid": 133132,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.3717,
+            "framework_to_context_ms": 254.28140000000002,
+            "photo_paint_enqueued_ms": 268.6237
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011319514622,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 148240,
+            "status": "valid",
+            "recognizableStartMs": 1183.7099,
+            "recognizableEndMs": 1293.4742,
+            "readyStartMs": 1183.7099,
+            "readyEndMs": 1293.4742,
+            "captureMeanMs": 16.909594117647064,
+            "cadenceMeanMs": 28.27044242424242,
+            "captures": 34,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 148240,
+            "lastForegroundPid": 148240,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 9.1569,
+            "framework_to_context_ms": 242.9059,
+            "photo_paint_enqueued_ms": 257.083
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011393537857,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 164084,
+            "status": "valid",
+            "recognizableStartMs": 1191.1008000000002,
+            "recognizableEndMs": 1241.8444,
+            "readyStartMs": 1191.1008000000002,
+            "readyEndMs": 1241.8444,
+            "captureMeanMs": 14.717865714285693,
+            "cadenceMeanMs": 27.727917647058824,
+            "captures": 35,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 164084,
+            "lastForegroundPid": 164084,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.4984,
+            "framework_to_context_ms": 250.34900000000002,
+            "photo_paint_enqueued_ms": 264.15000000000003
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011464529803,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 157364,
+            "status": "valid",
+            "recognizableStartMs": 1177.672,
+            "recognizableEndMs": 1307.9433000000001,
+            "readyStartMs": 1177.672,
+            "readyEndMs": 1307.9433000000001,
+            "captureMeanMs": 16.359755555555562,
+            "cadenceMeanMs": 26.619000000000003,
+            "captures": 36,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 157364,
+            "lastForegroundPid": 157364,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.135,
+            "framework_to_context_ms": 246.8734,
+            "photo_paint_enqueued_ms": 259.89910000000003
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011503707664,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 113080,
+            "status": "valid",
+            "recognizableStartMs": 1179.655,
+            "recognizableEndMs": 1234.5865000000001,
+            "readyStartMs": 1179.655,
+            "readyEndMs": 1234.5865000000001,
+            "captureMeanMs": 14.61686470588234,
+            "cadenceMeanMs": 28.317009090909092,
+            "captures": 34,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 113080,
+            "lastForegroundPid": 113080,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.3147,
+            "framework_to_context_ms": 248.9685,
+            "photo_paint_enqueued_ms": 262.5611
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011604234533,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 175132,
+            "status": "valid",
+            "recognizableStartMs": 1255.4739,
+            "recognizableEndMs": 1380.4439,
+            "readyStartMs": 1255.4739,
+            "readyEndMs": 1380.4439,
+            "captureMeanMs": 15.937680555555561,
+            "cadenceMeanMs": 30.529020000000003,
+            "captures": 36,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 175132,
+            "lastForegroundPid": 175132,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 9.2699,
+            "framework_to_context_ms": 257.5312,
+            "photo_paint_enqueued_ms": 272.748
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011701768831,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 92116,
+            "status": "valid",
+            "recognizableStartMs": 1204.3779,
+            "recognizableEndMs": 1331.4079000000002,
+            "readyStartMs": 1204.3779,
+            "readyEndMs": 1331.4079000000002,
+            "captureMeanMs": 13.956028571428591,
+            "cadenceMeanMs": 30.253791176470585,
+            "captures": 35,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 92116,
+            "lastForegroundPid": 92116,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 7.908200000000001,
+            "framework_to_context_ms": 252.6552,
+            "photo_paint_enqueued_ms": 265.5976
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011802087042,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 63492,
+            "status": "valid",
+            "recognizableStartMs": 1162.8312,
+            "recognizableEndMs": 1294.3773,
+            "readyStartMs": 1162.8312,
+            "readyEndMs": 1294.3773,
+            "captureMeanMs": 14.870439999999995,
+            "cadenceMeanMs": 29.31838823529412,
+            "captures": 35,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 63492,
+            "lastForegroundPid": 63492,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.5271,
+            "framework_to_context_ms": 248.1844,
+            "photo_paint_enqueued_ms": 261.8301
+          }
+        }
+      ]
+    },
+    {
+      "backend": "software-dx12",
+      "file": "fixture.png",
+      "n": 10,
+      "visibility_upper_ms": {
+        "n": 10,
+        "median_ms": 1246.4845,
+        "p95_ms": 1337.9855,
+        "max_ms": 1337.9855
+      },
+      "visibility_lower_ms": {
+        "n": 10,
+        "median_ms": 1183.09695,
+        "p95_ms": 1212.5447000000001,
+        "max_ms": 1212.5447000000001
+      },
+      "single_positive_capture_count": 0,
+      "cpu_phase_medians": {
+        "launch_to_main_ms": 8.5181,
+        "framework_to_context_ms": 247.41340000000002,
+        "photo_paint_enqueued_ms": 261.01275
+      },
+      "samples": [
+        {
+          "result": {
+            "launchQpc": 10011019473281,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 3804,
+            "status": "valid",
+            "recognizableStartMs": 1212.5447000000001,
+            "recognizableEndMs": 1276.4174,
+            "readyStartMs": 1212.5447000000001,
+            "readyEndMs": 1276.4174,
+            "captureMeanMs": 15.340599999999986,
+            "cadenceMeanMs": 28.04629705882353,
+            "captures": 35,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 3804,
+            "lastForegroundPid": 3804,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.2018,
+            "framework_to_context_ms": 257.2498,
+            "photo_paint_enqueued_ms": 271.2719
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011159305130,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 147440,
+            "status": "valid",
+            "recognizableStartMs": 1173.037,
+            "recognizableEndMs": 1228.1261,
+            "readyStartMs": 1173.037,
+            "readyEndMs": 1228.1261,
+            "captureMeanMs": 15.162082352941184,
+            "cadenceMeanMs": 27.77707878787879,
+            "captures": 34,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 147440,
+            "lastForegroundPid": 147440,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.2575,
+            "framework_to_context_ms": 247.3897,
+            "photo_paint_enqueued_ms": 260.682
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011228890834,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 90880,
+            "status": "valid",
+            "recognizableStartMs": 1185.7274,
+            "recognizableEndMs": 1236.42,
+            "readyStartMs": 1185.7274,
+            "readyEndMs": 1236.42,
+            "captureMeanMs": 13.98692285714287,
+            "cadenceMeanMs": 27.4741,
+            "captures": 35,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 90880,
+            "lastForegroundPid": 90880,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 9.690800000000001,
+            "framework_to_context_ms": 252.1224,
+            "photo_paint_enqueued_ms": 267.0901
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011294889041,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 107668,
+            "status": "valid",
+            "recognizableStartMs": 1185.1290000000001,
+            "recognizableEndMs": 1257.3754000000001,
+            "readyStartMs": 1185.1290000000001,
+            "readyEndMs": 1257.3754000000001,
+            "captureMeanMs": 15.653120588235291,
+            "cadenceMeanMs": 28.39930909090909,
+            "captures": 34,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 107668,
+            "lastForegroundPid": 107668,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.5324,
+            "framework_to_context_ms": 246.20270000000002,
+            "photo_paint_enqueued_ms": 259.6703
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011353640538,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 92524,
+            "status": "valid",
+            "recognizableStartMs": 1164.1387,
+            "recognizableEndMs": 1222.3409000000001,
+            "readyStartMs": 1164.1387,
+            "readyEndMs": 1222.3409000000001,
+            "captureMeanMs": 15.412664705882374,
+            "cadenceMeanMs": 27.832099999999997,
+            "captures": 34,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 92524,
+            "lastForegroundPid": 92524,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.5038,
+            "framework_to_context_ms": 247.43710000000002,
+            "photo_paint_enqueued_ms": 261.2656
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011419584768,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 116524,
+            "status": "valid",
+            "recognizableStartMs": 1168.2351,
+            "recognizableEndMs": 1223.4002,
+            "readyStartMs": 1168.2351,
+            "readyEndMs": 1223.4002,
+            "captureMeanMs": 14.930605714285727,
+            "cadenceMeanMs": 26.995994117647058,
+            "captures": 35,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 116524,
+            "lastForegroundPid": 116524,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.5846,
+            "framework_to_context_ms": 252.1184,
+            "photo_paint_enqueued_ms": 266.1631
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011538972185,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 46112,
+            "status": "valid",
+            "recognizableStartMs": 1181.0649,
+            "recognizableEndMs": 1256.549,
+            "readyStartMs": 1181.0649,
+            "readyEndMs": 1256.549,
+            "captureMeanMs": 15.731488235294117,
+            "cadenceMeanMs": 28.278760606060608,
+            "captures": 34,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 46112,
+            "lastForegroundPid": 46112,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.3874,
+            "framework_to_context_ms": 247.3151,
+            "photo_paint_enqueued_ms": 260.7599
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011641025971,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 31536,
+            "status": "valid",
+            "recognizableStartMs": 1190.0731,
+            "recognizableEndMs": 1318.7741,
+            "readyStartMs": 1190.0731,
+            "readyEndMs": 1318.7741,
+            "captureMeanMs": 14.832851428571432,
+            "cadenceMeanMs": 30.36944117647059,
+            "captures": 35,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 31536,
+            "lastForegroundPid": 31536,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.417900000000001,
+            "framework_to_context_ms": 246.34300000000002,
+            "photo_paint_enqueued_ms": 259.92310000000003
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011671377864,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 157668,
+            "status": "valid",
+            "recognizableStartMs": 1197.9560000000001,
+            "recognizableEndMs": 1337.9855,
+            "readyStartMs": 1197.9560000000001,
+            "readyEndMs": 1337.9855,
+            "captureMeanMs": 14.142272222222209,
+            "cadenceMeanMs": 29.115165714285713,
+            "captures": 36,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 157668,
+            "lastForegroundPid": 157668,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.9993,
+            "framework_to_context_ms": 260.8782,
+            "photo_paint_enqueued_ms": 274.8679
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011755715072,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 142416,
+            "status": "valid",
+            "recognizableStartMs": 1135.9363,
+            "recognizableEndMs": 1206.4311,
+            "readyStartMs": 1135.9363,
+            "readyEndMs": 1206.4311,
+            "captureMeanMs": 15.695509375,
+            "cadenceMeanMs": 29.13263548387097,
+            "captures": 32,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 142416,
+            "lastForegroundPid": 142416,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.6288,
+            "framework_to_context_ms": 245.72660000000002,
+            "photo_paint_enqueued_ms": 259.244
+          }
+        }
+      ]
+    },
+    {
+      "backend": "production-control",
+      "file": "fixture.jpg",
+      "n": 10,
+      "visibility_upper_ms": {
+        "n": 10,
+        "median_ms": 332.5681,
+        "p95_ms": 360.827,
+        "max_ms": 360.827
+      },
+      "visibility_lower_ms": {
+        "n": 10,
+        "median_ms": 0.0,
+        "p95_ms": 0,
+        "max_ms": 0
+      },
+      "single_positive_capture_count": 10,
+      "cpu_phase_medians": {
+        "launch_to_main_ms": 8.1571,
+        "framework_to_context_ms": 282.2247,
+        "photo_paint_enqueued_ms": 295.8153
+      },
+      "samples": [
+        {
+          "result": {
+            "launchQpc": 10011039465597,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 129896,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 313.0916,
+            "readyStartMs": 0,
+            "readyEndMs": 313.0916,
+            "captureMeanMs": 13.75909999999999,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 129896,
+            "lastForegroundPid": 129896,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.076500000000001,
+            "framework_to_context_ms": 275.6483,
+            "photo_paint_enqueued_ms": 289.2651
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011113493231,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 69272,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 314.9626,
+            "readyStartMs": 0,
+            "readyEndMs": 314.9626,
+            "captureMeanMs": 12.335899999999981,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 69272,
+            "lastForegroundPid": 69272,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.3249,
+            "framework_to_context_ms": 273.8684,
+            "photo_paint_enqueued_ms": 287.7921
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011254116394,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 149556,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 331.66,
+            "readyStartMs": 0,
+            "readyEndMs": 331.66,
+            "captureMeanMs": 22.92610000000002,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 149556,
+            "lastForegroundPid": 149556,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.1201,
+            "framework_to_context_ms": 282.5493,
+            "photo_paint_enqueued_ms": 296.1331
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011290346688,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 82192,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 326.4595,
+            "readyStartMs": 0,
+            "readyEndMs": 326.4595,
+            "captureMeanMs": 14.008799999999951,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 82192,
+            "lastForegroundPid": 82192,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 7.894,
+            "framework_to_context_ms": 279.1757,
+            "photo_paint_enqueued_ms": 292.0154
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011372457545,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 174688,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 338.1498,
+            "readyStartMs": 0,
+            "readyEndMs": 338.1498,
+            "captureMeanMs": 18.70890000000003,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 174688,
+            "lastForegroundPid": 174688,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.2585,
+            "framework_to_context_ms": 293.3145,
+            "photo_paint_enqueued_ms": 306.7452
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011484003872,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 61224,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 342.25010000000003,
+            "readyStartMs": 0,
+            "readyEndMs": 342.25010000000003,
+            "captureMeanMs": 19.908600000000035,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 61224,
+            "lastForegroundPid": 61224,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.1941,
+            "framework_to_context_ms": 296.88190000000003,
+            "photo_paint_enqueued_ms": 310.2404
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011564083203,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 80068,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 323.0017,
+            "readyStartMs": 0,
+            "readyEndMs": 323.0017,
+            "captureMeanMs": 22.227900000000034,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 80068,
+            "lastForegroundPid": 80068,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.308900000000001,
+            "framework_to_context_ms": 276.4001,
+            "photo_paint_enqueued_ms": 289.84180000000003
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011599435839,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 140512,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 340.4648,
+            "readyStartMs": 0,
+            "readyEndMs": 340.4648,
+            "captureMeanMs": 19.740400000000022,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 140512,
+            "lastForegroundPid": 140512,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 7.9705,
+            "framework_to_context_ms": 284.8806,
+            "photo_paint_enqueued_ms": 298.0599
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011696824727,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 156268,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 360.827,
+            "readyStartMs": 0,
+            "readyEndMs": 360.827,
+            "captureMeanMs": 10.291399999999953,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 156268,
+            "lastForegroundPid": 156268,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 24.4234,
+            "framework_to_context_ms": 298.09700000000004,
+            "photo_paint_enqueued_ms": 327.5084
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011785841920,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 88136,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 333.4762,
+            "readyStartMs": 0,
+            "readyEndMs": 333.4762,
+            "captureMeanMs": 14.95799999999997,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 88136,
+            "lastForegroundPid": 88136,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.0263,
+            "framework_to_context_ms": 281.9001,
+            "photo_paint_enqueued_ms": 295.4975
+          }
+        }
+      ]
+    },
+    {
+      "backend": "production-control",
+      "file": "fixture.png",
+      "n": 10,
+      "visibility_upper_ms": {
+        "n": 10,
+        "median_ms": 335.6684,
+        "p95_ms": 354.5996,
+        "max_ms": 354.5996
+      },
+      "visibility_lower_ms": {
+        "n": 10,
+        "median_ms": 0.0,
+        "p95_ms": 0,
+        "max_ms": 0
+      },
+      "single_positive_capture_count": 10,
+      "cpu_phase_medians": {
+        "launch_to_main_ms": 8.12015,
+        "framework_to_context_ms": 284.59765000000004,
+        "photo_paint_enqueued_ms": 297.9854
+      },
+      "samples": [
+        {
+          "result": {
+            "launchQpc": 10011085010077,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 56052,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 326.3227,
+            "readyStartMs": 0,
+            "readyEndMs": 326.3227,
+            "captureMeanMs": 19.966700000000003,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 56052,
+            "lastForegroundPid": 56052,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 7.7732,
+            "framework_to_context_ms": 281.04720000000003,
+            "photo_paint_enqueued_ms": 294.2724
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011099291140,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 67740,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 333.4022,
+            "readyStartMs": 0,
+            "readyEndMs": 333.4022,
+            "captureMeanMs": 26.220100000000002,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 67740,
+            "lastForegroundPid": 67740,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.178700000000001,
+            "framework_to_context_ms": 278.6789,
+            "photo_paint_enqueued_ms": 292.3523
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011218992145,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 85444,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 338.3379,
+            "readyStartMs": 0,
+            "readyEndMs": 338.3379,
+            "captureMeanMs": 23.817799999999977,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 85444,
+            "lastForegroundPid": 85444,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.033100000000001,
+            "framework_to_context_ms": 286.0283,
+            "photo_paint_enqueued_ms": 299.0119
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011314926972,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 104952,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 319.8154,
+            "readyStartMs": 0,
+            "readyEndMs": 319.8154,
+            "captureMeanMs": 15.20780000000002,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 104952,
+            "lastForegroundPid": 104952,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 7.889,
+            "framework_to_context_ms": 279.141,
+            "photo_paint_enqueued_ms": 292.1943
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011339279366,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 153064,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 337.9346,
+            "readyStartMs": 0,
+            "readyEndMs": 337.9346,
+            "captureMeanMs": 25.887599999999964,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 153064,
+            "lastForegroundPid": 153064,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 7.662400000000001,
+            "framework_to_context_ms": 284.54470000000003,
+            "photo_paint_enqueued_ms": 297.57480000000004
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011494411678,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 161100,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 354.5996,
+            "readyStartMs": 0,
+            "readyEndMs": 354.5996,
+            "captureMeanMs": 15.302099999999996,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 161100,
+            "lastForegroundPid": 161100,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 16.703,
+            "framework_to_context_ms": 307.3838,
+            "photo_paint_enqueued_ms": 329.319
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011534111400,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 116332,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 351.3261,
+            "readyStartMs": 0,
+            "readyEndMs": 351.3261,
+            "captureMeanMs": 21.037499999999966,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 116332,
+            "lastForegroundPid": 116332,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 16.081400000000002,
+            "framework_to_context_ms": 295.3023,
+            "photo_paint_enqueued_ms": 317.00210000000004
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011590378638,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 43288,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 331.5513,
+            "readyStartMs": 0,
+            "readyEndMs": 331.5513,
+            "captureMeanMs": 13.763800000000003,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 43288,
+            "lastForegroundPid": 43288,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.479800000000001,
+            "framework_to_context_ms": 284.7319,
+            "photo_paint_enqueued_ms": 298.4479
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011721514848,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 132888,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 343.75890000000004,
+            "readyStartMs": 0,
+            "readyEndMs": 343.75890000000004,
+            "captureMeanMs": 23.840700000000027,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 132888,
+            "lastForegroundPid": 132888,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.6602,
+            "framework_to_context_ms": 284.6506,
+            "photo_paint_enqueued_ms": 298.396
+          }
+        },
+        {
+          "result": {
+            "launchQpc": 10011775059209,
+            "beforeLaunchBeginQpc": 0,
+            "beforeLaunchEndQpc": 0,
+            "qpcFrequency": 10000000,
+            "processId": 136204,
+            "status": "valid",
+            "recognizableStartMs": 0,
+            "recognizableEndMs": 325.9712,
+            "readyStartMs": 0,
+            "readyEndMs": 325.9712,
+            "captureMeanMs": 21.445400000000006,
+            "cadenceMeanMs": 0,
+            "captures": 1,
+            "captureVisibilityGuard": "probe-window-ownership",
+            "readyForegroundPid": 136204,
+            "lastForegroundPid": 136204,
+            "capturedWithoutForeground": 0,
+            "error": null
+          },
+          "cpu_phases": {
+            "launch_to_main_ms": 8.0616,
+            "framework_to_context_ms": 276.87350000000004,
+            "photo_paint_enqueued_ms": 290.0939
+          }
+        }
+      ]
+    }
+  ],
+  "motion": [
+    {
+      "backend": "dx12",
+      "round": 1,
+      "ui_frame_count": 1200,
+      "status": "ok",
+      "dominant_swapchain": "0x18D01E245C0",
+      "swapchain_counts": {
+        "0x18D01E245C0": 1192
+      },
+      "phases": {
+        "warmup": {
+          "n": 116,
+          "median_ms": 16.679850000000002,
+          "p95_ms": 16.7531,
+          "max_ms": 17.4454,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        },
+        "zoom_pan": {
+          "n": 359,
+          "median_ms": 16.6798,
+          "p95_ms": 16.8121,
+          "max_ms": 17.3417,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        },
+        "crossfade": {
+          "n": 358,
+          "median_ms": 16.6801,
+          "p95_ms": 16.7845,
+          "max_ms": 17.5271,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        },
+        "slide": {
+          "n": 359,
+          "median_ms": 16.6796,
+          "p95_ms": 16.7966,
+          "max_ms": 17.156,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        }
+      },
+      "note": "DisplayedTime on dominant swapchain, PID/QPC aligned using DisplayLatency; phase-crossing frames omitted. ETW display timing is not physical photon measurement."
+    },
+    {
+      "backend": "software-dx12",
+      "round": 1,
+      "ui_frame_count": 138,
+      "status": "ok",
+      "dominant_swapchain": "0x12D4F327080",
+      "swapchain_counts": {
+        "0x12D4F327080": 129
+      },
+      "phases": {
+        "warmup": {
+          "n": 1,
+          "median_ms": 116.7596,
+          "p95_ms": 116.7596,
+          "max_ms": 116.7596,
+          "over_1_5_refresh_count": 1,
+          "over_1_5_refresh_ratio": 1.0
+        },
+        "zoom_pan": {
+          "n": 50,
+          "median_ms": 116.76195,
+          "p95_ms": 133.4445,
+          "max_ms": 133.4565,
+          "over_1_5_refresh_count": 50,
+          "over_1_5_refresh_ratio": 1.0
+        },
+        "crossfade": {
+          "n": 43,
+          "median_ms": 133.4386,
+          "p95_ms": 150.1293,
+          "max_ms": 150.1355,
+          "over_1_5_refresh_count": 43,
+          "over_1_5_refresh_ratio": 1.0
+        },
+        "slide": {
+          "n": 35,
+          "median_ms": 166.7975,
+          "p95_ms": 183.4792,
+          "max_ms": 183.5117,
+          "over_1_5_refresh_count": 35,
+          "over_1_5_refresh_ratio": 1.0
+        }
+      },
+      "note": "DisplayedTime on dominant swapchain, PID/QPC aligned using DisplayLatency; phase-crossing frames omitted. ETW display timing is not physical photon measurement."
+    },
+    {
+      "backend": "vulkan",
+      "round": 1,
+      "ui_frame_count": 1200,
+      "status": "ok",
+      "dominant_swapchain": "0x1E985BA3550",
+      "swapchain_counts": {
+        "0x1E985BA3550": 1189
+      },
+      "phases": {
+        "warmup": {
+          "n": 113,
+          "median_ms": 16.6794,
+          "p95_ms": 16.7307,
+          "max_ms": 16.818,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        },
+        "zoom_pan": {
+          "n": 359,
+          "median_ms": 16.6785,
+          "p95_ms": 16.7849,
+          "max_ms": 17.4241,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        },
+        "crossfade": {
+          "n": 358,
+          "median_ms": 16.6757,
+          "p95_ms": 16.793,
+          "max_ms": 17.1439,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        },
+        "slide": {
+          "n": 359,
+          "median_ms": 16.6793,
+          "p95_ms": 16.7957,
+          "max_ms": 17.2134,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        }
+      },
+      "note": "DisplayedTime on dominant swapchain, PID/QPC aligned using DisplayLatency; phase-crossing frames omitted. ETW display timing is not physical photon measurement."
+    },
+    {
+      "backend": "gl",
+      "round": 1,
+      "ui_frame_count": 1200,
+      "status": "ok",
+      "dominant_swapchain": "0x0",
+      "swapchain_counts": {
+        "0x0": 1192
+      },
+      "phases": {
+        "warmup": {
+          "n": 116,
+          "median_ms": 16.679450000000003,
+          "p95_ms": 16.7479,
+          "max_ms": 17.4656,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        },
+        "zoom_pan": {
+          "n": 358,
+          "median_ms": 16.679250000000003,
+          "p95_ms": 16.7282,
+          "max_ms": 16.8796,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        },
+        "crossfade": {
+          "n": 359,
+          "median_ms": 16.6797,
+          "p95_ms": 16.7384,
+          "max_ms": 16.8702,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        },
+        "slide": {
+          "n": 359,
+          "median_ms": 16.6793,
+          "p95_ms": 16.7241,
+          "max_ms": 16.9714,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        }
+      },
+      "note": "DisplayedTime on dominant swapchain, PID/QPC aligned using DisplayLatency; phase-crossing frames omitted. ETW display timing is not physical photon measurement."
+    },
+    {
+      "backend": "software-dx12",
+      "round": 2,
+      "ui_frame_count": 138,
+      "status": "ok",
+      "dominant_swapchain": "0x1CFA83A6BD0",
+      "swapchain_counts": {
+        "0x1CFA83A6BD0": 129
+      },
+      "phases": {
+        "warmup": {
+          "n": 1,
+          "median_ms": 116.7538,
+          "p95_ms": 116.7538,
+          "max_ms": 116.7538,
+          "over_1_5_refresh_count": 1,
+          "over_1_5_refresh_ratio": 1.0
+        },
+        "zoom_pan": {
+          "n": 49,
+          "median_ms": 116.765,
+          "p95_ms": 133.4434,
+          "max_ms": 133.4469,
+          "over_1_5_refresh_count": 49,
+          "over_1_5_refresh_ratio": 1.0
+        },
+        "crossfade": {
+          "n": 43,
+          "median_ms": 133.4411,
+          "p95_ms": 150.1237,
+          "max_ms": 150.1598,
+          "over_1_5_refresh_count": 43,
+          "over_1_5_refresh_ratio": 1.0
+        },
+        "slide": {
+          "n": 36,
+          "median_ms": 166.79265,
+          "p95_ms": 166.8234,
+          "max_ms": 166.8256,
+          "over_1_5_refresh_count": 36,
+          "over_1_5_refresh_ratio": 1.0
+        }
+      },
+      "note": "DisplayedTime on dominant swapchain, PID/QPC aligned using DisplayLatency; phase-crossing frames omitted. ETW display timing is not physical photon measurement."
+    },
+    {
+      "backend": "gl",
+      "round": 2,
+      "ui_frame_count": 1200,
+      "status": "ok",
+      "dominant_swapchain": "0x0",
+      "swapchain_counts": {
+        "0x0": 1192
+      },
+      "phases": {
+        "warmup": {
+          "n": 116,
+          "median_ms": 16.679049999999997,
+          "p95_ms": 16.7632,
+          "max_ms": 16.8227,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        },
+        "zoom_pan": {
+          "n": 359,
+          "median_ms": 16.6797,
+          "p95_ms": 16.7495,
+          "max_ms": 17.1092,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        },
+        "crossfade": {
+          "n": 359,
+          "median_ms": 16.6798,
+          "p95_ms": 16.754,
+          "max_ms": 17.255,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        },
+        "slide": {
+          "n": 358,
+          "median_ms": 16.67975,
+          "p95_ms": 16.7526,
+          "max_ms": 17.2458,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        }
+      },
+      "note": "DisplayedTime on dominant swapchain, PID/QPC aligned using DisplayLatency; phase-crossing frames omitted. ETW display timing is not physical photon measurement."
+    },
+    {
+      "backend": "dx12",
+      "round": 2,
+      "ui_frame_count": 1201,
+      "status": "ok",
+      "dominant_swapchain": "0x1E42814AA10",
+      "swapchain_counts": {
+        "0x1E42814AA10": 1192
+      },
+      "phases": {
+        "warmup": {
+          "n": 115,
+          "median_ms": 16.6771,
+          "p95_ms": 16.8004,
+          "max_ms": 16.8413,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        },
+        "zoom_pan": {
+          "n": 359,
+          "median_ms": 16.6792,
+          "p95_ms": 16.7969,
+          "max_ms": 17.4366,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        },
+        "crossfade": {
+          "n": 359,
+          "median_ms": 16.6794,
+          "p95_ms": 16.7603,
+          "max_ms": 16.8801,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        },
+        "slide": {
+          "n": 359,
+          "median_ms": 16.6775,
+          "p95_ms": 16.7951,
+          "max_ms": 17.276,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        }
+      },
+      "note": "DisplayedTime on dominant swapchain, PID/QPC aligned using DisplayLatency; phase-crossing frames omitted. ETW display timing is not physical photon measurement."
+    },
+    {
+      "backend": "vulkan",
+      "round": 2,
+      "ui_frame_count": 1200,
+      "status": "ok",
+      "dominant_swapchain": "0x28C88112950",
+      "swapchain_counts": {
+        "0x28C88112950": 1190
+      },
+      "phases": {
+        "warmup": {
+          "n": 114,
+          "median_ms": 16.6823,
+          "p95_ms": 16.7899,
+          "max_ms": 17.1613,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        },
+        "zoom_pan": {
+          "n": 358,
+          "median_ms": 16.67945,
+          "p95_ms": 16.7682,
+          "max_ms": 17.2062,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        },
+        "crossfade": {
+          "n": 359,
+          "median_ms": 16.6804,
+          "p95_ms": 16.7826,
+          "max_ms": 17.1472,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        },
+        "slide": {
+          "n": 359,
+          "median_ms": 16.6792,
+          "p95_ms": 16.7639,
+          "max_ms": 17.0257,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        }
+      },
+      "note": "DisplayedTime on dominant swapchain, PID/QPC aligned using DisplayLatency; phase-crossing frames omitted. ETW display timing is not physical photon measurement."
+    },
+    {
+      "backend": "dx12",
+      "round": 3,
+      "ui_frame_count": 1200,
+      "status": "ok",
+      "dominant_swapchain": "0x231B7DEC820",
+      "swapchain_counts": {
+        "0x231B7DEC820": 1192
+      },
+      "phases": {
+        "warmup": {
+          "n": 116,
+          "median_ms": 16.678449999999998,
+          "p95_ms": 16.7579,
+          "max_ms": 17.2881,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        },
+        "zoom_pan": {
+          "n": 358,
+          "median_ms": 16.6795,
+          "p95_ms": 16.7958,
+          "max_ms": 17.3103,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        },
+        "crossfade": {
+          "n": 359,
+          "median_ms": 16.6793,
+          "p95_ms": 16.8041,
+          "max_ms": 17.1807,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        },
+        "slide": {
+          "n": 359,
+          "median_ms": 16.6799,
+          "p95_ms": 16.7694,
+          "max_ms": 16.9376,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        }
+      },
+      "note": "DisplayedTime on dominant swapchain, PID/QPC aligned using DisplayLatency; phase-crossing frames omitted. ETW display timing is not physical photon measurement."
+    },
+    {
+      "backend": "vulkan",
+      "round": 3,
+      "ui_frame_count": 1200,
+      "status": "ok",
+      "dominant_swapchain": "0x1899FD1C110",
+      "swapchain_counts": {
+        "0x1899FD1C110": 1190
+      },
+      "phases": {
+        "warmup": {
+          "n": 113,
+          "median_ms": 16.6802,
+          "p95_ms": 16.8246,
+          "max_ms": 17.2658,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        },
+        "zoom_pan": {
+          "n": 359,
+          "median_ms": 16.6799,
+          "p95_ms": 16.8005,
+          "max_ms": 16.8937,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        },
+        "crossfade": {
+          "n": 359,
+          "median_ms": 16.6798,
+          "p95_ms": 16.8236,
+          "max_ms": 17.2351,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        },
+        "slide": {
+          "n": 359,
+          "median_ms": 16.679,
+          "p95_ms": 16.7791,
+          "max_ms": 16.9497,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        }
+      },
+      "note": "DisplayedTime on dominant swapchain, PID/QPC aligned using DisplayLatency; phase-crossing frames omitted. ETW display timing is not physical photon measurement."
+    },
+    {
+      "backend": "software-dx12",
+      "round": 3,
+      "ui_frame_count": 138,
+      "status": "ok",
+      "dominant_swapchain": "0x16F2DC0E220",
+      "swapchain_counts": {
+        "0x16F2DC0E220": 129
+      },
+      "phases": {
+        "warmup": {
+          "n": 1,
+          "median_ms": 100.0971,
+          "p95_ms": 100.0971,
+          "max_ms": 100.0971,
+          "over_1_5_refresh_count": 1,
+          "over_1_5_refresh_ratio": 1.0
+        },
+        "zoom_pan": {
+          "n": 49,
+          "median_ms": 116.7648,
+          "p95_ms": 133.4441,
+          "max_ms": 133.4952,
+          "over_1_5_refresh_count": 49,
+          "over_1_5_refresh_ratio": 1.0
+        },
+        "crossfade": {
+          "n": 43,
+          "median_ms": 133.4428,
+          "p95_ms": 150.1386,
+          "max_ms": 150.1582,
+          "over_1_5_refresh_count": 43,
+          "over_1_5_refresh_ratio": 1.0
+        },
+        "slide": {
+          "n": 36,
+          "median_ms": 166.79165,
+          "p95_ms": 166.8114,
+          "max_ms": 166.8114,
+          "over_1_5_refresh_count": 36,
+          "over_1_5_refresh_ratio": 1.0
+        }
+      },
+      "note": "DisplayedTime on dominant swapchain, PID/QPC aligned using DisplayLatency; phase-crossing frames omitted. ETW display timing is not physical photon measurement."
+    },
+    {
+      "backend": "gl",
+      "round": 3,
+      "ui_frame_count": 1200,
+      "status": "ok",
+      "dominant_swapchain": "0x0",
+      "swapchain_counts": {
+        "0x0": 1192
+      },
+      "phases": {
+        "warmup": {
+          "n": 116,
+          "median_ms": 16.6806,
+          "p95_ms": 16.7492,
+          "max_ms": 17.0934,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        },
+        "zoom_pan": {
+          "n": 358,
+          "median_ms": 16.6797,
+          "p95_ms": 16.7443,
+          "max_ms": 17.307,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        },
+        "crossfade": {
+          "n": 359,
+          "median_ms": 16.6806,
+          "p95_ms": 16.7419,
+          "max_ms": 16.9195,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        },
+        "slide": {
+          "n": 359,
+          "median_ms": 16.6784,
+          "p95_ms": 16.7715,
+          "max_ms": 17.4773,
+          "over_1_5_refresh_count": 0,
+          "over_1_5_refresh_ratio": 0.0
+        }
+      },
+      "note": "DisplayedTime on dominant swapchain, PID/QPC aligned using DisplayLatency; phase-crossing frames omitted. ETW display timing is not physical photon measurement."
+    }
+  ],
+  "build_source_commit": "ce37879",
+  "limitations": [
+    "Fresh processes with uncontrolled warmed OS cache, no global cache eviction in this experiment.",
+    "Startup values are upper bounds from positive desktop pixel capture; a first already-positive capture has lower bound zero.",
+    "Startup opening animations disabled. Motion is a separate preloaded two-texture workload, not disk/decode navigation performance.",
+    "DisplayedTime is an ETW-derived displayed-frame duration, not physical photon timing. UI CPU timestamps identify workload phases only.",
+    "PresentMon documents less precise CPU/latency instrumentation for OpenGL/Vulkan runtime Other; do not interpret small differences as exact API rankings.",
+    "The software CPU adapter still uses Windows graphics APIs and desktop composition; GPU desktop composition was not disabled.",
+    "Monitor 2560x1440 at approximately60Hz; 4K and high-refresh behavior were not measured.",
+    "Native Computer Use visual pilot failed on window identity and was reset; startup pixels, adapter identity and ETW are independent evidence."
+  ],
+  "exclusions": [
+    "One preflight attempt with CPU average12% stopped before launching a measured target."
+  ],
+  "references": [
+    "https://github.com/GameTechDev/PresentMon/blob/v2.6.0/README.md",
+    "https://github.com/GameTechDev/PresentMon/blob/v2.6.0/README-ConsoleApplication.md",
+    "https://github.com/gfx-rs/wgpu/blob/v30.0.1/wgpu-hal/src/gles/mod.rs"
+  ]
+}

@@ -6,7 +6,9 @@ use std::{
     sync::{Arc, RwLock, mpsc},
 };
 pub const PAGE_SIZE: u64 = 128;
-pub const MAX_PAGES: u64 = 3;
+pub const MAX_PAGES: u64 = 8;
+const MAX_VISIBLE_THUMBNAILS: usize = 512;
+const TEXTURE_BUDGET: usize = 96 * 1024 * 1024;
 #[derive(Clone)]
 pub enum Source {
     Paths(Arc<Vec<PathBuf>>),
@@ -238,6 +240,9 @@ pub struct State {
     requested: Option<(u64, u64)>,
     thumb_batch: Vec<(PathBuf, u32)>,
     textures: std::collections::HashMap<PathBuf, egui::TextureHandle>,
+    texture_sizes: std::collections::HashMap<PathBuf, u32>,
+    error: Option<String>,
+    focus_selection: bool,
     pub selection: Option<u64>,
     center: bool,
     columns: u64,
@@ -259,6 +264,9 @@ impl Default for State {
             requested: None,
             thumb_batch: vec![],
             textures: Default::default(),
+            texture_sizes: Default::default(),
+            error: None,
+            focus_selection: false,
             selection: None,
             center: false,
             columns: 1,
@@ -288,6 +296,9 @@ impl State {
         self.center = true;
         self.thumb_batch.clear();
         self.textures.clear();
+        self.texture_sizes.clear();
+        self.error = None;
+        self.focus_selection = self.expanded;
         if let Some(t) = &mut self.thumbnails {
             t.request(self.generation, vec![]);
         }
@@ -348,6 +359,7 @@ impl State {
                     continue;
                 }
                 if let Ok(page) = reply.result {
+                    self.error = None;
                     if self.recenter_current && page.current.is_some() {
                         self.selection = page.current;
                         self.center = true;
@@ -356,6 +368,8 @@ impl State {
                         self.selection = page.current.or((page.total > 0).then_some(0));
                     }
                     self.page = Some(page);
+                } else if let Err(error) = reply.result {
+                    self.error = Some(error);
                 }
             }
         }
@@ -365,11 +379,24 @@ impl State {
                     && self.thumb_batch.iter().any(|(p, _)| p == &r.path)
                     && let Ok(image) = r.image
                 {
+                    let used: usize = self
+                        .textures
+                        .values()
+                        .map(|t| t.size()[0] * t.size()[1] * 4)
+                        .sum();
+                    let old = self
+                        .textures
+                        .get(&r.path)
+                        .map_or(0, |t| t.size()[0] * t.size()[1] * 4);
+                    if used.saturating_sub(old) + image.pixels.len() * 4 > TEXTURE_BUDGET {
+                        continue;
+                    }
                     let tex = ctx.load_texture(
                         format!("gallery-{}-{}", self.generation, self.textures.len()),
                         (*image).clone(),
                         egui::TextureOptions::LINEAR,
                     );
+                    self.texture_sizes.insert(r.path.clone(), r.size);
                     self.textures.insert(r.path, tex);
                 }
             }
@@ -383,16 +410,16 @@ impl State {
         }
         let Some(page) = &self.page else { return None };
         let mut index = self.selection.unwrap_or(0);
-        if ctx.input(|i| i.key_pressed(egui::Key::ArrowLeft)) {
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft)) {
             index = index.saturating_sub(1);
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::ArrowRight)) {
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)) {
             index = index.saturating_add(1).min(page.total.saturating_sub(1));
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)) {
             index = index.saturating_sub(self.columns);
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)) {
             index = index
                 .saturating_add(self.columns)
                 .min(page.total.saturating_sub(1));
@@ -400,8 +427,9 @@ impl State {
         if self.selection != Some(index) {
             self.selection = Some(index);
             self.center = true;
+            self.focus_selection = true;
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
             return page.items.iter().find(|item| item.index == index).cloned();
         }
         None
@@ -430,12 +458,16 @@ impl State {
             .show(ctx, |ui| {
                 let width = ctx.content_rect().width();
                 let height = if full {
-                    (ctx.content_rect().height() - 40.0).max(160.0)
+                    ctx.content_rect().height().max(160.0)
                 } else {
                     140.0
                 };
                 egui::Frame::new()
-                    .fill(egui::Color32::from_black_alpha(238))
+                    .fill(egui::Color32::from_black_alpha(if full {
+                        255
+                    } else {
+                        238
+                    }))
                     .show(ui, |ui| {
                         ui.set_min_size(egui::vec2(width, height));
                         ui.set_max_size(egui::vec2(width, height));
@@ -476,6 +508,7 @@ impl State {
                             {
                                 self.expanded = !full;
                                 self.center = true;
+                                self.focus_selection = self.expanded;
                             }
                             if let Some(page) = &self.page {
                                 ui.label(format!("{} položek", page.total));
@@ -484,13 +517,20 @@ impl State {
                                 }
                             }
                         });
+                        if let Some(error) = &self.error {
+                            ui.label(error);
+                            if ui.button("Zkusit znovu").clicked() {
+                                self.requested = None;
+                                self.error = None;
+                            }
+                        }
                         let Some(page) = &self.page else {
                             ui.label("Načítání…");
                             return;
                         };
                         let total = page.total;
                         let columns = if full {
-                            ((width / 165.0).floor() as u64).clamp(1, 12)
+                            ((width / 165.0).floor() as u64).clamp(1, 32)
                         } else {
                             total.max(1)
                         };
@@ -505,11 +545,7 @@ impl State {
                         } else {
                             egui::vec2(122.0, 106.0)
                         };
-                        let rows = if full {
-                            (total + columns - 1) / columns
-                        } else {
-                            1
-                        };
+                        let rows = if full { total.div_ceil(columns) } else { 1 };
                         let mut scroll = if full {
                             egui::ScrollArea::vertical()
                         } else {
@@ -564,14 +600,15 @@ impl State {
                                 let start = first / PAGE_SIZE * PAGE_SIZE;
                                 viewport = (
                                     start,
-                                    ((last.saturating_sub(start) + PAGE_SIZE - 1) / PAGE_SIZE)
+                                    last.saturating_sub(start)
+                                        .div_ceil(PAGE_SIZE)
                                         .clamp(1, MAX_PAGES),
                                 );
                                 for item in page
                                     .items
                                     .iter()
                                     .filter(|v| v.index >= first && v.index < last)
-                                    .take(128)
+                                    .take(MAX_VISIBLE_THUMBNAILS)
                                 {
                                     let (x, y) = if full {
                                         (item.index % columns, item.index / columns)
@@ -587,6 +624,10 @@ impl State {
                                         egui::Button::new(format!("Fotografie {}", item.index + 1))
                                             .frame(false),
                                     );
+                                    if self.focus_selection && self.selection == Some(item.index) {
+                                        response.request_focus();
+                                        self.focus_selection = false;
+                                    }
                                     if response.gained_focus() {
                                         self.selection = Some(item.index);
                                     }
@@ -626,7 +667,9 @@ impl State {
                                         self.selection = Some(item.index);
                                         chosen = Some(item.clone());
                                     }
-                                    batch.push((item.path.clone(), if full { 256 } else { 128 }));
+                                    let pixels =
+                                        (cell.max_elem() * ctx.pixels_per_point()).ceil() as u32;
+                                    batch.push((item.path.clone(), pixels.clamp(1, 512)));
                                 }
                             });
                     });
@@ -635,10 +678,20 @@ impl State {
         if batch != self.thumb_batch {
             self.textures
                 .retain(|path, _| batch.iter().any(|(p, _)| p == path));
+            self.texture_sizes
+                .retain(|path, _| batch.iter().any(|(p, _)| p == path));
             self.thumb_batch = batch.clone();
+            let missing = batch
+                .into_iter()
+                .filter(|(path, size)| {
+                    self.texture_sizes
+                        .get(path)
+                        .is_none_or(|cached| cached < size)
+                })
+                .collect();
             self.thumbnails
                 .get_or_insert_with(|| crate::thumbnails::Worker::new(ctx.clone(), policy.clone()))
-                .request(self.generation, batch);
+                .request(self.generation, missing);
         }
         (chosen, context_change)
     }
@@ -770,15 +823,87 @@ mod tests {
         assert!(opened.page(&req, &policy).unwrap().items.is_empty());
     }
     #[test]
+    fn four_k_grid_keeps_all_visible_cells_in_the_bounded_thumbnail_batch() {
+        let ctx = egui::Context::default();
+        let paths: Arc<Vec<PathBuf>> = Arc::new(
+            (0..500)
+                .map(|n| PathBuf::from(format!("{n}.jpg")))
+                .collect(),
+        );
+        let (tx, _commands) = mpsc::channel();
+        let (_send, rx) = mpsc::channel();
+        let mut state = State {
+            expanded: true,
+            source: Some(Source::Paths(paths.clone())),
+            selection: Some(0),
+            focus_selection: true,
+            worker: Some(Worker { tx, rx }),
+            page: Some(Page {
+                generation: 0,
+                start: 0,
+                total: 500,
+                current: Some(0),
+                unavailable: 0,
+                items: paths
+                    .iter()
+                    .enumerate()
+                    .map(|(n, p)| Item {
+                        index: n as u64,
+                        path: p.clone(),
+                        root: None,
+                        source_position: n as u64,
+                    })
+                    .collect(),
+            }),
+            ..Default::default()
+        };
+        for path in paths.iter() {
+            state.textures.insert(
+                path.clone(),
+                ctx.load_texture(
+                    "fixture",
+                    egui::ColorImage::filled([1, 1], egui::Color32::WHITE),
+                    egui::TextureOptions::LINEAR,
+                ),
+            );
+            state.texture_sizes.insert(path.clone(), 512);
+        }
+        let policy = Arc::new(unlocked());
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(3840.0, 2160.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    state.show(ui.ctx(), &policy, Some(paths[0].clone()));
+                },
+            );
+            output.textures_delta.clear();
+        }
+        assert!(
+            state.thumb_batch.len() > 128,
+            "4K viewport was truncated: {}",
+            state.thumb_batch.len()
+        );
+        assert!(state.thumb_batch.len() <= MAX_VISIBLE_THUMBNAILS);
+        assert_eq!(state.columns, 23);
+    }
+    #[test]
     fn stale_replies_are_discarded_and_current_change_keeps_textures() {
         let ctx = egui::Context::default();
         let policy = Arc::new(unlocked());
         let (requests, _) = mpsc::channel();
         let (send, rx) = mpsc::channel();
-        let mut state = State::default();
-        state.generation = 5;
-        state.revision = 8;
-        state.worker = Some(Worker { tx: requests, rx });
+        let mut state = State {
+            generation: 5,
+            revision: 8,
+            worker: Some(Worker { tx: requests, rx }),
+            ..Default::default()
+        };
         let path = PathBuf::from("retained.jpg");
         let texture = ctx.load_texture(
             "test",
