@@ -225,12 +225,49 @@ impl Catalog {
             })
             .unwrap_or(0);
         let mut conn = Connection::open(temp.path())?;
-        conn.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA cache_size=-2048; PRAGMA application_id=1280721729; PRAGMA user_version=1; CREATE TABLE entries(id INTEGER PRIMARY KEY, path BLOB NOT NULL UNIQUE, name TEXT NOT NULL, modified INTEGER, created INTEGER, exif TEXT, size INTEGER NOT NULL, random INTEGER NOT NULL, favorite INTEGER NOT NULL DEFAULT 0); CREATE INDEX entries_favorite ON entries(favorite) WHERE favorite<>0; CREATE TABLE ordering(position INTEGER PRIMARY KEY, entry_id INTEGER NOT NULL); CREATE INDEX ordering_entry ON ordering(entry_id); CREATE TABLE settings(key TEXT PRIMARY KEY, value INTEGER NOT NULL); INSERT INTO settings VALUES('position',0);")?;
+        conn.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA cache_size=-2048; PRAGMA application_id=1280721729; PRAGMA user_version=1; CREATE TABLE entries(id INTEGER PRIMARY KEY, path BLOB NOT NULL UNIQUE, name TEXT NOT NULL, modified INTEGER, created INTEGER, exif TEXT, size INTEGER NOT NULL, random INTEGER NOT NULL, favorite INTEGER NOT NULL DEFAULT 0); CREATE INDEX entries_favorite ON entries(favorite) WHERE favorite<>0; CREATE TABLE ordering(position INTEGER PRIMARY KEY, entry_id INTEGER NOT NULL); CREATE INDEX ordering_entry ON ordering(entry_id); CREATE TABLE settings(key TEXT PRIMARY KEY, value INTEGER NOT NULL); CREATE TABLE pending_deletes(path BLOB PRIMARY KEY, name TEXT NOT NULL, modified INTEGER, created INTEGER, exif TEXT, size INTEGER NOT NULL, random INTEGER NOT NULL, favorite INTEGER NOT NULL, position INTEGER NOT NULL); INSERT INTO settings VALUES('position',0);")?;
         conn.execute_batch(
             "CREATE TEMP TABLE previous_positions(entry_id INTEGER PRIMARY KEY, position INTEGER);",
         )?;
         let tx = conn.transaction()?;
         let mut count = 0;
+        if let Some(old) = &previous {
+            let has_pending: bool = old.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='pending_deletes')", [], |r| r.get(0))?;
+            if has_pending {
+                let mut stmt = old.prepare("SELECT path,name,modified,created,exif,size,random,favorite,position FROM pending_deletes")?;
+                let rows = stmt.query_map([], |r| {
+                    Ok((
+                        r.get::<_, Vec<u8>>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, Option<i64>>(2)?,
+                        r.get::<_, Option<i64>>(3)?,
+                        r.get::<_, Option<String>>(4)?,
+                        r.get::<_, i64>(5)?,
+                        r.get::<_, i64>(6)?,
+                        r.get::<_, i64>(7)?,
+                        r.get::<_, i64>(8)?,
+                    ))
+                })?;
+                for row in rows {
+                    let (path, name, modified, created, exif, size, random, favorite, position) =
+                        row?;
+                    let relative = decode(&path)?;
+                    if relative
+                        .components()
+                        .all(|c| matches!(c, std::path::Component::Normal(_)))
+                        && allows(&root.join(&relative))
+                    {
+                        tx.execute(
+                            "INSERT INTO pending_deletes VALUES(?,?,?,?,?,?,?,?,?)",
+                            params![
+                                path, name, modified, created, exif, size, random, favorite,
+                                position
+                            ],
+                        )?;
+                    }
+                }
+            }
+        }
         {
             let mut insert = tx.prepare("INSERT INTO entries(path,name,modified,created,exif,size,random,favorite) VALUES(?,?,?,?,?,?,coalesce(?,random()),?)")?;
             let mut old_lookup = previous.as_ref().map(|c| c.prepare("SELECT e.random, e.favorite, o.position, e.exif FROM entries e LEFT JOIN previous_order_positions o ON o.entry_id=e.id WHERE e.path=?")).transpose()?;
@@ -251,6 +288,13 @@ impl Catalog {
                 let rel = item.path().strip_prefix(root)?;
                 let name = rel.to_string_lossy().to_lowercase();
                 let encoded = encode(rel);
+                if tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM pending_deletes WHERE path=?)",
+                    [&encoded],
+                    |r| r.get::<_, bool>(0),
+                )? {
+                    continue;
+                }
                 let old: Option<(i64, i64, Option<i64>, Option<String>)> = match old_lookup.as_mut()
                 {
                     Some(stmt) => stmt
@@ -373,6 +417,102 @@ impl Catalog {
         ).optional()?
             .map(|position| u64::try_from(position).context("Negative catalog position"))
             .transpose()
+    }
+    fn relative_key(&self, path: &Path) -> Result<Vec<u8>> {
+        let rel = path
+            .strip_prefix(&self.root)
+            .context("Path is outside catalog root")?;
+        anyhow::ensure!(
+            rel.components()
+                .all(|c| matches!(c, std::path::Component::Normal(_))),
+            "Unsafe catalog path"
+        );
+        Ok(encode(rel))
+    }
+    fn ensure_pending(&self) -> Result<()> {
+        self.conn.execute_batch("CREATE TABLE IF NOT EXISTS pending_deletes(path BLOB PRIMARY KEY, name TEXT NOT NULL, modified INTEGER, created INTEGER, exif TEXT, size INTEGER NOT NULL, random INTEGER NOT NULL, favorite INTEGER NOT NULL, position INTEGER NOT NULL);")?;
+        Ok(())
+    }
+    pub fn stage_delete(&mut self, path: &Path) -> Result<bool> {
+        let key = self.relative_key(path)?;
+        self.ensure_pending()?;
+        let tx = self.conn.transaction()?;
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM entries WHERE path=?)",
+            [&key],
+            |r| r.get(0),
+        )?;
+        if !exists {
+            return Ok(false);
+        }
+        tx.execute("INSERT INTO pending_deletes SELECT e.path,e.name,e.modified,e.created,e.exif,e.size,e.random,e.favorite,o.position FROM entries e JOIN ordering o ON o.entry_id=e.id WHERE e.path=?", [&key])?;
+        tx.execute(
+            "DELETE FROM ordering WHERE entry_id=(SELECT id FROM entries WHERE path=?)",
+            [&key],
+        )?;
+        tx.execute("DELETE FROM entries WHERE path=?", [&key])?;
+        tx.execute_batch("CREATE TEMP TABLE delete_remaining AS SELECT entry_id FROM ordering ORDER BY position; DELETE FROM ordering; INSERT INTO ordering SELECT row_number() OVER ()-1,entry_id FROM delete_remaining; DROP TABLE delete_remaining; UPDATE settings SET value=min(value,max((SELECT count(*) FROM ordering)-1,0)) WHERE key='position';")?;
+        tx.commit()?;
+        self.count -= 1;
+        Ok(true)
+    }
+    pub fn undo_delete(&mut self, path: &Path) -> Result<bool> {
+        let key = self.relative_key(path)?;
+        anyhow::ensure!(
+            supported(path) && path.is_file(),
+            "Obnovovaný soubor není dostupný"
+        );
+        self.ensure_pending()?;
+        let order = read_order(&self.conn)?;
+        let tx = self.conn.transaction()?;
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM entries WHERE path=?)",
+            [&key],
+            |r| r.get(0),
+        )?;
+        if exists {
+            anyhow::bail!("Obnovovaný soubor již je v katalogu");
+        }
+        let pos: Option<i64> = tx
+            .query_row(
+                "SELECT position FROM pending_deletes WHERE path=?",
+                [&key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if pos.is_some() {
+            tx.execute("INSERT INTO entries(path,name,modified,created,exif,size,random,favorite) SELECT path,name,modified,created,exif,size,random,favorite FROM pending_deletes WHERE path=?", [&key])?;
+        } else {
+            let meta = std::fs::metadata(path)?;
+            let rel = path.strip_prefix(&self.root)?;
+            tx.execute("INSERT INTO entries(path,name,modified,created,exif,size,random,favorite) VALUES(?,?,?,?,?,?,random(),0)", params![&key,rel.to_string_lossy().to_lowercase(),seconds(meta.modified()),seconds(meta.created()),exif_date(path),meta.len() as i64])?;
+        }
+        let id = tx.last_insert_rowid();
+        tx.execute_batch("CREATE TEMP TABLE undo_previous AS SELECT entry_id,position FROM ordering; DELETE FROM ordering;")?;
+        match order {
+            Some((CatalogOrder::Favorites, _)) => {
+                tx.execute("INSERT INTO ordering SELECT row_number() OVER (ORDER BY e.favorite DESC, coalesce(p.position, ?), CASE WHEN e.id=? THEN 0 ELSE 1 END, e.id)-1,e.id FROM entries e LEFT JOIN undo_previous p ON p.entry_id=e.id", params![pos.unwrap_or(i64::MAX),id])?;
+            }
+            Some((order, descending)) => {
+                let dir = if descending { "DESC" } else { "ASC" };
+                tx.execute_batch(&format!("INSERT INTO ordering SELECT row_number() OVER (ORDER BY {} {dir}, id)-1,id FROM entries", order.field()))?;
+            }
+            None => {
+                tx.execute("INSERT INTO ordering SELECT row_number() OVER (ORDER BY CASE WHEN e.id=? THEN ? ELSE p.position END, CASE WHEN e.id=? THEN 0 ELSE 1 END)-1,e.id FROM entries e LEFT JOIN undo_previous p ON p.entry_id=e.id", params![id,pos.unwrap_or(i64::MAX),id])?;
+            }
+        }
+        tx.execute_batch("DROP TABLE undo_previous;")?;
+        tx.execute("DELETE FROM pending_deletes WHERE path=?", [&key])?;
+        tx.commit()?;
+        self.count += 1;
+        Ok(true)
+    }
+    pub fn commit_delete(&mut self, path: &Path) -> Result<()> {
+        let key = self.relative_key(path)?;
+        self.ensure_pending()?;
+        self.conn
+            .execute("DELETE FROM pending_deletes WHERE path=?", [&key])?;
+        Ok(())
     }
     /// Update the catalog after a successful filesystem move, preserving its current order.
     pub fn relocate(&mut self, old: &Path, new: &Path) -> Result<()> {

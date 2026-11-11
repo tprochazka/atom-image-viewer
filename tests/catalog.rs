@@ -285,3 +285,65 @@ fn rescan_legacy_unindexed_catalog_preserves_exif_and_random() -> anyhow::Result
     assert_eq!(index, 1);
     Ok(())
 }
+
+#[test]
+fn staged_delete_survives_rescan_and_undo_preserves_order_keys_and_favorite() -> anyhow::Result<()>
+{
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    for name in ["a.jpg", "b.jpg", "c.jpg"] {
+        std::fs::write(root.join(name), b"image")?;
+    }
+    let cancel = AtomicBool::new(false);
+    Catalog::build(root, false, |_| {}, &cancel)?;
+    let mut db = Catalog::open(root)?;
+    let file = root.join("b.jpg");
+    db.set_favorite(&file, true)?;
+    db.reorder(CatalogOrder::Shuffle, false)?;
+    let before: Vec<_> = (0..db.len()).map(|i| db.get(i).unwrap()).collect();
+    let staged = root.join(".staged-delete");
+    std::fs::rename(&file, &staged)?;
+    assert!(db.stage_delete(&file)?);
+    assert_eq!(db.len(), 2);
+    drop(db);
+    Catalog::build(root, false, |_| {}, &cancel)?;
+    let mut db = Catalog::open(root)?;
+    assert_eq!(db.len(), 2);
+    std::fs::rename(&staged, &file)?;
+    assert!(db.undo_delete(&file)?);
+    assert_eq!(
+        (0..db.len())
+            .map(|i| db.get(i).unwrap())
+            .collect::<Vec<_>>(),
+        before
+    );
+    db.reorder(CatalogOrder::Favorites, false)?;
+    assert_eq!(db.get(0)?, Some(file));
+    Ok(())
+}
+
+#[test]
+fn undo_uses_new_sort_and_commit_discards_tombstone() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    for name in ["a.jpg", "b.jpg", "c.jpg"] {
+        std::fs::write(root.join(name), b"image")?;
+    }
+    Catalog::build(root, false, |_| {}, &AtomicBool::new(false))?;
+    let mut db = Catalog::open(root)?;
+    let path = root.join("b.jpg");
+    assert!(db.stage_delete(&path)?);
+    db.reorder(CatalogOrder::Name, true)?;
+    db.undo_delete(&path)?;
+    assert_eq!(
+        (0..db.len())
+            .map(|i| db.get(i).unwrap().unwrap().file_name().unwrap().to_owned())
+            .collect::<Vec<_>>(),
+        ["c.jpg", "b.jpg", "a.jpg"]
+    );
+    assert!(db.stage_delete(&path)?);
+    db.commit_delete(&path)?;
+    db.undo_delete(&path)?; // point-read fallback after missing snapshot
+    assert_eq!(db.len(), 3);
+    Ok(())
+}

@@ -470,7 +470,20 @@ impl MixedSlideshow {
     }
     pub fn view(&self, policy: &RwLock<PrivacySnapshot>) -> Result<MixedView> {
         let Some(p) = self.history.get(self.index) else {
-            bail!("Prezentace neobsahuje fotografie")
+            return Ok(MixedView {
+                path: None,
+                next: vec![],
+                total: 0,
+                collection_total: self
+                    .sources
+                    .iter()
+                    .filter(|s| allowed(policy, &s.root))
+                    .map(|s| s.db.len())
+                    .sum(),
+                position: 0,
+                root: PathBuf::new(),
+                source_progress: self.source_progress(policy),
+            });
         };
         let source = self
             .sources
@@ -500,6 +513,49 @@ impl MixedSlideshow {
             position: p.position,
             root: p.root.clone(),
         })
+    }
+    pub fn delete_catalogs(
+        &mut self,
+        path: &Path,
+        action: DeleteAction,
+        policy: &RwLock<PrivacySnapshot>,
+    ) -> Result<Vec<PathBuf>> {
+        let current = self.history.get(self.index).cloned();
+        let mut handled = vec![];
+        let mut restored = None;
+        for source in &mut self.sources {
+            if !path.starts_with(&source.root) || !allowed(policy, &source.root) {
+                continue;
+            }
+            handled.push(source.root.clone());
+            update_catalog_delete(&mut source.db, &source.root, path, action, &mut source.last)?;
+            if matches!(action, DeleteAction::Undo)
+                && let Some(position) = source.db.position_of(path)?
+            {
+                restored = Some(Photo {
+                    root: source.root.clone(),
+                    path: path.to_path_buf(),
+                    position,
+                });
+            }
+        }
+        if matches!(action, DeleteAction::Commit) {
+            return Ok(handled);
+        }
+        self.history.clear();
+        self.index = 0;
+        let target = restored.or_else(|| current.filter(|p| p.path != path));
+        if let Some(mut photo) = target
+            && let Some(source) = self.sources.iter().find(|s| s.root == photo.root)
+            && let Some(position) = source.db.position_of(&photo.path)?
+        {
+            photo.position = position;
+            self.history.push_back(photo);
+        } else if !self.sources.iter().all(|s| s.db.is_empty()) {
+            // The deleted photo was displayed. No candidate is a valid empty view.
+            let _ = self.consume(policy);
+        }
+        Ok(handled)
     }
     pub fn source_progress(&self, policy: &RwLock<PrivacySnapshot>) -> Vec<SourceProgress> {
         self.sources
@@ -705,6 +761,59 @@ impl MixedSlideshow {
     }
 }
 
+#[derive(Clone, Copy)]
+pub enum DeleteAction {
+    Stage,
+    Undo,
+    Commit,
+}
+/// Keep the cursor boundary tied to its file as an ordered catalog changes.
+pub fn update_catalog_delete(
+    db: &mut Catalog,
+    root: &Path,
+    path: &Path,
+    action: DeleteAction,
+    last: &mut Option<u64>,
+) -> Result<()> {
+    let old = *last;
+    let removed = db.position_of(path)?;
+    let last_path = old.map(|p| db.get(p)).transpose()?.flatten();
+    match action {
+        DeleteAction::Stage => {
+            db.stage_delete(path)?;
+        }
+        DeleteAction::Undo => {
+            db.undo_delete(path)?;
+        }
+        DeleteAction::Commit => {
+            db.commit_delete(path)?;
+            return Ok(());
+        }
+    }
+    *last = if let Some(p) = last_path
+        .as_ref()
+        .filter(|p| *p != path || matches!(action, DeleteAction::Undo))
+    {
+        db.position_of(p)?
+    } else if matches!(action, DeleteAction::Stage) && removed.is_some() {
+        old.and_then(|n| {
+            if removed.unwrap() <= n {
+                n.checked_sub(1)
+            } else {
+                Some(n)
+            }
+        })
+    } else {
+        old
+    };
+    *last = last.filter(|n| *n < db.len());
+    match *last {
+        Some(n) => save_cursor(root, n)?,
+        None => clear_cursor(root)?,
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -753,6 +862,68 @@ mod tests {
             |_| {},
         )
         .unwrap()
+    }
+    #[test]
+    fn deleting_last_photo_in_mix_and_undo_restores_view() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let path = root.join("only.jpg");
+        std::fs::write(&path, b"x").unwrap();
+        let policy = policy();
+        let mut mix = MixedSlideshow::open(
+            vec![(root.clone(), 1)],
+            false,
+            &[],
+            &policy,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        let staged = root.join("staged");
+        std::fs::rename(&path, &staged).unwrap();
+        mix.delete_catalogs(&path, DeleteAction::Stage, &policy)
+            .unwrap();
+        let view = mix.view(&policy).unwrap();
+        assert!(view.path.is_none());
+        assert_eq!(view.collection_total, 0);
+        std::fs::rename(staged, &path).unwrap();
+        mix.delete_catalogs(&path, DeleteAction::Undo, &policy)
+            .unwrap();
+        assert_eq!(mix.view(&policy).unwrap().path, Some(path));
+    }
+    #[test]
+    fn deleting_remaps_one_cursor_without_touching_other_source() {
+        let (_dir, roots) = fixture();
+        let policy = policy();
+        let mut mix = open(&roots, [1, 1], &policy);
+        for _ in 0..4 {
+            mix.step(1, &policy).unwrap();
+        }
+        let other = load_cursor(&roots[1]);
+        let last_file = mix.sources[0]
+            .db
+            .get(mix.sources[0].last.unwrap())
+            .unwrap()
+            .unwrap();
+        let path = mix.sources[0].db.get(0).unwrap().unwrap();
+        let staged = roots[0].join("staged");
+        std::fs::rename(&path, &staged).unwrap();
+        mix.delete_catalogs(&path, DeleteAction::Stage, &policy)
+            .unwrap();
+        assert_eq!(
+            mix.sources[0].db.get(mix.sources[0].last.unwrap()).unwrap(),
+            Some(last_file.clone())
+        );
+        assert_eq!(load_cursor(&roots[1]), other);
+        std::fs::rename(staged, &path).unwrap();
+        mix.delete_catalogs(&path, DeleteAction::Undo, &policy)
+            .unwrap();
+        assert_eq!(
+            mix.sources[0].db.get(mix.sources[0].last.unwrap()).unwrap(),
+            Some(last_file)
+        );
+        assert_eq!(load_cursor(&roots[1]), other);
+        assert_eq!(mix.view(&policy).unwrap().path, Some(path));
     }
     #[test]
     fn progress_counts_future_items_and_clamps_cursor() {

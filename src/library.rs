@@ -4,7 +4,7 @@ use crate::{
     files,
     privacy::PrivacySnapshot,
     settings::SlideshowSource,
-    slideshow::{MixedSlideshow, SourceProgress},
+    slideshow::{DeleteAction, MixedSlideshow, SourceProgress, update_catalog_delete},
     slideshow_options::SlideshowOrder,
 };
 use eframe::egui;
@@ -93,6 +93,9 @@ pub enum Command {
         exif: bool,
         favorites: Vec<PathBuf>,
     },
+    StageDelete(PathBuf, Vec<PathBuf>),
+    UndoDelete(PathBuf, Vec<PathBuf>),
+    CommitDelete(PathBuf, Vec<PathBuf>),
     ReadSourceProgress(Vec<PathBuf>),
     ResetSource(PathBuf),
     Favorites(Vec<PathBuf>),
@@ -312,6 +315,10 @@ impl Worker {
             .name("photo-library".into())
             .spawn(move || {
                 let mut session = Session::Empty;
+                let mut deleted_folder_entries: std::collections::HashMap<
+                    PathBuf,
+                    (PathBuf, Entry, usize),
+                > = std::collections::HashMap::new();
                 for (id, command) in commands {
                     if let Command::ReadSourceProgress(roots) = &command {
                         let active = match &session {
@@ -380,8 +387,111 @@ impl Worker {
                     } else {
                         1
                     };
+                    let command_kind = match &command {
+                        Command::StageDelete(..) => 0,
+                        Command::UndoDelete(..) => 1,
+                        Command::CommitDelete(..) => 2,
+                        _ => 3,
+                    };
                     let result = (|| -> anyhow::Result<View> {
                         match command {
+                            Command::StageDelete(path, roots)
+                            | Command::UndoDelete(path, roots)
+                            | Command::CommitDelete(path, roots) => {
+                                let action = match &command_kind {
+                                    0 => DeleteAction::Stage,
+                                    1 => DeleteAction::Undo,
+                                    _ => DeleteAction::Commit,
+                                };
+                                anyhow::ensure!(
+                                    allowed(&policy, &path),
+                                    "Soubor je zamčený nebo nedostupný"
+                                );
+                                let mut handled = Vec::new();
+                                match &mut session {
+                                    Session::Mixed(mixed) => {
+                                        handled = mixed.delete_catalogs(&path, action, &policy)?
+                                    }
+                                    Session::Index { root, db, pos }
+                                        if path.starts_with(&*root) && allowed(&policy, root) =>
+                                    {
+                                        let was_current = db.get(*pos)?.as_ref() == Some(&path);
+                                        let current = db.get(*pos)?;
+                                        let mut last = crate::slideshow::load_cursor(root);
+                                        update_catalog_delete(db, root, &path, action, &mut last)?;
+                                        if matches!(action, DeleteAction::Undo) {
+                                            if let Some(restored) = db.position_of(&path)? {
+                                                *pos = restored;
+                                            }
+                                        } else if matches!(action, DeleteAction::Stage) {
+                                            if was_current {
+                                                *pos = (*pos).min(db.len().saturating_sub(1));
+                                                if !db.is_empty() {
+                                                    save_cursor(root, *pos);
+                                                }
+                                            } else if let Some(p) = current {
+                                                *pos = db.position_of(&p)?.unwrap_or(0);
+                                            }
+                                        }
+                                        handled.push(root.clone());
+                                    }
+                                    Session::Folder { root, entries, pos } => match action {
+                                        DeleteAction::Stage => {
+                                            if let Some(i) =
+                                                entries.iter().position(|e| e.path == path)
+                                            {
+                                                let entry = entries.remove(i);
+                                                deleted_folder_entries
+                                                    .insert(path.clone(), (root.clone(), entry, i));
+                                                if i < *pos {
+                                                    *pos -= 1;
+                                                }
+                                                *pos = (*pos).min(entries.len().saturating_sub(1));
+                                            }
+                                        }
+                                        DeleteAction::Undo => {
+                                            if let Some((saved_root, entry, i)) =
+                                                deleted_folder_entries.get(&path).cloned()
+                                                && crate::settings::same_folder(root, &saved_root)
+                                            {
+                                                let i = i.min(entries.len());
+                                                entries.insert(i, entry);
+                                                *pos = i;
+                                            }
+                                            deleted_folder_entries.remove(&path);
+                                        }
+                                        DeleteAction::Commit => {
+                                            deleted_folder_entries.remove(&path);
+                                        }
+                                    },
+                                    _ => {}
+                                }
+                                for requested in roots {
+                                    if !allowed(&policy, &requested) {
+                                        continue;
+                                    }
+                                    let Ok(root) = requested.canonicalize() else {
+                                        continue;
+                                    };
+                                    if !allowed(&policy, &root)
+                                        || !path.starts_with(&root)
+                                        || handled
+                                            .iter()
+                                            .any(|p| crate::settings::same_folder(p, &root))
+                                    {
+                                        continue;
+                                    }
+                                    if !root.join(".lumenview.sqlite").exists() {
+                                        continue;
+                                    }
+                                    let mut db = Catalog::open(&root)?;
+                                    let mut last = crate::slideshow::load_cursor(&root);
+                                    update_catalog_delete(
+                                        &mut db, &root, &path, action, &mut last,
+                                    )?;
+                                    handled.push(root);
+                                }
+                            }
                             Command::ReadSourceProgress(_) => unreachable!(),
                             Command::ResetSource(requested) => {
                                 anyhow::ensure!(
