@@ -257,6 +257,263 @@ impl PreviewBudget {
 fn visible_photo(photo: &Photo, policy: &RwLock<PrivacySnapshot>) -> bool {
     allowed(policy, &photo.root) && allowed(policy, &photo.path) && photo.path.is_file()
 }
+#[derive(Clone)]
+struct GridRound {
+    eligible: Vec<usize>,
+    source_next: usize,
+    winner: Option<usize>,
+    scanned: u64,
+}
+#[derive(Clone)]
+struct GridCursor {
+    next_index: u64,
+    history_next: usize,
+    replay_next: i64,
+    scores: Vec<i64>,
+    last: Vec<Option<u64>>,
+    round: Option<GridRound>,
+}
+/// Session-local bounded continuation; dropped on every library mutation.
+pub(crate) struct PlaybackGridPlanner {
+    cursor: GridCursor,
+    initial: GridCursor,
+    checkpoints: VecDeque<GridCursor>,
+    cache: VecDeque<PreviewPhoto>,
+    known_end: u64,
+    current: PreviewPhoto,
+}
+pub(crate) struct PlaybackGridPage {
+    pub start: u64,
+    pub known_end: u64,
+    pub items: Vec<PreviewPhoto>,
+    pub pending: bool,
+    pub truncated: bool,
+    pub complete: bool,
+}
+impl PlaybackGridPlanner {
+    pub fn new(mix: &MixedSlideshow, policy: &RwLock<PrivacySnapshot>) -> Result<Self> {
+        let photo = mix
+            .history
+            .get(mix.index)
+            .context("Prezentace neobsahuje fotografie")?;
+        anyhow::ensure!(
+            visible_photo(photo, policy),
+            "Aktuální fotografie není dostupná"
+        );
+        let cursor = GridCursor {
+            next_index: 1,
+            history_next: mix.index + 1,
+            replay_next: mix.replay.as_ref().map_or(0, |r| r.front),
+            scores: mix.sources.iter().map(|s| s.score).collect(),
+            last: mix.sources.iter().map(|s| s.last).collect(),
+            round: None,
+        };
+        let current = PreviewPhoto::from_photo(photo, 0);
+        Ok(Self {
+            initial: cursor.clone(),
+            cursor,
+            checkpoints: VecDeque::new(),
+            cache: VecDeque::from([current.clone()]),
+            known_end: 1,
+            current,
+        })
+    }
+    fn next(
+        &mut self,
+        mix: &MixedSlideshow,
+        policy: &RwLock<PrivacySnapshot>,
+        budget: &mut PreviewBudget,
+    ) -> Result<Option<PreviewPhoto>> {
+        while self.cursor.history_next < mix.history.len() {
+            if !budget.take() {
+                return Ok(None);
+            }
+            let photo = &mix.history[self.cursor.history_next];
+            self.cursor.history_next += 1;
+            if visible_photo(photo, policy) {
+                return Ok(Some(PreviewPhoto::from_photo(
+                    photo,
+                    self.cursor.next_index as i32,
+                )));
+            }
+        }
+        if let Some(queue) = &mix.replay {
+            while self.cursor.replay_next < queue.back {
+                if !budget.take() {
+                    return Ok(None);
+                }
+                let bytes: Vec<u8> = queue.db.query_row(
+                    "SELECT photo FROM replay WHERE id=?1",
+                    [self.cursor.replay_next],
+                    |r| r.get(0),
+                )?;
+                self.cursor.replay_next += 1;
+                let photo: Photo = serde_json::from_slice(&bytes)?;
+                if mix.sources.iter().any(|s| s.root == photo.root) && visible_photo(&photo, policy)
+                {
+                    return Ok(Some(PreviewPhoto::from_photo(
+                        &photo,
+                        self.cursor.next_index as i32,
+                    )));
+                }
+            }
+        }
+        if self.cursor.round.is_none() {
+            self.cursor.round = Some(GridRound {
+                eligible: vec![],
+                source_next: 0,
+                winner: None,
+                scanned: 0,
+            });
+        }
+        let round = self.cursor.round.as_mut().unwrap();
+        while round.source_next < mix.sources.len() {
+            let i = round.source_next;
+            let source = &mix.sources[i];
+            if source.weight > 0 && !source.db.is_empty() {
+                if !budget.take() {
+                    return Ok(None);
+                }
+                if allowed(policy, &source.root) {
+                    round.eligible.push(i);
+                }
+            }
+            round.source_next += 1;
+        }
+        let (winner, pos, path) = loop {
+            if round.winner.is_none() {
+                round.winner = round.eligible.iter().copied().max_by(|&a, &b| {
+                    (self.cursor.scores[a] + mix.sources[a].weight as i64)
+                        .cmp(&(self.cursor.scores[b] + mix.sources[b].weight as i64))
+                        .then_with(|| b.cmp(&a))
+                });
+                round.scanned = 0;
+            }
+            let Some(winner) = round.winner else {
+                return Ok(None);
+            };
+            let source = &mix.sources[winner];
+            let len = source.db.len();
+            let start = self.cursor.last[winner]
+                .map(|n| (n % len + 1) % len)
+                .unwrap_or(0);
+            let mut found = None;
+            while round.scanned < len {
+                if !budget.take() {
+                    return Ok(None);
+                }
+                let pos = (start + round.scanned) % len;
+                round.scanned += 1;
+                match source.db.get(pos) {
+                    Ok(Some(path)) if allowed(policy, &path) && path.is_file() => {
+                        found = Some((pos, path));
+                        break;
+                    }
+                    Err(_) => {
+                        round.scanned = len;
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            if let Some((pos, path)) = found {
+                break (winner, pos, path);
+            }
+            round.eligible.retain(|i| *i != winner);
+            round.winner = None;
+        };
+        let sum: i64 = round
+            .eligible
+            .iter()
+            .map(|i| mix.sources[*i].weight as i64)
+            .sum();
+        for i in &round.eligible {
+            self.cursor.scores[*i] += mix.sources[*i].weight as i64;
+        }
+        self.cursor.scores[winner] -= sum;
+        self.cursor.last[winner] = Some(pos);
+        self.cursor.round = None;
+        Ok(Some(PreviewPhoto {
+            path,
+            root: mix.sources[winner].root.clone(),
+            position: pos,
+            offset: self.cursor.next_index as i32,
+        }))
+    }
+    pub fn contains(&self, target: &PreviewPhoto) -> bool {
+        self.cache.iter().any(|photo| photo == target)
+    }
+    pub fn page(
+        &mut self,
+        mix: &MixedSlideshow,
+        start: u64,
+        count: usize,
+        policy: &RwLock<PrivacySnapshot>,
+    ) -> Result<PlaybackGridPage> {
+        let count = count.clamp(1, 128);
+        anyhow::ensure!(start <= i32::MAX as u64 - 128, "Příliš vzdálená pozice");
+        let requested_end = start.saturating_add(count as u64);
+        let cache_start = self
+            .cache
+            .front()
+            .map_or(self.cursor.next_index, |p| p.offset as u64);
+        if start < cache_start {
+            self.cursor = self
+                .checkpoints
+                .iter()
+                .rev()
+                .find(|c| c.next_index <= start)
+                .cloned()
+                .unwrap_or_else(|| self.initial.clone());
+            self.cache.clear();
+            if self.cursor.next_index == 1 {
+                self.cache.push_back(self.current.clone());
+            }
+        }
+        let mut budget = PreviewBudget::new();
+        let mut made = 0usize;
+        let mut complete = false;
+        while self.cursor.next_index < requested_end && made < 128 {
+            let Some(photo) = self.next(mix, policy, &mut budget)? else {
+                complete = !budget.truncated;
+                break;
+            };
+            self.cache.push_back(photo);
+            while self.cache.len() > 1024 {
+                self.cache.pop_front();
+            }
+            self.cursor.next_index += 1;
+            self.known_end = self.known_end.max(self.cursor.next_index);
+            made += 1;
+            if self.cursor.next_index % 128 == 0
+                && self
+                    .checkpoints
+                    .back()
+                    .is_none_or(|c| c.next_index < self.cursor.next_index)
+            {
+                self.checkpoints.push_back(self.cursor.clone());
+                while self.checkpoints.len() > 16 {
+                    self.checkpoints.pop_front();
+                }
+            }
+        }
+        let items = self
+            .cache
+            .iter()
+            .filter(|p| (p.offset as u64) >= start && (p.offset as u64) < requested_end)
+            .cloned()
+            .collect::<Vec<_>>();
+        let pending = !complete && items.len() < count && (made > 0 || budget.used > 0);
+        Ok(PlaybackGridPage {
+            start,
+            known_end: self.known_end,
+            items,
+            pending,
+            truncated: budget.truncated && budget.used == 0,
+            complete,
+        })
+    }
+}
 pub struct MixedSlideshow {
     sources: Vec<Source>,
     history: VecDeque<Photo>,
@@ -1426,6 +1683,93 @@ mod tests {
         assert_eq!(limited.photos.len(), 1);
         assert_eq!(std::fs::read(cursor_path(&root)).unwrap(), cursor_before);
 
+        cleanup(&[root]);
+    }
+    #[test]
+    fn playback_grid_continuation_matches_real_steps_and_revisits() {
+        let (_dir, roots) = fixture();
+        let policy = policy();
+        let mut mix = open(&roots, [2, 1], &policy);
+        for _ in 0..25 {
+            mix.step(1, &policy).unwrap();
+        }
+        for _ in 0..9 {
+            mix.step(-1, &policy).unwrap();
+        }
+        let cursors: Vec<_> = roots.iter().map(|r| load_cursor(r)).collect();
+        let mut planner = PlaybackGridPlanner::new(&mix, &policy).unwrap();
+        let mut all = Vec::new();
+        for start in [0, 128] {
+            let page = loop {
+                let p = planner.page(&mix, start, 128, &policy).unwrap();
+                if !p.pending {
+                    break p;
+                }
+            };
+            assert_eq!(page.items.len(), 128);
+            all.extend(page.items);
+        }
+        let revisit = planner.page(&mix, 0, 128, &policy).unwrap();
+        assert_eq!(revisit.items, all[..128]);
+        assert_eq!(
+            roots.iter().map(|r| load_cursor(r)).collect::<Vec<_>>(),
+            cursors
+        );
+        for expected in all.iter().skip(1) {
+            mix.step(1, &policy).unwrap();
+            let v = mix.view(&policy).unwrap();
+            assert_eq!(
+                (v.root, v.path.unwrap(), v.position),
+                (
+                    expected.root.clone(),
+                    expected.path.clone(),
+                    expected.position
+                )
+            );
+        }
+        cleanup(&roots);
+    }
+    #[test]
+    fn playback_grid_resumes_scanning_over_many_missing_candidates() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for i in 0..700 {
+            std::fs::write(root.join(format!("{i:04}.jpg")), b"x").unwrap();
+        }
+        let policy = policy();
+        let mut mix = MixedSlideshow::open(
+            vec![(root.clone(), 1)],
+            false,
+            &[],
+            &policy,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        let current = mix.view(&policy).unwrap().path.unwrap();
+        for i in 1..699 {
+            std::fs::remove_file(root.join(format!("{i:04}.jpg"))).unwrap();
+        }
+        assert_eq!(current, root.join("0000.jpg"));
+        let saved = load_cursor(&root);
+        let mut planner = PlaybackGridPlanner::new(&mix, &policy).unwrap();
+        let mut attempts = 0;
+        let page = loop {
+            attempts += 1;
+            let p = planner.page(&mix, 1, 1, &policy).unwrap();
+            if !p.pending {
+                break p;
+            }
+            assert!(attempts < 1000);
+        };
+        assert!(attempts > 1);
+        assert_eq!(page.items[0].path, root.join("0699.jpg"));
+        assert_eq!(load_cursor(&root), saved);
+        mix.step(1, &policy).unwrap();
+        assert_eq!(
+            mix.view(&policy).unwrap().path,
+            Some(page.items[0].path.clone())
+        );
         cleanup(&[root]);
     }
     #[test]

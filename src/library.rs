@@ -111,6 +111,10 @@ pub enum Command {
         before: usize,
         after: usize,
     },
+    PlaybackGrid {
+        start: u64,
+        count: usize,
+    },
     GalleryFolderSnapshot {
         path: Option<PathBuf>,
         sort: Sort,
@@ -119,6 +123,11 @@ pub enum Command {
     ResetSource(PathBuf),
     Favorites(Vec<PathBuf>),
     Step(i64),
+    StepPlaybackGrid {
+        version: u64,
+        current: PreviewPhoto,
+        target: PreviewPhoto,
+    },
     StepPreview {
         version: u64,
         current: PreviewPhoto,
@@ -139,12 +148,24 @@ pub struct Reply {
     pub id: u64,
     pub result: Result<View, String>,
 }
+pub struct PlaybackGridReply {
+    pub id: u64,
+    pub version: u64,
+    pub start: u64,
+    pub known_end: u64,
+    pub items: Vec<PreviewPhoto>,
+    pub pending: bool,
+    pub truncated: bool,
+    pub complete: bool,
+    pub error: Option<String>,
+}
 pub struct PreviewReply {
     pub id: u64,
     pub version: u64,
     pub result: Result<PlaybackPreview, String>,
 }
 pub struct View {
+    pub playback_warning: Option<String>,
     pub source_progress: Vec<SourceProgress>,
     pub path: Option<PathBuf>,
     pub next: Vec<PathBuf>,
@@ -160,6 +181,7 @@ pub struct Worker {
     pub rx: mpsc::Receiver<Reply>,
     pub source_progress_rx: mpsc::Receiver<(u64, Vec<SourceProgress>)>,
     pub playback_preview_rx: mpsc::Receiver<PreviewReply>,
+    pub playback_grid_rx: mpsc::Receiver<PlaybackGridReply>,
     pub gallery_folder_rx: mpsc::Receiver<(u64, crate::gallery::Source)>,
     pub progress: Arc<std::sync::atomic::AtomicU64>,
     pub cancel: Arc<AtomicBool>,
@@ -391,6 +413,7 @@ impl Session {
         if let Self::Mixed(mixed) = self {
             let view = mixed.view(policy)?;
             return Ok(View {
+                playback_warning: None,
                 source_progress: view.source_progress,
                 path: view.path,
                 next: view.next,
@@ -405,6 +428,7 @@ impl Session {
         let (root, total, pos, catalog) = match self {
             Self::Empty => {
                 return Ok(View {
+                    playback_warning: None,
                     source_progress: vec![],
                     path: None,
                     next: vec![],
@@ -435,6 +459,7 @@ impl Session {
             .filter_map(|i| get(i).ok().flatten())
             .collect();
         Ok(View {
+            playback_warning: None,
             source_progress: match self {
                 Self::Index { root, db, .. } if allowed(policy, root) => vec![SourceProgress::new(
                     root.clone(),
@@ -460,6 +485,7 @@ impl Worker {
         let (results, rx) = mpsc::channel();
         let (source_progress_tx, source_progress_rx) = mpsc::channel();
         let (playback_preview_tx, playback_preview_rx) = mpsc::channel();
+        let (playback_grid_tx, playback_grid_rx) = mpsc::channel();
         let (gallery_folder_tx, gallery_folder_rx) = mpsc::channel();
         let progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let scan_progress = progress.clone();
@@ -470,17 +496,63 @@ impl Worker {
             .spawn(move || {
                 let mut session = Session::Empty;
                 let mut session_version = 0u64;
+                let mut grid: Option<crate::slideshow::PlaybackGridPlanner> = None;
+                let mut grid_policy:Option<(bool,Vec<PathBuf>)>=None;
                 let mut deleted_folder_entries: std::collections::HashMap<
                     PathBuf,
                     (PathBuf, Entry, usize),
                 > = std::collections::HashMap::new();
                 let mut pending = None;
+                let mut jump:Option<(u64,i32,PreviewPhoto)>=None;
                 loop {
-                    let Some((mut id, mut command)) =
-                        pending.take().or_else(|| commands.recv().ok())
-                    else {
+                    let incoming=if jump.is_some() {
+                        if let Some(command)=pending.take() {Some(command)} else {
+                            match commands.try_recv() {
+                                Ok(command)=>Some(command),
+                                Err(mpsc::TryRecvError::Empty)=>None,
+                                Err(mpsc::TryRecvError::Disconnected)=>break,
+                            }
+                        }
+                    } else {pending.take().or_else(||commands.recv().ok())};
+                    let Some((mut id, mut command)) = incoming else {
+                        if let Some((jump_id,remaining,target))=jump.take() {
+                            if cancelled.load(Ordering::Relaxed) {
+                                let result=session.view(&policy).map(|mut v|{v.playback_warning=Some("Navigace byla zrušena".into());v}).map_err(|e|e.to_string());
+                                if results.send(Reply{id:jump_id,result}).is_err(){break;}
+                                ctx.request_repaint();continue;
+                            }
+                            let step_result=match &mut session {Session::Mixed(mix)=>mix.step(1,&policy),_=>Err(anyhow::anyhow!("Prezentace již není aktivní"))};
+                            match step_result {
+                                Ok(()) if remaining>1=>{jump=Some((jump_id,remaining-1,target));}
+                                Ok(())=>{
+                                    let result=session.view(&policy).map(|mut view|{
+                                        if view.path.as_ref()!=Some(&target.path) || view.root!=target.root || view.position!=target.position {view.playback_warning=Some("Pořadí se během navigace změnilo; zobrazena aktuální fotografie".into());}
+                                        view
+                                    }).map_err(|e|e.to_string());
+                                    if results.send(Reply{id:jump_id,result}).is_err(){break;}
+                                    ctx.request_repaint();
+                                }
+                                Err(error)=>{
+                                    let result=session.view(&policy).map(|mut view|{view.playback_warning=Some(format!("Navigace přerušena: {error}"));view}).map_err(|e|e.to_string());
+                                    if results.send(Reply{id:jump_id,result}).is_err(){break;}
+                                    ctx.request_repaint();
+                                }
+                            }
+                            continue;
+                        }
                         break;
                     };
+                    if jump.is_some() {
+                        match &command {
+                            Command::PlaybackPreview {..}=>{let _=playback_preview_tx.send(PreviewReply{id,version:session_version,result:Err("Probíhá navigace".into())});ctx.request_repaint();continue;}
+                            Command::PlaybackGrid {start,..}=>{let _=playback_grid_tx.send(PlaybackGridReply{id,version:session_version,start:*start,known_end:0,items:vec![],pending:false,truncated:false,complete:false,error:Some("Probíhá navigace".into())});ctx.request_repaint();continue;}
+                            _=>{}
+                        }
+                        if let Some((jump_id,_,_))=jump.take() {
+                            let result=session.view(&policy).map(|mut view|{view.playback_warning=Some("Navigace byla přerušena".into());view}).map_err(|e|e.to_string());
+                            let _=results.send(Reply{id:jump_id,result});
+                        }
+                    }
                     if matches!(&command, Command::PlaybackPreview { .. }) {
                         while let Ok((next_id, next)) = commands.try_recv() {
                             if matches!(&next, Command::PlaybackPreview { .. }) {
@@ -506,6 +578,51 @@ impl Worker {
                         }
                         command => command,
                     };
+                    if let Command::PlaybackGrid { start, count } = &command {
+                        let start = *start;
+                        let count = *count;
+                        let identity=policy.read().ok().map(|p|(p.unlocked,p.folders.clone()));
+                        if identity!=grid_policy {grid=None;grid_policy=identity;}
+                        let result = (|| -> anyhow::Result<_> {
+                            let Session::Mixed(mix) = &session else {
+                                anyhow::bail!("Vážená prezentace není aktivní")
+                            };
+                            if grid.is_none() {
+                                grid =
+                                    Some(crate::slideshow::PlaybackGridPlanner::new(mix, &policy)?);
+                            }
+                            grid.as_mut().unwrap().page(mix, start, count, &policy)
+                        })();
+                        let reply = match result {
+                            Ok(page) => PlaybackGridReply {
+                                id,
+                                version: session_version,
+                                start: page.start,
+                                known_end: page.known_end,
+                                items: page.items,
+                                pending: page.pending,
+                                truncated: page.truncated,
+                                complete: page.complete,
+                                error: None,
+                            },
+                            Err(e) => PlaybackGridReply {
+                                id,
+                                version: session_version,
+                                start,
+                                known_end: 0,
+                                items: vec![],
+                                pending: false,
+                                truncated: false,
+                                complete: true,
+                                error: Some(e.to_string()),
+                            },
+                        };
+                        if playback_grid_tx.send(reply).is_err() {
+                            break;
+                        }
+                        ctx.request_repaint();
+                        continue;
+                    }
                     if let Command::PlaybackPreview { before, after } = &command {
                         let result = session
                             .playback_preview(*before, *after, &policy)
@@ -618,6 +735,23 @@ impl Worker {
                         ctx.request_repaint();
                         continue;
                     }
+                    if let Command::StepPlaybackGrid {version,current,target}=&command {
+                        let valid=(|| -> anyhow::Result<()> {
+                            anyhow::ensure!(*version==session_version,"Náhled již není aktuální");
+                            anyhow::ensure!(target.offset>0,"Neplatná cílová pozice");
+                            let check=session.playback_preview(0,0,&policy)?;
+                            let actual=&check.photos[check.current_index];
+                            anyhow::ensure!(actual.path==current.path && actual.root==current.root && actual.position==current.position,"Aktuální fotografie se změnila");
+                            anyhow::ensure!(grid.as_ref().is_some_and(|g|g.contains(target)),"Cíl již není v načteném náhledu");
+                            anyhow::ensure!(allowed(&policy,&target.root) && allowed(&policy,&target.path) && target.path.is_file(),"Cílová fotografie není dostupná");
+                            Ok(())
+                        })();
+                        if let Err(error)=valid {let _=results.send(Reply{id,result:Err(error.to_string())});ctx.request_repaint();continue;}
+                        let target=target.clone();
+                        session_version=session_version.wrapping_add(1);grid=None;
+                        jump=Some((id,target.offset,target));
+                        continue;
+                    }
                     let command = if let Command::StepPreview {
                         version,
                         current,
@@ -655,6 +789,7 @@ impl Worker {
                         match valid {
                             Ok(delta) => {
                                 session_version = session_version.wrapping_add(1);
+                                grid = None;
                                 let result = session
                                     .advance_preview(delta, &policy)
                                     .and_then(|_| session.view(&policy))
@@ -678,6 +813,7 @@ impl Worker {
                         command
                     };
                     session_version = session_version.wrapping_add(1);
+                    grid = None;
                     let direction = if matches!(&command,Command::Step(d) if *d<0) {
                         -1
                     } else {
@@ -1099,7 +1235,10 @@ impl Worker {
                                     }
                                 }
                             }
-                            Command::PlaybackPreview { .. } | Command::StepPreview { .. } => {
+                            Command::PlaybackPreview { .. }
+                            | Command::PlaybackGrid { .. }
+                            | Command::StepPlaybackGrid { .. }
+                            | Command::StepPreview { .. } => {
                                 unreachable!("handled before navigation")
                             }
                             Command::GalleryGuarded(..) => {
@@ -1170,6 +1309,7 @@ impl Worker {
             rx,
             source_progress_rx,
             playback_preview_rx,
+            playback_grid_rx,
             gallery_folder_rx,
             progress,
             cancel,
