@@ -311,6 +311,7 @@ impl Worker {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Context {
+    Playback,
     Folder,
     Favorites,
     Slideshow,
@@ -318,7 +319,13 @@ pub enum Context {
 pub struct State {
     pub context: Context,
     pub expanded: bool,
+    pub grid_available: bool,
     playback_pending: bool,
+    playback_grid: bool,
+    grid_known_end: u64,
+    grid_complete: bool,
+    grid_truncated: bool,
+    grid_demand: Option<u64>,
     pub generation: u64,
     pub source: Option<Source>,
     worker: Option<Worker>,
@@ -344,7 +351,13 @@ impl Default for State {
         Self {
             context: Context::Folder,
             expanded: false,
+            grid_available: false,
             playback_pending: false,
+            playback_grid: false,
+            grid_known_end: 0,
+            grid_complete: false,
+            grid_truncated: false,
+            grid_demand: None,
             generation: 0,
             source: None,
             worker: None,
@@ -385,6 +398,8 @@ impl State {
         self.page = None;
         self.source = None;
         self.playback_pending = false;
+        self.playback_grid = false;
+        self.grid_demand = None;
         self.requested = None;
         self.selection = None;
         self.center = true;
@@ -425,6 +440,7 @@ impl State {
     ) {
         self.generation = self.generation.wrapping_add(1);
         self.playback_pending = false;
+        self.playback_grid = false;
         self.requested = None;
         self.error = None;
         let current = snapshot.current_index;
@@ -456,6 +472,107 @@ impl State {
             unavailable: 0,
         });
         self.source = Some(Source::Playback { snapshot, version });
+    }
+    pub fn playback_version(&self) -> Option<u64> {
+        match &self.source {
+            Some(Source::Playback { version, .. }) => Some(*version),
+            _ => None,
+        }
+    }
+    pub fn is_playback_grid(&self) -> bool {
+        self.playback_grid
+    }
+    pub fn start_playback_grid(&mut self) {
+        if !self.is_playback() {
+            return;
+        }
+        self.generation = self.generation.wrapping_add(1);
+        self.playback_grid = true;
+        self.context = Context::Playback;
+        self.playback_pending = true;
+        self.grid_known_end = 0;
+        self.grid_complete = false;
+        self.grid_truncated = false;
+        self.grid_demand = Some(0);
+        self.page = None;
+        self.selection = Some(0);
+        self.center = true;
+        self.focus_selection = true;
+        self.thumb_batch.clear();
+        self.textures.clear();
+        self.texture_sizes.clear();
+        if let Some(t) = &mut self.thumbnails {
+            t.request(self.generation, vec![]);
+        }
+    }
+    pub fn take_grid_demand(&mut self) -> Option<u64> {
+        self.grid_demand.take()
+    }
+    pub fn accept_grid_page(
+        &mut self,
+        version: u64,
+        start: u64,
+        known_end: u64,
+        photos: Vec<crate::slideshow::PreviewPhoto>,
+        truncated: bool,
+        complete: bool,
+    ) {
+        let Some(Source::Playback {
+            snapshot,
+            version: expected,
+        }) = &self.source
+        else {
+            return;
+        };
+        if !self.playback_grid || version != *expected {
+            return;
+        }
+        let current = snapshot.photos[snapshot.current_index].clone();
+        let page = self.page.get_or_insert_with(|| Page {
+            generation: self.generation,
+            start: 0,
+            total: 0,
+            current: Some(0),
+            items: Vec::new(),
+            unavailable: 0,
+        });
+        for (n, photo) in photos.into_iter().enumerate() {
+            let index = start + n as u64;
+            page.items.retain(|item| item.index != index);
+            page.items.push(Item {
+                index,
+                path: photo.path.clone(),
+                root: Some(photo.root.clone()),
+                source_position: photo.position,
+                playback: Some(PlaybackPick {
+                    version,
+                    current: current.clone(),
+                    target: photo,
+                }),
+            });
+        }
+        // Bound metadata to a viewport-centered window; pages may be requested again.
+        page.items.sort_by_key(|item| item.index.abs_diff(start));
+        page.items.truncate((PAGE_SIZE * MAX_PAGES) as usize);
+        page.items.sort_by_key(|item| item.index);
+        self.grid_known_end = self.grid_known_end.max(known_end);
+        self.grid_complete = complete;
+        self.grid_truncated = truncated;
+        page.total = self.grid_known_end + if complete || truncated { 0 } else { PAGE_SIZE };
+        self.playback_pending = false;
+    }
+    pub fn grid_error(&mut self, error: String) {
+        self.error = Some(error);
+        self.playback_pending = true;
+        self.grid_truncated = true;
+        self.page = None;
+        self.textures.clear();
+        self.texture_sizes.clear();
+        self.thumb_batch.clear();
+        self.generation = self.generation.wrapping_add(1);
+        if let Some(t) = &mut self.thumbnails {
+            t.request(self.generation, vec![]);
+        }
     }
     pub fn is_playback(&self) -> bool {
         matches!(self.source, Some(Source::Playback { .. }))
@@ -647,28 +764,30 @@ impl State {
                             egui::Sense::click(),
                         );
                         ui.horizontal(|ui| {
-                            let playback = self.is_playback() && !full;
+                            let playback = self.is_playback() && (!full || self.playback_grid);
                             if playback {
-                                ui.label("Pořadí přehrávání · minulost / další");
+                                ui.label(if self.playback_grid { "Pořadí přehrávání · od aktuální fotografie" } else { "Pořadí přehrávání · minulost / další" });
+                                if self.playback_grid && self.grid_truncated { ui.label("Další pořadí se nepodařilo ověřit."); }
                                 if self.playback_pending {ui.label("Aktualizuji…");}
-                                if let Some(Source::Playback {snapshot,..})=&self.source && snapshot.truncated {
+                                if !self.playback_grid && let Some(Source::Playback {snapshot,..})=&self.source && snapshot.truncated {
                                     ui.label("Další pořadí zatím neověřeno").on_hover_text("Náhled skončil po dosažení limitu práce; další soubory mohou být pomalé nebo nedostupné.");
                                 }
                             }
                             for (kind, label) in [
+                                (Context::Playback, "Pořadí přehrávání"),
                                 (Context::Folder, "Aktivní složka"),
                                 (Context::Favorites, "Oblíbené"),
-                                (Context::Slideshow, "Slideshow"),
+                                (Context::Slideshow, "Zdroje slideshow"),
                             ] {
-                                if ui
-                                    .selectable_label(!playback && self.context == kind, label)
+                                if (kind != Context::Playback || self.grid_available) && ui
+                                    .selectable_label(if kind == Context::Playback { self.playback_grid } else { !playback && self.context == kind }, label)
                                     .on_hover_text(if kind == Context::Slideshow {
                                         "Zapnuté zdroje s kladnou váhou, v pořadí zdrojů"
                                     } else {
                                         label
                                     })
                                     .clicked()
-                                    && (playback || self.context != kind)
+                                    && (if kind == Context::Playback { !self.playback_grid } else { playback || self.context != kind })
                                 {
                                     context_change = Some(kind);
                                 }
@@ -778,6 +897,12 @@ impl State {
                                 let first = first.min(total);
                                 let last = last.min(total);
                                 let start = first / PAGE_SIZE * PAGE_SIZE;
+                                if self.playback_grid {
+                                    let missing = (first..last.min(self.grid_known_end)).find(|index| !page.items.iter().any(|item| item.index == *index));
+                                    self.grid_demand = missing.map(|index| index / PAGE_SIZE * PAGE_SIZE).or_else(|| {
+                                        (!self.grid_complete && !self.grid_truncated && last.saturating_add(PAGE_SIZE) >= self.grid_known_end).then_some(self.grid_known_end)
+                                    });
+                                }
                                 viewport = (
                                     start,
                                     last.saturating_sub(start)
@@ -1306,5 +1431,46 @@ mod tests {
         state.poll(&ctx, &policy);
         assert!(state.page.is_none());
         assert!(state.textures.is_empty());
+    }
+    #[test]
+    fn planned_grid_retains_bounded_pages_and_rejects_stale_versions() {
+        use crate::slideshow::{PlaybackPreview, PreviewPhoto};
+        let photo = |offset: i32| PreviewPhoto {
+            root: PathBuf::from("root"),
+            path: PathBuf::from(format!("{offset}.jpg")),
+            position: offset as u64,
+            offset,
+        };
+        let seed = Arc::new(PlaybackPreview {
+            photos: vec![photo(0)],
+            current_index: 0,
+            truncated: false,
+        });
+        let mut state = State::default();
+        state.replace_playback(seed, 8);
+        state.start_playback_grid();
+        assert_eq!(state.take_grid_demand(), Some(0));
+        state.accept_grid_page(7, 0, 128, (0..128).map(photo).collect(), false, false);
+        assert!(state.page.is_none());
+        for start in (0..1152).step_by(128) {
+            state.accept_grid_page(
+                8,
+                start,
+                start + 128,
+                (start..start + 128).map(|n| photo(n as i32)).collect(),
+                false,
+                false,
+            );
+        }
+        let page = state.page.as_ref().unwrap();
+        assert_eq!(page.items.len(), (PAGE_SIZE * MAX_PAGES) as usize);
+        assert_eq!(page.total, 1280);
+        assert_eq!(page.current, Some(0));
+        let last = page.items.last().unwrap();
+        assert_eq!(last.index, 1151);
+        assert_eq!(last.playback.as_ref().unwrap().version, 8);
+        assert_eq!(last.playback.as_ref().unwrap().target.offset, 1151);
+        state.accept_grid_page(8, 1152, 1152, vec![], true, false);
+        assert_eq!(state.page.as_ref().unwrap().total, 1152);
     }
 }

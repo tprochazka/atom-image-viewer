@@ -223,6 +223,14 @@ struct Viewer {
     gallery_current: Option<PathBuf>,
     gallery_dirty: bool,
     playback_request: Option<(u64, PathBuf, PathBuf, u64)>,
+    grid_request_serial: u64,
+    grid_inflight: Option<(u64, u64)>,
+    grid_continue: Option<u64>,
+    grid_click: Option<crate::gallery::Item>,
+    grid_verifying: bool,
+    planned_navigation: Option<u64>,
+    planned_warning: Option<String>,
+    grid_seed: Option<(Arc<crate::slideshow::PlaybackPreview>, u64)>,
     source_progress: Vec<SourceProgress>,
     source_progress_token: u64,
     progress_dialog_open: bool,
@@ -378,6 +386,14 @@ impl Viewer {
             gallery_current: None,
             gallery_dirty: false,
             playback_request: None,
+            grid_request_serial: 0,
+            grid_inflight: None,
+            grid_continue: None,
+            grid_click: None,
+            grid_verifying: false,
+            planned_navigation: None,
+            planned_warning: None,
+            grid_seed: None,
             source_progress: Vec::new(),
             source_progress_token: 0,
             progress_dialog_open: false,
@@ -769,9 +785,19 @@ impl Viewer {
         sample.new_alpha > 0.0
     }
     fn gallery_reset(&mut self, context: crate::gallery::Context) {
+        self.grid_inflight = None;
+        self.grid_continue = None;
+        self.grid_click = None;
+        self.grid_verifying = false;
         self.gallery.invalidate();
         self.gallery.context = context;
         match context {
+            crate::gallery::Context::Playback => {
+                if let Some((snapshot, version)) = self.grid_seed.clone() {
+                    self.gallery.replace_playback(snapshot, version);
+                    self.gallery.start_playback_grid();
+                }
+            }
             crate::gallery::Context::Folder => {
                 let _ = self.library.tx.send((
                     self.gallery.generation,
@@ -800,16 +826,45 @@ impl Viewer {
             }
         }
     }
+    fn gallery_expand(&mut self) {
+        let planned = self.gallery.is_playback() && self.view.as_ref().is_some_and(|v| v.mixed);
+        self.gallery.expanded = true;
+        self.playing = false;
+        self.grid_inflight = None;
+        if planned {
+            self.gallery.start_playback_grid();
+        } else {
+            self.gallery_reset(self.gallery.context);
+        }
+    }
     fn gallery_select(&mut self, item: crate::gallery::Item) {
         self.playing = false;
         self.gallery.expanded = false;
         if let Some(pick) = item.playback {
             if pick.target.offset != 0 {
-                self.command(Command::StepPreview {
-                    version: pick.version,
-                    current: pick.current,
-                    target: pick.target,
-                });
+                let planned = self.gallery.is_playback_grid();
+                if planned {
+                    self.grid_inflight = None;
+                    self.grid_continue = None;
+                }
+                let command = if planned {
+                    Command::StepPlaybackGrid {
+                        version: pick.version,
+                        current: pick.current,
+                        target: pick.target,
+                    }
+                } else {
+                    Command::StepPreview {
+                        version: pick.version,
+                        current: pick.current,
+                        target: pick.target,
+                    }
+                };
+                self.command(command);
+                if planned {
+                    self.planned_navigation = Some(self.generation);
+                    self.status = "Přecházím v pořadí přehrávání…".into();
+                }
             }
             return;
         }
@@ -858,11 +913,13 @@ impl Viewer {
         }
     }
     fn command(&mut self, c: Command) {
+        self.planned_warning = None;
         if self.gallery.is_playback()
             && matches!(
                 &c,
                 Command::Step(..)
                     | Command::StepPreview { .. }
+                    | Command::StepPlaybackGrid { .. }
                     | Command::Jump(..)
                     | Command::GalleryJump { .. }
             )
@@ -1625,8 +1682,15 @@ impl Viewer {
                 continue;
             }
             self.busy = false;
+            if self.planned_navigation == Some(r.id) {
+                self.planned_navigation = None;
+            }
             match r.result {
                 Ok(mut v) => {
+                    if let Some(warning) = v.playback_warning.take() {
+                        self.status = warning.clone();
+                        self.planned_warning = Some(warning);
+                    }
                     self.merge_source_progress(std::mem::take(&mut v.source_progress));
                     let path = v.path.clone();
                     let next = v.next.clone();
@@ -1723,7 +1787,10 @@ impl Viewer {
                             egui::TextureOptions::LINEAR,
                         )
                     });
-                    self.status = format!("Načteno za {:.0} ms", p.elapsed_ms);
+                    self.status = self
+                        .planned_warning
+                        .take()
+                        .unwrap_or_else(|| format!("Načteno za {:.0} ms", p.elapsed_ms));
                     self.displayed_pixels = Some(p.pixels.clone());
                     self.photo = Some(p);
                     self.animation = Some(crate::animation::Stream::start(
@@ -1957,9 +2024,7 @@ impl Viewer {
             self.overlay = !self.overlay;
         }
         if key(egui::Key::G) {
-            self.gallery.expanded = true;
-            self.playing = false;
-            self.gallery_reset(self.gallery.context);
+            self.gallery_expand();
         }
         if key(egui::Key::F) {
             self.star();
@@ -2183,9 +2248,7 @@ impl Viewer {
                                 self.pick(true, false)
                             }
                             if ui.button("Galerie").on_hover_text("G").clicked() {
-                                self.gallery.expanded = true;
-                                self.playing = false;
-                                self.gallery_reset(self.gallery.context);
+                                self.gallery_expand();
                             }
                             if ui.button("Slideshow").on_hover_text("S").clicked() {
                                 self.dialog = Dialog::Slideshow;
@@ -2579,9 +2642,16 @@ impl eframe::App for Viewer {
             }
         }
         if (self.overlay || self.gallery.expanded) && self.gallery.sync_policy(&self.policy) {
-            self.gallery_reset(self.gallery.context);
+            self.grid_seed = None;
+            let context = if self.gallery.context == crate::gallery::Context::Playback {
+                crate::gallery::Context::Folder
+            } else {
+                self.gallery.context
+            };
+            self.gallery_reset(context);
         }
         if (self.overlay || self.gallery.expanded) && self.gallery_current != self.path {
+            self.grid_seed = None;
             let changed_folder = self.gallery_current.as_ref().and_then(|p| p.parent())
                 != self.path.as_ref().and_then(|p| p.parent());
             self.gallery_current = self.path.clone();
@@ -2633,9 +2703,11 @@ impl eframe::App for Viewer {
                 && current.as_ref() == self.playback_request.as_ref()
             {
                 match reply.result {
-                    Ok(snapshot) => self
-                        .gallery
-                        .replace_playback(Arc::new(snapshot), reply.version),
+                    Ok(snapshot) => {
+                        let snapshot = Arc::new(snapshot);
+                        self.grid_seed = Some((snapshot.clone(), reply.version));
+                        self.gallery.replace_playback(snapshot, reply.version);
+                    }
                     Err(error) => self.status = error,
                 }
             } else if self
@@ -2646,9 +2718,63 @@ impl eframe::App for Viewer {
                 self.playback_request = None;
             }
         }
-        if !playback_active && self.gallery.is_playback() {
+        if !playback_active && self.gallery.is_playback() && !self.gallery.is_playback_grid() {
             self.playback_request = None;
             self.gallery_reset(self.gallery.context);
+        }
+        while let Ok(reply) = self.library.playback_grid_rx.try_recv() {
+            if self.gallery.is_playback_grid()
+                && self.gallery.expanded
+                && !self.busy
+                && self.grid_inflight == Some((reply.id, reply.start))
+            {
+                self.grid_inflight = None;
+                if let Some(error) = reply.error {
+                    self.grid_click = None;
+                    self.grid_verifying = false;
+                    self.gallery.grid_error(error);
+                } else if self.gallery.playback_version() != Some(reply.version) {
+                    self.grid_seed = None;
+                    self.grid_click = None;
+                    self.grid_verifying = false;
+                    self.grid_continue = None;
+                    self.gallery
+                        .grid_error("Pořadí přehrávání se změnilo; otevřete galerii znovu.".into());
+                } else {
+                    let terminal = !reply.pending || reply.truncated || reply.complete;
+                    let verified_pick = if self.grid_verifying && terminal {
+                        self.grid_click.take().filter(|item| {
+                            item.playback.as_ref().is_some_and(|pick| {
+                                reply.items.iter().any(|photo| photo == &pick.target)
+                            })
+                        })
+                    } else {
+                        None
+                    };
+                    let verification_failed =
+                        self.grid_verifying && terminal && verified_pick.is_none();
+                    if terminal {
+                        self.grid_verifying = false;
+                    }
+                    self.gallery.accept_grid_page(
+                        reply.version,
+                        reply.start,
+                        reply.known_end,
+                        reply.items,
+                        reply.truncated,
+                        reply.complete,
+                    );
+                    if reply.pending && !reply.truncated {
+                        self.grid_continue = Some(reply.start);
+                        ctx.request_repaint();
+                    } else if verification_failed {
+                        self.status =
+                            "Výběr se změnil nebo jej nelze ověřit; zkuste to znovu.".into();
+                    } else if let Some(item) = verified_pick {
+                        self.gallery_select(item);
+                    }
+                }
+            }
         }
         self.tick_transition();
         #[cfg(feature = "motion-benchmark")]
@@ -2824,14 +2950,18 @@ impl eframe::App for Viewer {
             && self.dialog == Dialog::None
             && !self.gallery_dirty
         {
+            self.gallery.grid_available =
+                self.grid_seed.is_some() && self.view.as_ref().is_some_and(|v| v.mixed);
             let was_expanded = self.gallery.expanded;
             let (item, context) = self.gallery.show(&ctx, &self.policy, self.path.clone());
             if !was_expanded && self.gallery.expanded {
                 self.playback_request = None;
-                self.gallery_reset(self.gallery.context);
+                self.gallery_expand();
             }
             if was_expanded && !self.gallery.expanded {
                 self.playback_request = None;
+                self.grid_inflight = None;
+                self.grid_continue = None;
             }
             if self.gallery.expanded {
                 self.playing = false;
@@ -2845,8 +2975,58 @@ impl eframe::App for Viewer {
                 self.gallery_reset(context);
             }
             if let Some(item) = item {
-                self.gallery_select(item);
+                if self.gallery.is_playback_grid()
+                    && item
+                        .playback
+                        .as_ref()
+                        .is_some_and(|pick| pick.target.offset != 0)
+                {
+                    self.grid_inflight = None;
+                    self.grid_continue =
+                        Some(item.index / crate::gallery::PAGE_SIZE * crate::gallery::PAGE_SIZE);
+                    self.grid_click = Some(item);
+                    self.grid_verifying = true;
+                } else {
+                    self.gallery_select(item);
+                }
             }
+            if self.gallery.is_playback_grid()
+                && !self.busy
+                && self.grid_inflight.is_none()
+                && let Some(start) = self
+                    .grid_continue
+                    .take()
+                    .or_else(|| self.gallery.take_grid_demand())
+            {
+                self.grid_request_serial = self.grid_request_serial.wrapping_add(1);
+                let id = self.grid_request_serial;
+                self.grid_inflight = Some((id, start));
+                let _ = self.library.tx.send((
+                    id,
+                    Command::PlaybackGrid {
+                        start,
+                        count: crate::gallery::PAGE_SIZE as usize,
+                    },
+                ));
+            }
+        }
+        if self
+            .planned_navigation
+            .is_some_and(|id| id == self.generation)
+        {
+            egui::Area::new(egui::Id::unique("planned-navigation-progress"))
+                .anchor(egui::Align2::CENTER_TOP, [0.0, 24.0])
+                .show(&ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label("Přecházím v pořadí přehrávání…");
+                            if ui.button("Zrušit").clicked() {
+                                self.library.cancel.store(true, Ordering::Relaxed);
+                            }
+                        });
+                    });
+                });
         }
         self.dialogs(&ctx);
         self.delete_snackbar(&ctx);
