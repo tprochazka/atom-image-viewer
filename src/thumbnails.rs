@@ -9,7 +9,9 @@ use std::{
     thread,
 };
 
-const MAX_BATCH: usize = 128;
+const MAX_BATCH: usize = 512;
+// Each result is at most 512 × 512 × 4 bytes, so pixel storage is at most 64 MiB.
+const MAX_READY: usize = 64;
 const MAX_SIZE: u32 = 512;
 
 pub struct Ready {
@@ -80,7 +82,12 @@ impl Worker {
     /// No filesystem access: discard a result if the policy changed since the worker checked it.
     pub fn poll(&mut self) -> Option<Ready> {
         loop {
-            let ready = self.shared.0.lock().ok()?.results.pop_front()?;
+            let ready = {
+                let mut state = self.shared.0.lock().ok()?;
+                let ready = state.results.pop_front()?;
+                self.shared.1.notify_one();
+                ready
+            };
             let current = self.policy.read().ok()?;
             if current.unlocked == ready.policy.unlocked && current.folders == ready.policy.folders
             {
@@ -150,8 +157,16 @@ fn run(
             if s.stopped || s.generation != batch.generation || s.batch.is_some() {
                 break;
             }
-            if s.results.len() >= MAX_BATCH {
-                s.results.pop_front();
+            while s.results.len() >= MAX_READY
+                && !s.stopped
+                && s.generation == batch.generation
+                && s.batch.is_none()
+            {
+                let Ok(next) = shared.1.wait(s) else { return };
+                s = next;
+            }
+            if s.stopped || s.generation != batch.generation || s.batch.is_some() {
+                break;
             }
             s.results.push_back(Ready {
                 generation: batch.generation,
@@ -326,7 +341,7 @@ mod tests {
         worker.request(1, vec![]);
         assert!(!worker.started);
         // Inspect a bounded pending batch without starting a background thread.
-        let items = (0..200)
+        let items = (0..600)
             .map(|n| (PathBuf::from(n.to_string()), 999))
             .collect::<Vec<_>>();
         let batch = Batch::new(2, items);
@@ -382,5 +397,49 @@ mod tests {
             .save(&png)
             .unwrap();
         assert!(load(&png, 64, true).is_err());
+    }
+    #[test]
+    fn full_queue_backpressure_unblocks_for_cancel_and_drop() {
+        use std::time::{Duration, Instant};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("thumb.png");
+        ImageBuffer::from_pixel(8, 4, Rgba([20u8, 50, 80, 255]))
+            .save(&path)
+            .unwrap();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            folders: vec![dir.path().to_path_buf()],
+            unlocked: true,
+        }));
+        let mut worker = Worker::new(egui::Context::default(), policy);
+        let shared = worker.shared.clone();
+        worker.request(1, (0..(MAX_READY + 5)).map(|_| (path.clone(), 8)).collect());
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while shared.0.lock().unwrap().results.len() < MAX_READY {
+            assert!(Instant::now() < deadline, "worker did not fill queue");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        worker.request(2, vec![(path.clone(), 8)]);
+        let result = loop {
+            if let Some(result) = worker.poll() {
+                break result;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "worker did not resume after cancellation"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(result.generation, 2);
+        assert!(result.image.is_ok());
+        worker.request(3, (0..(MAX_READY + 5)).map(|_| (path.clone(), 8)).collect());
+        while shared.0.lock().unwrap().results.len() < MAX_READY {
+            assert!(Instant::now() < deadline, "worker did not fill queue again");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        drop(worker);
+        while Arc::strong_count(&shared) != 1 {
+            assert!(Instant::now() < deadline, "worker did not exit after drop");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 }
