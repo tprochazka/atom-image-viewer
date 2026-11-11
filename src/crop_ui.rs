@@ -473,16 +473,29 @@ fn to_screen(r: Rect, image: Rect) -> Rect {
     )
 }
 fn pixel_bounds(r: Rect, size: [u32; 2]) -> crate::crop::Bounds {
-    let x = (r.left().clamp(0.0, 1.0) as f64 * size[0] as f64)
+    // An exactly integral source coordinate can acquire a tiny error when stored
+    // normalized in egui's f32 coordinates. Remove only that representation error
+    // before applying the usual floor-left / ceil-right coverage rule.
+    fn source_coordinate(v: f32, size: u32) -> f64 {
+        let value = v.clamp(0.0, 1.0) as f64 * size as f64;
+        let nearest = value.round();
+        let error_bound = f32::EPSILON as f64 * size as f64 * 0.5;
+        if (value - nearest).abs() <= error_bound {
+            nearest
+        } else {
+            value
+        }
+    }
+    let x = source_coordinate(r.left(), size[0])
         .floor()
         .clamp(0.0, (size[0] - 1) as f64) as u32;
-    let y = (r.top().clamp(0.0, 1.0) as f64 * size[1] as f64)
+    let y = source_coordinate(r.top(), size[1])
         .floor()
         .clamp(0.0, (size[1] - 1) as f64) as u32;
-    let right = (r.right().clamp(0.0, 1.0) as f64 * size[0] as f64)
+    let right = source_coordinate(r.right(), size[0])
         .ceil()
         .clamp((x + 1) as f64, size[0] as f64) as u32;
-    let bottom = (r.bottom().clamp(0.0, 1.0) as f64 * size[1] as f64)
+    let bottom = source_coordinate(r.bottom(), size[1])
         .ceil()
         .clamp((y + 1) as f64, size[1] as f64) as u32;
     crate::crop::Bounds {
@@ -492,6 +505,7 @@ fn pixel_bounds(r: Rect, size: [u32; 2]) -> crate::crop::Bounds {
         height: bottom - y,
     }
 }
+
 fn handle_positions(r: Rect) -> [(Handle, Pos2); 8] {
     [
         (Handle::Nw, r.left_top()),
@@ -575,6 +589,8 @@ mod tests {
             [100, 100],
         );
         assert!(state.existing_crop);
+        let b = pixel_bounds(state.rect, [100, 100]);
+        assert_eq!((b.x, b.y, b.width, b.height), (10, 20, 40, 60));
         assert!((state.rect.left() - 0.1).abs() < 0.00001);
         assert!((state.rect.bottom() - 0.8).abs() < 0.00001);
         state.set_bounds(
