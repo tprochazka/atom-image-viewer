@@ -485,7 +485,7 @@ impl PlaybackGridPlanner {
             self.cursor.next_index += 1;
             self.known_end = self.known_end.max(self.cursor.next_index);
             made += 1;
-            if self.cursor.next_index % 128 == 0
+            if self.cursor.next_index.is_multiple_of(128)
                 && self
                     .checkpoints
                     .back()
