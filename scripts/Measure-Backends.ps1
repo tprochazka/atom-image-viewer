@@ -93,6 +93,10 @@ try {
  # Motion is a separate process, so startup capture and ETW collection do not overlap.
  foreach($motionRound in 1..$(if($Mode -eq 'Pilot'){1}else{$MotionRuns})){
  foreach($b in @($Backends | ForEach-Object {[pscustomobject]@{name=$_;sort=$random.Next()}} | Sort-Object sort | ForEach-Object {$_.name})){
+  if($Mode -eq 'Pilot'){
+   $validFiles=@($trials | Where-Object {$_.kind -eq 'startup' -and $_.backend -eq $b -and $_.status -eq 'valid'} | ForEach-Object {$_.file} | Select-Object -Unique)
+   if($validFiles.Count -ne 2){$trials.Add(@{kind='motion';round=$motionRound;backend=$b;status='skipped_unsupported';reason='Both startup formats must be valid'});Save-Results;Write-Host "motion-$b-$motionRound : skipped_unsupported";continue}
+  }
   if(Get-Process ATomImageViewer -ErrorAction SilentlyContinue){throw 'A viewer is running; motion stopped.'}
   $id="motion-$b-$motionRound";$profile=Join-Path $output "profiles/$id";New-Item -ItemType Directory -Force $profile | Out-Null
   '{"fullscreen":true,"animate_opening":false,"reduce_motion":true}' | Set-Content -Encoding ASCII (Join-Path $profile 'settings.json')

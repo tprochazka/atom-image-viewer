@@ -24,9 +24,9 @@ with tempfile.TemporaryDirectory() as directory:
                             DisplayLatency=latency, DisplayedTime=duration))
     trial = {'status': 'valid', 'presentmon_csv': 'capture.csv', 'presentmon_exit': 0,
              'motion': 'motion.json', 'process_id': 7}
-    result = module.motion_summary(p, trial)
+    result = module.motion_summary(p, trial, 60)
     assert result['dominant_swapchain'] == 'a' and result['phases']['zoom']['n'] == 2, result
     assert module.percentiles([1, 2, 3])['p95_ms'] == 3
     trial['presentmon_exit'] = 1
-    assert module.motion_summary(p, trial)['status'] == 'unavailable_or_invalid_capture'
+    assert module.motion_summary(p, trial, 60)['status'] == 'unavailable_or_invalid_capture'
 print('backend summary offline checks passed')

@@ -20,7 +20,7 @@ def percentiles(values):
             'p95_ms': values[math.ceil(.95 * len(values)) - 1], 'max_ms': values[-1]}
 
 
-def motion_summary(directory, trial):
+def motion_summary(directory, trial, refresh_hz):
     if trial['status'] != 'valid' or not trial.get('presentmon_csv') or trial.get('presentmon_exit') != 0:
         return {'status': 'unavailable_or_invalid_capture'}
     motion = json.loads((directory / trial['motion']).read_text(encoding='utf-8-sig'))
@@ -67,7 +67,7 @@ def motion_summary(directory, trial):
         if swap == dominant:
             samples[name].append(duration)
     return {'status': 'ok', 'dominant_swapchain': dominant, 'swapchain_counts': dict(counts),
-            'phases': {name: percentiles(values) for name, values in samples.items()},
+            'phases': {name: {**percentiles(values), 'over_1_5_refresh_count': sum(v > 1500 / refresh_hz for v in values), 'over_1_5_refresh_ratio': sum(v > 1500 / refresh_hz for v in values) / len(values)} if refresh_hz and refresh_hz > 0 else percentiles(values) for name, values in samples.items()},
             'note': 'DisplayedTime on dominant swapchain, PID/QPC aligned using DisplayLatency; phase-crossing frames omitted. ETW display timing is not physical photon measurement.'}
 
 
@@ -80,7 +80,7 @@ def summarize(directory):
     motions = []
     for trial in raw['trials']:
         if trial['kind'] == 'motion':
-            motions.append({'backend': trial['backend'], **motion_summary(directory, trial)})
+            motions.append({'backend': trial['backend'], **motion_summary(directory, trial, raw['metadata'].get('refresh_hz'))})
         elif trial['status'] != 'valid':
             failures.append({'backend': trial['backend'], 'file': trial['file'], 'round': trial['round'], 'status': trial['status']})
         elif not trial['warmup']:
