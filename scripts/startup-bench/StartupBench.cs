@@ -8,6 +8,9 @@ using System.Threading;
 using System.Windows.Forms;
 public sealed class StartupTrial
 {
+    public long launchQpc;
+    public long qpcFrequency;
+    public int processId;
     public string status;
     public double? recognizableStartMs, recognizableEndMs, readyStartMs, readyEndMs;
     public double captureMeanMs, cadenceMeanMs;
@@ -217,9 +220,22 @@ public static class StartupBench
     public static StartupTrial RunTrial(string exe, string args, string config, string metrics, int holdSeconds)
     {
         if (holdSeconds < 0 || holdSeconds > 30) throw new ArgumentOutOfRangeException("holdSeconds");
+        return RunCore(exe, args, config, metrics, null, holdSeconds * 1000);
+    }
+    public static StartupTrial RunProfileTrial(string exe, string args, string config, string metrics, string tracePath, int holdMilliseconds)
+    {
+        if (holdMilliseconds < 0 || holdMilliseconds > 30000) throw new ArgumentOutOfRangeException("holdMilliseconds");
+        return RunCore(exe, args, config, metrics, tracePath, holdMilliseconds);
+    }
+    static double ElapsedMilliseconds(long started)
+    {
+        return (Stopwatch.GetTimestamp() - started) * (1000.0 / Stopwatch.Frequency);
+    }
+    static StartupTrial RunCore(string exe, string args, string config, string metrics, string tracePath, int holdMilliseconds)
+    {
         var r = new StartupTrial();
+        r.qpcFrequency = Stopwatch.Frequency;
         Process p = null;
-        var sw = new Stopwatch();
         double lastNeg = 0, lastReadyNeg = 0, totalCost = 0, totalCadence = 0, prevStart = 0;
         bool foregroundSeen = false;
         Bitmap bmp = null;
@@ -240,10 +256,13 @@ public static class StartupBench
                 psi.EnvironmentVariables["LUMENVIEW_CONFIG_DIR"] = config;
                 psi.EnvironmentVariables["LUMENVIEW_METRICS"] = metrics;
             }
-            sw.Start();
+            psi.EnvironmentVariables.Remove("ATOMIMAGEVIEWER_STARTUP_TRACE");
+            if (!String.IsNullOrEmpty(tracePath)) psi.EnvironmentVariables["ATOMIMAGEVIEWER_STARTUP_TRACE"] = tracePath;
+            r.launchQpc = Stopwatch.GetTimestamp();
             p = Process.Start(psi);
             if (p == null) throw new Exception("Process.Start failed");
-            while (sw.Elapsed.TotalMilliseconds < 10000)
+            r.processId = p.Id;
+            while (ElapsedMilliseconds(r.launchQpc) < 10000)
             {
                 if (p.HasExited)
                 {
@@ -263,10 +282,10 @@ public static class StartupBench
                     continue;
                 }
                 foregroundSeen = true;
-                double start = sw.Elapsed.TotalMilliseconds;
+                double start = ElapsedMilliseconds(r.launchQpc);
                 graphics.CopyFromScreen(region.Left, region.Top, 0, 0, region.Size, CopyPixelOperation.SourceCopy);
                 double[,] samples = ReadSamples(bmp, fitted, region.Left, region.Top);
-                double end = sw.Elapsed.TotalMilliseconds;
+                double end = ElapsedMilliseconds(r.launchQpc);
                 // Foreground could have changed during capture: never accept that sample.
                 GetWindowThreadProcessId(GetForegroundWindow(), out pid);
                 if (pid != (uint)p.Id)
@@ -314,7 +333,7 @@ public static class StartupBench
                 {
                     if (!p.HasExited)
                     {
-                        if (holdSeconds > 0) Thread.Sleep(holdSeconds * 1000);
+                        if (holdMilliseconds > 0) Thread.Sleep(holdMilliseconds);
                         if (!p.HasExited)
                         {
                             p.CloseMainWindow();

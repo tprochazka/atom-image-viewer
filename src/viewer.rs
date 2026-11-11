@@ -79,6 +79,7 @@ enum Event {
     Error(u64, String),
 }
 pub fn run() -> eframe::Result {
+    crate::startup_profile::mark("viewer_run_begin");
     let started = Instant::now();
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.first().is_some_and(|s| s == "--register") {
@@ -97,9 +98,19 @@ pub fn run() -> eframe::Result {
     }
     let slide = args.first().is_some_and(|s| s == "--slideshow");
     let path = args.get(usize::from(slide)).map(PathBuf::from);
-    let config = Settings::load();
-    let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
-    let media = media::Worker::start(policy.clone());
+    crate::startup_profile::mark("args_ready");
+    let config = {
+        let _s = crate::startup_profile::span("settings_load");
+        Settings::load()
+    };
+    let policy = {
+        let _s = crate::startup_profile::span("privacy_snapshot");
+        Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)))
+    };
+    let media = {
+        let _s = crate::startup_profile::span("media_worker_start");
+        media::Worker::start(policy.clone())
+    };
     if !slide && let Some(p) = path.as_ref().filter(|p| crate::files::is_image(p)) {
         // Filesystem resolution and the privacy check run on the worker, so a
         // slow network metadata request cannot delay renderer initialization.
@@ -108,7 +119,9 @@ pub fn run() -> eframe::Result {
             path: p.clone(),
             prefetch: vec![],
         });
+        crate::startup_profile::mark("prime_queued");
     }
+    let _options_span = crate::startup_profile::span("native_options");
     let mut viewport = egui::ViewportBuilder::default()
         .with_fullscreen(config.fullscreen)
         .with_title(&crate::identity::app().display_name)
@@ -122,11 +135,15 @@ pub fn run() -> eframe::Result {
         viewport,
         ..Default::default()
     };
+    drop(_options_span);
+    crate::startup_profile::mark("framework_run_begin");
     eframe::run_native(
         &crate::identity::app().app_id,
         options,
         Box::new(move |cc| {
+            crate::startup_profile::mark("creation_context_ready");
             let mut app = Viewer::new(cc, path, slide, config, policy, media);
+            crate::startup_profile::mark("viewer_construct_end_closure");
             app.started = started;
             Ok(Box::new(app))
         }),
@@ -193,6 +210,8 @@ struct Viewer {
     resolving_source_orders: bool,
     started: Instant,
     first_drawn: bool,
+    ui_frames: u64,
+    restore_marked: bool,
     first_photo_at: Option<Instant>,
     animation: Option<crate::animation::Stream>,
     animation_due: Instant,
@@ -207,6 +226,7 @@ impl Viewer {
         policy: Arc<RwLock<privacy::PrivacySnapshot>>,
         media: media::Worker,
     ) -> Self {
+        let _construct = crate::startup_profile::span("viewer_construct");
         if let (Some(state), Some(path)) = (
             &cc.wgpu_render_state,
             std::env::var_os("LUMENVIEW_ADAPTER_METRICS"),
@@ -215,6 +235,7 @@ impl Viewer {
             let _=std::fs::write(path,serde_json::json!({"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type)}).to_string());
         }
         let ctx = cc.egui_ctx.clone();
+        let _styles = crate::startup_profile::span("styles_config");
         let mut v = egui::Visuals::dark();
         v.panel_fill = Color32::from_rgb(12, 14, 18);
         v.window_fill = Color32::from_rgb(24, 27, 33);
@@ -228,13 +249,23 @@ impl Viewer {
         });
         let ui_zoom = config.ui_zoom.clamp(0.65, 2.5);
         ctx.set_zoom_factor(ui_zoom);
-        media.attach_context(ctx.clone());
-        let library = library::Worker::new(ctx.clone(), policy.clone());
-        let deletion = crate::deletion::Worker::new(
-            ctx.clone(),
-            policy.clone(),
-            Settings::path().parent().unwrap().to_path_buf(),
-        );
+        drop(_styles);
+        {
+            let _s = crate::startup_profile::span("media_attach");
+            media.attach_context(ctx.clone());
+        }
+        let library = {
+            let _s = crate::startup_profile::span("library_worker_start");
+            library::Worker::new(ctx.clone(), policy.clone())
+        };
+        let deletion = {
+            let _s = crate::startup_profile::span("deletion_worker_start");
+            crate::deletion::Worker::new(
+                ctx.clone(),
+                policy.clone(),
+                Settings::path().parent().unwrap().to_path_buf(),
+            )
+        };
         let (send, events) = mpsc::channel();
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         let hwnd = cc
@@ -260,7 +291,10 @@ impl Viewer {
             send,
             ctx,
             hwnd,
-            media_keys: MediaKeys::install(hwnd, cc.egui_ctx.clone()),
+            media_keys: {
+                let _s = crate::startup_profile::span("media_keys_install");
+                MediaKeys::install(hwnd, cc.egui_ctx.clone())
+            },
             generation: 0,
             photo_request: 0,
             view: None,
@@ -306,6 +340,8 @@ impl Viewer {
             resolving_source_orders: false,
             started: Instant::now(),
             first_drawn: false,
+            ui_frames: 0,
+            restore_marked: false,
             first_photo_at: None,
             animation: None,
             animation_due: Instant::now(),
@@ -317,6 +353,7 @@ impl Viewer {
             .find(|s| format!("{s:?}") == app.config.sort)
             .unwrap_or(Sort::Name);
         if let Some(p) = path {
+            let _s = crate::startup_profile::span("initial_open");
             if slide {
                 app.open_catalog(p, false)
             } else {
@@ -1238,6 +1275,7 @@ impl Viewer {
             if r.id != self.photo_request || !self.allowed(&r.path) {
                 continue;
             }
+            crate::startup_profile::mark_request("media_ready_accepted", r.id);
             self.busy = false;
             match r.photo {
                 Ok(p) => {
@@ -1274,11 +1312,14 @@ impl Viewer {
                         previous,
                     });
                     self.displayed_path = Some(r.path.clone());
-                    self.texture = Some(self.ctx.load_texture(
-                        "photo",
-                        p.pixels.clone(),
-                        egui::TextureOptions::LINEAR,
-                    ));
+                    self.texture = Some({
+                        let _s = crate::startup_profile::span_request("texture_register_cpu", r.id);
+                        self.ctx.load_texture(
+                            "photo",
+                            p.pixels.clone(),
+                            egui::TextureOptions::LINEAR,
+                        )
+                    });
                     self.status = format!("Načteno za {:.0} ms", p.elapsed_ms);
                     self.displayed_pixels = Some(p.pixels.clone());
                     self.photo = Some(p);
@@ -1981,6 +2022,12 @@ if Instant::now()<self.retry_at{ui.label("Před dalším pokusem chvíli vyčkej
 }
 impl eframe::App for Viewer {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if self.ui_frames == 0 {
+            crate::startup_profile::mark("first_ui_begin");
+        }
+        let _frame_span = (self.ui_frames < 16 || !self.restore_marked)
+            .then(|| crate::startup_profile::span_request("ui_frame", self.ui_frames));
+        self.ui_frames = self.ui_frames.saturating_add(1);
         let ctx = ui.ctx().clone();
         self.drain();
         self.tick_transition();
@@ -2046,6 +2093,7 @@ impl eframe::App for Viewer {
             }
             let visible = self.paint_photo(ui, rect);
             if !self.first_drawn && visible {
+                crate::startup_profile::mark("first_photo_paint_enqueued");
                 self.first_drawn = true;
                 self.first_photo_at = Some(Instant::now());
                 if let Some(path) = std::env::var_os("LUMENVIEW_METRICS") {
@@ -2094,6 +2142,10 @@ impl eframe::App for Viewer {
         if self.overlay {
             self.toolbar(&ctx, rect)
         } else if self.dialog != Dialog::None || self.restore_button_ready(&ctx) {
+            if !self.restore_marked {
+                crate::startup_profile::mark("first_ui_restore_paint");
+                self.restore_marked = true;
+            }
             egui::Area::new(egui::Id::unique("restore-ui"))
                 .anchor(egui::Align2::LEFT_TOP, [16.0, 16.0])
                 .show(&ctx, |ui| {

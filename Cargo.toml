@@ -9,6 +9,7 @@ default-run = "ATomImageViewer"
 
 [features]
 default = ["gui"]
+startup-profiling = ["gui", "dep:profiling", "profiling/profile-with-tracing", "dep:tracing"]
 gui = ["dep:eframe", "dep:wgpu", "dep:winreg", "dep:windows", "dep:windows-core", "dep:raw-window-handle", "dep:windows-future", "dep:pollster"]
 
 [dependencies]
@@ -29,6 +30,8 @@ eframe = { version = "0.37.0", default-features = false, features = ["default_fo
 wgpu = { version = "30", default-features = false, features = ["std", "dx12", "wgsl"], optional = true }
 raw-window-handle = { version = "0.6", optional = true }
 pollster = { version = "1", optional = true }
+profiling = { version = "1", default-features = false, optional = true }
+tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-core = { version = "0.62.2", optional = true }

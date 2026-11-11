@@ -28,32 +28,65 @@ pub struct Worker {
     pub rx: mpsc::Receiver<Ready>,
     context: Arc<RwLock<Option<egui::Context>>>,
 }
-fn load(path: &std::path::Path) -> anyhow::Result<Photo> {
+fn load(path: &std::path::Path, id: u64, prefetch: bool) -> anyhow::Result<Photo> {
+    use crate::startup_profile::span_request;
+    let _load = span_request(
+        if prefetch {
+            "prefetch_load"
+        } else {
+            "media_load"
+        },
+        id,
+    );
     let time = Instant::now();
-    let mut reader = ImageReader::open(path)?.with_guessed_format()?;
+    let mut reader = {
+        let _s = span_request("reader_open_guess", id);
+        ImageReader::open(path)?.with_guessed_format()?
+    };
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(384 * 1024 * 1024);
     limits.max_image_width = Some(32768);
     limits.max_image_height = Some(32768);
     reader.limits(limits);
-    let mut decoder = reader.into_decoder()?;
-    let orientation = decoder.orientation()?;
-    let mut decoded = image::DynamicImage::from_decoder(decoder)?;
-    decoded.apply_orientation(orientation);
+    let (decoder, orientation) = {
+        let _s = span_request("decoder_create_orientation", id);
+        let mut decoder = reader.into_decoder()?;
+        let orientation = decoder.orientation()?;
+        (decoder, orientation)
+    };
+    let mut decoded = {
+        let _s = span_request("pixel_decode", id);
+        image::DynamicImage::from_decoder(decoder)?
+    };
+    {
+        let _s = span_request("orientation_apply", id);
+        decoded.apply_orientation(orientation);
+    }
     let original = [decoded.width(), decoded.height()];
     // Stay below guaranteed GPU limits; preserve aspect ratio for panoramas.
     if original[0] > 8192 || original[1] > 8192 {
+        let _s = span_request("preview_resize", id);
         decoded = decoded.resize(8192, 8192, image::imageops::FilterType::Triangle);
     }
-    let rgba = decoded.into_rgba8();
-    let pixels = Arc::new(egui::ColorImage::from_rgba_unmultiplied(
-        [rgba.width() as usize, rgba.height() as usize],
-        rgba.as_raw(),
-    ));
+    let rgba = {
+        let _s = span_request("rgba_conversion", id);
+        decoded.into_rgba8()
+    };
+    let pixels = {
+        let _s = span_request("colorimage_conversion", id);
+        Arc::new(egui::ColorImage::from_rgba_unmultiplied(
+            [rgba.width() as usize, rgba.height() as usize],
+            rgba.as_raw(),
+        ))
+    };
+    let metadata = {
+        let _s = span_request("metadata_read", id);
+        crate::metadata::read(path)
+    };
     Ok(Photo {
         pixels,
         original,
-        metadata: crate::metadata::read(path),
+        metadata,
         elapsed_ms: time.elapsed().as_secs_f64() * 1000.0,
     })
 }
@@ -77,8 +110,15 @@ impl Worker {
                     while let Ok(new) = requests.try_recv() {
                         request = new;
                     }
-                    request.path = request.path.canonicalize().unwrap_or(request.path);
-                    if !policy.read().is_ok_and(|p| p.allows(&request.path)) {
+                    let allowed = {
+                        let _s = crate::startup_profile::span_request(
+                            "requested_path_resolve_and_policy",
+                            request.id,
+                        );
+                        request.path = request.path.canonicalize().unwrap_or(request.path);
+                        policy.read().is_ok_and(|p| p.allows(&request.path))
+                    };
+                    if !allowed {
                         cache.clear();
                         continue;
                     }
@@ -86,8 +126,13 @@ impl Worker {
                         .iter()
                         .find(|(p, _)| *p == request.path)
                         .map(|(_, i)| i.clone());
+                    if cached.is_some() {
+                        crate::startup_profile::mark_request("cache_hit", request.id);
+                    }
                     let photo = cached.map(Ok).unwrap_or_else(|| {
-                        load(&request.path).map(Arc::new).map_err(|e| e.to_string())
+                        load(&request.path, request.id, false)
+                            .map(Arc::new)
+                            .map_err(|e| e.to_string())
                     });
                     if let Ok(ref p) = photo {
                         cache.retain(|(k, _)| *k != request.path);
@@ -105,6 +150,7 @@ impl Worker {
                         }
                         cache.pop();
                     }
+                    crate::startup_profile::mark_request("photo_ready_channel_send", request.id);
                     if results
                         .send(Ready {
                             id: request.id,
@@ -131,7 +177,7 @@ impl Worker {
                         if !policy.read().is_ok_and(|p| p.allows(&path)) {
                             continue;
                         }
-                        if let Ok(photo) = load(&path) {
+                        if let Ok(photo) = load(&path, u64::MAX, true) {
                             cache.push((path, Arc::new(photo)));
                         }
                         while cache.len() > 3
