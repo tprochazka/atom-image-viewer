@@ -749,16 +749,31 @@ impl MixedSlideshow {
             .history
             .get(self.index)
             .context("Prezentace neobsahuje fotografie")?;
-        let source = self
-            .sources
-            .iter_mut()
-            .find(|s| s.root == current.root)
+        let root = current.root.clone();
+        self.jump_source(&root, value, None, policy)
+    }
+    pub fn jump_path(&mut self, path: &Path, policy: &RwLock<PrivacySnapshot>) -> Result<()> {
+        let current_root=self.history.get(self.index).map(|photo|photo.root.clone());
+        let mut root=None;
+        for source in &self.sources {
+            if allowed(policy,&source.root) && source.db.position_of(path)?.is_some() {
+                if root.is_none() || current_root.as_ref()==Some(&source.root) {root=Some(source.root.clone());}
+                if current_root.as_ref()==Some(&source.root) {break;}
+            }
+        }
+        let root=root.context("Položka není v aktivním zdroji slideshow")?;
+        self.jump_source(&root,0,Some(path),policy)
+    }
+    pub fn jump_source(&mut self, root: &Path, value: u64, expected: Option<&Path>, policy: &RwLock<PrivacySnapshot>) -> Result<()> {
+        let source = self.sources.iter_mut().find(|s| s.root == root)
             .context("Složka již není dostupná")?;
         let len = source.db.len();
         if len == 0 {
             bail!("Složka je prázdná")
         }
-        let start = value.min(len - 1);
+        let start = if let Some(path) = expected {
+            source.db.position_of(path)?.context("Položka již není v indexu")?
+        } else { value.min(len - 1) };
         let mut selected = None;
         for n in 0..len {
             let pos = (start + n) % len;
@@ -772,6 +787,7 @@ impl MixedSlideshow {
             }
         }
         let (pos, path) = selected.context("Složka neobsahuje odemčené fotografie")?;
+        anyhow::ensure!(expected.is_none_or(|expected| expected == path.as_path()), "Položka se mezitím změnila");
         save_cursor(&source.root, pos)?;
         source.last = Some(pos);
         let root = source.root.clone();

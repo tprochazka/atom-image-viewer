@@ -9,6 +9,8 @@ pub mod deletion;
 mod deletion_windows;
 pub mod files;
 #[cfg(feature = "gui")]
+pub mod gallery;
+#[cfg(feature = "gui")]
 pub mod gpu_options;
 pub mod identity;
 #[cfg(feature = "gui")]

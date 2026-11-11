@@ -85,6 +85,7 @@ pub enum Command {
         exif: bool,
         favorites: Vec<PathBuf>,
     },
+    GalleryMix { sources: Vec<SlideshowSource>, exif: bool, favorites: Vec<PathBuf>, target: (PathBuf, PathBuf, u64) },
     SourceOrder {
         root: PathBuf,
         order: SlideshowOrder,
@@ -97,10 +98,12 @@ pub enum Command {
     UndoDelete(PathBuf, Vec<PathBuf>),
     CommitDelete(PathBuf, Vec<PathBuf>),
     ReadSourceProgress(Vec<PathBuf>),
+    GalleryFolderSnapshot { path: Option<PathBuf>, sort: Sort, descending: bool },
     ResetSource(PathBuf),
     Favorites(Vec<PathBuf>),
     Step(i64),
     Jump(u64),
+    GalleryJump { path: PathBuf, root: Option<PathBuf>, position: u64 },
     Sort(Sort, bool),
     Star(PathBuf, bool),
     Relocate(PathBuf, PathBuf),
@@ -125,6 +128,7 @@ pub struct Worker {
     pub tx: mpsc::Sender<(u64, Command)>,
     pub rx: mpsc::Receiver<Reply>,
     pub source_progress_rx: mpsc::Receiver<(u64, Vec<SourceProgress>)>,
+    pub gallery_folder_rx: mpsc::Receiver<(u64, crate::gallery::Source)>,
     pub progress: Arc<std::sync::atomic::AtomicU64>,
     pub cancel: Arc<AtomicBool>,
 }
@@ -307,6 +311,7 @@ impl Worker {
         let (tx, commands) = mpsc::channel::<(u64, Command)>();
         let (results, rx) = mpsc::channel();
         let (source_progress_tx, source_progress_rx) = mpsc::channel();
+        let (gallery_folder_tx, gallery_folder_rx) = mpsc::channel();
         let progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let scan_progress = progress.clone();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -320,6 +325,21 @@ impl Worker {
                     (PathBuf, Entry, usize),
                 > = std::collections::HashMap::new();
                 for (id, command) in commands {
+                    if let Command::GalleryFolderSnapshot { path, sort, descending } = &command {
+                        let folder = path.as_ref().and_then(|p|p.parent()).map(Path::to_owned);
+                        let entries = match (&session, &folder) {
+                            (Session::Folder {root,entries,..},Some(folder)) if root == folder => entries.iter().map(|e|e.path.clone()).collect(),
+                            (_,Some(folder)) => {
+                                let cancel = AtomicBool::new(false);
+                                let mut entries = scan_folder(folder,*sort,&policy,&cancel).unwrap_or_default();
+                                if *descending {entries.reverse();}
+                                entries.into_iter().map(|e|e.path).collect()
+                            }
+                            _ => vec![],
+                        };
+                        if gallery_folder_tx.send((id, crate::gallery::Source::Paths(Arc::new(entries)))).is_err() { break; }
+                        ctx.request_repaint(); continue;
+                    }
                     if let Command::ReadSourceProgress(roots) = &command {
                         let active = match &session {
                             Session::Mixed(mixed) => mixed.source_progress(&policy),
@@ -387,6 +407,8 @@ impl Worker {
                     } else {
                         1
                     };
+                    let gallery_target = match &command { Command::GalleryMix {target, ..} => Some(target.clone()), _ => None };
+                    let gallery_mix = gallery_target.is_some();
                     let command_kind = match &command {
                         Command::StageDelete(..) => 0,
                         Command::UndoDelete(..) => 1,
@@ -621,11 +643,11 @@ impl Worker {
                                 save_cursor(&root, pos);
                                 session = Session::Index { root, db, pos };
                             }
-                            Command::Mix {
-                                sources,
-                                exif,
-                                favorites,
-                            } => {
+                            Command::Mix { mut sources, exif, favorites } | Command::GalleryMix { mut sources, exif, favorites, target: _ } => {
+                                if gallery_mix {
+                                    sources.retain(|s| allowed(&policy, &s.root) && Catalog::open(&s.root).is_ok());
+                                    anyhow::ensure!(!sources.is_empty(), "Žádný index slideshow není dostupný");
+                                }
                                 if sources.is_empty() {
                                     session = Session::Empty;
                                     return session.view(&policy);
@@ -644,6 +666,10 @@ impl Worker {
                                     session = Session::Mixed(MixedSlideshow::open_configured(
                                         sources, exif, &favorites, &policy, &cancelled, progress,
                                     )?);
+                                }
+                                if let Some((path, root, position)) = gallery_target {
+                                    let Session::Mixed(mixed) = &mut session else { anyhow::bail!("Prezentace není dostupná") };
+                                    mixed.jump_source(&root, position, Some(&path), &policy)?;
                                 }
                             }
                             Command::SourceOrder {
@@ -738,6 +764,16 @@ impl Worker {
                                 Session::Mixed(mixed) => mixed.jump(value, &policy)?,
                                 _ => {}
                             },
+                            Command::GalleryJump { path, root, position } => {
+                                anyhow::ensure!(allowed(&policy, &path) && path.is_file(), "Položka je zamčená nebo nedostupná");
+                                match &mut session {
+                                    Session::Folder { entries, pos, .. } => *pos = entries.iter().position(|e| e.path == path).ok_or_else(|| anyhow::anyhow!("Položka již není ve složce"))?,
+                                    Session::Index { db, pos, root } => { *pos = db.position_of(&path)?.ok_or_else(|| anyhow::anyhow!("Položka již není v indexu"))?; save_cursor(root, *pos); }
+                                    Session::Mixed(mixed) => { if let Some(root)=root {mixed.jump_source(&root, position, Some(&path), &policy)?;} else {mixed.jump_path(&path,&policy)?;} }
+                                    Session::Empty => anyhow::bail!("Nejprve otevřete složku nebo prezentaci"),
+                                }
+                            }
+                            Command::GalleryFolderSnapshot {..} => unreachable!("handled before navigation"),
                             Command::Sort(sort, desc) => match &mut session {
                                 Session::Folder { entries, pos, .. } => {
                                     let current = entries.get(*pos).map(|e| e.path.clone());
@@ -799,6 +835,7 @@ impl Worker {
             tx,
             rx,
             source_progress_rx,
+            gallery_folder_rx,
             progress,
             cancel,
         }
