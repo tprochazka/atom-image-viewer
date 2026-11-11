@@ -2,7 +2,8 @@
 use eframe::egui;
 use image::{ImageDecoder, ImageReader};
 use std::{
-    path::PathBuf,
+    io::BufReader,
+    path::{Path, PathBuf},
     sync::{Arc, RwLock, mpsc},
     time::Instant,
 };
@@ -10,6 +11,12 @@ use std::{
 pub struct Photo {
     pub pixels: Arc<egui::ColorImage>,
     pub original: [u32; 2],
+    pub source_original: [u32; 2],
+    pub source_orientation: u8,
+    pub source_identity: crate::crop::SourceIdentity,
+    pub applied_crop: Option<crate::crop::Bounds>,
+    pub sidecar_warning: Option<String>,
+    pub sidecar_present: bool,
     pub metadata: crate::metadata::PhotoMetadata,
     pub elapsed_ms: f64,
 }
@@ -20,12 +27,17 @@ pub struct Request {
 }
 pub enum Command {
     Load(Request),
+    LoadOriginal(Request),
+    LoadFresh(Request),
     Prefetch(Vec<PathBuf>),
 }
 fn coalesce(current: Command, next: Command) -> Command {
     match (current, next) {
-        (_, load @ Command::Load(_)) => load,
-        (load @ Command::Load(_), Command::Prefetch(_)) => load,
+        (_, load @ (Command::Load(_) | Command::LoadOriginal(_) | Command::LoadFresh(_))) => load,
+        (
+            load @ (Command::Load(_) | Command::LoadOriginal(_) | Command::LoadFresh(_)),
+            Command::Prefetch(_),
+        ) => load,
         (_, hint @ Command::Prefetch(_)) => hint,
     }
 }
@@ -39,7 +51,13 @@ pub struct Worker {
     pub rx: mpsc::Receiver<Ready>,
     context: Arc<RwLock<Option<egui::Context>>>,
 }
-fn load(path: &std::path::Path, id: u64, prefetch: bool) -> anyhow::Result<Photo> {
+fn load(
+    path: &Path,
+    id: u64,
+    prefetch: bool,
+    original_mode: bool,
+    policy: &RwLock<crate::privacy::PrivacySnapshot>,
+) -> anyhow::Result<Photo> {
     use crate::startup_profile::span_request;
     let _load = span_request(
         if prefetch {
@@ -50,10 +68,22 @@ fn load(path: &std::path::Path, id: u64, prefetch: bool) -> anyhow::Result<Photo
         id,
     );
     let time = Instant::now();
-    let mut reader = {
+    if original_mode && !crate::crop_edits::is_supported_static(path)? {
+        anyhow::bail!("Ořez je dostupný pouze pro statický JPEG nebo PNG");
+    }
+    let reader = {
         let _s = span_request("reader_open_guess", id);
-        ImageReader::open(path)?.with_guessed_format()?
+        let file = std::fs::File::open(path)?;
+        let metadata = file.metadata()?;
+        let source_identity = crate::crop::SourceIdentity::from_metadata(&metadata);
+        let check = file.try_clone()?;
+        (
+            ImageReader::new(BufReader::new(file)).with_guessed_format()?,
+            source_identity,
+            check,
+        )
     };
+    let (mut reader, source_identity, opened_file) = reader;
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(384 * 1024 * 1024);
     limits.max_image_width = Some(32768);
@@ -73,6 +103,57 @@ fn load(path: &std::path::Path, id: u64, prefetch: bool) -> anyhow::Result<Photo
         let _s = span_request("orientation_apply", id);
         decoded.apply_orientation(orientation);
     }
+    let source_original = [decoded.width(), decoded.height()];
+    let source_orientation = orientation.to_exif();
+    let mut sidecar_warning = None;
+    let sidecar = crate::crop_edits::sidecar_path(path)?;
+    let has_sidecar = match std::fs::symlink_metadata(&sidecar) {
+        Ok(_) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => true,
+    };
+    let sidecar_present = has_sidecar && crate::crop_edits::is_owned(path, policy).unwrap_or(false);
+    let applied_crop = if original_mode || !has_sidecar {
+        None
+    } else {
+        match crate::crop_edits::is_supported_static(path) {
+            Ok(true) => match crate::crop_edits::load(
+                path,
+                &source_identity,
+                source_original,
+                source_orientation,
+                policy,
+            ) {
+                Ok(bounds) => bounds,
+                Err(error) => {
+                    sidecar_warning = Some(format!("Úpravu ořezu nelze načíst: {error}"));
+                    None
+                }
+            },
+            Ok(false) => {
+                sidecar_warning = Some("Úpravu lze použít pouze na statický JPEG nebo PNG".into());
+                None
+            }
+            Err(error) => {
+                sidecar_warning = Some(format!("Formát úpravy nelze ověřit: {error}"));
+                None
+            }
+        }
+    };
+    if let Some(b) = applied_crop {
+        decoded = decoded.crop_imm(b.x, b.y, b.width, b.height);
+    }
+    anyhow::ensure!(
+        crate::crop::SourceIdentity::from_metadata(&opened_file.metadata()?) == source_identity,
+        "Zdrojový obrázek se během načítání změnil"
+    );
+    let current = std::fs::symlink_metadata(path)?;
+    anyhow::ensure!(
+        current.is_file()
+            && !current.file_type().is_symlink()
+            && crate::crop::SourceIdentity::from_metadata(&current) == source_identity,
+        "Zdrojový obrázek se během načítání změnil"
+    );
     let original = [decoded.width(), decoded.height()];
     // Stay below guaranteed GPU limits; preserve aspect ratio for panoramas.
     if original[0] > 8192 || original[1] > 8192 {
@@ -97,9 +178,65 @@ fn load(path: &std::path::Path, id: u64, prefetch: bool) -> anyhow::Result<Photo
     Ok(Photo {
         pixels,
         original,
+        source_original,
+        source_orientation,
+        source_identity,
+        applied_crop,
+        sidecar_warning,
+        sidecar_present,
         metadata,
         elapsed_ms: time.elapsed().as_secs_f64() * 1000.0,
     })
+}
+#[derive(Clone, PartialEq, Eq)]
+struct CacheStamp {
+    source: crate::crop::SourceIdentity,
+    sidecar: Option<(crate::crop::SourceIdentity, bool)>,
+}
+fn cache_stamp(path: &Path) -> anyhow::Result<CacheStamp> {
+    let source = crate::crop::source_identity(path)?;
+    let sidecar_path = crate::crop_edits::sidecar_path(path)?;
+    let sidecar = match std::fs::symlink_metadata(sidecar_path) {
+        Ok(m) => Some((
+            crate::crop::SourceIdentity::from_metadata(&m),
+            m.file_type().is_symlink() || !m.is_file(),
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
+    Ok(CacheStamp { source, sidecar })
+}
+struct Cached {
+    path: PathBuf,
+    stamp: CacheStamp,
+    photo: Arc<Photo>,
+}
+fn prefetch_one(
+    path: PathBuf,
+    policy: &RwLock<crate::privacy::PrivacySnapshot>,
+    cache: &mut Vec<Cached>,
+) {
+    if !policy.read().is_ok_and(|p| p.allows(&path)) {
+        return;
+    }
+    let stamp = cache_stamp(&path).ok();
+    if stamp
+        .as_ref()
+        .is_some_and(|v| cache.iter().any(|c| c.path == path && c.stamp == *v))
+    {
+        return;
+    }
+    if let (Some(before), Ok(photo)) = (stamp, load(&path, u64::MAX, true, false, policy))
+        && policy.read().is_ok_and(|p| p.allows(&path))
+        && cache_stamp(&path).ok().as_ref() == Some(&before)
+    {
+        cache.retain(|c| c.path != path);
+        cache.push(Cached {
+            path,
+            stamp: before,
+            photo: Arc::new(photo),
+        });
+    }
 }
 impl Worker {
     pub fn new(ctx: egui::Context, policy: Arc<RwLock<crate::privacy::PrivacySnapshot>>) -> Self {
@@ -115,14 +252,41 @@ impl Worker {
         std::thread::Builder::new()
             .name("photo-decoder".into())
             .spawn(move || {
-                let mut cache: Vec<(PathBuf, Arc<Photo>)> = vec![];
+                let mut cache: Vec<Cached> = vec![];
                 let mut pending = None;
                 while let Some(mut command) = pending.take().or_else(|| requests.recv().ok()) {
                     while let Ok(new) = requests.try_recv() {
                         // A prefetch hint must never replace an image load.
                         command = coalesce(command, new);
                     }
-                    let prefetch = if let Command::Load(mut request) = command {
+                    let (request, original_mode, fresh) = match command {
+                        Command::Load(r) => (Some(r), false, false),
+                        Command::LoadOriginal(r) => (Some(r), true, true),
+                        Command::LoadFresh(r) => (Some(r), false, true),
+                        Command::Prefetch(paths) => {
+                            for path in paths {
+                                if let Ok(new) = requests.try_recv() {
+                                    pending = Some(new);
+                                    break;
+                                }
+                                prefetch_one(path, &policy, &mut cache);
+                                while cache.len() > 3
+                                    || cache
+                                        .iter()
+                                        .map(|c| c.photo.pixels.pixels.len() * 4)
+                                        .sum::<usize>()
+                                        > 192 * 1024 * 1024
+                                {
+                                    if cache.len() <= 1 {
+                                        break;
+                                    }
+                                    cache.pop();
+                                }
+                            }
+                            continue;
+                        }
+                    };
+                    let prefetch = if let Some(mut request) = request {
                         let allowed = {
                             let _s = crate::startup_profile::span_request(
                                 "requested_path_resolve_and_policy",
@@ -135,26 +299,47 @@ impl Worker {
                             cache.clear();
                             continue;
                         }
-                        let cached = cache
-                            .iter()
-                            .find(|(p, _)| *p == request.path)
-                            .map(|(_, i)| i.clone());
+                        let before = cache_stamp(&request.path).ok();
+                        let cached = if fresh {
+                            None
+                        } else {
+                            cache
+                                .iter()
+                                .find(|c| {
+                                    c.path == request.path && before.as_ref() == Some(&c.stamp)
+                                })
+                                .map(|c| c.photo.clone())
+                        };
                         if cached.is_some() {
                             crate::startup_profile::mark_request("cache_hit", request.id);
                         }
                         let photo = cached.map(Ok).unwrap_or_else(|| {
-                            load(&request.path, request.id, false)
+                            load(&request.path, request.id, false, original_mode, &policy)
                                 .map(Arc::new)
                                 .map_err(|e| e.to_string())
                         });
-                        if let Ok(ref p) = photo {
-                            cache.retain(|(k, _)| *k != request.path);
-                            cache.insert(0, (request.path.clone(), p.clone()));
+                        if !policy.read().is_ok_and(|p| p.allows(&request.path)) {
+                            cache.clear();
+                            continue;
+                        }
+                        if !original_mode
+                            && let (Ok(p), Some(stamp)) = (&photo, before)
+                            && cache_stamp(&request.path).ok().as_ref() == Some(&stamp)
+                        {
+                            cache.retain(|c| c.path != request.path);
+                            cache.insert(
+                                0,
+                                Cached {
+                                    path: request.path.clone(),
+                                    stamp,
+                                    photo: p.clone(),
+                                },
+                            );
                         }
                         while cache.len() > 3
                             || cache
                                 .iter()
-                                .map(|(_, p)| p.pixels.pixels.len() * 4)
+                                .map(|c| c.photo.pixels.pixels.len() * 4)
                                 .sum::<usize>()
                                 > 192 * 1024 * 1024
                         {
@@ -183,8 +368,6 @@ impl Worker {
                             ctx.request_repaint();
                         }
                         request.prefetch
-                    } else if let Command::Prefetch(paths) = command {
-                        paths
                     } else {
                         unreachable!()
                     };
@@ -193,19 +376,11 @@ impl Worker {
                             pending = Some(new);
                             break;
                         }
-                        if cache.iter().any(|(p, _)| *p == path) {
-                            continue;
-                        }
-                        if !policy.read().is_ok_and(|p| p.allows(&path)) {
-                            continue;
-                        }
-                        if let Ok(photo) = load(&path, u64::MAX, true) {
-                            cache.push((path, Arc::new(photo)));
-                        }
+                        prefetch_one(path, &policy, &mut cache);
                         while cache.len() > 3
                             || cache
                                 .iter()
-                                .map(|(_, p)| p.pixels.pixels.len() * 4)
+                                .map(|c| c.photo.pixels.pixels.len() * 4)
                                 .sum::<usize>()
                                 > 192 * 1024 * 1024
                         {
@@ -251,8 +426,207 @@ mod tests {
             coalesce(Command::Prefetch(vec![]), load()),
             Command::Load(Request { id: 7, .. })
         ));
+        let req = |id| Request {
+            id,
+            path: "photo".into(),
+            prefetch: vec![],
+        };
+        assert!(matches!(
+            coalesce(Command::LoadOriginal(req(8)), Command::Prefetch(vec![])),
+            Command::LoadOriginal(Request { id: 8, .. })
+        ));
+        assert!(matches!(
+            coalesce(Command::LoadOriginal(req(8)), Command::LoadFresh(req(9))),
+            Command::LoadFresh(Request { id: 9, .. })
+        ));
+        assert!(matches!(
+            coalesce(Command::LoadFresh(req(9)), Command::LoadOriginal(req(10))),
+            Command::LoadOriginal(Request { id: 10, .. })
+        ));
     }
 
+    #[test]
+    fn sidecar_cache_and_original_mode_preserve_source_pixels() {
+        use crate::crop::{Bounds, source_identity};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.png");
+        let mut image = image::RgbaImage::new(4, 2);
+        for (x, _, pixel) in image.enumerate_pixels_mut() {
+            *pixel = if x < 2 {
+                image::Rgba([255, 0, 0, 255])
+            } else {
+                image::Rgba([0, 0, 255, 255])
+            };
+        }
+        image.save(&path).unwrap();
+        let source_bytes = std::fs::read(&path).unwrap();
+        let policy = Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+            folders: vec![],
+            unlocked: false,
+        }));
+        let id = source_identity(&path).unwrap();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let crop = Bounds {
+            x: 2,
+            y: 0,
+            width: 2,
+            height: 2,
+        };
+        crate::crop_edits::save(&path, &id, [4, 2], 1, crop, &policy, &cancel).unwrap();
+        let worker = Worker::start(policy.clone());
+        let req = |id| Request {
+            id,
+            path: path.clone(),
+            prefetch: vec![],
+        };
+        worker.tx.send(Command::Load(req(1))).unwrap();
+        let cropped = worker
+            .rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .photo
+            .unwrap();
+        assert_eq!(
+            (
+                cropped.original,
+                cropped.source_original,
+                cropped.applied_crop,
+                cropped.source_orientation
+            ),
+            ([2, 2], [4, 2], Some(crop), 1)
+        );
+        assert!(cropped.sidecar_present && cropped.sidecar_warning.is_none());
+        assert!(cropped.pixels.pixels[0].b() > cropped.pixels.pixels[0].r());
+        worker.tx.send(Command::Load(req(2))).unwrap();
+        let cached = worker
+            .rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .photo
+            .unwrap();
+        assert!(Arc::ptr_eq(&cropped, &cached));
+        worker.tx.send(Command::LoadOriginal(req(3))).unwrap();
+        let raw = worker
+            .rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .photo
+            .unwrap();
+        assert_eq!(raw.original, [4, 2]);
+        assert!(raw.applied_crop.is_none());
+        assert!(raw.pixels.pixels[0].r() > raw.pixels.pixels[0].b());
+        let new = Bounds {
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 2,
+        };
+        crate::crop_edits::save(&path, &id, [4, 2], 1, new, &policy, &cancel).unwrap();
+        worker.tx.send(Command::LoadFresh(req(4))).unwrap();
+        let changed = worker
+            .rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .photo
+            .unwrap();
+        assert_eq!(
+            (changed.original, changed.applied_crop),
+            ([1, 2], Some(new))
+        );
+        assert!(changed.pixels.pixels[0].r() > changed.pixels.pixels[0].b());
+        assert_eq!(std::fs::read(&path).unwrap(), source_bytes);
+    }
+    #[test]
+    fn crop_coordinates_follow_exif_oriented_full_resolution() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("oriented.jpg");
+        let mut image = image::RgbImage::new(8, 4);
+        for (x, _, p) in image.enumerate_pixels_mut() {
+            *p = if x < 4 {
+                image::Rgb([250, 0, 0])
+            } else {
+                image::Rgb([0, 0, 250])
+            };
+        }
+        image.save(&path).unwrap();
+        let encoded = std::fs::read(&path).unwrap();
+        let exif = [
+            0xff, 0xe1, 0x00, 0x22, b'E', b'x', b'i', b'f', 0, 0, b'I', b'I', 0x2a, 0, 8, 0, 0, 0,
+            1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0,
+        ];
+        let mut bytes = encoded[..2].to_vec();
+        bytes.extend(exif);
+        bytes.extend(&encoded[2..]);
+        std::fs::write(&path, bytes).unwrap();
+        let identity = crate::crop::source_identity(&path).unwrap();
+        let policy = RwLock::new(crate::privacy::PrivacySnapshot {
+            folders: vec![],
+            unlocked: false,
+        });
+        let bounds = crate::crop::Bounds {
+            x: 0,
+            y: 4,
+            width: 4,
+            height: 4,
+        };
+        crate::crop_edits::save(
+            &path,
+            &identity,
+            [4, 8],
+            6,
+            bounds,
+            &policy,
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap();
+        let photo = load(&path, 1, false, false, &policy).unwrap();
+        assert_eq!(
+            (
+                photo.source_original,
+                photo.source_orientation,
+                photo.original,
+                photo.applied_crop
+            ),
+            ([4, 8], 6, [4, 4], Some(bounds))
+        );
+        assert!(photo.pixels.pixels[0].b() > photo.pixels.pixels[0].r());
+    }
+    #[test]
+    fn unsupported_edits_are_never_applied_and_original_mode_rejects_gif() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.gif");
+        image::RgbaImage::from_pixel(4, 2, image::Rgba([4, 5, 6, 255]))
+            .save(&path)
+            .unwrap();
+        let identity = crate::crop::source_identity(&path).unwrap();
+        let edit = crate::crop_edits::Sidecar {
+            app: "ATomImageViewer".into(),
+            version: 1,
+            source_identity: identity,
+            original: [4, 2],
+            orientation: 1,
+            crop: crate::crop::Bounds {
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+            },
+        };
+        std::fs::write(
+            crate::crop_edits::sidecar_path(&path).unwrap(),
+            serde_json::to_vec(&edit).unwrap(),
+        )
+        .unwrap();
+        let policy = RwLock::new(crate::privacy::PrivacySnapshot {
+            folders: vec![],
+            unlocked: false,
+        });
+        let photo = load(&path, 1, false, false, &policy).unwrap();
+        assert_eq!(photo.original, [4, 2]);
+        assert!(photo.applied_crop.is_none());
+        assert!(photo.sidecar_warning.is_some());
+        assert!(load(&path, 2, false, true, &policy).is_err());
+    }
     #[test]
     fn worker_buffers_before_context_and_reuses_prime_cache() {
         let dir = std::env::temp_dir().join(format!(

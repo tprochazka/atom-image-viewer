@@ -140,7 +140,7 @@ fn run(
             let mut locked = snapshot.clone();
             locked.unlocked = false;
             let private_or_unknown = !locked.allows(&path);
-            let image = load(&path, size, private_or_unknown)
+            let image = load(&path, size, private_or_unknown, &policy)
                 .map(Arc::new)
                 .map_err(|e| e.to_string());
             let current = match policy.read() {
@@ -180,9 +180,23 @@ fn run(
         }
     }
 }
-fn load(path: &Path, size: u32, private: bool) -> anyhow::Result<ColorImage> {
+fn load(
+    path: &Path,
+    size: u32,
+    private: bool,
+    policy: &RwLock<PrivacySnapshot>,
+) -> anyhow::Result<ColorImage> {
+    let sidecar = crate::crop_edits::sidecar_path(path)?;
+    let has_sidecar = match std::fs::symlink_metadata(&sidecar) {
+        Ok(_) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => true,
+    };
     #[cfg(windows)]
-    if !private && let Some(image) = shell::thumbnail(path, size) {
+    if !private
+        && !has_sidecar
+        && let Some(image) = shell::thumbnail(path, size)
+    {
         return Ok(image);
     }
     #[cfg(not(windows))]
@@ -197,6 +211,18 @@ fn load(path: &Path, size: u32, private: bool) -> anyhow::Result<ColorImage> {
     let orientation = decoder.orientation()?;
     let mut image = image::DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
+    if has_sidecar
+        && let Ok(identity) = crate::crop::source_identity(path)
+        && let Ok(Some(b)) = crate::crop_edits::load(
+            path,
+            &identity,
+            [image.width(), image.height()],
+            orientation.to_exif(),
+            policy,
+        )
+    {
+        image = image.crop_imm(b.x, b.y, b.width, b.height);
+    }
     let rgba = image.thumbnail(size, size).into_rgba8();
     Ok(ColorImage::from_rgba_unmultiplied(
         [rgba.width() as usize, rgba.height() as usize],
@@ -371,6 +397,44 @@ mod tests {
     }
 
     #[test]
+    fn sidecar_uses_oriented_crop_instead_of_shell_thumbnail() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.png");
+        let mut image = image::RgbaImage::new(4, 2);
+        for (x, _, pixel) in image.enumerate_pixels_mut() {
+            *pixel = if x < 2 {
+                image::Rgba([255, 0, 0, 255])
+            } else {
+                image::Rgba([0, 0, 255, 255])
+            };
+        }
+        image.save(&path).unwrap();
+        let policy = RwLock::new(PrivacySnapshot {
+            folders: vec![],
+            unlocked: false,
+        });
+        let identity = crate::crop::source_identity(&path).unwrap();
+        let crop = crate::crop::Bounds {
+            x: 2,
+            y: 0,
+            width: 2,
+            height: 2,
+        };
+        crate::crop_edits::save(
+            &path,
+            &identity,
+            [4, 2],
+            1,
+            crop,
+            &policy,
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap();
+        let thumb = load(&path, 40, false, &policy).unwrap();
+        assert_eq!(thumb.size[0], thumb.size[1]);
+        assert!(thumb.pixels[0].b() > thumb.pixels[0].r());
+    }
+    #[test]
     fn private_decode_applies_exif_orientation_and_rejects_excessive_width() {
         let dir = tempfile::tempdir().unwrap();
         let jpeg = dir.path().join("oriented.jpg");
@@ -387,14 +451,34 @@ mod tests {
         with_exif.extend_from_slice(&exif);
         with_exif.extend_from_slice(&encoded[2..]);
         std::fs::write(&jpeg, with_exif).unwrap();
-        let thumb = load(&jpeg, 40, true).unwrap();
+        let thumb = load(
+            &jpeg,
+            40,
+            true,
+            &RwLock::new(PrivacySnapshot {
+                folders: vec![],
+                unlocked: false,
+            }),
+        )
+        .unwrap();
         assert_eq!(thumb.size, [20, 40]);
         assert!(thumb.pixels[0].r() > thumb.pixels[0].g());
         let png = dir.path().join("too-wide.png");
         ImageBuffer::from_pixel(32769, 1, Rgba([4u8, 8, 12, 255]))
             .save(&png)
             .unwrap();
-        assert!(load(&png, 64, true).is_err());
+        assert!(
+            load(
+                &png,
+                64,
+                true,
+                &RwLock::new(PrivacySnapshot {
+                    folders: vec![],
+                    unlocked: false
+                })
+            )
+            .is_err()
+        );
     }
     #[test]
     fn full_queue_backpressure_unblocks_for_cancel_and_drop() {

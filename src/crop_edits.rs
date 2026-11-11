@@ -1,0 +1,477 @@
+//! Sidecar edits are separate from the photo and never overwrite unrelated files.
+use crate::{
+    crop::{Bounds, SourceIdentity},
+    privacy::PrivacySnapshot,
+};
+use anyhow::{Context, Result, bail, ensure};
+use std::{
+    fs,
+    io::{Read, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
+    sync::{
+        RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+const LIMIT: u64 = 64 * 1024;
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sidecar {
+    pub app: String,
+    pub version: u8,
+    pub source_identity: SourceIdentity,
+    pub original: [u32; 2],
+    pub orientation: u8,
+    pub crop: Bounds,
+}
+pub fn sidecar_path(source: &Path) -> Result<PathBuf> {
+    let mut name = source
+        .file_name()
+        .context("Zdroj nemá název")?
+        .to_os_string();
+    name.push(".atomimage.json");
+    Ok(source.with_file_name(name))
+}
+/// Permit only real JPEG or non-animated PNG. The PNG pre-IDAT scan is bounded;
+/// APNG requires acTL before IDAT. A malformed or excessive header fails closed.
+pub fn is_supported_static(source: &Path) -> Result<bool> {
+    let mut file = fs::File::open(source)?;
+    let mut signature = [0u8; 8];
+    file.read_exact(&mut signature)?;
+    if signature.starts_with(&[0xff, 0xd8, 0xff]) {
+        return Ok(true);
+    }
+    if signature != [137, 80, 78, 71, 13, 10, 26, 10] {
+        return Ok(false);
+    }
+    let mut walked = 8u64;
+    for _ in 0..4096 {
+        let mut h = [0u8; 8];
+        file.read_exact(&mut h)?;
+        walked = walked.checked_add(8).context("Neplatná PNG hlavička")?;
+        let n = u32::from_be_bytes(h[..4].try_into().unwrap()) as u64;
+        if &h[4..] == b"acTL" {
+            return Ok(false);
+        }
+        if &h[4..] == b"IDAT" {
+            return Ok(true);
+        }
+        ensure!(&h[4..] != b"IEND", "PNG neobsahuje obrazová data");
+        walked = walked.checked_add(n + 4).context("Neplatná PNG hlavička")?;
+        ensure!(
+            walked <= 4 * 1024 * 1024,
+            "Hlavička PNG je pro ověření příliš velká"
+        );
+        file.seek(SeekFrom::Current((n + 4) as i64))?;
+    }
+    bail!("Příliš mnoho PNG bloků")
+}
+fn allowed(policy: &RwLock<PrivacySnapshot>, source: &Path, sidecar: &Path) -> Result<()> {
+    let parent = source.parent().context("Chybí složka")?;
+    let p = policy
+        .read()
+        .map_err(|_| anyhow::anyhow!("Zásady soukromí nejsou dostupné"))?;
+    ensure!(
+        p.allows(source) && p.allows(sidecar) && p.allows(parent),
+        "Přístup je blokován ochranou soukromí"
+    );
+    Ok(())
+}
+fn validate(
+    sidecar: &Sidecar,
+    identity: &SourceIdentity,
+    original: [u32; 2],
+    orientation: u8,
+) -> Result<()> {
+    ensure!(
+        sidecar.app == "ATomImageViewer" && sidecar.version == 1,
+        "Soubor úprav nepatří této aplikaci nebo má nepodporovanou verzi"
+    );
+    ensure!(
+        sidecar.source_identity == *identity,
+        "Zdrojový obrázek se změnil"
+    );
+    ensure!(
+        identity.modified_ns.is_some(),
+        "Nelze ověřit čas změny zdroje"
+    );
+    ensure!(
+        sidecar.original == original
+            && sidecar.orientation == orientation
+            && (1..=8).contains(&orientation),
+        "Rozměry nebo orientace zdroje se změnily"
+    );
+    let b = sidecar.crop;
+    ensure!(
+        b.width > 0
+            && b.height > 0
+            && b.x.checked_add(b.width).is_some_and(|x| x <= original[0])
+            && b.y.checked_add(b.height).is_some_and(|y| y <= original[1]),
+        "Neplatné hranice ořezu"
+    );
+    Ok(())
+}
+fn read_existing(path: &Path) -> Result<Option<(Sidecar, Vec<u8>, SourceIdentity)>> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    ensure!(
+        meta.is_file() && !meta.file_type().is_symlink(),
+        "Soubor úprav není běžný soubor"
+    );
+    ensure!(meta.len() <= LIMIT, "Soubor úprav je příliš velký");
+    let mut file = fs::File::open(path)?;
+    let opened = SourceIdentity::from_metadata(&file.metadata()?);
+    ensure!(
+        opened.modified_ns.is_some(),
+        "Nelze ověřit čas změny souboru úprav"
+    );
+    ensure!(
+        opened == SourceIdentity::from_metadata(&meta),
+        "Soubor úprav se změnil"
+    );
+    let mut bytes = Vec::new();
+    (&mut file).take(LIMIT + 1).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 <= LIMIT, "Soubor úprav je příliš velký");
+    ensure!(
+        SourceIdentity::from_metadata(&file.metadata()?) == opened,
+        "Soubor úprav se změnil"
+    );
+    let after = fs::symlink_metadata(path)?;
+    ensure!(
+        after.is_file()
+            && !after.file_type().is_symlink()
+            && SourceIdentity::from_metadata(&after) == opened,
+        "Soubor úprav se změnil"
+    );
+    let json: serde_json::Value =
+        serde_json::from_slice(&bytes).context("Soubor úprav není platný")?;
+    let exact = |value: &serde_json::Value, keys: &[&str]| {
+        value.as_object().is_some_and(|obj| {
+            obj.len() == keys.len() && keys.iter().all(|key| obj.contains_key(*key))
+        })
+    };
+    ensure!(
+        exact(
+            &json,
+            &[
+                "app",
+                "version",
+                "source_identity",
+                "original",
+                "orientation",
+                "crop"
+            ]
+        ) && exact(&json["source_identity"], &["len", "modified_ns"])
+            && exact(&json["crop"], &["x", "y", "width", "height"]),
+        "Soubor úprav má neznámá pole"
+    );
+    let sidecar: Sidecar = serde_json::from_value(json).context("Soubor úprav není platný")?;
+    Ok(Some((sidecar, bytes, opened)))
+}
+/// Returns only a validated edit; callers treat an error as a visible warning and show the original.
+pub fn load(
+    source: &Path,
+    identity: &SourceIdentity,
+    original: [u32; 2],
+    orientation: u8,
+    policy: &RwLock<PrivacySnapshot>,
+) -> Result<Option<Bounds>> {
+    let path = sidecar_path(source)?;
+    allowed(policy, source, &path)?;
+    let Some((edit, _, _)) = read_existing(&path)? else {
+        return Ok(None);
+    };
+    ensure!(
+        is_supported_static(source)?,
+        "Úpravu lze použít pouze na statický JPEG nebo PNG"
+    );
+    validate(&edit, identity, original, orientation)?;
+    ensure!(
+        crate::crop::source_identity(source)? == *identity,
+        "Zdrojový obrázek se změnil"
+    );
+    Ok(Some(edit.crop))
+}
+/// Whether a well-formed own sidecar exists, including an edit for an older source version.
+pub fn is_owned(source: &Path, policy: &RwLock<PrivacySnapshot>) -> Result<bool> {
+    let path = sidecar_path(source)?;
+    allowed(policy, source, &path)?;
+    let Some((edit, _, _)) = read_existing(&path)? else {
+        return Ok(false);
+    };
+    validate(
+        &edit,
+        &edit.source_identity,
+        edit.original,
+        edit.orientation,
+    )?;
+    Ok(true)
+}
+/// Saves beside the source. Existing files are replaced only if they are valid matching sidecars.
+pub fn save(
+    source: &Path,
+    identity: &SourceIdentity,
+    original: [u32; 2],
+    orientation: u8,
+    bounds: Bounds,
+    policy: &RwLock<PrivacySnapshot>,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    ensure!(!cancel.load(Ordering::Acquire), "Uložení bylo zrušeno");
+    let path = sidecar_path(source)?;
+    allowed(policy, source, &path)?;
+    ensure!(
+        crate::crop::source_identity(source)? == *identity,
+        "Zdrojový obrázek se změnil"
+    );
+    ensure!(
+        is_supported_static(source)?,
+        "Ořez je dostupný pouze pro statický JPEG nebo PNG"
+    );
+    let edit = Sidecar {
+        app: "ATomImageViewer".into(),
+        version: 1,
+        source_identity: identity.clone(),
+        original,
+        orientation,
+        crop: bounds,
+    };
+    validate(&edit, identity, original, orientation)?;
+    let previous = read_existing(&path)?;
+    if let Some((existing, _, _)) = &previous {
+        validate(
+            existing,
+            &existing.source_identity,
+            existing.original,
+            existing.orientation,
+        )?;
+    }
+    let bytes = serde_json::to_vec(&edit)?;
+    ensure!(bytes.len() as u64 <= LIMIT, "Soubor úprav je příliš velký");
+    let mut tmp = tempfile::NamedTempFile::new_in(source.parent().context("Chybí složka")?)?;
+    tmp.write_all(&bytes)?;
+    tmp.as_file().sync_all()?;
+    allowed(policy, source, &path)?;
+    ensure!(
+        crate::crop::source_identity(source)? == *identity,
+        "Zdrojový obrázek se změnil"
+    );
+    ensure!(!cancel.load(Ordering::Acquire), "Uložení bylo zrušeno");
+    match previous {
+        None => {
+            tmp.persist_noclobber(&path).map_err(|e| e.error)?;
+        }
+        Some((_, old, stamp)) => {
+            let Some((current, now, current_stamp)) = read_existing(&path)? else {
+                bail!("Soubor úprav byl odstraněn")
+            };
+            validate(
+                &current,
+                &current.source_identity,
+                current.original,
+                current.orientation,
+            )?;
+            ensure!(
+                now == old && current_stamp == stamp,
+                "Soubor úprav se mezitím změnil"
+            );
+            ensure!(!cancel.load(Ordering::Acquire), "Uložení bylo zrušeno");
+            tmp.persist(&path).map_err(|e| e.error)?;
+        }
+    }
+    Ok(())
+}
+/// Deletes only a valid matching own edit, never the original photo.
+pub fn reset(
+    source: &Path,
+    identity: &SourceIdentity,
+    _original: [u32; 2],
+    _orientation: u8,
+    policy: &RwLock<PrivacySnapshot>,
+    cancel: &AtomicBool,
+) -> Result<bool> {
+    ensure!(!cancel.load(Ordering::Acquire), "Obnovení bylo zrušeno");
+    let path = sidecar_path(source)?;
+    allowed(policy, source, &path)?;
+    ensure!(
+        crate::crop::source_identity(source)? == *identity,
+        "Zdrojový obrázek se změnil"
+    );
+    let Some((edit, old, stamp)) = read_existing(&path)? else {
+        return Ok(false);
+    };
+    validate(
+        &edit,
+        &edit.source_identity,
+        edit.original,
+        edit.orientation,
+    )?;
+    allowed(policy, source, &path)?;
+    ensure!(
+        crate::crop::source_identity(source)? == *identity,
+        "Zdrojový obrázek se změnil"
+    );
+    let Some((current, now, current_stamp)) = read_existing(&path)? else {
+        bail!("Soubor úprav byl odstraněn")
+    };
+    validate(
+        &current,
+        &current.source_identity,
+        current.original,
+        current.orientation,
+    )?;
+    ensure!(
+        old == now && stamp == current_stamp,
+        "Soubor úprav se mezitím změnil"
+    );
+    ensure!(!cancel.load(Ordering::Acquire), "Obnovení bylo zrušeno");
+    fs::remove_file(path)?;
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+    fn policy() -> RwLock<PrivacySnapshot> {
+        RwLock::new(PrivacySnapshot {
+            folders: vec![],
+            unlocked: false,
+        })
+    }
+    fn picture(dir: &Path) -> PathBuf {
+        let path = dir.join("příliš-猫.png");
+        image::RgbaImage::from_pixel(20, 10, image::Rgba([30, 40, 50, 255]))
+            .save(&path)
+            .unwrap();
+        path
+    }
+    #[test]
+    fn save_load_replace_and_reset_leave_source_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = picture(dir.path());
+        let bytes = fs::read(&path).unwrap();
+        let id = crate::crop::source_identity(&path).unwrap();
+        let policy = policy();
+        let cancel = AtomicBool::new(false);
+        let crop = Bounds {
+            x: 2,
+            y: 1,
+            width: 8,
+            height: 6,
+        };
+        assert!(load(&path, &id, [20, 10], 1, &policy).unwrap().is_none());
+        save(&path, &id, [20, 10], 1, crop, &policy, &cancel).unwrap();
+        assert_eq!(load(&path, &id, [20, 10], 1, &policy).unwrap(), Some(crop));
+        let updated = Bounds {
+            x: 1,
+            y: 1,
+            width: 5,
+            height: 7,
+        };
+        save(&path, &id, [20, 10], 1, updated, &policy, &cancel).unwrap();
+        assert_eq!(
+            load(&path, &id, [20, 10], 1, &policy).unwrap(),
+            Some(updated)
+        );
+        assert!(reset(&path, &id, [20, 10], 1, &policy, &cancel).unwrap());
+        assert!(!reset(&path, &id, [20, 10], 1, &policy, &cancel).unwrap());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+    #[test]
+    fn malformed_stale_oversized_foreign_and_cancel_do_not_overwrite_or_delete() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = picture(dir.path());
+        let side = sidecar_path(&path).unwrap();
+        let id = crate::crop::source_identity(&path).unwrap();
+        let policy = policy();
+        let cancel = AtomicBool::new(false);
+        let crop = Bounds {
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 5,
+        };
+        for foreign in [
+            b"not json".to_vec(),
+            vec![b'x'; 65537],
+            b"{\"version\":99}".to_vec(),
+        ] {
+            fs::write(&side, &foreign).unwrap();
+            assert!(save(&path, &id, [20, 10], 1, crop, &policy, &cancel).is_err());
+            assert!(reset(&path, &id, [20, 10], 1, &policy, &cancel).is_err());
+            assert_eq!(fs::read(&side).unwrap(), foreign);
+        }
+        fs::remove_file(&side).unwrap();
+        let invalid = Bounds {
+            x: 19,
+            y: 0,
+            width: 2,
+            height: 1,
+        };
+        assert!(save(&path, &id, [20, 10], 1, invalid, &policy, &cancel).is_err());
+        assert!(!side.exists());
+        cancel.store(true, Ordering::Release);
+        assert!(save(&path, &id, [20, 10], 1, crop, &policy, &cancel).is_err());
+        assert!(!side.exists());
+        cancel.store(false, Ordering::Release);
+        save(&path, &id, [20, 10], 1, crop, &policy, &cancel).unwrap();
+        let edited = fs::read(&side).unwrap();
+        image::RgbaImage::from_pixel(21, 10, image::Rgba([11, 22, 33, 255]))
+            .save(&path)
+            .unwrap();
+        assert!(
+            load(
+                &path,
+                &crate::crop::source_identity(&path).unwrap(),
+                [20, 10],
+                1,
+                &policy
+            )
+            .is_err()
+        );
+        assert!(reset(&path, &id, [20, 10], 1, &policy, &cancel).is_err());
+        assert_eq!(fs::read(&side).unwrap(), edited);
+        assert!(is_owned(&path, &policy).unwrap());
+        let current = crate::crop::source_identity(&path).unwrap();
+        save(&path, &current, [21, 10], 1, crop, &policy, &cancel).unwrap();
+        assert_eq!(
+            load(&path, &current, [21, 10], 1, &policy).unwrap(),
+            Some(crop)
+        );
+        assert!(reset(&path, &current, [21, 10], 1, &policy, &cancel).unwrap());
+    }
+    #[test]
+    fn locked_paths_and_animated_or_other_formats_are_denied() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = picture(dir.path());
+        let id = crate::crop::source_identity(&path).unwrap();
+        let cancel = AtomicBool::new(false);
+        let policy = RwLock::new(PrivacySnapshot {
+            folders: vec![dir.path().to_owned()],
+            unlocked: false,
+        });
+        let b = Bounds {
+            x: 0,
+            y: 0,
+            width: 5,
+            height: 5,
+        };
+        assert!(save(&path, &id, [20, 10], 1, b, &policy, &cancel).is_err());
+        assert!(!sidecar_path(&path).unwrap().exists());
+        let apng = dir.path().join("animated.png");
+        let mut bytes = vec![137, 80, 78, 71, 13, 10, 26, 10];
+        bytes.extend(8u32.to_be_bytes());
+        bytes.extend(b"acTL");
+        bytes.extend([0; 12]);
+        fs::write(&apng, bytes).unwrap();
+        assert!(!is_supported_static(&apng).unwrap());
+        let gif = dir.path().join("a.gif");
+        fs::write(&gif, b"GIF89a012345").unwrap();
+        assert!(!is_supported_static(&gif).unwrap());
+    }
+}
