@@ -75,3 +75,134 @@ pub fn pick_folder(owner: isize, initial: Option<PathBuf>) -> anyhow::Result<Opt
 pub fn pick_folder(_owner: isize, _initial: Option<PathBuf>) -> anyhow::Result<Option<PathBuf>> {
     anyhow::bail!("Native folder selection is only available on Windows")
 }
+
+/// Ask for a cropped copy's destination on a dedicated STA worker.
+/// The caller must still validate the extension and create the file without overwriting.
+#[cfg(windows)]
+pub fn save_copy_path(source: &std::path::Path) -> Result<Option<PathBuf>, String> {
+    use std::{
+        ffi::OsString,
+        os::windows::ffi::{OsStrExt, OsStringExt},
+    };
+    use windows::{
+        Win32::{
+            System::Com::{
+                CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+                CoTaskMemFree, CoUninitialize,
+            },
+            UI::Shell::{
+                Common::COMDLG_FILTERSPEC, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR,
+                FOS_OVERWRITEPROMPT, FileSaveDialog, IFileSaveDialog, IShellItem,
+                SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
+            },
+        },
+        core::PCWSTR,
+    };
+    struct Apartment;
+    impl Drop for Apartment {
+        fn drop(&mut self) {
+            unsafe { CoUninitialize() }
+        }
+    }
+    struct TaskString(windows::core::PWSTR);
+    impl Drop for TaskString {
+        fn drop(&mut self) {
+            unsafe { CoTaskMemFree(Some(self.0.0.cast())) }
+        }
+    }
+    fn wide(s: &std::ffi::OsStr) -> Result<Vec<u16>, String> {
+        let mut v: Vec<_> = s.encode_wide().collect();
+        if v.contains(&0) {
+            return Err("Cesta obsahuje neplatný nulový znak".into());
+        }
+        v.push(0);
+        Ok(v)
+    }
+    let extension = source
+        .extension()
+        .filter(|s| !s.is_empty())
+        .ok_or("Soubor nemá příponu")?;
+    let stem = source
+        .file_stem()
+        .filter(|s| !s.is_empty())
+        .ok_or("Soubor nemá název")?;
+    let mut filename = OsString::from(stem);
+    filename.push("-crop.");
+    filename.push(extension);
+    let mut pattern = OsString::from("*.");
+    pattern.push(extension);
+    let filename = wide(&filename)?;
+    let extension = wide(extension)?;
+    let pattern = wide(&pattern)?;
+    let label: Vec<u16> = "Stejný formát obrázku\0".encode_utf16().collect();
+    let filter = [COMDLG_FILTERSPEC {
+        pszName: PCWSTR(label.as_ptr()),
+        pszSpec: PCWSTR(pattern.as_ptr()),
+    }];
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED)
+            .ok()
+            .map_err(|e| e.to_string())?;
+        let _apartment = Apartment;
+        let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)
+            .map_err(|e| e.to_string())?;
+        let options = dialog.GetOptions().map_err(|e| e.to_string())?;
+        dialog
+            .SetOptions((options | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR) & !FOS_OVERWRITEPROMPT)
+            .map_err(|e| e.to_string())?;
+        dialog.SetFileTypes(&filter).map_err(|e| e.to_string())?;
+        dialog
+            .SetFileName(PCWSTR(filename.as_ptr()))
+            .map_err(|e| e.to_string())?;
+        dialog
+            .SetDefaultExtension(PCWSTR(extension.as_ptr()))
+            .map_err(|e| e.to_string())?;
+        if let Some(parent) = source.parent() {
+            let path = wide(parent.as_os_str())?;
+            let mut folder =
+                SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(path.as_ptr()), None).ok();
+            // Shell providers may reject verbatim filesystem prefixes. Retry in shell
+            // parsing form while retaining the original UTF-16 code units.
+            if folder.is_none() && path.starts_with(&[92, 92, 63, 92]) {
+                let mut shell_path = if path.get(4..8) == Some(&[85, 78, 67, 92]) {
+                    let mut unc = vec![92, 92];
+                    unc.extend_from_slice(&path[8..]);
+                    unc
+                } else {
+                    path[4..].to_vec()
+                };
+                if shell_path.last() != Some(&0) {
+                    shell_path.push(0);
+                }
+                folder = SHCreateItemFromParsingName::<_, _, IShellItem>(
+                    PCWSTR(shell_path.as_ptr()),
+                    None,
+                )
+                .ok();
+            }
+            if let Some(folder) = folder {
+                let _ = dialog.SetFolder(&folder);
+            }
+        }
+        if let Err(error) = dialog.Show(None) {
+            if error.code().0 as u32 == 0x8007_04c7 {
+                return Ok(None);
+            }
+            return Err(error.to_string());
+        }
+        let item = dialog.GetResult().map_err(|e| e.to_string())?;
+        let path = TaskString(
+            item.GetDisplayName(SIGDN_FILESYSPATH)
+                .map_err(|e| e.to_string())?,
+        );
+        let len = (0..).take_while(|&i| *path.0.0.add(i) != 0).count();
+        Ok(Some(PathBuf::from(OsString::from_wide(
+            std::slice::from_raw_parts(path.0.0, len),
+        ))))
+    }
+}
+
+#[cfg(not(windows))]
+pub fn save_copy_path(_source: &std::path::Path) -> Result<Option<PathBuf>, String> {
+    Err("Uložení kopie je dostupné pouze ve Windows".into())
+}
