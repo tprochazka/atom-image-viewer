@@ -65,6 +65,8 @@ struct Source {
     db: Catalog,
     weight: u32,
     score: i64,
+    reverse_score: i64,
+    reverse_frontier: Option<u64>,
     last: Option<u64>,
     order: SlideshowOrder,
     descending: bool,
@@ -127,7 +129,7 @@ pub fn configure_order(
         reshuffle,
     )
 }
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Photo {
     root: PathBuf,
     path: PathBuf,
@@ -161,10 +163,56 @@ pub struct MixedView {
     pub position: u64,
     pub root: PathBuf,
 }
+// Spill replay entries to a temporary on-disk queue when moving backward beyond
+// the bounded in-memory window. Its lifetime is the slideshow session only.
+struct ReplayQueue {
+    db: rusqlite::Connection,
+    _file: tempfile::NamedTempFile,
+    front: i64,
+    back: i64,
+}
+impl ReplayQueue {
+    fn new() -> Result<Self> {
+        let file = tempfile::NamedTempFile::new()?;
+        let db = rusqlite::Connection::open(file.path())?;
+        db.execute_batch("PRAGMA journal_mode=MEMORY; PRAGMA synchronous=OFF; PRAGMA cache_size=-256; CREATE TABLE replay (id INTEGER PRIMARY KEY, photo BLOB NOT NULL)")?;
+        Ok(Self {
+            _file: file,
+            db,
+            front: 0,
+            back: 0,
+        })
+    }
+    fn push_front(&mut self, photo: &Photo) -> Result<()> {
+        let front = self.front - 1;
+        self.db.execute(
+            "INSERT INTO replay VALUES (?1, ?2)",
+            rusqlite::params![front, serde_json::to_vec(photo)?],
+        )?;
+        self.front = front;
+        Ok(())
+    }
+    fn pop_front(&mut self) -> Result<Option<Photo>> {
+        if self.front == self.back {
+            return Ok(None);
+        }
+        let bytes: Vec<u8> = self.db.query_row(
+            "SELECT photo FROM replay WHERE id=?1",
+            [self.front],
+            |row| row.get(0),
+        )?;
+        let photo = serde_json::from_slice(&bytes)?;
+        self.db
+            .execute("DELETE FROM replay WHERE id=?1", [self.front])?;
+        self.front += 1;
+        Ok(Some(photo))
+    }
+}
 pub struct MixedSlideshow {
     sources: Vec<Source>,
     history: VecDeque<Photo>,
     index: usize,
+    replay: Option<ReplayQueue>,
 }
 impl MixedSlideshow {
     pub fn open(
@@ -203,6 +251,7 @@ impl MixedSlideshow {
             sources: vec![],
             history: VecDeque::new(),
             index: 0,
+            replay: None,
         };
         mix.update_configured(sources, exif, favorites, policy, cancel, progress)?;
         Ok(mix)
@@ -300,6 +349,8 @@ impl MixedSlideshow {
                     db,
                     weight: spec.weight,
                     score: 0,
+                    reverse_score: 0,
+                    reverse_frontier: None,
                     last,
                     order: spec.order,
                     descending: spec.descending,
@@ -367,6 +418,7 @@ impl MixedSlideshow {
         }) {
             self.index = current;
         } else {
+            self.invalidate_history_tail();
             self.history.clear();
             self.index = 0;
             self.consume(policy)?;
@@ -441,15 +493,98 @@ impl MixedSlideshow {
         self.index = self.history.len() - 1;
         Ok(())
     }
+    fn invalidate_history_tail(&mut self) {
+        self.replay = None;
+        for source in &mut self.sources {
+            source.reverse_score = 0;
+            source.reverse_frontier = None;
+        }
+    }
+    fn backfill(&mut self, policy: &RwLock<PrivacySnapshot>) -> Result<bool> {
+        let mut candidates = Vec::new();
+        for (i, source) in self.sources.iter().enumerate() {
+            let len = source.db.len();
+            if len == 0 || source.weight == 0 || !allowed(policy, &source.root) {
+                continue;
+            }
+            let first = self
+                .history
+                .iter()
+                .find(|p| p.root == source.root)
+                .map(|p| p.position);
+            let start = if let Some(pos) = first.or(source.reverse_frontier) {
+                (pos % len + len - 1) % len
+            } else if let Some(pos) = source.last {
+                pos % len
+            } else {
+                continue;
+            };
+            for n in 0..len {
+                let pos = (start + len - n) % len;
+                if let Some(path) = source.db.get(pos)?
+                    && allowed(policy, &path)
+                    && path.is_file()
+                {
+                    candidates.push((i, pos, path));
+                    break;
+                }
+            }
+        }
+        let Some(winner) = candidates
+            .iter()
+            .enumerate()
+            .max_by(|(_, a), (_, b)| {
+                let sa = &self.sources[a.0];
+                let sb = &self.sources[b.0];
+                (sa.reverse_score + sa.weight as i64)
+                    .cmp(&(sb.reverse_score + sb.weight as i64))
+                    .then_with(|| b.0.cmp(&a.0))
+            })
+            .map(|(i, _)| i)
+        else {
+            return Ok(false);
+        };
+        let sum: i64 = candidates
+            .iter()
+            .map(|c| self.sources[c.0].weight as i64)
+            .sum();
+        if self.history.len() == 512 {
+            let tail = self.history.back().unwrap();
+            if self.replay.is_none() {
+                self.replay = Some(ReplayQueue::new()?);
+            }
+            self.replay.as_mut().unwrap().push_front(tail)?;
+            self.history.pop_back();
+        }
+        for (i, _, _) in &candidates {
+            let s = &mut self.sources[*i];
+            s.reverse_score += s.weight as i64;
+        }
+        let (i, position, path) = candidates.swap_remove(winner);
+        self.sources[i].reverse_score -= sum;
+        self.sources[i].reverse_frontier = Some(position);
+        self.history.push_front(Photo {
+            root: self.sources[i].root.clone(),
+            path,
+            position,
+        });
+        self.index = 0;
+        Ok(true)
+    }
     pub fn step(&mut self, delta: i64, policy: &RwLock<PrivacySnapshot>) -> Result<()> {
         for _ in 0..delta.unsigned_abs() {
             if delta < 0 {
+                let mut found = false;
                 while self.index > 0 {
                     self.index -= 1;
                     let p = &self.history[self.index];
                     if allowed(policy, &p.root) && allowed(policy, &p.path) && p.path.is_file() {
+                        found = true;
                         break;
                     }
+                }
+                if !found {
+                    self.backfill(policy)?;
                 }
             } else {
                 let mut found = false;
@@ -460,6 +595,26 @@ impl MixedSlideshow {
                         found = true;
                         break;
                     }
+                }
+                while !found {
+                    let Some(photo) = (match self.replay.as_mut() {
+                        Some(queue) => queue.pop_front()?,
+                        None => None,
+                    }) else {
+                        break;
+                    };
+                    if !self.sources.iter().any(|s| s.root == photo.root) {
+                        continue;
+                    }
+                    self.history.push_back(photo);
+                    if self.history.len() > 512 {
+                        self.history.pop_front();
+                    } else {
+                        self.index += 1;
+                    }
+                    let p = &self.history[self.index];
+                    found =
+                        allowed(policy, &p.root) && allowed(policy, &p.path) && p.path.is_file();
                 }
                 if !found {
                     self.consume(policy)?;
@@ -542,6 +697,7 @@ impl MixedSlideshow {
         if matches!(action, DeleteAction::Commit) {
             return Ok(handled);
         }
+        self.invalidate_history_tail();
         self.history.clear();
         self.index = 0;
         let target = restored.or_else(|| current.filter(|p| p.path != path));
@@ -580,6 +736,7 @@ impl MixedSlideshow {
         source.last = None;
         source.score = 0;
         let current = self.history.get(self.index).cloned();
+        self.invalidate_history_tail();
         self.history.clear();
         self.index = 0;
         if let Some(photo) = current {
@@ -617,9 +774,11 @@ impl MixedSlideshow {
         let (pos, path) = selected.context("Složka neobsahuje odemčené fotografie")?;
         save_cursor(&source.root, pos)?;
         source.last = Some(pos);
+        let root = source.root.clone();
+        self.invalidate_history_tail();
         self.history.truncate(self.index + 1);
         self.history.push_back(Photo {
-            root: source.root.clone(),
+            root,
             path,
             position: pos,
         });
@@ -634,6 +793,7 @@ impl MixedSlideshow {
         current: Option<Photo>,
         policy: &RwLock<PrivacySnapshot>,
     ) -> Result<()> {
+        self.invalidate_history_tail();
         self.history.clear();
         self.index = 0;
         if let Some(current) = current
@@ -695,6 +855,7 @@ impl MixedSlideshow {
             source.last = None;
             source.score = 0;
         }
+        self.invalidate_history_tail();
         self.history.clear();
         self.index = 0;
         self.consume(policy)
@@ -735,6 +896,7 @@ impl MixedSlideshow {
                 }
             }
         }
+        self.invalidate_history_tail();
         self.history.clear();
         self.index = 0;
         if let Some(current) = current {
@@ -863,6 +1025,148 @@ mod tests {
             |_| {},
         )
         .unwrap()
+    }
+    #[test]
+    fn reverse_reopen_random_order_and_missing_item() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for i in 0..100 {
+            std::fs::write(root.join(format!("{i:03}.jpg")), b"x").unwrap();
+        }
+        let policy = policy();
+        let spec = SlideshowSource {
+            root: root.clone(),
+            order: SlideshowOrder::Random,
+            ..Default::default()
+        };
+        let make = || {
+            MixedSlideshow::open_configured(
+                vec![spec.clone()],
+                false,
+                &[],
+                &policy,
+                &AtomicBool::new(false),
+                |_| {},
+            )
+            .unwrap()
+        };
+        let mut mix = make();
+        mix.jump(48, &policy).unwrap();
+        drop(mix);
+        let mut mix = make();
+        let order = snapshot(&mix.sources[0].db);
+        assert_eq!(mix.view(&policy).unwrap().path, Some(order[49].clone()));
+        let cursor = load_cursor(&root);
+        for _ in 0..2 {
+            mix.step(-1, &policy).unwrap();
+            assert_eq!(mix.view(&policy).unwrap().path, Some(order[48].clone()));
+            mix.step(1, &policy).unwrap();
+            assert_eq!(mix.view(&policy).unwrap().path, Some(order[49].clone()));
+        }
+        assert_eq!(load_cursor(&root), cursor);
+        mix.step(1, &policy).unwrap();
+        assert_eq!(mix.view(&policy).unwrap().path, Some(order[50].clone()));
+        std::fs::remove_file(&order[48]).unwrap();
+        mix.step(-2, &policy).unwrap();
+        assert_eq!(mix.view(&policy).unwrap().path, Some(order[47].clone()));
+    }
+    #[test]
+    fn overflow_backfill_preserves_exact_forward_replay_and_reset_invalidates() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots: Vec<_> = ["a", "b"]
+            .iter()
+            .map(|name| {
+                let root = dir.path().join(name);
+                std::fs::create_dir(&root).unwrap();
+                for i in 0..700 {
+                    std::fs::write(root.join(format!("{i:04}.jpg")), b"x").unwrap();
+                }
+                root.canonicalize().unwrap()
+            })
+            .collect();
+        let policy = policy();
+        let mut mix = open(&roots, [3, 1], &policy);
+        let mut sequence = vec![mix.view(&policy).unwrap().path.unwrap()];
+        for _ in 0..600 {
+            mix.step(1, &policy).unwrap();
+            sequence.push(mix.view(&policy).unwrap().path.unwrap());
+        }
+        let cursors: Vec<_> = roots.iter().map(|r| load_cursor(r)).collect();
+        for _ in 0..550 {
+            mix.step(-1, &policy).unwrap();
+        }
+        assert!(mix.replay.is_some());
+        assert_eq!(mix.history.len(), 512);
+        mix.step(39, &policy).unwrap();
+        assert_eq!(
+            mix.view(&policy).unwrap().path.as_ref(),
+            Some(&sequence[89])
+        );
+        for expected in &sequence[90..] {
+            mix.step(1, &policy).unwrap();
+            assert_eq!(mix.view(&policy).unwrap().path.as_ref(), Some(expected));
+        }
+        assert_eq!(
+            roots.iter().map(|r| load_cursor(r)).collect::<Vec<_>>(),
+            cursors
+        );
+        mix.step(-550, &policy).unwrap();
+        assert!(mix.replay.is_some());
+        mix.reset_source(&roots[0], &policy).unwrap();
+        assert!(mix.replay.is_none());
+    }
+    #[test]
+    fn replay_filters_locked_or_removed_roots_and_deletes_temp_file() {
+        for remove in [false, true] {
+            let (_dir, roots) = fixture();
+            let policy = policy();
+            let mut mix = open(&roots, [1, 1], &policy);
+            mix.step(600, &policy).unwrap();
+            mix.step(-550, &policy).unwrap();
+            let queue_path = mix.replay.as_ref().unwrap()._file.path().to_owned();
+            assert!(queue_path.exists());
+            if remove {
+                mix.update_sources(
+                    vec![(roots[0].clone(), 1)],
+                    false,
+                    &[],
+                    &policy,
+                    &AtomicBool::new(false),
+                    |_| {},
+                )
+                .unwrap();
+            } else {
+                *policy.write().unwrap() = PrivacySnapshot {
+                    folders: vec![roots[1].clone()],
+                    unlocked: false,
+                };
+            }
+            for _ in 0..550 {
+                mix.step(1, &policy).unwrap();
+                let path = mix.view(&policy).unwrap().path.unwrap();
+                assert!(path.starts_with(&roots[0]));
+            }
+            drop(mix);
+            assert!(!queue_path.exists());
+        }
+    }
+    #[test]
+    fn jump_resets_reverse_scheduler_and_removes_queue() {
+        let (_dir, roots) = fixture();
+        let policy = policy();
+        let mut mix = open(&roots, [3, 1], &policy);
+        mix.step(600, &policy).unwrap();
+        mix.step(-550, &policy).unwrap();
+        let queue_path = mix.replay.as_ref().unwrap()._file.path().to_owned();
+        assert!(mix.sources.iter().any(|s| s.reverse_frontier.is_some()));
+        mix.jump(2, &policy).unwrap();
+        assert!(mix.replay.is_none());
+        assert!(!queue_path.exists());
+        assert!(
+            mix.sources
+                .iter()
+                .all(|s| s.reverse_frontier.is_none() && s.reverse_score == 0)
+        );
     }
     #[test]
     fn deleting_last_photo_in_mix_and_undo_restores_view() {
