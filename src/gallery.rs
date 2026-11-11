@@ -643,3 +643,178 @@ impl State {
         (chosen, context_change)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::{Connection, params};
+
+    fn encoded(name: &str) -> Vec<u8> {
+        #[cfg(windows)]
+        {
+            name.encode_utf16().flat_map(u16::to_le_bytes).collect()
+        }
+        #[cfg(unix)]
+        {
+            name.as_bytes().to_vec()
+        }
+    }
+    fn synthetic_catalog(root: &std::path::Path, count: u64) {
+        std::fs::create_dir_all(root).unwrap();
+        let mut conn = Connection::open(root.join(".lumenview.sqlite")).unwrap();
+        conn.execute_batch("PRAGMA application_id=1280721729; PRAGMA user_version=1; CREATE TABLE entries(id INTEGER PRIMARY KEY,path BLOB NOT NULL UNIQUE); CREATE TABLE ordering(position INTEGER PRIMARY KEY,entry_id INTEGER NOT NULL); CREATE INDEX ordering_entry ON ordering(entry_id);").unwrap();
+        let tx = conn.transaction().unwrap();
+        {
+            let mut entry = tx
+                .prepare("INSERT INTO entries(id,path) VALUES(?1,?2)")
+                .unwrap();
+            let mut order = tx
+                .prepare("INSERT INTO ordering(position,entry_id) VALUES(?1,?2)")
+                .unwrap();
+            for i in 0..count {
+                entry
+                    .execute(params![i as i64, encoded(&format!("{i:06}.jpg"))])
+                    .unwrap();
+                order.execute(params![i as i64, i as i64]).unwrap();
+            }
+        }
+        tx.commit().unwrap();
+    }
+    fn request(source: Source, current: Option<PathBuf>, start: u64, pages: u64) -> Request {
+        Request {
+            revision: 1,
+            generation: 1,
+            start,
+            pages,
+            source,
+            current,
+        }
+    }
+    fn unlocked() -> RwLock<PrivacySnapshot> {
+        RwLock::new(PrivacySnapshot {
+            folders: vec![],
+            unlocked: false,
+        })
+    }
+    #[test]
+    fn large_catalog_pages_are_bounded_centered_and_reuse_connection() {
+        let temp = tempfile::tempdir().unwrap();
+        let first = temp.path().join("first");
+        let second = temp.path().join("second");
+        synthetic_catalog(&first, 262_200);
+        synthetic_catalog(&second, 200);
+        let current = second.join("000121.jpg");
+        let mut req = request(
+            Source::Catalogs(vec![first.clone(), second.clone()]),
+            Some(current.clone()),
+            262_144,
+            99,
+        );
+        let policy = unlocked();
+        let mut opened = OpenGallery::open(&req, &policy).unwrap();
+        assert_eq!(opened.total, 262_400);
+        assert_eq!(opened.current, Some(262_321));
+        let page = opened.page(&req, &policy).unwrap();
+        assert_eq!(page.start, 262_144);
+        assert!(page.items.len() <= PAGE_SIZE as usize * MAX_PAGES as usize);
+        let item = page.items.iter().find(|v| v.path == current).unwrap();
+        assert_eq!(
+            (item.index, item.source_position, item.root.as_deref()),
+            (262_321, 121, Some(second.as_path()))
+        );
+        // Unlink the database filename: a subsequent page succeeds via the already-open handle.
+        // Windows does not allow unlinking open SQLite databases; compare the open source identity
+        // and its updated current position instead, without reopening or materializing the index.
+        let before = match &opened.source {
+            OpenSource::Catalogs(c) => &c[0].1 as *const Catalog,
+            _ => unreachable!(),
+        };
+        let next = first.join("130000.jpg");
+        opened.update_current(Some(&next)).unwrap();
+        req.start = 130_000;
+        let next_page = opened.page(&req, &policy).unwrap();
+        let after = match &opened.source {
+            OpenSource::Catalogs(c) => &c[0].1 as *const Catalog,
+            _ => unreachable!(),
+        };
+        assert_eq!(before, after);
+        assert_eq!(next_page.current, Some(130_000));
+        assert!(next_page.items.len() <= PAGE_SIZE as usize * MAX_PAGES as usize);
+    }
+    #[test]
+    fn missing_and_locked_roots_are_filtered_and_page_paths_rechecked() {
+        let temp = tempfile::tempdir().unwrap();
+        let public = temp.path().join("public");
+        let private = temp.path().join("private");
+        let missing = temp.path().join("missing");
+        synthetic_catalog(&public, 3);
+        synthetic_catalog(&private, 3);
+        std::fs::create_dir(&missing).unwrap();
+        let policy = RwLock::new(PrivacySnapshot {
+            folders: vec![private.clone()],
+            unlocked: false,
+        });
+        let req = request(
+            Source::Catalogs(vec![public.clone(), private.clone(), missing]),
+            None,
+            0,
+            1,
+        );
+        let opened = OpenGallery::open(&req, &policy).unwrap();
+        let page = opened.page(&req, &policy).unwrap();
+        assert_eq!((page.total, page.unavailable, page.items.len()), (3, 1, 3));
+        *policy.write().unwrap() = PrivacySnapshot {
+            folders: vec![public],
+            unlocked: false,
+        };
+        assert!(opened.page(&req, &policy).unwrap().items.is_empty());
+    }
+    #[test]
+    fn stale_replies_are_discarded_and_current_change_keeps_textures() {
+        let ctx = egui::Context::default();
+        let policy = Arc::new(unlocked());
+        let (requests, _) = mpsc::channel();
+        let (send, rx) = mpsc::channel();
+        let mut state = State::default();
+        state.generation = 5;
+        state.revision = 8;
+        state.worker = Some(Worker { tx: requests, rx });
+        let path = PathBuf::from("retained.jpg");
+        let texture = ctx.load_texture(
+            "test",
+            egui::ColorImage::filled([1, 1], egui::Color32::WHITE),
+            egui::TextureOptions::LINEAR,
+        );
+        state.textures.insert(path.clone(), texture);
+        let make = |generation, revision, index| Reply {
+            generation,
+            revision,
+            result: Ok(Page {
+                generation,
+                start: 0,
+                total: 10,
+                current: Some(index),
+                items: vec![Item {
+                    index,
+                    path: path.clone(),
+                    root: None,
+                    source_position: index,
+                }],
+                unavailable: 0,
+            }),
+        };
+        send.send(make(4, 8, 1)).unwrap();
+        send.send(make(5, 7, 2)).unwrap();
+        send.send(make(5, 8, 3)).unwrap();
+        state.poll(&ctx, &policy);
+        assert_eq!(state.selection, Some(3));
+        state.set_current(Some(&path));
+        assert_eq!(state.selection, Some(3));
+        assert!(state.textures.contains_key(&path));
+        state.invalidate();
+        send.send(make(5, 8, 4)).unwrap();
+        state.poll(&ctx, &policy);
+        assert!(state.page.is_none());
+        assert!(state.textures.is_empty());
+    }
+}

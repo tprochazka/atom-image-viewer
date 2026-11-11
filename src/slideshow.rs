@@ -1043,6 +1043,37 @@ mod tests {
         .unwrap()
     }
     #[test]
+    fn gallery_jump_targets_source_path_and_saves_its_cursor() {
+        let (_dir, roots) = fixture();
+        let policy = policy();
+        let mut mix = open(&roots, [1, 1], &policy);
+        let target = mix
+            .sources
+            .iter()
+            .find(|s| s.root == roots[1])
+            .unwrap()
+            .db
+            .get(2)
+            .unwrap()
+            .unwrap();
+        mix.jump_source(&roots[1], 0, Some(&target), &policy)
+            .unwrap();
+        let view = mix.view(&policy).unwrap();
+        assert_eq!(view.root, roots[1]);
+        assert_eq!(view.path, Some(target.clone()));
+        assert_eq!(view.position, 2);
+        assert_eq!(load_cursor(&roots[1]), Some(2));
+        let before = load_cursor(&roots[1]);
+        assert!(
+            mix.jump_source(&roots[0], 0, Some(&target), &policy)
+                .is_err()
+        );
+        assert_eq!(load_cursor(&roots[1]), before);
+        mix.jump_path(&target, &policy).unwrap();
+        assert_eq!(mix.view(&policy).unwrap().path, Some(target));
+        cleanup(&roots);
+    }
+    #[test]
     fn reverse_reopen_random_order_and_missing_item() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
