@@ -35,6 +35,7 @@ fn registration(exe: &Path, display: &str) -> Vec<Value> {
     // Legacy ProgID and executable handler remain valid aliases for old UserChoice values.
     for name in [id.executable_name.as_str(), "lumenview.exe"] {
         let key = format!("Software\\Classes\\Applications\\{name}");
+        add(format!("{key}\\DefaultIcon"), "", file_icon.clone());
         add(key.clone(), "FriendlyAppName", display.into());
         add(format!("{key}\\shell\\open\\command"), "", command.clone());
         for ext in crate::files::EXTENSIONS {

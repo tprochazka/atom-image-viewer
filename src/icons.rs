@@ -1,4 +1,4 @@
-//! Embedded window and gallery icons generated from the project SVGs.
+//! Embedded window and gallery icons packaged from generated gradient artwork.
 use eframe::egui;
 use std::sync::OnceLock;
 

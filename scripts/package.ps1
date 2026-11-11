@@ -33,6 +33,7 @@ Ctrl+O: obrázek; Ctrl+Shift+O: složka; šipky: předchozí / další.
 F: oblíbená; F2: přejmenovat; M: přesun; R / Shift+R: JPEG EXIF otočení.
 Delete: smazat; Zpět / Ctrl+Z: vrátit během 10 sekund; Ctrl+C: kopírovat obrázek.
 Start se skrytým overlayem. H: zobrazit / skrýt UI; F11: fullscreen.
+G: rozbalit / sbalit grid; Otevřít v nabídne další registrované aplikace.
 S: indexy slideshow; mezerník: přehrát / pauza.
 Ctrl+L: okamžitě zamknout soukromé složky; F1: nápověda.
 
@@ -46,7 +47,8 @@ Index .lumenview.sqlite je přímo v kořeni slideshow, pořadí se zachová.
 Pozice je ukládaná lokálně. Nové soubory do indexu přidá výslovné přeskenování.
 
 První verze: EXIF zápis jen JPEG; velké textury nad 8192 px jsou náhled.
-Filmstrip, grid a video jsou další plánované části.
+Filmstrip a grid načítají náhledy až podle viditelné oblasti. Video je plánované.
+Výchozí renderer je OpenGL; v Nastavení lze pro další start zvolit DirectX 12.
 
 Licence aplikace: GPL-3.0-or-later (LICENSE). Původ kódu: THIRD_PARTY_NOTICES.md.
 Verzované zdroje a sestavovací skripty této aplikace: SOURCE.zip.

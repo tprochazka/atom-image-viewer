@@ -175,15 +175,12 @@ pub fn run() -> eframe::Result {
         fallback_marker,
         created.load(Ordering::Acquire),
         result.is_err(),
-    ) {
-        if let Ok(executable) = std::env::current_exe() {
-            if crate::gpu_options::fallback_command(&executable, &args)
-                .spawn()
-                .is_ok()
-            {
-                return Ok(());
-            }
-        }
+    ) && let Ok(executable) = std::env::current_exe()
+        && crate::gpu_options::fallback_command(&executable, &args)
+            .spawn()
+            .is_ok()
+    {
+        return Ok(());
     }
     result
 }

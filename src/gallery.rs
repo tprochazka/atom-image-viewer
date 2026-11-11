@@ -327,6 +327,7 @@ pub struct State {
     requested: Option<(u64, u64)>,
     thumb_batch: Vec<(PathBuf, u32)>,
     textures: std::collections::HashMap<PathBuf, egui::TextureHandle>,
+    placeholder: Option<egui::TextureHandle>,
     texture_sizes: std::collections::HashMap<PathBuf, u32>,
     error: Option<String>,
     focus_selection: bool,
@@ -352,6 +353,7 @@ impl Default for State {
             requested: None,
             thumb_batch: vec![],
             textures: Default::default(),
+            placeholder: None,
             texture_sizes: Default::default(),
             error: None,
             focus_selection: false,
@@ -602,6 +604,16 @@ impl State {
         if self.source.is_none() {
             return (None, None);
         }
+        let placeholder = self
+            .placeholder
+            .get_or_insert_with(|| {
+                ctx.load_texture(
+                    "image-file-placeholder",
+                    crate::icons::file_placeholder(),
+                    egui::TextureOptions::LINEAR,
+                )
+            })
+            .clone();
         if self.page.is_none() {
             self.fetch(ctx, policy, 0, 1, current.clone());
         }
@@ -835,6 +847,10 @@ impl State {
                                             ),
                                             egui::Color32::WHITE,
                                         );
+                                    } else {
+                                        let size = egui::Vec2::splat(rect.size().min_elem().min(64.0) * 0.8);
+                                        ui.painter().image(placeholder.id(), egui::Rect::from_center_size(rect.center(), size),
+                                            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0,1.0)), egui::Color32::WHITE);
                                     }
                                     if let Some(pick) = &item.playback {
                                         let label = match pick.target.offset {
@@ -842,9 +858,11 @@ impl State {
                                             n if n > 0 => format!("+{n}"),
                                             n => n.to_string(),
                                         };
+                                        let badge = egui::Rect::from_min_size(rect.left_top()+egui::vec2(4.0,4.0),egui::vec2(38.0,22.0));
+                                        ui.painter().rect_filled(badge,4.0,egui::Color32::from_black_alpha(220));
                                         ui.painter().text(
-                                            rect.left_top() + egui::vec2(5.0, 5.0),
-                                            egui::Align2::LEFT_TOP,
+                                            badge.center(),
+                                            egui::Align2::CENTER_CENTER,
                                             label,
                                             egui::FontId::proportional(13.0),
                                             egui::Color32::WHITE,
@@ -1183,8 +1201,10 @@ mod tests {
             current_index: 1,
             truncated: false,
         });
-        let mut state = State::default();
-        state.generation = 2;
+        let mut state = State {
+            generation: 2,
+            ..Default::default()
+        };
         state.textures.insert(
             b.path.clone(),
             ctx.load_texture(
