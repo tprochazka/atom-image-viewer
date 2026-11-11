@@ -845,6 +845,12 @@ impl Viewer {
             self.gallery_reset(self.gallery.context);
         }
     }
+    fn cancel_grid_selection(&mut self) {
+        self.grid_inflight = None;
+        self.grid_continue = None;
+        self.grid_click = None;
+        self.grid_verifying = false;
+    }
     fn request_gallery_select(&mut self, item: crate::gallery::Item) {
         if let Some(start) = planned_selection_page(self.gallery.is_playback_grid(), &item) {
             self.grid_inflight = None;
@@ -2981,8 +2987,7 @@ impl eframe::App for Viewer {
             }
             if was_expanded && !self.gallery.expanded {
                 self.playback_request = None;
-                self.grid_inflight = None;
-                self.grid_continue = None;
+                self.cancel_grid_selection();
             }
             if self.gallery.expanded {
                 self.playing = false;
@@ -3026,6 +3031,9 @@ impl eframe::App for Viewer {
                         ui.horizontal(|ui| {
                             ui.spinner();
                             ui.label("Ověřuji vybranou fotografii…");
+                            if ui.button("Zrušit výběr").clicked() {
+                                self.cancel_grid_selection();
+                            }
                         });
                     });
                 });
