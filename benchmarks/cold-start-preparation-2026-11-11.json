@@ -1,5 +1,5 @@
 {
-  "date": "2026-11-11T20:44:26.8402400+01:00",
+  "date": "2026-11-11T20:44:26.84024+01:00",
   "status": "prepared_not_executed",
   "application": {
     "exe_bytes": 13280768,
@@ -60,5 +60,14 @@
     "System-wide operations; active/shared and device/storage caches may remain",
     "Loader-to-main is not pure disk time; demand paging can occur after main",
     "No cold timing result is claimed"
-  ]
+  ],
+  "packaging": {
+    "status": "deployed",
+    "source_archive_refreshed": true,
+    "commit": "714986d362bae71cbfed9c3652198181ae202012",
+    "application_binary_rebuilt": false,
+    "build_package_install_match": true,
+    "installed_exe_sha256": "8FCAA994E9F9B2979E574F65DD958CD442F55FD0716F239D6DEBCB5740DE3A7C",
+    "exe_hash_unchanged": true
+  }
 }
