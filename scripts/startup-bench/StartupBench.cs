@@ -9,6 +9,7 @@ using System.Windows.Forms;
 public sealed class StartupTrial
 {
     public long launchQpc;
+    public long beforeLaunchBeginQpc, beforeLaunchEndQpc;
     public long qpcFrequency;
     public int processId;
     public string status;
@@ -142,6 +143,21 @@ public static class StartupBench
     }
     public static void SelfTest(string fixtures)
     {
+        var callbackTrial = new StartupTrial();
+        bool called = false;
+        InvokeBeforeLaunch(callbackTrial, delegate { called = true; });
+        if (!called || callbackTrial.beforeLaunchBeginQpc == 0 || callbackTrial.beforeLaunchEndQpc < callbackTrial.beforeLaunchBeginQpc)
+            throw new Exception("before-launch callback timing failed");
+        var failedCallbackTrial = new StartupTrial();
+        bool propagated = false;
+        try { InvokeBeforeLaunch(failedCallbackTrial, delegate { throw new InvalidOperationException(); }); }
+        catch (InvalidOperationException) { propagated = true; }
+        if (!propagated || failedCallbackTrial.beforeLaunchBeginQpc == 0 || failedCallbackTrial.beforeLaunchEndQpc < failedCallbackTrial.beforeLaunchBeginQpc)
+            throw new Exception("before-launch callback failure handling failed");
+        var absentCallbackTrial = new StartupTrial();
+        InvokeBeforeLaunch(absentCallbackTrial, null);
+        if (absentCallbackTrial.beforeLaunchBeginQpc != 0 || absentCallbackTrial.beforeLaunchEndQpc != 0)
+            throw new Exception("absent callback timing failed");
         foreach (double a in new double[] { 1, .1, .95 }
 )
         {
@@ -220,18 +236,30 @@ public static class StartupBench
     public static StartupTrial RunTrial(string exe, string args, string config, string metrics, int holdSeconds)
     {
         if (holdSeconds < 0 || holdSeconds > 30) throw new ArgumentOutOfRangeException("holdSeconds");
-        return RunCore(exe, args, config, metrics, null, holdSeconds * 1000);
+        return RunCore(exe, args, config, metrics, null, holdSeconds * 1000, null, false);
     }
     public static StartupTrial RunProfileTrial(string exe, string args, string config, string metrics, string tracePath, int holdMilliseconds)
     {
         if (holdMilliseconds < 0 || holdMilliseconds > 30000) throw new ArgumentOutOfRangeException("holdMilliseconds");
-        return RunCore(exe, args, config, metrics, tracePath, holdMilliseconds);
+        return RunCore(exe, args, config, metrics, tracePath, holdMilliseconds, null, false);
+    }
+    public static StartupTrial RunPreparedTrial(string exe, string args, string config, string tracePath, int holdMilliseconds, Action beforeLaunch)
+    {
+        if (holdMilliseconds < 0 || holdMilliseconds > 30000) throw new ArgumentOutOfRangeException("holdMilliseconds");
+        return RunCore(exe, args, config, null, tracePath, holdMilliseconds, beforeLaunch, true);
+    }
+    static void InvokeBeforeLaunch(StartupTrial trial, Action beforeLaunch)
+    {
+        if (beforeLaunch == null) return;
+        trial.beforeLaunchBeginQpc = Stopwatch.GetTimestamp();
+        try { beforeLaunch(); }
+        finally { trial.beforeLaunchEndQpc = Stopwatch.GetTimestamp(); }
     }
     static double ElapsedMilliseconds(long started)
     {
         return (Stopwatch.GetTimestamp() - started) * (1000.0 / Stopwatch.Frequency);
     }
-    static StartupTrial RunCore(string exe, string args, string config, string metrics, string tracePath, int holdMilliseconds)
+    static StartupTrial RunCore(string exe, string args, string config, string metrics, string tracePath, int holdMilliseconds, Action beforeLaunch, bool prepared)
     {
         var r = new StartupTrial();
         r.qpcFrequency = Stopwatch.Frequency;
@@ -254,10 +282,12 @@ public static class StartupBench
             {
                 psi.EnvironmentVariables["ATOMIMAGEVIEWER_CONFIG_DIR"] = config;
                 psi.EnvironmentVariables["LUMENVIEW_CONFIG_DIR"] = config;
-                psi.EnvironmentVariables["LUMENVIEW_METRICS"] = metrics;
+                if (!prepared) psi.EnvironmentVariables["LUMENVIEW_METRICS"] = metrics;
             }
+            if (prepared) psi.EnvironmentVariables.Remove("LUMENVIEW_METRICS");
             psi.EnvironmentVariables.Remove("ATOMIMAGEVIEWER_STARTUP_TRACE");
             if (!String.IsNullOrEmpty(tracePath)) psi.EnvironmentVariables["ATOMIMAGEVIEWER_STARTUP_TRACE"] = tracePath;
+            InvokeBeforeLaunch(r, beforeLaunch);
             r.launchQpc = Stopwatch.GetTimestamp();
             p = Process.Start(psi);
             if (p == null) throw new Exception("Process.Start failed");

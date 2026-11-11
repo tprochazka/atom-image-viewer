@@ -1,0 +1,64 @@
+{
+  "date": "2026-11-11T20:44:26.8402400+01:00",
+  "status": "prepared_not_executed",
+  "application": {
+    "exe_bytes": 13280768,
+    "bundled_runtime_dlls": [
+      {
+        "sha256": "D5E4D9A3E835FA679450145D6A7D94E36573A509317111904D9B3712C30D9066",
+        "bytes": 124544,
+        "name": "vcruntime140.dll"
+      }
+    ],
+    "name": "ATomImageViewer",
+    "application_modules_split_into_dll": false,
+    "exe_sha256": "8FCAA994E9F9B2979E574F65DD958CD442F55FD0716F239D6DEBCB5740DE3A7C",
+    "rust_source_commit": "d19cd7816c41f9e7c360bcf9282377ed89471851"
+  },
+  "cold_protocol": {
+    "legacy_pre_present_metrics_disabled": true,
+    "cold_verified": false,
+    "purge_arguments": [
+      "-Es",
+      "-Et"
+    ],
+    "etw_disk_io_collected": false,
+    "elevated_children": true,
+    "global_cache_effect": true,
+    "target_file_residency_verified": false,
+    "additional_scope": "ApplicationAndImage",
+    "trace_written_after_close": true,
+    "runner": "scripts/Measure-ColdStartup.ps1",
+    "default_scope": "ApplicationOnly"
+  },
+  "rammap": {
+    "source": "https://download.sysinternals.com/files/RAMMap.zip",
+    "sha256": "E970913798481432CD590991577089E68510B861DC669DCAB24FEB06AAE0DF52",
+    "arguments": [
+      "-Es",
+      "-Et"
+    ],
+    "version": "1.63",
+    "signature": "Valid Microsoft Corporation"
+  },
+  "current_context": {
+    "cache_purge_executed": false,
+    "rammap_binary_executed": false,
+    "elevated": false,
+    "benchmark_viewer_launched": false
+  },
+  "checks": {
+    "self_test": "passed; compiled C#; callback timing/exception/absence and bitmap checks",
+    "nonadmin_guard": "passed; Pilot refused before launching RAMMap/viewer or displaying UAC",
+    "summary_tests": "passed; paired timing, ordered purge evidence and image-control validation, rejection of false claims",
+    "source_review": "completed; clarified system-wide cache scope and timeout child provenance",
+    "prepare": "passed; installed EXE/runtime and synthetic fixtures hashed; isolated settings and plan written",
+    "html": "Browser screenshot inspected; cold section present, no overflow, runtime explicitly unverified"
+  },
+  "limitations": [
+    "Elevated cache execution and native cold pilot not yet performed",
+    "System-wide operations; active/shared and device/storage caches may remain",
+    "Loader-to-main is not pure disk time; demand paging can occur after main",
+    "No cold timing result is claimed"
+  ]
+}
