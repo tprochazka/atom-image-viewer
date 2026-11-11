@@ -2018,6 +2018,8 @@ impl Viewer {
                             });
                             ui.add_enabled_ui(open_path.is_some(), |ui| {
                                 ui.menu_button("Otevřít v…", |ui| {
+                                    ui.set_min_width(260.0);
+                                    ui.set_min_height(320.0);
                                     let Some(path) = open_path.clone() else {
                                         return;
                                     };
@@ -2050,7 +2052,16 @@ impl Viewer {
                                         egui::ScrollArea::vertical().max_height(320.0).show(
                                             ui,
                                             |ui| {
+                                                let mut group = None;
                                                 for entry in &self.open_with_entries {
+                                                    if group != Some(entry.handler.recommended) {
+                                                        group = Some(entry.handler.recommended);
+                                                        ui.strong(if entry.handler.recommended {
+                                                            "Pro tento formát"
+                                                        } else {
+                                                            "Další registrované aplikace"
+                                                        });
+                                                    }
                                                     let button =
                                                         if let Some(texture) = &entry.texture {
                                                             egui::Button::image_and_text(

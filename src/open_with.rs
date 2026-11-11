@@ -5,7 +5,13 @@ use std::path::Path;
 pub struct Handler {
     pub id: String,
     pub name: String,
+    pub recommended: bool,
     pub icon: Option<eframe::egui::ColorImage>,
+}
+
+fn sort_handlers(handlers: &mut [Handler]) {
+    // Stable ordering preserves the Shell's order within each group.
+    handlers.sort_by_key(|handler| !handler.recommended);
 }
 
 fn is_own_handler(id: &str) -> bool {
@@ -182,12 +188,14 @@ mod platform {
                     handlers.push(Handler {
                         id,
                         name,
+                        recommended: h.IsRecommended().0 == 0,
                         icon: icon(&h),
                     });
                 }
                 true
             })?;
         }
+        sort_handlers(&mut handlers);
         Ok(handlers)
     }
     pub fn invoke(path: &Path, id: &str) -> Result<(), String> {
@@ -229,6 +237,26 @@ pub fn invoke(_: &Path, _: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recommended_handlers_come_first_without_losing_other_handlers() {
+        let make = |name: &str, recommended| Handler {
+            id: name.into(),
+            name: name.into(),
+            recommended,
+            icon: None,
+        };
+        let mut handlers = vec![
+            make("other1", false),
+            make("photo1", true),
+            make("other2", false),
+            make("photo2", true),
+        ];
+        sort_handlers(&mut handlers);
+        assert_eq!(
+            handlers.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(),
+            ["photo1", "photo2", "other1", "other2"]
+        );
+    }
     #[test]
     fn identifies_only_own_registered_names_and_executable() {
         assert!(is_own_handler("C:\\Apps\\ATOMIMAGEVIEWER.EXE"));
