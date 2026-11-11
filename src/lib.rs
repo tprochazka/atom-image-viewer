@@ -23,6 +23,8 @@ pub mod motion;
 pub mod motion_probe;
 #[cfg(feature = "gui")]
 pub mod native_dialog;
+#[cfg(feature = "gui")]
+pub mod open_with;
 pub mod path_display;
 pub mod privacy;
 pub mod settings;

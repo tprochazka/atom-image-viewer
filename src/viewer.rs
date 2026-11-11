@@ -68,7 +68,13 @@ enum BrowseResult {
     Image(PathBuf),
     Error,
 }
+struct OpenWithEntry {
+    handler: crate::open_with::Handler,
+    texture: Option<egui::TextureHandle>,
+}
 enum Event {
+    OpenWithListed(PathBuf, Result<Vec<crate::open_with::Handler>, String>),
+    OpenWithInvoked(Result<(), String>),
     Copied(Result<(), String>),
     SourceOrders(Vec<(PathBuf, SlideshowOrder, bool)>),
     Listing(u64, BrowseResult),
@@ -167,6 +173,10 @@ struct Viewer {
     deletion: crate::deletion::Worker,
     delete_pending: bool,
     copy_pending: bool,
+    open_with_path: Option<PathBuf>,
+    open_with_loading: bool,
+    open_with_entries: Vec<OpenWithEntry>,
+    open_with_error: Option<String>,
     delete_notices: Vec<DeleteNotice>,
     deferred_restores: Vec<PathBuf>,
     events: mpsc::Receiver<Event>,
@@ -302,6 +312,10 @@ impl Viewer {
             deletion,
             delete_pending: false,
             copy_pending: false,
+            open_with_path: None,
+            open_with_loading: false,
+            open_with_entries: Vec::new(),
+            open_with_error: None,
             delete_notices: vec![],
             deferred_restores: vec![],
             events,
@@ -1264,6 +1278,35 @@ impl Viewer {
         }
         while let Ok(e) = self.events.try_recv() {
             match e {
+                Event::OpenWithListed(path, result) => {
+                    if self.open_with_path.as_ref() == Some(&path) && self.allowed(&path) {
+                        self.open_with_loading = false;
+                        match result {
+                            Ok(handlers) => {
+                                self.open_with_entries = handlers
+                                    .into_iter()
+                                    .enumerate()
+                                    .map(|(i, handler)| {
+                                        let texture = handler.icon.as_ref().map(|image| {
+                                            self.ctx.load_texture(
+                                                format!("open-with-{i}"),
+                                                image.clone(),
+                                                egui::TextureOptions::LINEAR,
+                                            )
+                                        });
+                                        OpenWithEntry { handler, texture }
+                                    })
+                                    .collect()
+                            }
+                            Err(error) => self.open_with_error = Some(error),
+                        }
+                    }
+                }
+                Event::OpenWithInvoked(result) => {
+                    if let Err(error) = result {
+                        self.status = format!("Otevření v aplikaci selhalo: {error}");
+                    }
+                }
                 Event::Copied(result) => {
                     self.copy_pending = false;
                     self.status = match result {
@@ -1839,6 +1882,88 @@ impl Viewer {
                             if ui.button("Otevřít").on_hover_text("Ctrl+O").clicked() {
                                 self.pick(false, false)
                             }
+                            let open_path = self.path.clone().filter(|p| {
+                                self.displayed_path.as_ref() == Some(p) && self.allowed(p)
+                            });
+                            ui.add_enabled_ui(open_path.is_some(), |ui| {
+                                ui.menu_button("Otevřít v…", |ui| {
+                                    let Some(path) = open_path.clone() else {
+                                        return;
+                                    };
+                                    if self.open_with_path.as_ref() != Some(&path) {
+                                        self.open_with_path = Some(path.clone());
+                                        self.open_with_loading = true;
+                                        self.open_with_entries.clear();
+                                        self.open_with_error = None;
+                                        let send = self.send.clone();
+                                        let ctx = ctx.clone();
+                                        std::thread::spawn(move || {
+                                            let result = crate::open_with::enumerate(&path);
+                                            let _ = send.send(Event::OpenWithListed(path, result));
+                                            ctx.request_repaint();
+                                        });
+                                    }
+                                    if self.open_with_loading {
+                                        ui.label("Načítání aplikací…");
+                                    } else if let Some(error) = &self.open_with_error {
+                                        ui.label(error);
+                                    } else if self.open_with_entries.is_empty() {
+                                        ui.label("Žádné registrované aplikace");
+                                    } else {
+                                        let mut selected = None;
+                                        egui::ScrollArea::vertical().max_height(320.0).show(
+                                            ui,
+                                            |ui| {
+                                                for entry in &self.open_with_entries {
+                                                    let clicked = ui
+                                                        .horizontal(|ui| {
+                                                            if let Some(texture) = &entry.texture {
+                                                                ui.image((
+                                                                    texture.id(),
+                                                                    Vec2::splat(22.0),
+                                                                ));
+                                                            } else {
+                                                                ui.allocate_space(Vec2::splat(
+                                                                    22.0,
+                                                                ));
+                                                            }
+                                                            ui.button(&entry.handler.name).clicked()
+                                                        })
+                                                        .inner;
+                                                    if clicked {
+                                                        selected = Some(entry.handler.id.clone());
+                                                    }
+                                                }
+                                            },
+                                        );
+                                        if let Some(id) = selected {
+                                            if self.path.as_ref() == Some(&path)
+                                                && self.displayed_path.as_ref() == Some(&path)
+                                                && self.allowed(&path)
+                                            {
+                                                let policy = self.policy.clone();
+                                                let send = self.send.clone();
+                                                let ctx = ctx.clone();
+                                                std::thread::spawn(move || {
+                                                    let allowed =
+                                                        policy.read().is_ok_and(|snapshot| {
+                                                            snapshot.allows(&path)
+                                                        });
+                                                    let result = if allowed {
+                                                        crate::open_with::invoke(&path, &id)
+                                                    } else {
+                                                        Err("Soubor je zamčený".into())
+                                                    };
+                                                    let _ =
+                                                        send.send(Event::OpenWithInvoked(result));
+                                                    ctx.request_repaint();
+                                                });
+                                            }
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                            });
                             if ui.button("Složka").on_hover_text("Ctrl+Shift+O").clicked() {
                                 self.pick(true, false)
                             }
@@ -1900,7 +2025,8 @@ impl Viewer {
                         .show(ui, |ui| {
                             ui.set_max_width(width);
                             ui.add(
-                                egui::Label::new(RichText::new(display_path(path)).small()).wrap(),
+                                egui::Label::new(RichText::new(display_path(path)).size(16.0))
+                                    .wrap(),
                             );
                         });
                 });

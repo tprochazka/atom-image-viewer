@@ -1,0 +1,201 @@
+//! Windows shell association discovery. All Shell calls run in a worker STA.
+use std::path::Path;
+
+#[derive(Clone)]
+pub struct Handler {
+    pub id: String,
+    pub name: String,
+    pub icon: Option<eframe::egui::ColorImage>,
+}
+
+#[cfg(windows)]
+mod platform {
+    use super::*;
+    use std::{ffi::c_void, os::windows::ffi::OsStrExt, ptr};
+    use windows::{
+        Win32::{
+            Graphics::Gdi::{
+                BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection,
+                DIB_RGB_COLORS, DeleteDC, DeleteObject, HGDIOBJ, SelectObject,
+            },
+            System::Com::{
+                COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+                IDataObject,
+            },
+            UI::{
+                Shell::{
+                    ASSOC_FILTER_NONE, BHID_DataObject, ExtractIconExW, IAssocHandler, IShellItem,
+                    SHAssocEnumHandlers, SHCreateItemFromParsingName,
+                },
+                WindowsAndMessaging::{DI_NORMAL, DestroyIcon, DrawIconEx, HICON},
+            },
+        },
+        core::{PCWSTR, PWSTR},
+    };
+
+    struct Com;
+    impl Com {
+        fn new() -> Result<Self, String> {
+            unsafe {
+                CoInitializeEx(None, COINIT_APARTMENTTHREADED)
+                    .ok()
+                    .map_err(|e| e.to_string())?;
+            }
+            Ok(Self)
+        }
+    }
+    impl Drop for Com {
+        fn drop(&mut self) {
+            unsafe {
+                CoUninitialize();
+            }
+        }
+    }
+    fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
+        s.encode_wide().chain(Some(0)).collect()
+    }
+    unsafe fn owned_string(value: PWSTR) -> String {
+        let text = unsafe { value.to_string() }.unwrap_or_default();
+        unsafe {
+            CoTaskMemFree(Some(value.0.cast::<c_void>()));
+        }
+        text
+    }
+    fn extension(path: &Path) -> Result<Vec<u16>, String> {
+        let ext = path.extension().ok_or("Soubor nemá příponu")?;
+        let mut result = vec![b'.' as u16];
+        result.extend(ext.encode_wide());
+        result.push(0);
+        Ok(result)
+    }
+    unsafe fn each_handler(
+        path: &Path,
+        mut f: impl FnMut(IAssocHandler) -> bool,
+    ) -> Result<(), String> {
+        let ext = extension(path)?;
+        let iter = unsafe { SHAssocEnumHandlers(PCWSTR(ext.as_ptr()), ASSOC_FILTER_NONE) }
+            .map_err(|e| e.to_string())?;
+        loop {
+            let mut item = [None];
+            let mut fetched = 0;
+            unsafe { iter.Next(&mut item, Some(&mut fetched)) }.map_err(|e| e.to_string())?;
+            if fetched == 0 {
+                break;
+            }
+            if let Some(handler) = item[0].take()
+                && !f(handler)
+            {
+                break;
+            }
+        }
+        Ok(())
+    }
+    unsafe fn icon(handler: &IAssocHandler) -> Option<eframe::egui::ColorImage> {
+        let mut loc = PWSTR::null();
+        let mut index = 0;
+        unsafe { handler.GetIconLocation(&mut loc, &mut index) }.ok()?;
+        let path = unsafe { owned_string(loc) };
+        let path = wide(path.as_ref());
+        let mut icon = HICON::default();
+        if unsafe { ExtractIconExW(PCWSTR(path.as_ptr()), index, None, Some(&mut icon), 1) } == 0 {
+            return None;
+        }
+        let dc = unsafe { CreateCompatibleDC(None) };
+        if dc.is_invalid() {
+            let _ = unsafe { DestroyIcon(icon) };
+            return None;
+        }
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: 32,
+                biHeight: -32,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits: *mut c_void = ptr::null_mut();
+        let bitmap =
+            unsafe { CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0) };
+        let result = if let Ok(bitmap) = bitmap {
+            let old = unsafe { SelectObject(dc, HGDIOBJ(bitmap.0)) };
+            unsafe {
+                ptr::write_bytes(bits, 0, 32 * 32 * 4);
+            }
+            let drawn = unsafe { DrawIconEx(dc, 0, 0, icon, 32, 32, 0, None, DI_NORMAL) }.is_ok();
+            let data = unsafe { std::slice::from_raw_parts(bits.cast::<u8>(), 32 * 32 * 4) };
+            let mut rgba = data.to_vec();
+            for pixel in rgba.chunks_exact_mut(4) {
+                pixel.swap(0, 2);
+            }
+            unsafe {
+                SelectObject(dc, old);
+                DeleteObject(HGDIOBJ(bitmap.0));
+            }
+            drawn.then(|| eframe::egui::ColorImage::from_rgba_premultiplied([32, 32], &rgba))
+        } else {
+            None
+        };
+        unsafe {
+            DeleteDC(dc);
+            let _ = DestroyIcon(icon);
+        }
+        result
+    }
+    pub fn enumerate(path: &Path) -> Result<Vec<Handler>, String> {
+        let _com = Com::new()?;
+        let mut handlers = Vec::new();
+        unsafe {
+            each_handler(path, |h| {
+                let id = h.GetName().map(|s| owned_string(s)).unwrap_or_default();
+                let name = h.GetUIName().map(|s| owned_string(s)).unwrap_or_default();
+                if !id.is_empty() && !name.is_empty() {
+                    handlers.push(Handler {
+                        id,
+                        name,
+                        icon: icon(&h),
+                    });
+                }
+                true
+            })?;
+        }
+        Ok(handlers)
+    }
+    pub fn invoke(path: &Path, id: &str) -> Result<(), String> {
+        let _com = Com::new()?;
+        let mut found = None;
+        unsafe {
+            each_handler(path, |h| {
+                if h.GetName()
+                    .map(|s| owned_string(s))
+                    .is_ok_and(|name| name == id)
+                {
+                    found = Some(h);
+                    false
+                } else {
+                    true
+                }
+            })?;
+        }
+        let handler = found.ok_or("Aplikace již není registrovaná")?;
+        let full = wide(path.as_os_str());
+        let item: IShellItem = unsafe { SHCreateItemFromParsingName(PCWSTR(full.as_ptr()), None) }
+            .map_err(|e| e.to_string())?;
+        let object: IDataObject =
+            unsafe { item.BindToHandler(None, &BHID_DataObject) }.map_err(|e| e.to_string())?;
+        unsafe { handler.Invoke(&object) }.map_err(|e| e.to_string())
+    }
+}
+#[cfg(windows)]
+pub use platform::{enumerate, invoke};
+#[cfg(not(windows))]
+pub fn enumerate(_: &Path) -> Result<Vec<Handler>, String> {
+    Err("Pouze Windows".into())
+}
+#[cfg(not(windows))]
+pub fn invoke(_: &Path, _: &str) -> Result<(), String> {
+    Err("Pouze Windows".into())
+}
