@@ -835,6 +835,7 @@ impl Viewer {
         }
     }
     fn gallery_expand(&mut self) {
+        self.cancel_grid_selection();
         let planned = self.gallery.is_playback() && self.view.as_ref().is_some_and(|v| v.mixed);
         self.gallery.expanded = true;
         self.playing = false;
@@ -1379,6 +1380,10 @@ impl Viewer {
         }
     }
     fn lock(&mut self) {
+        self.cancel_grid_selection();
+        self.grid_seed = None;
+        self.planned_navigation = None;
+        self.planned_warning = None;
         self.gallery.invalidate();
         self.gallery.expanded = false;
         self.gallery_current = None;
@@ -1987,6 +1992,7 @@ impl Viewer {
         }
         if self.gallery.expanded {
             if ctx.input(|i| i.key_pressed(egui::Key::G)) {
+                self.cancel_grid_selection();
                 self.gallery.expanded = false;
                 return;
             }

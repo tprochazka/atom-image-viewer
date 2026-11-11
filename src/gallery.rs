@@ -818,7 +818,11 @@ impl State {
                         });
                         if let Some(error) = &self.error {
                             ui.label(error);
-                            if ui.button("Zkusit znovu").clicked() {
+                            let retry = if self.playback_grid { "Zavřít a obnovit pořadí" } else { "Zkusit znovu" };
+                            if ui.button(retry).clicked() {
+                                if self.playback_grid {
+                                    self.expanded = false;
+                                }
                                 self.requested = None;
                                 self.error = None;
                             }
