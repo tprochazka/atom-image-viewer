@@ -2655,7 +2655,10 @@ impl eframe::App for Viewer {
             let changed_folder = self.gallery_current.as_ref().and_then(|p| p.parent())
                 != self.path.as_ref().and_then(|p| p.parent());
             self.gallery_current = self.path.clone();
-            if self.collection_active && !self.gallery.expanded {
+            if self.gallery.is_playback_grid() {
+                // A different current photo invalidates the planner version and all old offsets.
+                self.gallery_reset(crate::gallery::Context::Folder);
+            } else if self.collection_active && !self.gallery.expanded {
                 // Playback source is refreshed from the library actor below; preserve textures.
             } else if changed_folder && self.gallery.context == crate::gallery::Context::Folder {
                 self.gallery_reset(self.gallery.context);
@@ -3009,6 +3012,18 @@ impl eframe::App for Viewer {
                     },
                 ));
             }
+        }
+        if self.grid_verifying && self.gallery.expanded {
+            egui::Area::new(egui::Id::unique("planned-selection-verification"))
+                .anchor(egui::Align2::CENTER_TOP, [0.0, 24.0])
+                .show(&ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label("Ověřuji vybranou fotografii…");
+                        });
+                    });
+                });
         }
         if self
             .planned_navigation
