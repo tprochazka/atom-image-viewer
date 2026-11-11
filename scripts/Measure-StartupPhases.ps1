@@ -4,6 +4,7 @@ param(
     [ValidateRange(1,30)][int]$Runs=10,
     [switch]$QuietMachine,
     [switch]$PilotVerified,
+    [ValidateSet('PhaseBaseline','RequestFix')][string]$Comparison='PhaseBaseline',
     [int]$Seed=71126
 )
 $ErrorActionPreference='Stop'
@@ -23,6 +24,15 @@ $apps=@(
     [pscustomobject]@{name='profiled_off';exe=(Join-Path $bench 'profiled/ATomImageViewer.exe');trace=$false},
     [pscustomobject]@{name='profiled_on';exe=(Join-Path $bench 'profiled/ATomImageViewer.exe');trace=$true}
 )
+if($Comparison -eq 'RequestFix'){
+    $apps=@(
+        [pscustomobject]@{name='before_production';exe=(Join-Path $bench 'phase-production/ATomImageViewer.exe');trace=$false;bindings=''},
+        [pscustomobject]@{name='after_production';exe=(Join-Path $bench 'request-fixed-production/ATomImageViewer.exe');trace=$false;bindings=''},
+        [pscustomobject]@{name='before_profiled';exe=(Join-Path $bench 'profiled/ATomImageViewer.exe');trace=$true;bindings=''},
+        [pscustomobject]@{name='dedup_original_heap';exe=(Join-Path $bench 'request-fixed-profiled/ATomImageViewer.exe');trace=$true;bindings='1000000'},
+        [pscustomobject]@{name='dedup_small_heap';exe=(Join-Path $bench 'request-fixed-profiled/ATomImageViewer.exe');trace=$true;bindings='4096'}
+    )
+}
 foreach($app in $apps){
     if(!(Test-Path $app.exe)){throw "Missing $($app.exe)"}
     $config=Join-Path $bench "profiles/phases-$($app.name)"
@@ -40,6 +50,7 @@ $dpi=[StartupBench]::InitializeDpi()
 $screen=[System.Windows.Forms.Screen]::PrimaryScreen
 $metadata=[ordered]@{
     timestamp=(Get-Date).ToString('o'); mode=$Mode; runs=$Runs; seed=$Seed
+    comparison=$Comparison
     cpu_preflight_average=$cpu.Average; dpi=$dpi
     monitor_width=$screen.Bounds.Width; monitor_height=$screen.Bounds.Height
     refresh_hz=[StartupBench]::PrimaryRefresh(); qpc_frequency=[Diagnostics.Stopwatch]::Frequency
@@ -49,7 +60,7 @@ $metadata=[ordered]@{
     animation=$false; cold=$false; cache='Uncontrolled OS cache; warmed repeated fresh processes'
     hold_after_photo_ms=350; apps=$apps; fixtures=@()
     git_commit=(& git -C $root rev-parse HEAD)
-    source_files=@(foreach($file in @('Cargo.toml','Cargo.lock','src/main.rs','src/startup_profile.rs','src/media.rs','src/viewer.rs','scripts/startup-bench/StartupBench.cs')){
+    source_files=@(foreach($file in @('Cargo.toml','Cargo.lock','src/main.rs','src/startup_profile.rs','src/media.rs','src/viewer.rs','src/gpu_options.rs','scripts/startup-bench/StartupBench.cs')){
         @{name=$file;sha256=(Get-FileHash (Join-Path $root $file)).Hash}
     })
 }
@@ -70,7 +81,13 @@ try {
             $tracePath=if($app.trace){Join-Path $output "$($app.name)-$round-$($item.file).trace.json"}else{''}
             $image=Join-Path $bench "fixtures/$($item.file)"
             $metrics=Join-Path $output "$($app.name)-$round-$($item.file).metrics.json"
-            $result=[StartupBench]::RunProfileTrial($app.exe,('"'+$image+'"'),$app.config,$metrics,$tracePath,350)
+            $previousBudget=[Environment]::GetEnvironmentVariable('ATOMIMAGEVIEWER_BENCH_DX12_BINDINGS')
+            try {
+                [Environment]::SetEnvironmentVariable('ATOMIMAGEVIEWER_BENCH_DX12_BINDINGS',$app.bindings)
+                $result=[StartupBench]::RunProfileTrial($app.exe,('"'+$image+'"'),$app.config,$metrics,$tracePath,350)
+            } finally {
+                [Environment]::SetEnvironmentVariable('ATOMIMAGEVIEWER_BENCH_DX12_BINDINGS',$previousBudget)
+            }
             $trial=[pscustomobject]@{app=$app.name;file=$item.file;round=$round;warmup=($round -eq 0);result=$result;trace=$(if($tracePath){[IO.Path]::GetFileName($tracePath)}else{$null})}
             $trials.Add($trial)
             Save-Results

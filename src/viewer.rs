@@ -114,11 +114,11 @@ pub fn run() -> eframe::Result {
     if !slide && let Some(p) = path.as_ref().filter(|p| crate::files::is_image(p)) {
         // Filesystem resolution and the privacy check run on the worker, so a
         // slow network metadata request cannot delay renderer initialization.
-        let _ = media.tx.send(media::Request {
+        let _ = media.tx.send(media::Command::Load(media::Request {
             id: 0,
             path: p.clone(),
             prefetch: vec![],
-        });
+        }));
         crate::startup_profile::mark("prime_queued");
     }
     let _options_span = crate::startup_profile::span("native_options");
@@ -132,6 +132,7 @@ pub fn run() -> eframe::Result {
     }
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
+        wgpu_options: crate::gpu_options::configuration(),
         viewport,
         ..Default::default()
     };
@@ -148,6 +149,14 @@ pub fn run() -> eframe::Result {
             Ok(Box::new(app))
         }),
     )
+}
+fn needs_photo_request(
+    current: Option<&PathBuf>,
+    requested: &PathBuf,
+    has_photo: bool,
+    in_flight: bool,
+) -> bool {
+    current != Some(requested) || (!has_photo && !in_flight)
 }
 struct Viewer {
     config: Settings,
@@ -167,6 +176,8 @@ struct Viewer {
     media_keys: MediaKeys,
     generation: u64,
     photo_request: u64,
+    photo_in_flight: bool,
+    pending_prefetch: Vec<PathBuf>,
     view: Option<library::View>,
     collection_active: bool,
     source_progress: Vec<SourceProgress>,
@@ -297,6 +308,8 @@ impl Viewer {
             },
             generation: 0,
             photo_request: 0,
+            photo_in_flight: false,
+            pending_prefetch: vec![],
             view: None,
             collection_active: false,
             source_progress: Vec::new(),
@@ -574,16 +587,23 @@ impl Viewer {
         self.animation = None;
         self.path = Some(p.clone());
         self.busy = true;
-        let _ = self.media.tx.send(media::Request {
-            id: self.photo_request,
-            path: p,
-            prefetch: next,
-        });
+        self.pending_prefetch.clear();
+        self.photo_in_flight = self
+            .media
+            .tx
+            .send(media::Command::Load(media::Request {
+                id: self.photo_request,
+                path: p,
+                prefetch: next,
+            }))
+            .is_ok();
     }
     fn clear(&mut self) {
         self.finish_transition();
         self.animation = None;
         self.photo_request += 1;
+        self.photo_in_flight = false;
+        self.pending_prefetch.clear();
         self.path = None;
         self.displayed_path = None;
         self.displayed_pixels = None;
@@ -1257,8 +1277,20 @@ impl Viewer {
                     let next = v.next.clone();
                     self.view = Some(v);
                     if let Some(p) = path {
-                        if self.path.as_ref() != Some(&p) || self.photo.is_none() {
+                        if !self.allowed(&p) {
+                            self.clear();
+                            self.status = "Položka je zamčená nebo nedostupná".into();
+                        } else if needs_photo_request(
+                            self.path.as_ref(),
+                            &p,
+                            self.photo.is_some(),
+                            self.photo_in_flight,
+                        ) {
                             self.request(p, next)
+                        } else if self.photo_in_flight {
+                            self.pending_prefetch = next;
+                        } else {
+                            let _ = self.media.tx.send(media::Command::Prefetch(next));
                         }
                     } else {
                         self.clear();
@@ -1274,6 +1306,14 @@ impl Viewer {
         while let Ok(r) = self.media.rx.try_recv() {
             if r.id != self.photo_request || !self.allowed(&r.path) {
                 continue;
+            }
+            self.photo_in_flight = false;
+            if r.photo.is_ok() && !self.pending_prefetch.is_empty() {
+                let _ = self.media.tx.send(media::Command::Prefetch(std::mem::take(
+                    &mut self.pending_prefetch,
+                )));
+            } else {
+                self.pending_prefetch.clear();
             }
             crate::startup_profile::mark_request("media_ready_accepted", r.id);
             self.busy = false;
@@ -2233,6 +2273,58 @@ impl Drop for Viewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn library_result_reuses_in_flight_photo_but_retries_failures_and_navigation() {
+        let first = PathBuf::from("first.png");
+        let next = PathBuf::from("next.png");
+        // Library arrives before the media result: retain the request ID so the
+        // already queued result is accepted, even if no photo is displayed yet.
+        assert!(!needs_photo_request(Some(&first), &first, false, true));
+        // Library arrives after success: retain the displayed image.
+        assert!(!needs_photo_request(Some(&first), &first, true, false));
+        // A failed/unqueued load remains retryable; navigation takes priority.
+        assert!(needs_photo_request(Some(&first), &first, false, false));
+        assert!(needs_photo_request(Some(&first), &next, false, true));
+        assert!(needs_photo_request(None, &first, false, false));
+    }
+
+    #[test]
+    fn library_before_media_keeps_original_worker_result() {
+        let dir = std::env::temp_dir().join(format!(
+            "atom-interleaving-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("photo.png");
+        image::RgbaImage::new(2, 2).save(&path).unwrap();
+        let policy = Arc::new(RwLock::new(privacy::PrivacySnapshot {
+            folders: vec![],
+            unlocked: false,
+        }));
+        let worker = media::Worker::start(policy);
+        worker
+            .tx
+            .send(media::Command::Load(media::Request {
+                id: 1,
+                path: path.clone(),
+                prefetch: vec![],
+            }))
+            .unwrap();
+        // Hold the ready result in its channel, as in the library-first UI drain.
+        let ready = worker.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let mut request_id = 1;
+        if needs_photo_request(Some(&path), &path, false, true) {
+            request_id += 1;
+        }
+        assert_eq!(ready.id, request_id);
+        assert!(ready.photo.is_ok());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn keyboard_zoom_accepts_repeats_and_shift_but_not_shortcuts_or_equals() {
         let event = |key, modifiers, pressed, repeat| egui::Event::Key {

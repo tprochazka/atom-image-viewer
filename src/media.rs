@@ -18,13 +18,24 @@ pub struct Request {
     pub path: PathBuf,
     pub prefetch: Vec<PathBuf>,
 }
+pub enum Command {
+    Load(Request),
+    Prefetch(Vec<PathBuf>),
+}
+fn coalesce(current: Command, next: Command) -> Command {
+    match (current, next) {
+        (_, load @ Command::Load(_)) => load,
+        (load @ Command::Load(_), Command::Prefetch(_)) => load,
+        (_, hint @ Command::Prefetch(_)) => hint,
+    }
+}
 pub struct Ready {
     pub id: u64,
     pub path: PathBuf,
     pub photo: Result<Arc<Photo>, String>,
 }
 pub struct Worker {
-    pub tx: mpsc::Sender<Request>,
+    pub tx: mpsc::Sender<Command>,
     pub rx: mpsc::Receiver<Ready>,
     context: Arc<RwLock<Option<egui::Context>>>,
 }
@@ -97,7 +108,7 @@ impl Worker {
         worker
     }
     pub fn start(policy: Arc<RwLock<crate::privacy::PrivacySnapshot>>) -> Self {
-        let (tx, requests) = mpsc::channel::<Request>();
+        let (tx, requests) = mpsc::channel::<Command>();
         let (results, rx) = mpsc::channel();
         let context = Arc::new(RwLock::new(None::<egui::Context>));
         let worker_context = context.clone();
@@ -106,67 +117,78 @@ impl Worker {
             .spawn(move || {
                 let mut cache: Vec<(PathBuf, Arc<Photo>)> = vec![];
                 let mut pending = None;
-                while let Some(mut request) = pending.take().or_else(|| requests.recv().ok()) {
+                while let Some(mut command) = pending.take().or_else(|| requests.recv().ok()) {
                     while let Ok(new) = requests.try_recv() {
-                        request = new;
+                        // A prefetch hint must never replace an image load.
+                        command = coalesce(command, new);
                     }
-                    let allowed = {
-                        let _s = crate::startup_profile::span_request(
-                            "requested_path_resolve_and_policy",
+                    let prefetch = if let Command::Load(mut request) = command {
+                        let allowed = {
+                            let _s = crate::startup_profile::span_request(
+                                "requested_path_resolve_and_policy",
+                                request.id,
+                            );
+                            request.path = request.path.canonicalize().unwrap_or(request.path);
+                            policy.read().is_ok_and(|p| p.allows(&request.path))
+                        };
+                        if !allowed {
+                            cache.clear();
+                            continue;
+                        }
+                        let cached = cache
+                            .iter()
+                            .find(|(p, _)| *p == request.path)
+                            .map(|(_, i)| i.clone());
+                        if cached.is_some() {
+                            crate::startup_profile::mark_request("cache_hit", request.id);
+                        }
+                        let photo = cached.map(Ok).unwrap_or_else(|| {
+                            load(&request.path, request.id, false)
+                                .map(Arc::new)
+                                .map_err(|e| e.to_string())
+                        });
+                        if let Ok(ref p) = photo {
+                            cache.retain(|(k, _)| *k != request.path);
+                            cache.insert(0, (request.path.clone(), p.clone()));
+                        }
+                        while cache.len() > 3
+                            || cache
+                                .iter()
+                                .map(|(_, p)| p.pixels.pixels.len() * 4)
+                                .sum::<usize>()
+                                > 192 * 1024 * 1024
+                        {
+                            if cache.len() <= 1 {
+                                break;
+                            }
+                            cache.pop();
+                        }
+                        crate::startup_profile::mark_request(
+                            "photo_ready_channel_send",
                             request.id,
                         );
-                        request.path = request.path.canonicalize().unwrap_or(request.path);
-                        policy.read().is_ok_and(|p| p.allows(&request.path))
-                    };
-                    if !allowed {
-                        cache.clear();
-                        continue;
-                    }
-                    let cached = cache
-                        .iter()
-                        .find(|(p, _)| *p == request.path)
-                        .map(|(_, i)| i.clone());
-                    if cached.is_some() {
-                        crate::startup_profile::mark_request("cache_hit", request.id);
-                    }
-                    let photo = cached.map(Ok).unwrap_or_else(|| {
-                        load(&request.path, request.id, false)
-                            .map(Arc::new)
-                            .map_err(|e| e.to_string())
-                    });
-                    if let Ok(ref p) = photo {
-                        cache.retain(|(k, _)| *k != request.path);
-                        cache.insert(0, (request.path.clone(), p.clone()));
-                    }
-                    while cache.len() > 3
-                        || cache
-                            .iter()
-                            .map(|(_, p)| p.pixels.pixels.len() * 4)
-                            .sum::<usize>()
-                            > 192 * 1024 * 1024
-                    {
-                        if cache.len() <= 1 {
+                        if results
+                            .send(Ready {
+                                id: request.id,
+                                path: request.path,
+                                photo,
+                            })
+                            .is_err()
+                        {
                             break;
                         }
-                        cache.pop();
-                    }
-                    crate::startup_profile::mark_request("photo_ready_channel_send", request.id);
-                    if results
-                        .send(Ready {
-                            id: request.id,
-                            path: request.path,
-                            photo,
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                    if let Ok(context) = worker_context.read()
-                        && let Some(ctx) = context.as_ref()
-                    {
-                        ctx.request_repaint();
-                    }
-                    for path in request.prefetch {
+                        if let Ok(context) = worker_context.read()
+                            && let Some(ctx) = context.as_ref()
+                        {
+                            ctx.request_repaint();
+                        }
+                        request.prefetch
+                    } else if let Command::Prefetch(paths) = command {
+                        paths
+                    } else {
+                        unreachable!()
+                    };
+                    for path in prefetch {
                         if let Ok(new) = requests.try_recv() {
                             pending = Some(new);
                             break;
@@ -213,6 +235,25 @@ mod tests {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     #[test]
+    fn prefetch_cannot_replace_a_queued_load() {
+        let load = || {
+            Command::Load(Request {
+                id: 7,
+                path: "photo".into(),
+                prefetch: vec![],
+            })
+        };
+        assert!(matches!(
+            coalesce(load(), Command::Prefetch(vec![])),
+            Command::Load(Request { id: 7, .. })
+        ));
+        assert!(matches!(
+            coalesce(Command::Prefetch(vec![]), load()),
+            Command::Load(Request { id: 7, .. })
+        ));
+    }
+
+    #[test]
     fn worker_buffers_before_context_and_reuses_prime_cache() {
         let dir = std::env::temp_dir().join(format!(
             "atom-media-test-{}-{}",
@@ -239,23 +280,23 @@ mod tests {
             path: path.clone(),
             prefetch: vec![],
         };
-        worker.tx.send(request(0)).unwrap();
+        worker.tx.send(Command::Load(request(0))).unwrap();
         assert!(worker.rx.recv_timeout(Duration::from_millis(100)).is_err());
         // A public request establishes that the worker has passed the locked request.
         worker
             .tx
-            .send(Request {
+            .send(Command::Load(Request {
                 id: 99,
                 path: public,
                 prefetch: vec![],
-            })
+            }))
             .unwrap();
         assert_eq!(
             worker.rx.recv_timeout(Duration::from_secs(5)).unwrap().id,
             99
         );
         policy.write().unwrap().unlocked = true;
-        worker.tx.send(request(1)).unwrap();
+        worker.tx.send(Command::Load(request(1))).unwrap();
         let first = worker
             .rx
             .recv_timeout(Duration::from_secs(5))
@@ -263,7 +304,7 @@ mod tests {
             .photo
             .unwrap();
         worker.attach_context(egui::Context::default());
-        worker.tx.send(request(2)).unwrap();
+        worker.tx.send(Command::Load(request(2))).unwrap();
         let second = worker
             .rx
             .recv_timeout(Duration::from_secs(5))

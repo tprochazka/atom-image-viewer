@@ -8,6 +8,8 @@ pub mod deletion;
 #[cfg(all(feature = "gui", windows))]
 mod deletion_windows;
 pub mod files;
+#[cfg(feature = "gui")]
+pub mod gpu_options;
 pub mod identity;
 #[cfg(feature = "gui")]
 pub mod library;
