@@ -278,9 +278,18 @@ fn chunks(bytes: &[u8], width: u32, height: u32) -> Result<Vec<Vec<u8>>> {
         ensure!(stop <= bytes.len(), "Poškozený PNG");
         let name = &bytes[p + 4..p + 8];
         let data = &bytes[p + 8..p + 8 + n];
+        let stored_crc = u32::from_be_bytes(bytes[stop - 4..stop].try_into()?);
+        ensure!(
+            stored_crc == png_crc(name, data),
+            "Nesprávný kontrolní součet PNG"
+        );
         match name {
             b"IHDR" | b"IDAT" => {}
             b"IEND" => {
+                ensure!(
+                    n == 0 && stop == bytes.len(),
+                    "Neplatný konec nebo další data PNG"
+                );
                 end = true;
                 break;
             }
@@ -306,19 +315,35 @@ fn chunks(bytes: &[u8], width: u32, height: u32) -> Result<Vec<Vec<u8>>> {
     ensure!(end, "Neúplný PNG");
     Ok(extra)
 }
+const fn crc_table() -> [u32; 256] {
+    let mut table = [0; 256];
+    let mut i = 0;
+    while i < 256 {
+        let mut c = i as u32;
+        let mut j = 0;
+        while j < 8 {
+            c = (c >> 1) ^ ((0u32.wrapping_sub(c & 1)) & 0xedb8_8320);
+            j += 1;
+        }
+        table[i] = c;
+        i += 1;
+    }
+    table
+}
+const CRC_TABLE: [u32; 256] = crc_table();
+fn png_crc(name: &[u8], data: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffffu32;
+    for &b in name.iter().chain(data) {
+        crc = (crc >> 8) ^ CRC_TABLE[((crc ^ b as u32) & 255) as usize];
+    }
+    !crc
+}
 fn png_chunk(name: &[u8], data: &[u8]) -> Vec<u8> {
     let mut r = Vec::new();
     r.extend((data.len() as u32).to_be_bytes());
     r.extend(name);
     r.extend(data);
-    let mut crc = 0xffff_ffffu32;
-    for &b in name.iter().chain(data) {
-        crc ^= b as u32;
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ ((0u32.wrapping_sub(crc & 1)) & 0xedb8_8320)
-        }
-    }
-    r.extend((!crc).to_be_bytes());
+    r.extend(png_crc(name, data).to_be_bytes());
     r
 }
 
@@ -763,5 +788,56 @@ mod tests {
             .is_err()
         );
         assert!(!dst.exists());
+    }
+    #[test]
+    fn png_rejects_bad_ancillary_crc_and_bad_end() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("a.png");
+        let dst = d.path().join("out.png");
+        image::RgbaImage::new(4, 4).save(&src).unwrap();
+        let original = fs::read(&src).unwrap();
+        let mut ancillary = png_chunk(b"tEXt", b"Comment\0example");
+        *ancillary.last_mut().unwrap() ^= 1;
+        let mut bad = original[..33].to_vec();
+        bad.extend(ancillary);
+        bad.extend(&original[33..]);
+        assert!(chunks(&bad, 2, 2).is_err());
+        fs::write(&src, &bad).unwrap();
+        assert!(
+            save_copy(
+                &src,
+                &dst,
+                b(),
+                [4, 4],
+                &source_identity(&src).unwrap(),
+                &policy(),
+                &AtomicBool::new(false)
+            )
+            .is_err()
+        );
+        assert!(!dst.exists());
+        let mut trailing = original.clone();
+        trailing.push(0);
+        assert!(chunks(&trailing, 2, 2).is_err());
+        let mut nonempty_iend = original[..original.len() - 12].to_vec();
+        nonempty_iend.extend(png_chunk(b"IEND", &[42]));
+        assert!(chunks(&nonempty_iend, 2, 2).is_err());
+    }
+    #[test]
+    fn exif_rejects_raster_offsets_outside_thumbnail_and_excessive_data() {
+        for tag in [0x0111u16, 0x0117, 0x0144, 0x0145, 0x0201, 0x0202] {
+            let mut ex = vec![b'I', b'I', 42, 0, 8, 0, 0, 0, 1, 0];
+            ex.extend(tag.to_le_bytes());
+            ex.extend([4, 0, 1, 0, 0, 0, 24, 0, 0, 0]);
+            ex.extend([0, 0, 0, 0]);
+            assert!(
+                crop_metadata::rewrite_exif(&ex, 2, 2).is_err(),
+                "tag {tag:x}"
+            );
+        }
+        let mut too_many = vec![b'I', b'I', 42, 0, 8, 0, 0, 0];
+        too_many.extend(4097u16.to_le_bytes());
+        assert!(crop_metadata::rewrite_exif(&too_many, 2, 2).is_err());
+        assert!(crop_metadata::rewrite_exif(&vec![0; 1024 * 1024 + 1], 2, 2).is_err());
     }
 }

@@ -4,6 +4,10 @@ use anyhow::{Result, bail, ensure};
 // reject structures we cannot safely rewrite. IFD1 is removed and its JPEG
 // thumbnail is scrubbed only after checking it overlaps no referenced data.
 pub(crate) fn rewrite_exif(input: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
+    ensure!(
+        input.len() <= 1024 * 1024,
+        "Metadata EXIF jsou příliš velká"
+    );
     let mut out = input.to_vec();
     ensure!(out.len() >= 8, "Poškozená metadata EXIF");
     let le = match &out[..2] {
@@ -40,6 +44,7 @@ pub(crate) fn rewrite_exif(input: &[u8], width: u32, height: u32) -> Result<Vec<
     let mut protected = vec![(0usize, 8usize)];
     let mut thumbnail = None;
     let mut root_next = None;
+    let mut total_entries = 0usize;
     while let Some((ifd, is_thumbnail)) = todo.pop() {
         ensure!(
             ifd >= 8 && !visited.contains(&ifd) && visited.len() < 16,
@@ -47,6 +52,10 @@ pub(crate) fn rewrite_exif(input: &[u8], width: u32, height: u32) -> Result<Vec<
         );
         visited.push(ifd);
         let count = u16at(&out, ifd, le)? as usize;
+        total_entries = total_entries
+            .checked_add(count)
+            .ok_or_else(|| anyhow::anyhow!("Poškozený EXIF"))?;
+        ensure!(total_entries <= 4096, "Příliš mnoho položek EXIF");
         let end = ifd
             .checked_add(2)
             .and_then(|x| x.checked_add(count.checked_mul(12)?))
@@ -79,9 +88,13 @@ pub(crate) fn rewrite_exif(input: &[u8], width: u32, height: u32) -> Result<Vec<
                 ensure!(start >= 8 && stop <= out.len(), "Poškozený EXIF");
                 protected.push((start, stop));
             }
-            if is_thumbnail && (tag == 0x0111 || tag == 0x0117) {
-                bail!("Nepodporovaný typ náhledu EXIF");
-            }
+            // Raster storage through strips or tiles can hide another complete image
+            // anywhere in the TIFF. Only the JPEG thumbnail in IFD1 is supported.
+            ensure!(
+                !matches!(tag, 0x0111 | 0x0117 | 0x0144 | 0x0145)
+                    && (is_thumbnail || !matches!(tag, 0x0201 | 0x0202)),
+                "Nepodporovaný vložený obraz EXIF"
+            );
             if is_thumbnail && (tag == 0x0201 || tag == 0x0202) {
                 ensure!(kind == 4 && qty == 1, "Nepodporovaný náhled EXIF");
                 let value = u32at(&out, p + 8, le)? as usize;
@@ -154,15 +167,14 @@ pub(crate) fn rewrite_exif(input: &[u8], width: u32, height: u32) -> Result<Vec<
             }
         }
     }
-    for i in 0..protected.len() {
-        for j in i + 1..protected.len() {
-            let (a, b) = protected[i];
-            let (c, d) = protected[j];
-            ensure!(
-                b <= c || d <= a || (a == c && b == d),
-                "Překrývající se metadata EXIF"
-            );
-        }
+    protected.sort_unstable();
+    for pair in protected.windows(2) {
+        let (a, b) = pair[0];
+        let (c, d) = pair[1];
+        ensure!(
+            b <= c || (a == c && b == d),
+            "Překrývající se metadata EXIF"
+        );
     }
     if let Some((a, b)) = thumbnail {
         ensure!(
