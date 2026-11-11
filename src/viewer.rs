@@ -98,6 +98,17 @@ pub fn run() -> eframe::Result {
     let slide = args.first().is_some_and(|s| s == "--slideshow");
     let path = args.get(usize::from(slide)).map(PathBuf::from);
     let config = Settings::load();
+    let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
+    let media = media::Worker::start(policy.clone());
+    if !slide && let Some(p) = path.as_ref().filter(|p| crate::files::is_image(p)) {
+        // Filesystem resolution and the privacy check run on the worker, so a
+        // slow network metadata request cannot delay renderer initialization.
+        let _ = media.tx.send(media::Request {
+            id: 0,
+            path: p.clone(),
+            prefetch: vec![],
+        });
+    }
     let mut viewport = egui::ViewportBuilder::default()
         .with_fullscreen(config.fullscreen)
         .with_title(&crate::identity::app().display_name)
@@ -115,7 +126,7 @@ pub fn run() -> eframe::Result {
         &crate::identity::app().app_id,
         options,
         Box::new(move |cc| {
-            let mut app = Viewer::new(cc, path, slide, config);
+            let mut app = Viewer::new(cc, path, slide, config, policy, media);
             app.started = started;
             Ok(Box::new(app))
         }),
@@ -182,6 +193,7 @@ struct Viewer {
     resolving_source_orders: bool,
     started: Instant,
     first_drawn: bool,
+    first_photo_at: Option<Instant>,
     animation: Option<crate::animation::Stream>,
     animation_due: Instant,
     animation_count: u64,
@@ -192,6 +204,8 @@ impl Viewer {
         path: Option<PathBuf>,
         slide: bool,
         config: Settings,
+        policy: Arc<RwLock<privacy::PrivacySnapshot>>,
+        media: media::Worker,
     ) -> Self {
         if let (Some(state), Some(path)) = (
             &cc.wgpu_render_state,
@@ -214,8 +228,7 @@ impl Viewer {
         });
         let ui_zoom = config.ui_zoom.clamp(0.65, 2.5);
         ctx.set_zoom_factor(ui_zoom);
-        let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
-        let media = media::Worker::new(ctx.clone(), policy.clone());
+        media.attach_context(ctx.clone());
         let library = library::Worker::new(ctx.clone(), policy.clone());
         let deletion = crate::deletion::Worker::new(
             ctx.clone(),
@@ -293,6 +306,7 @@ impl Viewer {
             resolving_source_orders: false,
             started: Instant::now(),
             first_drawn: false,
+            first_photo_at: None,
             animation: None,
             animation_due: Instant::now(),
             animation_count: 0,
@@ -313,6 +327,18 @@ impl Viewer {
     }
     fn allowed(&self, p: &std::path::Path) -> bool {
         self.policy.read().is_ok_and(|s| s.allows(p))
+    }
+    fn restore_button_ready(&self, ctx: &egui::Context) -> bool {
+        if let Some(first_photo_at) = self.first_photo_at {
+            let remaining = Duration::from_millis(200).saturating_sub(first_photo_at.elapsed());
+            if !remaining.is_zero() {
+                ctx.request_repaint_after(remaining);
+                return false;
+            }
+        } else if self.busy || self.photo.is_some() {
+            return false;
+        }
+        true
     }
     fn finish_transition(&mut self) {
         self.transition = None;
@@ -2021,6 +2047,7 @@ impl eframe::App for Viewer {
             let visible = self.paint_photo(ui, rect);
             if !self.first_drawn && visible {
                 self.first_drawn = true;
+                self.first_photo_at = Some(Instant::now());
                 if let Some(path) = std::env::var_os("LUMENVIEW_METRICS") {
                     let _=std::fs::write(path,serde_json::json!({"first_drawable_ms":self.started.elapsed().as_secs_f64()*1000.0,"position":self.view.as_ref().map(|v|v.position),"total":self.view.as_ref().map(|v|v.total)}).to_string());
                 }
@@ -2066,7 +2093,7 @@ impl eframe::App for Viewer {
         }
         if self.overlay {
             self.toolbar(&ctx, rect)
-        } else {
+        } else if self.dialog != Dialog::None || self.restore_button_ready(&ctx) {
             egui::Area::new(egui::Id::unique("restore-ui"))
                 .anchor(egui::Align2::LEFT_TOP, [16.0, 16.0])
                 .show(&ctx, |ui| {

@@ -26,6 +26,7 @@ pub struct Ready {
 pub struct Worker {
     pub tx: mpsc::Sender<Request>,
     pub rx: mpsc::Receiver<Ready>,
+    context: Arc<RwLock<Option<egui::Context>>>,
 }
 fn load(path: &std::path::Path) -> anyhow::Result<Photo> {
     let time = Instant::now();
@@ -58,8 +59,15 @@ fn load(path: &std::path::Path) -> anyhow::Result<Photo> {
 }
 impl Worker {
     pub fn new(ctx: egui::Context, policy: Arc<RwLock<crate::privacy::PrivacySnapshot>>) -> Self {
+        let worker = Self::start(policy);
+        worker.attach_context(ctx);
+        worker
+    }
+    pub fn start(policy: Arc<RwLock<crate::privacy::PrivacySnapshot>>) -> Self {
         let (tx, requests) = mpsc::channel::<Request>();
         let (results, rx) = mpsc::channel();
+        let context = Arc::new(RwLock::new(None::<egui::Context>));
+        let worker_context = context.clone();
         std::thread::Builder::new()
             .name("photo-decoder".into())
             .spawn(move || {
@@ -69,6 +77,7 @@ impl Worker {
                     while let Ok(new) = requests.try_recv() {
                         request = new;
                     }
+                    request.path = request.path.canonicalize().unwrap_or(request.path);
                     if !policy.read().is_ok_and(|p| p.allows(&request.path)) {
                         cache.clear();
                         continue;
@@ -106,7 +115,11 @@ impl Worker {
                     {
                         break;
                     }
-                    ctx.request_repaint();
+                    if let Ok(context) = worker_context.read()
+                        && let Some(ctx) = context.as_ref()
+                    {
+                        ctx.request_repaint();
+                    }
                     for path in request.prefetch {
                         if let Ok(new) = requests.try_recv() {
                             pending = Some(new);
@@ -137,6 +150,81 @@ impl Worker {
                 }
             })
             .expect("photo worker");
-        Self { tx, rx }
+        Self { tx, rx, context }
+    }
+    pub fn attach_context(&self, ctx: egui::Context) {
+        if let Ok(mut context) = self.context.write() {
+            *context = Some(ctx.clone());
+        }
+        // A result may have arrived before the context was attached.
+        ctx.request_repaint();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn worker_buffers_before_context_and_reuses_prime_cache() {
+        let dir = std::env::temp_dir().join(format!(
+            "atom-media-test-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let private_dir = dir.join("private");
+        std::fs::create_dir_all(&private_dir).unwrap();
+        let path = private_dir.join("photo.png");
+        image::RgbaImage::new(2, 2).save(&path).unwrap();
+        let public = dir.join("public.png");
+        image::RgbaImage::new(2, 2).save(&public).unwrap();
+        let policy = Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+            folders: vec![private_dir],
+            unlocked: false,
+        }));
+        let worker = Worker::start(policy.clone());
+        let request = |id| Request {
+            id,
+            path: path.clone(),
+            prefetch: vec![],
+        };
+        worker.tx.send(request(0)).unwrap();
+        assert!(worker.rx.recv_timeout(Duration::from_millis(100)).is_err());
+        // A public request establishes that the worker has passed the locked request.
+        worker
+            .tx
+            .send(Request {
+                id: 99,
+                path: public,
+                prefetch: vec![],
+            })
+            .unwrap();
+        assert_eq!(
+            worker.rx.recv_timeout(Duration::from_secs(5)).unwrap().id,
+            99
+        );
+        policy.write().unwrap().unlocked = true;
+        worker.tx.send(request(1)).unwrap();
+        let first = worker
+            .rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .photo
+            .unwrap();
+        worker.attach_context(egui::Context::default());
+        worker.tx.send(request(2)).unwrap();
+        let second = worker
+            .rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .photo
+            .unwrap();
+        assert!(Arc::ptr_eq(&first, &second));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
