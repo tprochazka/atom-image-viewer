@@ -227,6 +227,9 @@ struct Viewer {
     animation: Option<crate::animation::Stream>,
     animation_due: Instant,
     animation_count: u64,
+    motion_probe: Option<crate::motion_probe::Probe>,
+    motion_workload: Option<crate::motion_probe::Workload>,
+    motion_alternate: Option<egui::TextureHandle>,
 }
 impl Viewer {
     fn new(
@@ -359,6 +362,9 @@ impl Viewer {
             animation: None,
             animation_due: Instant::now(),
             animation_count: 0,
+            motion_probe: crate::motion_probe::Probe::from_env(),
+            motion_workload: None,
+            motion_alternate: None,
         };
         app.descending = app.config.descending;
         app.sort = Sort::ALL
@@ -497,27 +503,49 @@ impl Viewer {
         let Some((texture, photo)) = self.texture.as_ref().zip(self.photo.as_ref()) else {
             return false;
         };
-        let sample = self
-            .transition
-            .as_ref()
-            .map(|t| {
-                motion::sample(
-                    t.style,
-                    motion::elapsed_progress(
-                        t.started.elapsed(),
-                        u64::from(self.config.transition_ms.clamp(100, 1000)),
-                    ),
-                    t.direction,
-                    t.opening,
-                    self.config.reduce_motion,
-                )
-            })
-            .unwrap_or_else(|| motion::sample(TransitionStyle::None, 1.0, 1, false, true));
+        let sample = self.motion_workload.map(|w| w.sample).unwrap_or_else(|| {
+            self.transition
+                .as_ref()
+                .map(|t| {
+                    motion::sample(
+                        t.style,
+                        motion::elapsed_progress(
+                            t.started.elapsed(),
+                            u64::from(self.config.transition_ms.clamp(100, 1000)),
+                        ),
+                        t.direction,
+                        t.opening,
+                        self.config.reduce_motion,
+                    )
+                })
+                .unwrap_or_else(|| motion::sample(TransitionStyle::None, 1.0, 1, false, true))
+        });
+        if self.motion_workload.is_some_and(|w| w.two_layers) {
+            let rect = Self::photo_rect(
+                viewport,
+                photo.original,
+                ui.ctx().pixels_per_point(),
+                true,
+                1.0,
+                Vec2::ZERO,
+            );
+            Self::paint_layer(
+                ui.painter(),
+                viewport,
+                texture,
+                rect,
+                sample.old_alpha,
+                1.0,
+                sample.old_offset,
+                sample.opaque_planes,
+                false,
+            );
+        }
         if let Some(previous) = self
             .transition
             .as_ref()
             .and_then(|t| t.previous.as_ref())
-            .filter(|p| self.allowed(&p.path))
+            .filter(|p| self.motion_workload.is_none() && self.allowed(&p.path))
         {
             let rect = Self::photo_rect(
                 viewport,
@@ -539,30 +567,56 @@ impl Viewer {
                 false,
             );
         }
-        let rect = Self::photo_rect(
-            viewport,
-            photo.original,
-            ui.ctx().pixels_per_point(),
-            self.fit,
-            self.zoom,
-            self.pan,
-        );
+        let rect = if let Some(w) = self.motion_workload {
+            let base = Self::photo_rect(
+                viewport,
+                photo.original,
+                ui.ctx().pixels_per_point(),
+                true,
+                1.0,
+                Vec2::ZERO,
+            );
+            egui::Rect::from_center_size(
+                base.center()
+                    + Vec2::new(
+                        w.pan_fraction[0] * viewport.width(),
+                        w.pan_fraction[1] * viewport.height(),
+                    ),
+                base.size() * w.zoom_factor,
+            )
+        } else {
+            Self::photo_rect(
+                viewport,
+                photo.original,
+                ui.ctx().pixels_per_point(),
+                self.fit,
+                self.zoom,
+                self.pan,
+            )
+        };
         Self::paint_layer(
             ui.painter(),
             viewport,
-            texture,
+            if self.motion_workload.is_some_and(|w| w.two_layers) {
+                self.motion_alternate.as_ref().unwrap_or(texture)
+            } else {
+                texture
+            },
             rect,
             sample.new_alpha,
             sample.new_scale,
             sample.new_offset,
             sample.opaque_planes,
-            self.transition.as_ref().is_some_and(|t| {
-                !t.opening
-                    && matches!(
-                        t.style,
-                        TransitionStyle::CrossFade | TransitionStyle::FadeZoom
-                    )
-            }),
+            self.motion_workload
+                .is_some_and(|w| w.two_layers && !w.sample.opaque_planes)
+                || self.motion_workload.is_none()
+                    && self.transition.as_ref().is_some_and(|t| {
+                        !t.opening
+                            && matches!(
+                                t.style,
+                                TransitionStyle::CrossFade | TransitionStyle::FadeZoom
+                            )
+                    }),
         );
         sample.new_alpha > 0.0
     }
@@ -2062,6 +2116,10 @@ if Instant::now()<self.retry_at{ui.label("Před dalším pokusem chvíli vyčkej
 }
 impl eframe::App for Viewer {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let probe_clock = self
+            .motion_probe
+            .as_ref()
+            .map(|_| crate::motion_probe::clock());
         if self.ui_frames == 0 {
             crate::startup_profile::mark("first_ui_begin");
         }
@@ -2071,6 +2129,44 @@ impl eframe::App for Viewer {
         let ctx = ui.ctx().clone();
         self.drain();
         self.tick_transition();
+        if self.motion_probe.is_some() && self.motion_alternate.is_none() {
+            if let Some(pixels) = &self.displayed_pixels {
+                let mut alternate = (**pixels).clone();
+                for pixel in &mut alternate.pixels {
+                    *pixel = Color32::from_rgba_unmultiplied(
+                        255 - pixel.r(),
+                        255 - pixel.g(),
+                        255 - pixel.b(),
+                        pixel.a(),
+                    );
+                }
+                self.motion_alternate = Some(ctx.load_texture(
+                    "motion-benchmark-alternate",
+                    alternate,
+                    egui::TextureOptions::LINEAR,
+                ));
+            }
+        }
+        let probe_frame =
+            self.motion_probe
+                .as_mut()
+                .zip(probe_clock)
+                .and_then(|(p, (now, unix_us, qpc))| {
+                    p.begin(
+                        self.texture.is_some()
+                            && self.photo.is_some()
+                            && self.motion_alternate.is_some()
+                            && !self.busy,
+                        now,
+                        unix_us,
+                        qpc,
+                    )
+                });
+        self.motion_workload =
+            probe_frame.map(|(_, elapsed, _, _, _)| crate::motion_probe::workload(elapsed));
+        if self.motion_probe.as_ref().is_some_and(|p| p.active()) {
+            ctx.request_repaint();
+        }
         if self.dialog != Dialog::Slideshow {
             self.progress_dialog_open = false;
         }
@@ -2216,6 +2312,14 @@ impl eframe::App for Viewer {
         }
         if self.playing || self.busy {
             ctx.request_repaint_after(Duration::from_millis(30));
+        }
+        if let (Some(probe), Some((started, elapsed, phase, unix_us, qpc_ticks))) =
+            (&mut self.motion_probe, probe_frame)
+        {
+            probe.end(started, elapsed, phase, unix_us, qpc_ticks);
+            if probe.finished() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
         }
     }
 }
