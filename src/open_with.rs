@@ -158,7 +158,7 @@ mod platform {
             }
             unsafe {
                 SelectObject(dc, old);
-                DeleteObject(HGDIOBJ(bitmap.0));
+                let _ = DeleteObject(HGDIOBJ(bitmap.0));
             }
             repair_missing_alpha(&mut rgba);
             drawn.then(|| eframe::egui::ColorImage::from_rgba_premultiplied([32, 32], &rgba))
@@ -166,7 +166,7 @@ mod platform {
             None
         };
         unsafe {
-            DeleteDC(dc);
+            let _ = DeleteDC(dc);
             let _ = DestroyIcon(icon);
         }
         result

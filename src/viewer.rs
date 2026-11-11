@@ -1941,6 +1941,7 @@ impl Viewer {
                                         self.open_with_error = None;
                                         let send = self.send.clone();
                                         let ctx = ctx.clone();
+                                        let path = path.clone();
                                         std::thread::spawn(move || {
                                             let result = crate::open_with::enumerate(&path);
                                             let _ = send.send(Event::OpenWithListed(path, result));

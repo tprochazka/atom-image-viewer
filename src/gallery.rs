@@ -1,230 +1,645 @@
 //! Bounded asynchronous gallery access. Filesystem, privacy and SQLite stay off UI.
 use crate::{catalog::Catalog, privacy::PrivacySnapshot};
 use eframe::egui;
-use std::{path::PathBuf, sync::{mpsc, Arc, RwLock}};
+use std::{
+    path::PathBuf,
+    sync::{Arc, RwLock, mpsc},
+};
 pub const PAGE_SIZE: u64 = 128;
 pub const MAX_PAGES: u64 = 3;
 #[derive(Clone)]
-pub enum Source { Paths(Arc<Vec<PathBuf>>), Catalogs(Vec<PathBuf>) }
+pub enum Source {
+    Paths(Arc<Vec<PathBuf>>),
+    Catalogs(Vec<PathBuf>),
+}
 #[derive(Clone)]
-pub struct Item { pub index: u64, pub path: PathBuf, pub root: Option<PathBuf>, pub source_position: u64 }
-pub struct Page { pub generation: u64, pub start: u64, pub total: u64, pub current: Option<u64>, pub items: Vec<Item>, pub unavailable: usize }
-pub struct Request { pub revision:u64, pub generation: u64, pub start: u64, pub pages: u64, pub source: Source, pub current: Option<PathBuf> }
-pub struct Reply { pub revision:u64, pub generation: u64, pub result: Result<Page, String> }
-pub struct Worker { pub tx: mpsc::Sender<Request>, pub rx: mpsc::Receiver<Reply> }
-fn allowed(policy: &RwLock<PrivacySnapshot>, path: &std::path::Path) -> bool { policy.read().is_ok_and(|p| p.allows(path)) }
-enum OpenSource { Paths(Arc<Vec<PathBuf>>), Catalogs(Vec<(PathBuf, Catalog)>) }
-struct OpenGallery { generation: u64, source: OpenSource, total: u64, current: Option<u64>, current_path: Option<PathBuf>, unavailable: usize }
+pub struct Item {
+    pub index: u64,
+    pub path: PathBuf,
+    pub root: Option<PathBuf>,
+    pub source_position: u64,
+}
+pub struct Page {
+    pub generation: u64,
+    pub start: u64,
+    pub total: u64,
+    pub current: Option<u64>,
+    pub items: Vec<Item>,
+    pub unavailable: usize,
+}
+pub struct Request {
+    pub revision: u64,
+    pub generation: u64,
+    pub start: u64,
+    pub pages: u64,
+    pub source: Source,
+    pub current: Option<PathBuf>,
+}
+pub struct Reply {
+    pub revision: u64,
+    pub generation: u64,
+    pub result: Result<Page, String>,
+}
+pub struct Worker {
+    pub tx: mpsc::Sender<Request>,
+    pub rx: mpsc::Receiver<Reply>,
+}
+fn allowed(policy: &RwLock<PrivacySnapshot>, path: &std::path::Path) -> bool {
+    policy.read().is_ok_and(|p| p.allows(path))
+}
+enum OpenSource {
+    Paths(Arc<Vec<PathBuf>>),
+    Catalogs(Vec<(PathBuf, Catalog)>),
+}
+struct OpenGallery {
+    generation: u64,
+    source: OpenSource,
+    total: u64,
+    current: Option<u64>,
+    current_path: Option<PathBuf>,
+    unavailable: usize,
+}
 impl OpenGallery {
- fn open(r: &Request, policy: &RwLock<PrivacySnapshot>) -> anyhow::Result<Self> {
-  let mut total = 0; let mut current = None; let mut unavailable = 0;
-  let source = match &r.source {
-   Source::Paths(paths) => {
-    total = paths.len() as u64;
-    current = r.current.as_ref().and_then(|p| paths.iter().position(|v| v == p)).map(|v| v as u64);
-    OpenSource::Paths(paths.clone())
-   }
-   Source::Catalogs(roots) => {
-    let mut catalogs = vec![];
-    for root in roots {
-     if !allowed(policy, root) { continue; }
-     match Catalog::open(root) {
-      Ok(db) => {
-       if current.is_none() && let Some(path) = &r.current && let Some(pos) = db.position_of(path)? { current = Some(total + pos); }
-       total += db.len(); catalogs.push((root.clone(), db));
-      }
-      Err(_) => unavailable += 1,
-     }
+    fn open(r: &Request, policy: &RwLock<PrivacySnapshot>) -> anyhow::Result<Self> {
+        let mut total = 0;
+        let mut current = None;
+        let mut unavailable = 0;
+        let source = match &r.source {
+            Source::Paths(paths) => {
+                total = paths.len() as u64;
+                current = r
+                    .current
+                    .as_ref()
+                    .and_then(|p| paths.iter().position(|v| v == p))
+                    .map(|v| v as u64);
+                OpenSource::Paths(paths.clone())
+            }
+            Source::Catalogs(roots) => {
+                let mut catalogs = vec![];
+                for root in roots {
+                    if !allowed(policy, root) {
+                        continue;
+                    }
+                    match Catalog::open(root) {
+                        Ok(db) => {
+                            if current.is_none()
+                                && let Some(path) = &r.current
+                                && let Some(pos) = db.position_of(path)?
+                            {
+                                current = Some(total + pos);
+                            }
+                            total += db.len();
+                            catalogs.push((root.clone(), db));
+                        }
+                        Err(_) => unavailable += 1,
+                    }
+                }
+                OpenSource::Catalogs(catalogs)
+            }
+        };
+        Ok(Self {
+            generation: r.generation,
+            source,
+            total,
+            current,
+            current_path: r.current.clone(),
+            unavailable,
+        })
     }
-    OpenSource::Catalogs(catalogs)
-   }
-  };
-  Ok(Self { generation: r.generation, source, total, current, current_path:r.current.clone(), unavailable })
- }
- fn update_current(&mut self, path: Option<&PathBuf>) -> anyhow::Result<()> {
-  if self.current_path.as_ref()==path {return Ok(())}
-  self.current_path=path.cloned(); self.current=None;
-  let Some(path)=path else {return Ok(())};
-  match &self.source {
-   OpenSource::Paths(paths) => self.current=paths.iter().position(|p|p==path).map(|n|n as u64),
-   OpenSource::Catalogs(catalogs) => {let mut base=0;for (_,db) in catalogs {if let Some(pos)=db.position_of(path)? {self.current=Some(base+pos);break} base+=db.len();}}
-  }
-  Ok(())
- }
- fn page(&self, r: &Request, policy: &RwLock<PrivacySnapshot>) -> anyhow::Result<Page> {
-  let start = r.start / PAGE_SIZE * PAGE_SIZE;
-  let end = start.saturating_add(PAGE_SIZE * r.pages.clamp(1, MAX_PAGES)).min(self.total);
-  let mut page = Page { generation: r.generation, start, total: self.total, current: self.current, items: vec![], unavailable: self.unavailable };
-  match &self.source {
-   OpenSource::Paths(paths) => for i in start..end {
-    let path = &paths[i as usize];
-    if allowed(policy, path) { page.items.push(Item { index:i, path:path.clone(), root:None, source_position:i }); }
-   },
-   OpenSource::Catalogs(catalogs) => {
-    let mut base = 0;
-    for (root, db) in catalogs {
-     let next = base + db.len();
-     if allowed(policy, root) { for i in start.max(base)..end.min(next) {
-      let pos = i - base;
-      if let Some(path) = db.get(pos)? && allowed(policy, &path) { page.items.push(Item { index:i, path, root:Some(root.clone()), source_position:pos }); }
-     }}
-     base = next;
+    fn update_current(&mut self, path: Option<&PathBuf>) -> anyhow::Result<()> {
+        if self.current_path.as_ref() == path {
+            return Ok(());
+        }
+        self.current_path = path.cloned();
+        self.current = None;
+        let Some(path) = path else { return Ok(()) };
+        match &self.source {
+            OpenSource::Paths(paths) => {
+                self.current = paths.iter().position(|p| p == path).map(|n| n as u64)
+            }
+            OpenSource::Catalogs(catalogs) => {
+                let mut base = 0;
+                for (_, db) in catalogs {
+                    if let Some(pos) = db.position_of(path)? {
+                        self.current = Some(base + pos);
+                        break;
+                    }
+                    base += db.len();
+                }
+            }
+        }
+        Ok(())
     }
-   }
-  }
-  Ok(page)
- }
+    fn page(&self, r: &Request, policy: &RwLock<PrivacySnapshot>) -> anyhow::Result<Page> {
+        let start = r.start / PAGE_SIZE * PAGE_SIZE;
+        let end = start
+            .saturating_add(PAGE_SIZE * r.pages.clamp(1, MAX_PAGES))
+            .min(self.total);
+        let mut page = Page {
+            generation: r.generation,
+            start,
+            total: self.total,
+            current: self.current,
+            items: vec![],
+            unavailable: self.unavailable,
+        };
+        match &self.source {
+            OpenSource::Paths(paths) => {
+                for i in start..end {
+                    let path = &paths[i as usize];
+                    if allowed(policy, path) {
+                        page.items.push(Item {
+                            index: i,
+                            path: path.clone(),
+                            root: None,
+                            source_position: i,
+                        });
+                    }
+                }
+            }
+            OpenSource::Catalogs(catalogs) => {
+                let mut base = 0;
+                for (root, db) in catalogs {
+                    let next = base + db.len();
+                    if allowed(policy, root) {
+                        for i in start.max(base)..end.min(next) {
+                            let pos = i - base;
+                            if let Some(path) = db.get(pos)?
+                                && allowed(policy, &path)
+                            {
+                                page.items.push(Item {
+                                    index: i,
+                                    path,
+                                    root: Some(root.clone()),
+                                    source_position: pos,
+                                });
+                            }
+                        }
+                    }
+                    base = next;
+                }
+            }
+        }
+        Ok(page)
+    }
 }
 impl Worker {
- pub fn new(ctx: egui::Context, policy: Arc<RwLock<PrivacySnapshot>>) -> Self {
-  let (tx, commands) = mpsc::channel::<Request>(); let (replies, rx) = mpsc::channel();
-  std::thread::Builder::new().name("gallery-pages".into()).spawn(move || {
-   let mut open: Option<OpenGallery> = None;
-   while let Ok(mut r) = commands.recv() {
-    while let Ok(next) = commands.try_recv() { r = next; }
-    let result = (|| -> anyhow::Result<Page> {
-     if open.as_ref().is_none_or(|s| s.generation != r.generation) { open = Some(OpenGallery::open(&r, &policy)?); }
-     open.as_mut().unwrap().update_current(r.current.as_ref())?;
-     open.as_ref().unwrap().page(&r, &policy)
-    })().map_err(|e| e.to_string());
-    if replies.send(Reply { revision:r.revision, generation:r.generation, result }).is_err() { break; }
-    ctx.request_repaint();
-   }
-  }).expect("gallery worker");
-  Self { tx, rx }
- }
+    pub fn new(ctx: egui::Context, policy: Arc<RwLock<PrivacySnapshot>>) -> Self {
+        let (tx, commands) = mpsc::channel::<Request>();
+        let (replies, rx) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("gallery-pages".into())
+            .spawn(move || {
+                let mut open: Option<OpenGallery> = None;
+                while let Ok(mut r) = commands.recv() {
+                    while let Ok(next) = commands.try_recv() {
+                        r = next;
+                    }
+                    let result = (|| -> anyhow::Result<Page> {
+                        if open.as_ref().is_none_or(|s| s.generation != r.generation) {
+                            open = Some(OpenGallery::open(&r, &policy)?);
+                        }
+                        open.as_mut().unwrap().update_current(r.current.as_ref())?;
+                        open.as_ref().unwrap().page(&r, &policy)
+                    })()
+                    .map_err(|e| e.to_string());
+                    if replies
+                        .send(Reply {
+                            revision: r.revision,
+                            generation: r.generation,
+                            result,
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                    ctx.request_repaint();
+                }
+            })
+            .expect("gallery worker");
+        Self { tx, rx }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Context { Folder, Favorites, Slideshow }
-pub struct State {
- pub context: Context, pub expanded: bool, pub generation:u64, pub source: Option<Source>,
- worker: Option<Worker>, thumbnails: Option<crate::thumbnails::Worker>,
- page: Option<Page>, requested: Option<(u64,u64)>, thumb_batch: Vec<(PathBuf,u32)>,
- textures: std::collections::HashMap<PathBuf, egui::TextureHandle>,
- pub selection: Option<u64>, center: bool, columns:u64, item_focused:bool, recenter_current:bool, revision:u64, policy_identity: Option<(bool, Vec<PathBuf>)>,
+pub enum Context {
+    Folder,
+    Favorites,
+    Slideshow,
 }
-impl Default for State { fn default() -> Self { Self { context:Context::Folder, expanded:false, generation:0, source:None, worker:None, thumbnails:None, page:None, requested:None, thumb_batch:vec![], textures:Default::default(), selection:None, center:false, columns:1, item_focused:false, recenter_current:false, revision:0, policy_identity:None } } }
+pub struct State {
+    pub context: Context,
+    pub expanded: bool,
+    pub generation: u64,
+    pub source: Option<Source>,
+    worker: Option<Worker>,
+    thumbnails: Option<crate::thumbnails::Worker>,
+    page: Option<Page>,
+    requested: Option<(u64, u64)>,
+    thumb_batch: Vec<(PathBuf, u32)>,
+    textures: std::collections::HashMap<PathBuf, egui::TextureHandle>,
+    pub selection: Option<u64>,
+    center: bool,
+    columns: u64,
+    item_focused: bool,
+    recenter_current: bool,
+    revision: u64,
+    policy_identity: Option<(bool, Vec<PathBuf>)>,
+}
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            context: Context::Folder,
+            expanded: false,
+            generation: 0,
+            source: None,
+            worker: None,
+            thumbnails: None,
+            page: None,
+            requested: None,
+            thumb_batch: vec![],
+            textures: Default::default(),
+            selection: None,
+            center: false,
+            columns: 1,
+            item_focused: false,
+            recenter_current: false,
+            revision: 0,
+            policy_identity: None,
+        }
+    }
+}
 impl State {
- pub fn sync_policy(&mut self, policy:&Arc<RwLock<PrivacySnapshot>>) -> bool {
-  let identity=policy.read().ok().map(|p|(p.unlocked,p.folders.clone()));
-  if identity!=self.policy_identity {self.policy_identity=identity;self.invalidate();return true;}
-  false
- }
- pub fn invalidate(&mut self) {
-  self.generation=self.generation.wrapping_add(1); self.page=None; self.source=None; self.requested=None;
-  self.selection=None; self.center=true; self.thumb_batch.clear(); self.textures.clear();
-  if let Some(t)=&mut self.thumbnails { t.request(self.generation, vec![]); }
- }
- pub fn set_current(&mut self, path:Option<&PathBuf>) {
-  self.requested=None;
-  if let Some(index)=self.page.as_ref().and_then(|p|p.items.iter().find(|item|Some(&item.path)==path)).map(|item|item.index) {
-   self.selection=Some(index);self.center=true;self.recenter_current=false;
-  } else {self.recenter_current=true;}
- }
- pub fn set_source(&mut self, source:Source) { self.source=Some(source); self.requested=None; self.center=true; }
- fn fetch(&mut self, ctx:&egui::Context, policy:&Arc<RwLock<PrivacySnapshot>>, start:u64, pages:u64, current:Option<PathBuf>) {
-  let Some(source)=self.source.clone() else { return };
-  let request=(start/PAGE_SIZE*PAGE_SIZE,pages.clamp(1,MAX_PAGES));
-  if self.requested==Some(request) { return; }
-  let worker=self.worker.get_or_insert_with(||Worker::new(ctx.clone(),policy.clone()));
-  self.revision=self.revision.wrapping_add(1);
-  let _=worker.tx.send(Request {revision:self.revision,generation:self.generation,start:request.0,pages:request.1,source,current}); self.requested=Some(request);
- }
- pub fn poll(&mut self,ctx:&egui::Context,policy:&Arc<RwLock<PrivacySnapshot>>) {
-  if let Some(worker)=&self.worker { while let Ok(reply)=worker.rx.try_recv() {
-   if reply.generation!=self.generation || reply.revision!=self.revision {continue}
-   if let Ok(page)=reply.result {
-    if self.recenter_current && page.current.is_some() {self.selection=page.current;self.center=true;self.recenter_current=false;} else if self.selection.is_none() {self.selection=page.current.or((page.total>0).then_some(0));}
-    self.page=Some(page);
-   }
-  }}
-  if let Some(t)=&mut self.thumbnails {while let Some(r)=t.poll() {
-   if r.generation==self.generation && self.thumb_batch.iter().any(|(p,_)|p==&r.path) && let Ok(image)=r.image {
-    let tex=ctx.load_texture(format!("gallery-{}-{}",self.generation,self.textures.len()),(*image).clone(),egui::TextureOptions::LINEAR);
-    self.textures.insert(r.path,tex);
-   }
-  }}
-  // Merely compare snapshots in the UI; all path checks are on workers.
-  let _=policy;
- }
- pub fn key(&mut self, ctx:&egui::Context) -> Option<Item> {
-  if !self.expanded || !self.item_focused {return None}
-  let Some(page)=&self.page else {return None};
-  let mut index=self.selection.unwrap_or(0);
-  if ctx.input(|i|i.key_pressed(egui::Key::ArrowLeft)){index=index.saturating_sub(1);}
-  if ctx.input(|i|i.key_pressed(egui::Key::ArrowRight)){index=index.saturating_add(1).min(page.total.saturating_sub(1));}
-  if ctx.input(|i|i.key_pressed(egui::Key::ArrowUp)){index=index.saturating_sub(self.columns);}
-  if ctx.input(|i|i.key_pressed(egui::Key::ArrowDown)){index=index.saturating_add(self.columns).min(page.total.saturating_sub(1));}
-  if self.selection!=Some(index){self.selection=Some(index);self.center=true;}
-  if ctx.input(|i|i.key_pressed(egui::Key::Enter)){return page.items.iter().find(|item|item.index==index).cloned();}
-  None
- }
- pub fn show(&mut self, ctx:&egui::Context, policy:&Arc<RwLock<PrivacySnapshot>>, current:Option<PathBuf>) -> (Option<Item>, Option<Context>) {
-  self.poll(ctx,policy);
-  if self.source.is_none() { return (None,None); }
-  if self.page.is_none() { self.fetch(ctx,policy,0,1,current.clone()); }
-  let mut chosen=None; let mut context_change=None; let mut viewport=(0u64,1u64); let mut batch=Vec::new();
-  let full=self.expanded;
-  egui::Area::new(egui::Id::new("gallery-panel")).order(egui::Order::Foreground)
-   .anchor(egui::Align2::CENTER_BOTTOM,[0.0,0.0]).show(ctx,|ui| {
-    let width=ctx.content_rect().width(); let height=if full {(ctx.content_rect().height()-40.0).max(160.0)} else {140.0};
-    egui::Frame::new().fill(egui::Color32::from_black_alpha(238)).show(ui,|ui| {
-     ui.set_min_size(egui::vec2(width,height)); ui.set_max_size(egui::vec2(width,height));
-     ui.interact(egui::Rect::from_min_size(ui.min_rect().min,egui::vec2(width,height)),egui::Id::new("gallery-background"),egui::Sense::click());
-     ui.horizontal(|ui| {
-      for (kind,label) in [(Context::Folder,"Aktivní složka"),(Context::Favorites,"Oblíbené"),(Context::Slideshow,"Slideshow")] {
-       if ui.selectable_label(self.context==kind,label).on_hover_text(if kind==Context::Slideshow {"Zapnuté zdroje s kladnou váhou, v pořadí zdrojů"} else {label}).clicked() && self.context!=kind {context_change=Some(kind);}
-      }
-      if self.context==Context::Slideshow {ui.label("Zapnuté zdroje s kladnou váhou · pořadí podle zdrojů");}
-      if ui.button(if full {"Zpět k fotografii"} else {"Galerie"}).clicked(){self.expanded=!full;self.center=true;}
-      if let Some(page)=&self.page {ui.label(format!("{} položek",page.total));if page.unavailable>0 {ui.label(format!("{} nedostupných indexů",page.unavailable));}}
-     });
-     let Some(page)=&self.page else {ui.label("Načítání…");return};
-     let total=page.total; let columns=if full {((width/165.0).floor() as u64).clamp(1,12)} else {total.max(1)};
-     self.columns=columns;
-     let cell=if full {egui::vec2(155.0,140.0)} else {egui::vec2(112.0,96.0)};
-     let step=if full {egui::vec2(165.0,150.0)} else {egui::vec2(122.0,106.0)};
-     let rows=if full {(total+columns-1)/columns} else {1};
-     let mut scroll=if full {egui::ScrollArea::vertical()} else {egui::ScrollArea::horizontal()};
-     if self.center && let Some(index)=self.selection {
-      if full {scroll=scroll.vertical_scroll_offset(((index/columns) as f32*step.y-height/2.0).max(0.0));}
-      else {scroll=scroll.horizontal_scroll_offset((index as f32*step.x-width/2.0).max(0.0));}
-      self.center=false;
-     }
-     self.item_focused=false;
-     scroll.id_salt(if full {"gallery-grid"} else {"gallery-strip"}).show_viewport(ui,|ui,vis| {
-      let content=if full {egui::vec2(width,rows as f32*step.y)} else {egui::vec2(total as f32*step.x,step.y)};
-      let (all,_)=ui.allocate_exact_size(content,egui::Sense::hover());
-      let (first,last)=if full {(((vis.min.y/step.y).floor().max(0.0) as u64).saturating_sub(1)*columns, (((vis.max.y/step.y).ceil() as u64+1)*columns).min(total))}
-       else {(((vis.min.x/step.x).floor().max(0.0) as u64).saturating_sub(1), (vis.max.x/step.x).ceil() as u64+1)};
-      let first=first.min(total);let last=last.min(total);let start=first/PAGE_SIZE*PAGE_SIZE;
-      viewport=(start,((last.saturating_sub(start)+PAGE_SIZE-1)/PAGE_SIZE).clamp(1,MAX_PAGES));
-      for item in page.items.iter().filter(|v|v.index>=first && v.index<last).take(128) {
-       let (x,y)=if full {(item.index%columns,item.index/columns)} else {(item.index,0)};
-       let rect=egui::Rect::from_min_size(all.min+egui::vec2(x as f32*step.x,y as f32*step.y),cell);
-       let response=ui.put(rect,egui::Button::new(format!("Fotografie {}",item.index+1)).frame(false));
-       if response.gained_focus() {self.selection=Some(item.index);}
-       self.item_focused |= response.has_focus();
-       ui.painter().rect_filled(rect,4.0,egui::Color32::from_gray(35));
-       if let Some(tex)=self.textures.get(&item.path) {
-        let size=tex.size_vec2(); let scale=(rect.width()/size.x).min(rect.height()/size.y);
-        let fitted=egui::Rect::from_center_size(rect.center(),size*scale);
-        ui.painter().image(tex.id(),fitted,egui::Rect::from_min_max(egui::Pos2::ZERO,egui::pos2(1.0,1.0)),egui::Color32::WHITE);
-       }
-       if self.selection==Some(item.index) {ui.painter().rect_stroke(rect,4.0,egui::Stroke::new(2.0,egui::Color32::GOLD),egui::StrokeKind::Inside);}
-       if response.clicked(){self.selection=Some(item.index);chosen=Some(item.clone());}
-       batch.push((item.path.clone(),if full {256} else {128}));
-      }
-     });
-    });
-   });
-  self.fetch(ctx,policy,viewport.0,viewport.1,current);
-  if batch!=self.thumb_batch {
-   self.textures.retain(|path,_|batch.iter().any(|(p,_)|p==path));
-   self.thumb_batch=batch.clone();
-   self.thumbnails.get_or_insert_with(||crate::thumbnails::Worker::new(ctx.clone(),policy.clone())).request(self.generation,batch);
-  }
-  (chosen,context_change)
- }
+    pub fn sync_policy(&mut self, policy: &Arc<RwLock<PrivacySnapshot>>) -> bool {
+        let identity = policy.read().ok().map(|p| (p.unlocked, p.folders.clone()));
+        if identity != self.policy_identity {
+            self.policy_identity = identity;
+            self.invalidate();
+            return true;
+        }
+        false
+    }
+    pub fn invalidate(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.page = None;
+        self.source = None;
+        self.requested = None;
+        self.selection = None;
+        self.center = true;
+        self.thumb_batch.clear();
+        self.textures.clear();
+        if let Some(t) = &mut self.thumbnails {
+            t.request(self.generation, vec![]);
+        }
+    }
+    pub fn set_current(&mut self, path: Option<&PathBuf>) {
+        self.requested = None;
+        if let Some(index) = self
+            .page
+            .as_ref()
+            .and_then(|p| p.items.iter().find(|item| Some(&item.path) == path))
+            .map(|item| item.index)
+        {
+            self.selection = Some(index);
+            self.center = true;
+            self.recenter_current = false;
+        } else {
+            self.recenter_current = true;
+        }
+    }
+    pub fn set_source(&mut self, source: Source) {
+        self.source = Some(source);
+        self.requested = None;
+        self.center = true;
+    }
+    fn fetch(
+        &mut self,
+        ctx: &egui::Context,
+        policy: &Arc<RwLock<PrivacySnapshot>>,
+        start: u64,
+        pages: u64,
+        current: Option<PathBuf>,
+    ) {
+        let Some(source) = self.source.clone() else {
+            return;
+        };
+        let request = (start / PAGE_SIZE * PAGE_SIZE, pages.clamp(1, MAX_PAGES));
+        if self.requested == Some(request) {
+            return;
+        }
+        let worker = self
+            .worker
+            .get_or_insert_with(|| Worker::new(ctx.clone(), policy.clone()));
+        self.revision = self.revision.wrapping_add(1);
+        let _ = worker.tx.send(Request {
+            revision: self.revision,
+            generation: self.generation,
+            start: request.0,
+            pages: request.1,
+            source,
+            current,
+        });
+        self.requested = Some(request);
+    }
+    pub fn poll(&mut self, ctx: &egui::Context, policy: &Arc<RwLock<PrivacySnapshot>>) {
+        if let Some(worker) = &self.worker {
+            while let Ok(reply) = worker.rx.try_recv() {
+                if reply.generation != self.generation || reply.revision != self.revision {
+                    continue;
+                }
+                if let Ok(page) = reply.result {
+                    if self.recenter_current && page.current.is_some() {
+                        self.selection = page.current;
+                        self.center = true;
+                        self.recenter_current = false;
+                    } else if self.selection.is_none() {
+                        self.selection = page.current.or((page.total > 0).then_some(0));
+                    }
+                    self.page = Some(page);
+                }
+            }
+        }
+        if let Some(t) = &mut self.thumbnails {
+            while let Some(r) = t.poll() {
+                if r.generation == self.generation
+                    && self.thumb_batch.iter().any(|(p, _)| p == &r.path)
+                    && let Ok(image) = r.image
+                {
+                    let tex = ctx.load_texture(
+                        format!("gallery-{}-{}", self.generation, self.textures.len()),
+                        (*image).clone(),
+                        egui::TextureOptions::LINEAR,
+                    );
+                    self.textures.insert(r.path, tex);
+                }
+            }
+        }
+        // Merely compare snapshots in the UI; all path checks are on workers.
+        let _ = policy;
+    }
+    pub fn key(&mut self, ctx: &egui::Context) -> Option<Item> {
+        if !self.expanded || !self.item_focused {
+            return None;
+        }
+        let Some(page) = &self.page else { return None };
+        let mut index = self.selection.unwrap_or(0);
+        if ctx.input(|i| i.key_pressed(egui::Key::ArrowLeft)) {
+            index = index.saturating_sub(1);
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::ArrowRight)) {
+            index = index.saturating_add(1).min(page.total.saturating_sub(1));
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
+            index = index.saturating_sub(self.columns);
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
+            index = index
+                .saturating_add(self.columns)
+                .min(page.total.saturating_sub(1));
+        }
+        if self.selection != Some(index) {
+            self.selection = Some(index);
+            self.center = true;
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+            return page.items.iter().find(|item| item.index == index).cloned();
+        }
+        None
+    }
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        policy: &Arc<RwLock<PrivacySnapshot>>,
+        current: Option<PathBuf>,
+    ) -> (Option<Item>, Option<Context>) {
+        self.poll(ctx, policy);
+        if self.source.is_none() {
+            return (None, None);
+        }
+        if self.page.is_none() {
+            self.fetch(ctx, policy, 0, 1, current.clone());
+        }
+        let mut chosen = None;
+        let mut context_change = None;
+        let mut viewport = (0u64, 1u64);
+        let mut batch = Vec::new();
+        let full = self.expanded;
+        egui::Area::new(egui::Id::unique("gallery-panel"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_BOTTOM, [0.0, 0.0])
+            .show(ctx, |ui| {
+                let width = ctx.content_rect().width();
+                let height = if full {
+                    (ctx.content_rect().height() - 40.0).max(160.0)
+                } else {
+                    140.0
+                };
+                egui::Frame::new()
+                    .fill(egui::Color32::from_black_alpha(238))
+                    .show(ui, |ui| {
+                        ui.set_min_size(egui::vec2(width, height));
+                        ui.set_max_size(egui::vec2(width, height));
+                        ui.interact(
+                            egui::Rect::from_min_size(ui.min_rect().min, egui::vec2(width, height)),
+                            egui::Id::unique("gallery-background"),
+                            egui::Sense::click(),
+                        );
+                        ui.horizontal(|ui| {
+                            for (kind, label) in [
+                                (Context::Folder, "Aktivní složka"),
+                                (Context::Favorites, "Oblíbené"),
+                                (Context::Slideshow, "Slideshow"),
+                            ] {
+                                if ui
+                                    .selectable_label(self.context == kind, label)
+                                    .on_hover_text(if kind == Context::Slideshow {
+                                        "Zapnuté zdroje s kladnou váhou, v pořadí zdrojů"
+                                    } else {
+                                        label
+                                    })
+                                    .clicked()
+                                    && self.context != kind
+                                {
+                                    context_change = Some(kind);
+                                }
+                            }
+                            if self.context == Context::Slideshow {
+                                ui.label("Zapnuté zdroje s kladnou váhou · pořadí podle zdrojů");
+                            }
+                            if ui
+                                .button(if full {
+                                    "Zpět k fotografii"
+                                } else {
+                                    "Galerie"
+                                })
+                                .clicked()
+                            {
+                                self.expanded = !full;
+                                self.center = true;
+                            }
+                            if let Some(page) = &self.page {
+                                ui.label(format!("{} položek", page.total));
+                                if page.unavailable > 0 {
+                                    ui.label(format!("{} nedostupných indexů", page.unavailable));
+                                }
+                            }
+                        });
+                        let Some(page) = &self.page else {
+                            ui.label("Načítání…");
+                            return;
+                        };
+                        let total = page.total;
+                        let columns = if full {
+                            ((width / 165.0).floor() as u64).clamp(1, 12)
+                        } else {
+                            total.max(1)
+                        };
+                        self.columns = columns;
+                        let cell = if full {
+                            egui::vec2(155.0, 140.0)
+                        } else {
+                            egui::vec2(112.0, 96.0)
+                        };
+                        let step = if full {
+                            egui::vec2(165.0, 150.0)
+                        } else {
+                            egui::vec2(122.0, 106.0)
+                        };
+                        let rows = if full {
+                            (total + columns - 1) / columns
+                        } else {
+                            1
+                        };
+                        let mut scroll = if full {
+                            egui::ScrollArea::vertical()
+                        } else {
+                            egui::ScrollArea::horizontal()
+                        };
+                        if self.center
+                            && let Some(index) = self.selection
+                        {
+                            if full {
+                                scroll = scroll.vertical_scroll_offset(
+                                    ((index / columns) as f32 * step.y - height / 2.0).max(0.0),
+                                );
+                            } else {
+                                scroll = scroll.horizontal_scroll_offset(
+                                    (index as f32 * step.x - width / 2.0).max(0.0),
+                                );
+                            }
+                            self.center = false;
+                        }
+                        self.item_focused = false;
+                        scroll
+                            .id_salt(if full {
+                                "gallery-grid"
+                            } else {
+                                "gallery-strip"
+                            })
+                            .show_viewport(ui, |ui, vis| {
+                                let content = if full {
+                                    egui::vec2(width, rows as f32 * step.y)
+                                } else {
+                                    egui::vec2(total as f32 * step.x, step.y)
+                                };
+                                let (all, _) =
+                                    ui.allocate_exact_size(content, egui::Sense::hover());
+                                let (first, last) = if full {
+                                    (
+                                        ((vis.min.y / step.y).floor().max(0.0) as u64)
+                                            .saturating_sub(1)
+                                            * columns,
+                                        (((vis.max.y / step.y).ceil() as u64 + 1) * columns)
+                                            .min(total),
+                                    )
+                                } else {
+                                    (
+                                        ((vis.min.x / step.x).floor().max(0.0) as u64)
+                                            .saturating_sub(1),
+                                        (vis.max.x / step.x).ceil() as u64 + 1,
+                                    )
+                                };
+                                let first = first.min(total);
+                                let last = last.min(total);
+                                let start = first / PAGE_SIZE * PAGE_SIZE;
+                                viewport = (
+                                    start,
+                                    ((last.saturating_sub(start) + PAGE_SIZE - 1) / PAGE_SIZE)
+                                        .clamp(1, MAX_PAGES),
+                                );
+                                for item in page
+                                    .items
+                                    .iter()
+                                    .filter(|v| v.index >= first && v.index < last)
+                                    .take(128)
+                                {
+                                    let (x, y) = if full {
+                                        (item.index % columns, item.index / columns)
+                                    } else {
+                                        (item.index, 0)
+                                    };
+                                    let rect = egui::Rect::from_min_size(
+                                        all.min + egui::vec2(x as f32 * step.x, y as f32 * step.y),
+                                        cell,
+                                    );
+                                    let response = ui.put(
+                                        rect,
+                                        egui::Button::new(format!("Fotografie {}", item.index + 1))
+                                            .frame(false),
+                                    );
+                                    if response.gained_focus() {
+                                        self.selection = Some(item.index);
+                                    }
+                                    self.item_focused |= response.has_focus();
+                                    ui.painter().rect_filled(
+                                        rect,
+                                        4.0,
+                                        egui::Color32::from_gray(35),
+                                    );
+                                    if let Some(tex) = self.textures.get(&item.path) {
+                                        let size = tex.size_vec2();
+                                        let scale =
+                                            (rect.width() / size.x).min(rect.height() / size.y);
+                                        let fitted = egui::Rect::from_center_size(
+                                            rect.center(),
+                                            size * scale,
+                                        );
+                                        ui.painter().image(
+                                            tex.id(),
+                                            fitted,
+                                            egui::Rect::from_min_max(
+                                                egui::Pos2::ZERO,
+                                                egui::pos2(1.0, 1.0),
+                                            ),
+                                            egui::Color32::WHITE,
+                                        );
+                                    }
+                                    if self.selection == Some(item.index) {
+                                        ui.painter().rect_stroke(
+                                            rect,
+                                            4.0,
+                                            egui::Stroke::new(2.0, egui::Color32::GOLD),
+                                            egui::StrokeKind::Inside,
+                                        );
+                                    }
+                                    if response.clicked() {
+                                        self.selection = Some(item.index);
+                                        chosen = Some(item.clone());
+                                    }
+                                    batch.push((item.path.clone(), if full { 256 } else { 128 }));
+                                }
+                            });
+                    });
+            });
+        self.fetch(ctx, policy, viewport.0, viewport.1, current);
+        if batch != self.thumb_batch {
+            self.textures
+                .retain(|path, _| batch.iter().any(|(p, _)| p == path));
+            self.thumb_batch = batch.clone();
+            self.thumbnails
+                .get_or_insert_with(|| crate::thumbnails::Worker::new(ctx.clone(), policy.clone()))
+                .request(self.generation, batch);
+        }
+        (chosen, context_change)
+    }
 }
