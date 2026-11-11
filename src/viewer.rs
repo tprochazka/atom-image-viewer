@@ -744,7 +744,7 @@ impl Viewer {
             }
             crate::gallery::Context::Favorites => {
                 self.gallery
-                    .set_source(crate::gallery::Source::Paths(Arc::new(
+                    .set_source(crate::gallery::Source::Favorites(Arc::new(
                         self.config.favorites.clone(),
                     )))
             }
@@ -828,10 +828,10 @@ impl Viewer {
             self.gallery_dirty = true;
             self.generation += 1;
             self.busy = true;
-            let _ = self
-                .library
-                .tx
-                .send((self.generation, Command::GalleryGuarded(Box::new(c), ack)));
+            let _ = self.library.tx.send((
+                self.generation,
+                Command::GalleryGuarded(Box::new(c), std::sync::Mutex::new(ack)),
+            ));
             return;
         }
         self.generation += 1;

@@ -71,7 +71,7 @@ struct Entry {
     size: u64,
 }
 pub enum Command {
-    GalleryGuarded(Box<Command>, mpsc::Receiver<()>),
+    GalleryGuarded(Box<Command>, std::sync::Mutex<mpsc::Receiver<()>>),
     Open(PathBuf, Sort, bool),
     Catalog {
         root: PathBuf,
@@ -341,7 +341,7 @@ impl Worker {
                 for (id, command) in commands {
                     let command = match command {
                         Command::GalleryGuarded(command, ack) => {
-                            if ack.recv().is_err() {
+                            if ack.into_inner().map_or(true, |ack| ack.recv().is_err()) {
                                 let _ = results.send(Reply {
                                     id,
                                     result: Err("Nelze uvolnit index galerie".into()),

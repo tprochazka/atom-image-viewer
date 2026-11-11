@@ -12,6 +12,7 @@ const TEXTURE_BUDGET: usize = 96 * 1024 * 1024;
 #[derive(Clone)]
 pub enum Source {
     Paths(Arc<Vec<PathBuf>>),
+    Favorites(Arc<Vec<PathBuf>>),
     Catalogs(Vec<PathBuf>),
 }
 #[derive(Clone)]
@@ -71,7 +72,20 @@ impl OpenGallery {
         let mut current = None;
         let mut unavailable = 0;
         let source = match &r.source {
-            Source::Paths(paths) => {
+            Source::Paths(paths) | Source::Favorites(paths) => {
+                let filtered;
+                let paths = if matches!(r.source, Source::Favorites(_)) {
+                    filtered = Arc::new(
+                        paths
+                            .iter()
+                            .filter(|path| allowed(policy, path) && path.is_file())
+                            .cloned()
+                            .collect::<Vec<_>>(),
+                    );
+                    &filtered
+                } else {
+                    paths
+                };
                 total = paths.len() as u64;
                 current = r
                     .current
@@ -906,6 +920,33 @@ mod tests {
             unlocked: false,
         };
         assert!(opened.page(&req, &policy).unwrap().items.is_empty());
+    }
+    #[test]
+    fn favorites_count_and_positions_exclude_locked_and_missing_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let private = dir.path().join("private");
+        std::fs::create_dir(&private).unwrap();
+        let visible = dir.path().join("visible.jpg");
+        let hidden = private.join("hidden.jpg");
+        std::fs::write(&visible, b"fixture").unwrap();
+        std::fs::write(&hidden, b"fixture").unwrap();
+        let paths = Arc::new(vec![
+            hidden,
+            visible.clone(),
+            dir.path().join("missing.jpg"),
+        ]);
+        let policy = RwLock::new(PrivacySnapshot {
+            folders: vec![private],
+            unlocked: false,
+        });
+        let req = request(Source::Favorites(paths), Some(visible.clone()), 0, 1);
+        let opened = OpenGallery::open(&req, &policy).unwrap();
+        let page = opened.page(&req, &policy).unwrap();
+        assert_eq!(
+            (page.total, page.current, page.items.len()),
+            (1, Some(0), 1)
+        );
+        assert_eq!(page.items[0].path, visible);
     }
     #[test]
     fn four_k_grid_keeps_all_visible_cells_in_the_bounded_thumbnail_batch() {
