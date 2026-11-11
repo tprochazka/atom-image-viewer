@@ -184,6 +184,23 @@ pub fn run() -> eframe::Result {
     }
     result
 }
+fn planned_grid_requested(collection_active: bool, mixed: bool) -> bool {
+    collection_active && mixed
+}
+fn playback_preview_needed(
+    overlay: bool,
+    expanded: bool,
+    collection_active: bool,
+    catalog: bool,
+    mixed: bool,
+    context: crate::gallery::Context,
+    grid_ready: bool,
+) -> bool {
+    (overlay || expanded)
+        && collection_active
+        && (catalog || mixed)
+        && (!expanded || (mixed && context == crate::gallery::Context::Playback && !grid_ready))
+}
 fn planned_selection_page(is_grid: bool, item: &crate::gallery::Item) -> Option<u64> {
     (is_grid
         && item
@@ -231,6 +248,7 @@ struct Viewer {
     gallery_current: Option<PathBuf>,
     gallery_dirty: bool,
     playback_request: Option<(u64, PathBuf, PathBuf, u64)>,
+    playback_request_id: u64,
     grid_request_serial: u64,
     grid_inflight: Option<(u64, u64)>,
     grid_continue: Option<u64>,
@@ -394,6 +412,7 @@ impl Viewer {
             gallery_current: None,
             gallery_dirty: false,
             playback_request: None,
+            playback_request_id: 0,
             grid_request_serial: 0,
             grid_inflight: None,
             grid_continue: None,
@@ -801,10 +820,8 @@ impl Viewer {
         self.gallery.context = context;
         match context {
             crate::gallery::Context::Playback => {
-                if let Some((snapshot, version)) = self.grid_seed.clone() {
-                    self.gallery.replace_playback(snapshot, version);
-                    self.gallery.start_playback_grid();
-                }
+                self.grid_seed = None;
+                self.playback_request = None;
             }
             crate::gallery::Context::Folder => {
                 let _ = self.library.tx.send((
@@ -822,6 +839,15 @@ impl Viewer {
                         self.config.favorites.clone(),
                     )))
             }
+            crate::gallery::Context::Slideshow
+                if self.collection_active
+                    && self.view.as_ref().is_some_and(|v| v.catalog && !v.mixed) =>
+            {
+                self.gallery
+                    .set_source(crate::gallery::Source::Catalogs(vec![
+                        self.view.as_ref().unwrap().root.clone(),
+                    ]));
+            }
             crate::gallery::Context::Slideshow => {
                 self.gallery.set_source(crate::gallery::Source::Catalogs(
                     self.config
@@ -836,12 +862,18 @@ impl Viewer {
     }
     fn gallery_expand(&mut self) {
         self.cancel_grid_selection();
-        let planned = self.gallery.is_playback() && self.view.as_ref().is_some_and(|v| v.mixed);
+        let planned = planned_grid_requested(
+            self.collection_active,
+            self.view.as_ref().is_some_and(|v| v.mixed),
+        );
         self.gallery.expanded = true;
         self.playing = false;
-        self.grid_inflight = None;
         if planned {
-            self.gallery.start_playback_grid();
+            self.gallery_reset(crate::gallery::Context::Playback);
+        } else if self.collection_active
+            && self.view.as_ref().is_some_and(|v| v.catalog && !v.mixed)
+        {
+            self.gallery_reset(crate::gallery::Context::Slideshow);
         } else {
             self.gallery_reset(self.gallery.context);
         }
@@ -2696,10 +2728,15 @@ impl eframe::App for Viewer {
                 self.gallery.set_current(self.path.as_ref());
             }
         }
-        let playback_active = (self.overlay || self.gallery.expanded)
-            && !self.gallery.expanded
-            && self.collection_active
-            && self.view.as_ref().is_some_and(|v| v.catalog || v.mixed);
+        let playback_active = playback_preview_needed(
+            self.overlay,
+            self.gallery.expanded,
+            self.collection_active,
+            self.view.as_ref().is_some_and(|v| v.catalog),
+            self.view.as_ref().is_some_and(|v| v.mixed),
+            self.gallery.context,
+            self.gallery.is_playback_grid(),
+        );
         if playback_active
             && !self.gallery_dirty
             && !self.busy
@@ -2713,9 +2750,10 @@ impl eframe::App for Viewer {
             );
             if self.playback_request.as_ref() != Some(&key) {
                 self.playback_request = Some(key);
+                self.playback_request_id = self.playback_request_id.wrapping_add(1);
                 self.gallery.begin_playback();
                 let _ = self.library.tx.send((
-                    self.generation,
+                    self.playback_request_id,
                     Command::PlaybackPreview {
                         before: 12,
                         after: 36,
@@ -2732,7 +2770,7 @@ impl eframe::App for Viewer {
             if playback_active
                 && !self.gallery_dirty
                 && !self.busy
-                && reply.id == self.generation
+                && reply.id == self.playback_request_id
                 && current.as_ref() == self.playback_request.as_ref()
             {
                 match reply.result {
@@ -2740,13 +2778,18 @@ impl eframe::App for Viewer {
                         let snapshot = Arc::new(snapshot);
                         self.grid_seed = Some((snapshot.clone(), reply.version));
                         self.gallery.replace_playback(snapshot, reply.version);
+                        if self.gallery.expanded
+                            && self.gallery.context == crate::gallery::Context::Playback
+                        {
+                            self.gallery.start_playback_grid();
+                        }
                     }
                     Err(error) => self.status = error,
                 }
             } else if self
                 .playback_request
                 .as_ref()
-                .is_some_and(|key| key.0 == reply.id)
+                .is_some_and(|_| self.playback_request_id == reply.id)
             {
                 self.playback_request = None;
             }
@@ -3150,6 +3193,58 @@ impl Drop for Viewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mixed_grid_requests_fresh_preview_even_when_strip_was_hidden() {
+        use crate::gallery::Context;
+        assert!(planned_grid_requested(true, true));
+        assert!(!planned_grid_requested(false, true));
+        assert!(playback_preview_needed(
+            false,
+            true,
+            true,
+            false,
+            true,
+            Context::Playback,
+            false
+        ));
+        assert!(!playback_preview_needed(
+            false,
+            true,
+            true,
+            false,
+            true,
+            Context::Playback,
+            true
+        ));
+        assert!(!playback_preview_needed(
+            false,
+            true,
+            true,
+            false,
+            true,
+            Context::Folder,
+            false
+        ));
+        assert!(!playback_preview_needed(
+            false,
+            false,
+            true,
+            false,
+            true,
+            Context::Playback,
+            false
+        ));
+        assert!(playback_preview_needed(
+            true,
+            false,
+            true,
+            false,
+            true,
+            Context::Folder,
+            false
+        ));
+    }
+
     #[test]
     fn planned_selection_requires_page_revalidation_except_current() {
         let photo = |offset| crate::slideshow::PreviewPhoto {

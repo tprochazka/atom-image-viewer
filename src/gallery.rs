@@ -719,6 +719,18 @@ impl State {
     ) -> (Option<Item>, Option<Context>) {
         self.poll(ctx, policy);
         if self.source.is_none() {
+            if self.expanded && self.context == Context::Playback {
+                egui::Area::new(egui::Id::unique("playback-grid-loading"))
+                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    .show(ctx, |ui| {
+                        egui::Frame::popup(ui.style()).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label("Načítám pořadí přehrávání…");
+                            });
+                        });
+                    });
+            }
             return (None, None);
         }
         let placeholder = self
