@@ -4,6 +4,8 @@ pub enum Action {
     None,
     Cancel,
     Save(crate::crop::Bounds),
+    Export(crate::crop::Bounds),
+    Reset,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -43,6 +45,7 @@ pub struct State {
     horizontal_edges: Vec<f32>,
     hold: HoldState,
     fine_anchor: Option<(Rect, Pos2)>,
+    existing_crop: bool,
 }
 impl Default for State {
     fn default() -> Self {
@@ -64,7 +67,32 @@ impl State {
             horizontal_edges: Vec::new(),
             hold: HoldState::default(),
             fine_anchor: None,
+            existing_crop: false,
         }
+    }
+    /// Initialize the editor from a crop in original oriented image pixels.
+    pub fn set_bounds(&mut self, bounds: crate::crop::Bounds, original: [u32; 2]) {
+        if original.contains(&0) {
+            return;
+        }
+        let x = bounds.x.min(original[0] - 1);
+        let y = bounds.y.min(original[1] - 1);
+        let right = bounds
+            .x
+            .saturating_add(bounds.width)
+            .clamp(x + 1, original[0]);
+        let bottom = bounds
+            .y
+            .saturating_add(bounds.height)
+            .clamp(y + 1, original[1]);
+        self.rect = Rect::from_min_max(
+            Pos2::new(x as f32 / original[0] as f32, y as f32 / original[1] as f32),
+            Pos2::new(
+                right as f32 / original[0] as f32,
+                bottom as f32 / original[1] as f32,
+            ),
+        );
+        self.existing_crop = true;
     }
     /// Replace normalized content-edge candidates, supplied asynchronously by the caller.
     pub fn set_edge_hints(&mut self, vertical: Vec<f32>, horizontal: Vec<f32>) {
@@ -260,8 +288,14 @@ impl State {
         let mut action = Action::None;
         ui.add_enabled_ui(!saving, |ui| {
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Save copy").clicked() {
+                if ui.button("Uložit ořez").clicked() {
                     action = Action::Save(b);
+                }
+                if ui.button("Uložit oříznutou kopii…").clicked() {
+                    action = Action::Export(b);
+                }
+                if self.existing_crop && ui.button("Odstranit ořez").clicked() {
+                    action = Action::Reset;
                 }
                 if ui.button("Cancel").clicked() {
                     action = Action::Cancel;
@@ -528,6 +562,33 @@ fn draw_loupe(ui: &egui::Ui, texture: egui::TextureId, image: Rect, corner: Pos2
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn existing_bounds_initialize_original_coordinates_and_clamp() {
+        let mut state = State::new();
+        state.set_bounds(
+            crate::crop::Bounds {
+                x: 10,
+                y: 20,
+                width: 40,
+                height: 60,
+            },
+            [100, 100],
+        );
+        assert!(state.existing_crop);
+        assert!((state.rect.left() - 0.1).abs() < 0.00001);
+        assert!((state.rect.bottom() - 0.8).abs() < 0.00001);
+        state.set_bounds(
+            crate::crop::Bounds {
+                x: u32::MAX,
+                y: 0,
+                width: 50,
+                height: 0,
+            },
+            [100, 100],
+        );
+        let b = pixel_bounds(state.rect, [100, 100]);
+        assert_eq!((b.x, b.y, b.width, b.height), (99, 0, 1, 1));
+    }
     #[test]
     fn hold_requires_stationary_snapping_and_resets_on_move_or_release() {
         let mut hold = HoldState::default();
