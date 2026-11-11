@@ -34,6 +34,7 @@ raw-window-handle = { version = "0.6", optional = true }
 pollster = { version = "1", optional = true }
 profiling = { version = "1", default-features = false, optional = true }
 tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }
+jpeg-encoder = "0.7.1"
 
 [target.'cfg(windows)'.dependencies]
 windows-core = { version = "0.62.2", optional = true }
