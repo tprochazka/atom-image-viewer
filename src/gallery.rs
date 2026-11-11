@@ -347,6 +347,7 @@ pub struct State {
     policy_identity: Option<(bool, Vec<PathBuf>)>,
     strip_offset: f32,
     strip_rect: Option<egui::Rect>,
+    strip_id: Option<egui::Id>,
     strip_hovered: bool,
     strip_shift: i64,
 }
@@ -383,6 +384,7 @@ impl Default for State {
             policy_identity: None,
             strip_offset: 0.0,
             strip_rect: None,
+            strip_id: None,
             strip_hovered: false,
             strip_shift: 0,
         }
@@ -919,6 +921,7 @@ impl State {
                                                       cell.x, view_width, hovered,
                                                       self.center || left_strip);
                             if (offset - self.strip_offset).abs() > 0.01 || self.center || left_strip {
+                                reset_strip_motion(ctx, self.strip_id);
                                 scroll = scroll.horizontal_scroll_offset(offset);
                             }
                             self.center = false;
@@ -1071,7 +1074,10 @@ impl State {
                             });
                         if !full {
                             self.strip_offset = output.state.clamped_offset().x;
-                            self.strip_rect = Some(output.inner_rect);
+                            self.strip_id = Some(output.id);
+                            let mut hover_rect = output.inner_rect;
+                            hover_rect.max.y = hover_rect.max.y.max(ui.min_rect().bottom());
+                            self.strip_rect = Some(hover_rect);
                         }
                     });
             });
@@ -1095,6 +1101,13 @@ impl State {
                 .request(self.generation, missing);
         }
         (chosen, context_change)
+    }
+}
+
+// Discard stale kinetic and animated targets only when applying our own offset.
+fn reset_strip_motion(ctx: &egui::Context, id: Option<egui::Id>) {
+    if let Some(id) = id {
+        egui::scroll_area::State::default().store(ctx, id);
     }
 }
 
@@ -1403,6 +1416,59 @@ mod tests {
         );
         assert!(state.thumb_batch.len() <= MAX_VISIBLE_THUMBNAILS);
         assert_eq!(state.columns, 23);
+    }
+    #[test]
+    fn resetting_strip_cancels_existing_egui_scroll_animation() {
+        let ctx = egui::Context::default();
+        let mut id = None;
+        let mut offsets = Vec::new();
+        for (frame, time) in [0.0, 0.05, 0.10, 0.15, 0.30, 0.60].into_iter().enumerate() {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(400.0, 200.0),
+                    )),
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ui| {
+                    if frame == 2 {
+                        reset_strip_motion(ui.ctx(), id);
+                    }
+                    let mut scroll = egui::ScrollArea::horizontal().id_salt("animated-test");
+                    if frame == 2 {
+                        scroll = scroll.horizontal_scroll_offset(120.0);
+                    }
+                    let result = scroll.show_viewport(ui, |ui, _| {
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(2000.0, 80.0), egui::Sense::hover());
+                        if frame == 0 {
+                            ui.scroll_to_rect(
+                                egui::Rect::from_min_size(
+                                    rect.min + egui::vec2(1500.0, 0.0),
+                                    egui::vec2(50.0, 50.0),
+                                ),
+                                Some(egui::Align::Center),
+                            );
+                        }
+                    });
+                    id = Some(result.id);
+                    offsets.push(result.state.clamped_offset().x);
+                },
+            );
+            output.textures_delta.clear();
+        }
+        assert!(
+            offsets[1] > 0.0,
+            "test must first start a real animation: {offsets:?}"
+        );
+        for offset in &offsets[2..] {
+            assert!(
+                (*offset - 120.0).abs() < 0.1,
+                "stale motion after reset: {offsets:?}"
+            );
+        }
     }
     #[test]
     fn strip_offsets_stay_clamped_and_hover_keeps_middle_stationary() {
