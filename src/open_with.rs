@@ -56,7 +56,8 @@ mod platform {
             UI::{
                 Shell::{
                     ASSOC_FILTER_NONE, BHID_DataObject, ExtractIconExW, IAssocHandler, IShellItem,
-                    SHAssocEnumHandlers, SHCreateItemFromParsingName,
+                    IShellItemArray, SHAssocEnumHandlers, SHCreateItemFromParsingName,
+                    SHCreateShellItemArrayFromShellItem,
                 },
                 WindowsAndMessaging::{DI_NORMAL, DestroyIcon, DrawIconEx, HICON},
             },
@@ -215,12 +216,57 @@ mod platform {
             })?;
         }
         let handler = found.ok_or("Aplikace již není registrovaná")?;
+        let object = data_object(path)?;
+        unsafe { handler.Invoke(&object) }.map_err(|e| format!("IAssocHandler::Invoke: {e:?}"))
+    }
+
+    fn data_object(path: &Path) -> Result<IDataObject, String> {
         let full = wide(path.as_os_str());
         let item: IShellItem = unsafe { SHCreateItemFromParsingName(PCWSTR(full.as_ptr()), None) }
-            .map_err(|e| e.to_string())?;
-        let object: IDataObject =
-            unsafe { item.BindToHandler(None, &BHID_DataObject) }.map_err(|e| e.to_string())?;
-        unsafe { handler.Invoke(&object) }.map_err(|e| e.to_string())
+            .map_err(|e| format!("SHCreateItemFromParsingName: {e:?}"))?;
+        let items: IShellItemArray = unsafe { SHCreateShellItemArrayFromShellItem(&item) }
+            .map_err(|e| format!("SHCreateShellItemArrayFromShellItem: {e:?}"))?;
+        unsafe { items.BindToHandler(None, &BHID_DataObject) }
+            .map_err(|e| format!("IShellItemArray::BindToHandler(BHID_DataObject): {e:?}"))
+    }
+
+    #[cfg(test)]
+    #[test]
+    #[ignore = "requires the Windows Shell; does not invoke applications"]
+    fn windows_shell_data_object_contains_only_selected_file() {
+        use windows::Win32::{
+            System::Com::{DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL},
+            UI::Shell::{SHCreateShellItemArrayFromDataObject, SIGDN_FILESYSPATH},
+        };
+        let _com = Com::new().expect("initialize COM");
+        let directory = tempfile::tempdir().expect("create temp directory");
+        let file = directory.path().join("association-object.png");
+        std::fs::write(&file, []).expect("create synthetic PNG path");
+        let object = data_object(&file).expect("create data object");
+        let format = FORMATETC {
+            cfFormat: 15,
+            ptd: ptr::null_mut(),
+            dwAspect: DVASPECT_CONTENT.0,
+            lindex: -1,
+            tymed: TYMED_HGLOBAL.0 as u32,
+        };
+        // CF_HDROP is the predefined format 15; no global clipboard is modified.
+        assert_eq!(
+            unsafe { object.QueryGetData(&format) }.0,
+            0,
+            "CF_HDROP unsupported"
+        );
+        let items: IShellItemArray = unsafe { SHCreateShellItemArrayFromDataObject(&object) }
+            .expect("decode Shell selection");
+        assert_eq!(unsafe { items.GetCount() }.expect("count selection"), 1);
+        let item = unsafe { items.GetItemAt(0) }.expect("get selected item");
+        let selected = unsafe {
+            owned_string(
+                item.GetDisplayName(SIGDN_FILESYSPATH)
+                    .expect("get selected path"),
+            )
+        };
+        assert_eq!(std::path::Path::new(&selected), file.as_path());
     }
 }
 #[cfg(windows)]
