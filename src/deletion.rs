@@ -16,6 +16,7 @@ use std::{
 pub enum Command {
     Delete { path: PathBuf, permanent: bool },
     Undo(u64),
+    Shutdown,
 }
 #[derive(Debug)]
 pub enum Event {
@@ -43,6 +44,7 @@ pub enum Event {
 pub struct Worker {
     pub tx: Sender<Command>,
     pub rx: Receiver<Event>,
+    thread: Option<thread::JoinHandle<()>>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Entry {
@@ -73,8 +75,23 @@ impl Worker {
     ) -> Self {
         let (tx, commands) = mpsc::channel();
         let (events, rx) = mpsc::channel();
-        thread::spawn(move || Actor::new(ctx, policy, state_dir, events, recycler).run(commands));
-        Self { tx, rx }
+        let thread = thread::spawn(move || {
+            Actor::new(ctx, policy, state_dir, events, recycler).run(commands)
+        });
+        Self {
+            tx,
+            rx,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        let _ = self.tx.send(Command::Shutdown);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
     }
 }
 
@@ -92,6 +109,8 @@ struct Actor {
     ctx: egui::Context,
     policy: Arc<RwLock<PrivacySnapshot>>,
     journal: PathBuf,
+    session_dir: PathBuf,
+    session_lock: Option<fs::File>,
     entries: Vec<Entry>,
     pending: Vec<Pending>,
     next: u64,
@@ -110,7 +129,9 @@ impl Actor {
         Self {
             ctx,
             policy,
-            journal: dir.join("deletions.json"),
+            journal: PathBuf::new(),
+            session_dir: dir.join("deletions"),
+            session_lock: None,
             entries: vec![],
             pending: vec![],
             next: 1,
@@ -154,6 +175,52 @@ impl Actor {
         Ok(())
     }
     fn recover(&mut self) -> anyhow::Result<()> {
+        fs::create_dir_all(&self.session_dir)?;
+        let (journal, session_lock) = loop {
+            let name = format!("{:032x}", rand::random::<u128>());
+            let lock_path = self.session_dir.join(format!("{name}.lock"));
+            match fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(lock_path)
+            {
+                Ok(file) => {
+                    file.try_lock()?;
+                    break (self.session_dir.join(format!("{name}.json")), file);
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e.into()),
+            }
+        };
+        self.session_lock = Some(session_lock);
+        for item in fs::read_dir(&self.session_dir)? {
+            let path = item?.path();
+            if path.extension().and_then(|x| x.to_str()) != Some("json") {
+                continue;
+            }
+            let lock_path = path.with_extension("lock");
+            let lock = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .open(lock_path)?;
+            if lock.try_lock().is_err() {
+                continue;
+            }
+            self.journal = path.clone();
+            self.entries.clear();
+            self.recover_one()?;
+            if self.entries.is_empty() {
+                let _ = fs::remove_file(path);
+            }
+            drop(lock);
+        }
+        self.journal = journal;
+        self.entries.clear();
+        Ok(())
+    }
+    fn recover_one(&mut self) -> anyhow::Result<()> {
         match fs::read(&self.journal) {
             Ok(data) => self.entries = serde_json::from_slice(&data)?,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -211,7 +278,7 @@ impl Actor {
                 Ok(Command::Delete { path, permanent }) => self.stage(path, permanent),
                 Ok(Command::Undo(id)) => self.restore(id),
                 Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => {
+                Ok(Command::Shutdown) | Err(RecvTimeoutError::Disconnected) => {
                     for id in self.pending.iter().map(|p| p.entry.id).collect::<Vec<_>>() {
                         self.restore(id);
                     }
@@ -451,6 +518,53 @@ mod tests {
         a.commit(id);
         assert!(!path.exists());
         assert!(a.entries.is_empty());
+    }
+    #[test]
+    fn active_session_is_not_recovered_by_another_instance() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        fs::write(&path, b"pixels").unwrap();
+        let mut first = actor(dir.path(), Box::new(|_| Ok(())));
+        first.try_stage(&path, true).unwrap();
+        let backup = first.pending[0].entry.staged.clone();
+        let second = actor(dir.path(), Box::new(|_| Ok(())));
+        assert!(!path.exists());
+        assert_eq!(fs::read(&backup).unwrap(), b"pixels");
+        drop(second);
+        drop(first);
+        let third = actor(dir.path(), Box::new(|_| Ok(())));
+        assert_eq!(fs::read(&path).unwrap(), b"pixels");
+        assert!(third.entries.is_empty());
+    }
+    #[test]
+    fn worker_drop_waits_for_rollback_even_with_sender_clone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        fs::write(&path, b"pixels").unwrap();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            folders: vec![],
+            unlocked: true,
+        }));
+        let worker = Worker::start(
+            egui::Context::default(),
+            policy,
+            dir.path().join("state"),
+            Box::new(|_| Ok(())),
+        );
+        let sender = worker.tx.clone();
+        sender
+            .send(Command::Delete {
+                path: path.clone(),
+                permanent: true,
+            })
+            .unwrap();
+        assert!(matches!(
+            worker.rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Event::Staged { .. }
+        ));
+        drop(worker);
+        assert_eq!(fs::read(&path).unwrap(), b"pixels");
+        drop(sender);
     }
     #[test]
     fn interrupted_stage_recovers() {
