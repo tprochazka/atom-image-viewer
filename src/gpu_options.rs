@@ -20,6 +20,8 @@ fn configure_limits(
 pub fn configuration() -> WgpuConfiguration {
     let mut configuration = WgpuConfiguration::default();
     if let WgpuSetup::CreateNew(setup) = &mut configuration.wgpu_setup {
+        #[cfg(feature = "benchmark-backends")]
+        configure_benchmark_backend(setup);
         let original = setup.device_descriptor.clone();
         let budget = binding_budget();
         setup.device_descriptor = Arc::new(move |adapter| {
@@ -36,6 +38,43 @@ pub fn configuration() -> WgpuConfiguration {
     configuration
 }
 
+// Only compiled into the explicitly requested experimental build. A missing or
+// invalid choice is an error rather than a silently mislabeled benchmark.
+#[cfg(feature = "benchmark-backends")]
+fn configure_benchmark_backend(setup: &mut eframe::egui_wgpu::WgpuSetupCreateNew) {
+    let Ok(choice) = std::env::var("ATOMIMAGEVIEWER_BENCH_BACKEND") else {
+        return;
+    };
+    let (backend, software) =
+        parse_backend(&choice).unwrap_or_else(|| panic!("Unsupported benchmark backend: {choice}"));
+    setup.instance_descriptor.backends = backend;
+    if software {
+        setup.native_adapter_selector = Some(Arc::new(|adapters, surface| {
+            adapters
+                .iter()
+                .find(|adapter| {
+                    adapter.get_info().device_type == wgpu::DeviceType::Cpu
+                        && surface.is_none_or(|surface| adapter.is_surface_supported(surface))
+                })
+                .cloned()
+                .ok_or_else(|| "No surface-compatible CPU software adapter available".to_owned())
+        }));
+    }
+}
+
+#[cfg(feature = "benchmark-backends")]
+fn parse_backend(choice: &str) -> Option<(wgpu::Backends, bool)> {
+    match choice {
+        "dx12" => Some((wgpu::Backends::DX12, false)),
+        "vulkan" => Some((wgpu::Backends::VULKAN, false)),
+        "gl" => Some((wgpu::Backends::GL, false)),
+        "software-dx12" => Some((wgpu::Backends::DX12, true)),
+        "software-vulkan" => Some((wgpu::Backends::VULKAN, true)),
+        "software-gl" => Some((wgpu::Backends::GL, true)),
+        _ => None,
+    }
+}
+
 fn binding_budget() -> u32 {
     // The old allocation remains selectable only in diagnostic builds, so the
     // same binary can isolate this knob from the duplicate-request fix in A/B.
@@ -49,6 +88,30 @@ fn binding_budget() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "benchmark-backends")]
+    #[test]
+    fn benchmark_backend_choices_are_explicit() {
+        assert_eq!(parse_backend("dx12"), Some((wgpu::Backends::DX12, false)));
+        assert_eq!(
+            parse_backend("vulkan"),
+            Some((wgpu::Backends::VULKAN, false))
+        );
+        assert_eq!(parse_backend("gl"), Some((wgpu::Backends::GL, false)));
+        assert_eq!(
+            parse_backend("software-dx12"),
+            Some((wgpu::Backends::DX12, true))
+        );
+        assert_eq!(
+            parse_backend("software-vulkan"),
+            Some((wgpu::Backends::VULKAN, true))
+        );
+        assert_eq!(
+            parse_backend("software-gl"),
+            Some((wgpu::Backends::GL, true))
+        );
+        assert_eq!(parse_backend("cpu"), None);
+    }
 
     #[test]
     fn dx12_budget_changes_only_descriptor_capacity_and_respects_adapter_limit() {
