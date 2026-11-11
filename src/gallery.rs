@@ -1099,6 +1099,7 @@ impl State {
 }
 
 // Keep the target inside the actual content extent before passing it to egui.
+#[allow(clippy::too_many_arguments)] // Explicit geometry keeps this policy independent of GUI state.
 fn strip_target(
     offset: f32,
     selected: Option<u64>,

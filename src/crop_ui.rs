@@ -38,6 +38,7 @@ pub struct State {
     loupe: bool,
     active: Option<Handle>,
     drag_origin: Option<Rect>,
+    drag_pointer_origin: Option<Pos2>,
     selected: Handle,
     snap_x: Option<f32>,
     snap_y: Option<f32>,
@@ -63,6 +64,7 @@ impl State {
             loupe: true,
             active: None,
             drag_origin: None,
+            drag_pointer_origin: None,
             selected: Handle::Move,
             snap_x: None,
             snap_y: None,
@@ -130,7 +132,7 @@ impl State {
         );
         if !saving
             && response.drag_started()
-            && let Some(pos) = response.interact_pointer_pos()
+            && let Some(pos) = ui.input(|input| input.pointer.press_origin())
         {
             self.active = handles
                 .iter()
@@ -140,10 +142,11 @@ impl State {
             if let Some(h) = self.active {
                 self.selected = h;
                 self.drag_origin = Some(self.rect);
+                self.drag_pointer_origin = Some(pos);
             }
         }
         if !saving
-            && response.dragged()
+            && (response.dragged() || response.drag_stopped())
             && let Some(h) = self.active
         {
             let (pointer, now, alt) =
@@ -160,7 +163,7 @@ impl State {
                     if let Some(origin) = self.drag_origin {
                         self.rect = origin;
                     }
-                    let delta = response.drag_delta();
+                    let delta = pointer - self.drag_pointer_origin.unwrap_or(pointer);
                     let snap = self.snap;
                     self.snap &= !alt;
                     self.adjust(
@@ -188,6 +191,7 @@ impl State {
         if response.drag_stopped() {
             self.active = None;
             self.drag_origin = None;
+            self.drag_pointer_origin = None;
             self.hold = HoldState::default();
             self.fine_anchor = None;
             self.snap_x = None;
@@ -617,6 +621,61 @@ fn draw_loupe(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fast_first_drag_uses_the_pressed_corner_instead_of_the_moved_pointer() {
+        let context = egui::Context::default();
+        let mut state = State::new();
+        let image_rect = Rect::from_min_size(Pos2::new(100.0, 200.0), Vec2::new(600.0, 400.0));
+        let origin = Pos2::new(101.0, 201.0);
+        let moved = Pos2::new(181.0, 281.0);
+        let further = Pos2::new(211.0, 311.0);
+        let released = Pos2::new(221.0, 321.0);
+        let click = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for (time, events) in [
+            (0.0, vec![]),
+            (
+                0.1,
+                vec![egui::Event::PointerMoved(origin), click(origin, true)],
+            ),
+            (0.2, vec![egui::Event::PointerMoved(moved)]),
+            (0.25, vec![egui::Event::PointerMoved(further)]),
+            (
+                0.3,
+                vec![egui::Event::PointerMoved(released), click(released, false)],
+            ),
+        ] {
+            let mut output = context.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 800.0))),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    state.show(
+                        ui,
+                        egui::TextureId::User(1),
+                        image_rect,
+                        [900, 600],
+                        [900, 600],
+                        false,
+                    );
+                },
+            );
+            output.textures_delta.clear();
+        }
+        assert_eq!(state.selected, Handle::Nw);
+        let bounds = pixel_bounds(state.rect, [900, 600]);
+        assert_eq!(
+            (bounds.x, bounds.y, bounds.width, bounds.height),
+            (180, 180, 720, 420)
+        );
+    }
     #[test]
     fn existing_bounds_initialize_original_coordinates_and_clamp() {
         let mut state = State::new();
