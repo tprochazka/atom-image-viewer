@@ -212,6 +212,11 @@ public static class StartupBench
     }
     public static StartupTrial RunTrial(string exe, string args, string config, string metrics)
     {
+        return RunTrial(exe, args, config, metrics, 0);
+    }
+    public static StartupTrial RunTrial(string exe, string args, string config, string metrics, int holdSeconds)
+    {
+        if (holdSeconds < 0 || holdSeconds > 30) throw new ArgumentOutOfRangeException("holdSeconds");
         var r = new StartupTrial();
         Process p = null;
         var sw = new Stopwatch();
@@ -309,8 +314,12 @@ public static class StartupBench
                 {
                     if (!p.HasExited)
                     {
-                        p.CloseMainWindow();
-                        if (!p.WaitForExit(5000)) r.status = "manual_close_required";
+                        if (holdSeconds > 0) Thread.Sleep(holdSeconds * 1000);
+                        if (!p.HasExited)
+                        {
+                            p.CloseMainWindow();
+                            if (!p.WaitForExit(5000)) r.status = "manual_close_required";
+                        }
                     }
                 }
                 catch (Exception)

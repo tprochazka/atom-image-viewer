@@ -4,8 +4,9 @@ param(
 [switch]$QuietMachine,
 [switch]$PilotVerified,
 [ValidateRange(1,100)][int]$Runs=10,
+[ValidateRange(0,30)][int]$PilotHoldSeconds=0,
 [int]$Seed=4711,
-[string]$XnViewArguments='-ini "{ini}" -full "{image}"'
+[string]$XnViewArguments='-ini "{ini}" "{image}"'
 )
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
@@ -32,8 +33,13 @@ foreach($name in @('baseline','optimized')) {
 }
 $ini=Join-Path $bench 'profiles/xnview/xnview.ini'
 # This file is wholly owned by the benchmark, never the user's XnView profile.
-$xn=Join-Path $bench 'profiles/xnview';
-@('[Start]','otherFlag=2',"otherFolder=$xn",'dbFlag=2',"dbFolder=$xn",'dbThumbFlag=2',"dbThumbFolder=$xn",'oneInstance=false','sessionSave=false') | Set-Content -Encoding ASCII $ini
+$xn=(Join-Path $bench 'profiles/xnview').Replace('\','/').TrimEnd('/') + '/';
+$fixturePath=$fixtures.Replace('\','/').TrimEnd('/') + '/';
+if(!(Test-Path -LiteralPath $ini)) {
+    # Preserve settings validated in Pilot, including update timestamps and
+    # the choice not to ask about saving a synthetic viewing session.
+    @('[Start]','startInFull=1','startBrowser=false','updater=0','restoreLastFilename=false',"PathBrowser=$fixturePath","customPath=$fixturePath",'otherFlag=2',"otherFolder=$xn",'dbFlag=2',"dbFolder=$xn",'dbThumbFlag=2',"dbThumbFolder=$xn",'oneInstance=false','sessionSave=false') | Set-Content -Encoding ASCII $ini
+}
 if($Mode -eq 'Prepare') {
     $source=Join-Path $env:LOCALAPPDATA 'Programs/ATomSoft/ImageViewer';
     $dest=Join-Path $bench 'optimized';
@@ -120,6 +126,9 @@ if($Mode -eq 'Prepare'){
     Write-Host "Prepared synthetic fixtures and isolated profiles in $bench. No viewer launched; CLI and visual behavior unverified.";
     return
 }
+if($Mode -eq 'Measure' -and $PilotHoldSeconds -ne 0) {
+    throw 'Measure requires -PilotHoldSeconds 0.'
+}
 if($Mode -eq 'Measure' -and (!$QuietMachine -or !$PilotVerified)){
     throw 'Measure requires -QuietMachine and -PilotVerified after observing Pilot.'
 }
@@ -164,21 +173,23 @@ if($Mode -eq 'Measure' -and ((Get-FileHash $apps[0].exe).Hash -eq (Get-FileHash 
     throw 'Baseline and optimized executable hashes are identical; deploy the optimized build before comparing.'
 }
 if($Mode -eq 'Pilot' -and !$PSBoundParameters.ContainsKey('Runs')) {
-    $Runs=2
+    $Runs=1
 }
 $random=New-Object Random($Seed)
 $files=@('fixture.png','fixture.jpg')
 $trials=New-Object System.Collections.Generic.List[object]
 $runId=Get-Date -Format 'yyyyMMdd-HHmmss'
 $plan=New-Object System.Collections.Generic.List[object]
-# One warmup per application and file, then balanced randomized rounds.
-foreach($round in 0..$Runs){
+# Pilot observes its first launches; Measure has one warmup per application and file.
+$rounds=if($Mode -eq 'Pilot') { @(1..$Runs) } else { @(0..$Runs) }
+foreach($round in $rounds){
     $roundPlan=@(foreach($app in $apps){
         foreach($file in $files){
             [pscustomobject]@{
                 app=$app;
                 file=$file;
                 warmup=($round -eq 0);
+                phase=$(if($Mode -eq 'Pilot' -and $round -eq 1) { 'pilot_first_observed' } elseif($round -eq 0) { 'warmup' } else { 'repeated' });
                 round=$round;
                 sort=$random.Next()
             }
@@ -196,8 +207,10 @@ $meta=[ordered]@{
     timestamp=(Get-Date).ToString('o');
     seed=$Seed;
     runs=$Runs;
-    cache='new process, warm OS cache';
-    user_reports_pilot_verified=[bool]$PilotVerified;
+    cache='new process; files read before trials, OS cache uncontrolled';
+    cold=$false;
+    pilot_hold_seconds=$(if($Mode -eq 'Pilot') { $PilotHoldSeconds } else { 0 });
+    operator_asserts_pilot_verified=[bool]$PilotVerified;
     stopwatch_frequency_hz=[Diagnostics.Stopwatch]::Frequency;
     stopwatch_high_resolution=[Diagnostics.Stopwatch]::IsHighResolution;
     dpi_awareness=$dpi;
@@ -237,12 +250,16 @@ try {
             $arguments='"'+$image+'"'
         }
         $metrics=Join-Path $bench "results/$runId-$($app.name)-$($item.round)-$($item.file).metrics.json"
-        $result=[StartupBench]::RunTrial($app.exe,$arguments,$app.config,$metrics)
+        $hold=if($Mode -eq 'Pilot') { $PilotHoldSeconds } else { 0 }
+        $result=[StartupBench]::RunTrial($app.exe,$arguments,$app.config,$metrics,$hold)
         $trials.Add([pscustomobject]@{
             app=$app.name;
             file=$item.file;
             round=$item.round;
             warmup=$item.warmup;
+            phase=$item.phase;
+            cache='new process; files read before trials, OS cache uncontrolled';
+            cold=$false;
             result=$result
         })
         Save-Checkpoint
