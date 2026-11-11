@@ -50,7 +50,7 @@ pub fn save_cursor(root: &Path, pos: u64) -> Result<()> {
     file.persist(path).map_err(|e| e.error)?;
     Ok(())
 }
-fn clear_cursor(root: &Path) -> Result<()> {
+pub fn clear_cursor(root: &Path) -> Result<()> {
     match std::fs::remove_file(cursor_path(root)) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -133,7 +133,27 @@ struct Photo {
     path: PathBuf,
     position: u64,
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceProgress {
+    pub root: PathBuf,
+    pub total: Option<u64>,
+    pub position: u64,
+}
+impl SourceProgress {
+    pub fn new(root: PathBuf, total: Option<u64>, cursor: Option<u64>) -> Self {
+        let position = cursor.map(|n| n.saturating_add(1)).unwrap_or(0);
+        Self {
+            root,
+            total,
+            position: total.map_or(position, |n| position.min(n)),
+        }
+    }
+    pub fn remaining(&self) -> Option<u64> {
+        self.total.map(|total| total.saturating_sub(self.position))
+    }
+}
 pub struct MixedView {
+    pub source_progress: Vec<SourceProgress>,
     pub path: Option<PathBuf>,
     pub next: Vec<PathBuf>,
     pub total: u64,
@@ -467,6 +487,7 @@ impl MixedSlideshow {
             .map(|n| n.path.clone())
             .collect();
         Ok(MixedView {
+            source_progress: self.source_progress(policy),
             path,
             next,
             total: source.db.len(),
@@ -479,6 +500,36 @@ impl MixedSlideshow {
             position: p.position,
             root: p.root.clone(),
         })
+    }
+    pub fn source_progress(&self, policy: &RwLock<PrivacySnapshot>) -> Vec<SourceProgress> {
+        self.sources
+            .iter()
+            .filter(|s| allowed(policy, &s.root))
+            .map(|s| SourceProgress::new(s.root.clone(), Some(s.db.len()), s.last))
+            .collect()
+    }
+    pub fn reset_source(&mut self, root: &Path, policy: &RwLock<PrivacySnapshot>) -> Result<bool> {
+        let Some(source) = self
+            .sources
+            .iter_mut()
+            .find(|s| crate::settings::same_folder(&s.root, root))
+        else {
+            return Ok(false);
+        };
+        anyhow::ensure!(
+            allowed(policy, &source.root),
+            "Složka je zamčená nebo nedostupná"
+        );
+        clear_cursor(&source.root)?;
+        source.last = None;
+        source.score = 0;
+        let current = self.history.get(self.index).cloned();
+        self.history.clear();
+        self.index = 0;
+        if let Some(photo) = current {
+            self.history.push_back(photo);
+        }
+        Ok(true)
     }
     pub fn jump(&mut self, value: u64, policy: &RwLock<PrivacySnapshot>) -> Result<()> {
         let current = self
@@ -702,6 +753,49 @@ mod tests {
             |_| {},
         )
         .unwrap()
+    }
+    #[test]
+    fn progress_counts_future_items_and_clamps_cursor() {
+        let root = PathBuf::from("source");
+        for (total, cursor, position, remaining) in [
+            (Some(4), None, 0, Some(4)),
+            (Some(4), Some(0), 1, Some(3)),
+            (Some(4), Some(3), 4, Some(0)),
+            (Some(4), Some(99), 4, Some(0)),
+            (Some(0), Some(0), 0, Some(0)),
+            (None, None, 0, None),
+        ] {
+            let progress = SourceProgress::new(root.clone(), total, cursor);
+            assert_eq!(progress.position, position);
+            assert_eq!(progress.remaining(), remaining);
+        }
+    }
+    #[test]
+    fn reset_only_one_source_preserves_photo_order_and_other_cursor() {
+        let (_dir, roots) = fixture();
+        let policy = policy();
+        let mut mix = open(&roots, [1, 1], &policy);
+        mix.step(1, &policy).unwrap();
+        let current = mix.view(&policy).unwrap().path;
+        let orders: Vec<_> = mix.sources.iter().map(|s| snapshot(&s.db)).collect();
+        let other = load_cursor(&roots[1]);
+        assert!(mix.reset_source(&roots[0], &policy).unwrap());
+        assert_eq!(mix.view(&policy).unwrap().path, current);
+        assert_eq!(load_cursor(&roots[0]), None);
+        assert_eq!(load_cursor(&roots[1]), other);
+        assert_eq!(mix.source_progress(&policy)[0].position, 0);
+        assert_eq!(
+            mix.sources
+                .iter()
+                .map(|s| snapshot(&s.db))
+                .collect::<Vec<_>>(),
+            orders
+        );
+        assert_eq!(mix.history.len(), 1);
+        drop(mix);
+        let mix = open(&roots, [1, 1], &policy);
+        assert_eq!(mix.view(&policy).unwrap().path, Some(orders[0][0].clone()));
+        assert_eq!(load_cursor(&roots[1]), other);
     }
     #[test]
     fn per_source_order_survives_reopen_weights_and_explicit_shuffle() {

@@ -4,7 +4,7 @@ use crate::{
     files,
     privacy::PrivacySnapshot,
     settings::SlideshowSource,
-    slideshow::MixedSlideshow,
+    slideshow::{MixedSlideshow, SourceProgress},
     slideshow_options::SlideshowOrder,
 };
 use eframe::egui;
@@ -93,6 +93,8 @@ pub enum Command {
         exif: bool,
         favorites: Vec<PathBuf>,
     },
+    ReadSourceProgress(Vec<PathBuf>),
+    ResetSource(PathBuf),
     Favorites(Vec<PathBuf>),
     Step(i64),
     Jump(u64),
@@ -106,6 +108,7 @@ pub struct Reply {
     pub result: Result<View, String>,
 }
 pub struct View {
+    pub source_progress: Vec<SourceProgress>,
     pub path: Option<PathBuf>,
     pub next: Vec<PathBuf>,
     pub total: u64,
@@ -118,6 +121,7 @@ pub struct View {
 pub struct Worker {
     pub tx: mpsc::Sender<(u64, Command)>,
     pub rx: mpsc::Receiver<Reply>,
+    pub source_progress_rx: mpsc::Receiver<(u64, Vec<SourceProgress>)>,
     pub progress: Arc<std::sync::atomic::AtomicU64>,
     pub cancel: Arc<AtomicBool>,
 }
@@ -232,6 +236,7 @@ impl Session {
         if let Self::Mixed(mixed) = self {
             let view = mixed.view(policy)?;
             return Ok(View {
+                source_progress: view.source_progress,
                 path: view.path,
                 next: view.next,
                 total: view.total,
@@ -245,6 +250,7 @@ impl Session {
         let (root, total, pos, catalog) = match self {
             Self::Empty => {
                 return Ok(View {
+                    source_progress: vec![],
                     path: None,
                     next: vec![],
                     root: PathBuf::new(),
@@ -274,6 +280,14 @@ impl Session {
             .filter_map(|i| get(i).ok().flatten())
             .collect();
         Ok(View {
+            source_progress: match self {
+                Self::Index { root, db, .. } if allowed(policy, root) => vec![SourceProgress::new(
+                    root.clone(),
+                    Some(db.len()),
+                    crate::slideshow::load_cursor(root),
+                )],
+                _ => vec![],
+            },
             path,
             next,
             root: root.clone(),
@@ -289,6 +303,7 @@ impl Worker {
     pub fn new(ctx: egui::Context, policy: Arc<RwLock<PrivacySnapshot>>) -> Self {
         let (tx, commands) = mpsc::channel::<(u64, Command)>();
         let (results, rx) = mpsc::channel();
+        let (source_progress_tx, source_progress_rx) = mpsc::channel();
         let progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let scan_progress = progress.clone();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -298,6 +313,68 @@ impl Worker {
             .spawn(move || {
                 let mut session = Session::Empty;
                 for (id, command) in commands {
+                    if let Command::ReadSourceProgress(roots) = &command {
+                        let active = match &session {
+                            Session::Mixed(mixed) => mixed.source_progress(&policy),
+                            Session::Index { root, db, .. } if allowed(&policy, root) => {
+                                vec![SourceProgress::new(
+                                    root.clone(),
+                                    Some(db.len()),
+                                    crate::slideshow::load_cursor(root),
+                                )]
+                            }
+                            _ => vec![],
+                        };
+                        let rows = roots
+                            .iter()
+                            .filter_map(|requested| {
+                                if !allowed(&policy, requested) {
+                                    return None;
+                                }
+                                if let Some(row) = active
+                                    .iter()
+                                    .find(|p| crate::settings::same_folder(&p.root, requested))
+                                {
+                                    let mut row = row.clone();
+                                    row.root = requested.clone();
+                                    return Some(row);
+                                }
+                                let Ok(root) = requested.canonicalize() else {
+                                    return Some(SourceProgress::new(
+                                        requested.clone(),
+                                        None,
+                                        None,
+                                    ));
+                                };
+                                if !allowed(&policy, &root) {
+                                    return None;
+                                }
+                                if let Some(row) = active
+                                    .iter()
+                                    .find(|p| crate::settings::same_folder(&p.root, &root))
+                                {
+                                    let mut row = row.clone();
+                                    row.root = requested.clone();
+                                    return Some(row);
+                                }
+                                let total = if root.join(".lumenview.sqlite").exists() {
+                                    Catalog::open(&root).ok().map(|db| db.len())
+                                } else {
+                                    None
+                                };
+                                Some(SourceProgress::new(
+                                    requested.clone(),
+                                    total,
+                                    crate::slideshow::load_cursor(&root),
+                                ))
+                            })
+                            .collect();
+                        if source_progress_tx.send((id, rows)).is_err() {
+                            break;
+                        }
+                        ctx.request_repaint();
+                        continue;
+                    }
                     let direction = if matches!(&command,Command::Step(d) if *d<0) {
                         -1
                     } else {
@@ -305,6 +382,43 @@ impl Worker {
                     };
                     let result = (|| -> anyhow::Result<View> {
                         match command {
+                            Command::ReadSourceProgress(_) => unreachable!(),
+                            Command::ResetSource(requested) => {
+                                anyhow::ensure!(
+                                    allowed(&policy, &requested),
+                                    "Složka je zamčená nebo nedostupná"
+                                );
+                                let root = requested.canonicalize()?;
+                                anyhow::ensure!(
+                                    allowed(&policy, &root),
+                                    "Složka je zamčená nebo nedostupná"
+                                );
+                                let handled = match &mut session {
+                                    Session::Mixed(mixed) => mixed.reset_source(&root, &policy)?,
+                                    Session::Index {
+                                        root: active,
+                                        db,
+                                        pos,
+                                    } if crate::settings::same_folder(active, &root) => {
+                                        crate::slideshow::clear_cursor(active)?;
+                                        *pos = 0;
+                                        for i in 0..db.len() {
+                                            if db.get(i)?.is_some_and(|p| {
+                                                allowed(&policy, &p) && p.is_file()
+                                            }) {
+                                                *pos = i;
+                                                crate::slideshow::save_cursor(active, i)?;
+                                                break;
+                                            }
+                                        }
+                                        true
+                                    }
+                                    _ => false,
+                                };
+                                if !handled {
+                                    crate::slideshow::clear_cursor(&root)?;
+                                }
+                            }
                             Command::Clear => session = Session::Empty,
                             Command::Open(path, sort, desc) => {
                                 anyhow::ensure!(
@@ -574,6 +688,7 @@ impl Worker {
         Self {
             tx,
             rx,
+            source_progress_rx,
             progress,
             cancel,
         }
