@@ -36,3 +36,6 @@ pub mod startup_profile;
 pub mod viewer;
 #[cfg(feature = "gui")]
 pub mod windows;
+
+#[cfg(feature = "gui")]
+pub mod thumbnails;
