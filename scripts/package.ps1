@@ -1,4 +1,4 @@
-param([switch]$Build, [string]$RuntimePath)
+﻿param([switch]$Build, [string]$RuntimePath)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $identity = Get-Content -LiteralPath (Join-Path $projectRoot 'app-identity.json') -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -34,6 +34,8 @@ F: oblíbená; F2: přejmenovat; M: přesun; R / Shift+R: JPEG EXIF otočení.
 Delete: smazat; Zpět / Ctrl+Z: vrátit během 10 sekund; Ctrl+C: kopírovat obrázek.
 Start se skrytým overlayem. H: zobrazit / skrýt UI; F11: fullscreen.
 G: rozbalit / sbalit grid; Otevřít v nabídne další registrované aplikace.
+C: nedestruktivní ořez JPEG/PNG; ukládá se do souboru obrázek.ext.atomimage.json.
+V ořezu: Alt vypne přichycení; šipky 1 px, Shift+šipky 10 px; alternativně Uložit kopii.
 S: indexy slideshow; mezerník: přehrát / pauza.
 Ctrl+L: okamžitě zamknout soukromé složky; F1: nápověda.
 
