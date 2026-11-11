@@ -14,6 +14,16 @@ pub enum Source {
     Paths(Arc<Vec<PathBuf>>),
     Favorites(Arc<Vec<PathBuf>>),
     Catalogs(Vec<PathBuf>),
+    Playback {
+        snapshot: Arc<crate::slideshow::PlaybackPreview>,
+        version: u64,
+    },
+}
+#[derive(Clone)]
+pub struct PlaybackPick {
+    pub version: u64,
+    pub current: crate::slideshow::PreviewPhoto,
+    pub target: crate::slideshow::PreviewPhoto,
 }
 #[derive(Clone)]
 pub struct Item {
@@ -21,6 +31,7 @@ pub struct Item {
     pub path: PathBuf,
     pub root: Option<PathBuf>,
     pub source_position: u64,
+    pub playback: Option<PlaybackPick>,
 }
 pub struct Page {
     pub generation: u64,
@@ -57,6 +68,10 @@ fn allowed(policy: &RwLock<PrivacySnapshot>, path: &std::path::Path) -> bool {
 enum OpenSource {
     Paths(Arc<Vec<PathBuf>>),
     Catalogs(Vec<(PathBuf, Catalog)>),
+    Playback {
+        snapshot: Arc<crate::slideshow::PlaybackPreview>,
+        version: u64,
+    },
 }
 struct OpenGallery {
     generation: u64,
@@ -93,6 +108,14 @@ impl OpenGallery {
                     .and_then(|p| paths.iter().position(|v| v == p))
                     .map(|v| v as u64);
                 OpenSource::Paths(paths.clone())
+            }
+            Source::Playback { snapshot, version } => {
+                total = snapshot.photos.len() as u64;
+                current = Some(snapshot.current_index as u64);
+                OpenSource::Playback {
+                    snapshot: snapshot.clone(),
+                    version: *version,
+                }
             }
             Source::Catalogs(roots) => {
                 let mut catalogs = vec![];
@@ -137,6 +160,9 @@ impl OpenGallery {
             OpenSource::Paths(paths) => {
                 self.current = paths.iter().position(|p| p == path).map(|n| n as u64)
             }
+            OpenSource::Playback { snapshot, .. } => {
+                self.current = Some(snapshot.current_index as u64);
+            }
             OpenSource::Catalogs(catalogs) => {
                 let mut base = 0;
                 for (_, db) in catalogs {
@@ -173,8 +199,26 @@ impl OpenGallery {
                             path: path.clone(),
                             root: None,
                             source_position: i,
+                            playback: None,
                         });
                     }
+                }
+            }
+            OpenSource::Playback { snapshot, version } => {
+                let current = &snapshot.photos[snapshot.current_index];
+                for i in start..end {
+                    let photo = &snapshot.photos[i as usize];
+                    page.items.push(Item {
+                        index: i,
+                        path: photo.path.clone(),
+                        root: Some(photo.root.clone()),
+                        source_position: photo.position,
+                        playback: Some(PlaybackPick {
+                            version: *version,
+                            current: current.clone(),
+                            target: photo.clone(),
+                        }),
+                    });
                 }
             }
             OpenSource::Catalogs(catalogs) => {
@@ -192,6 +236,7 @@ impl OpenGallery {
                                     path,
                                     root: Some(root.clone()),
                                     source_position: pos,
+                                    playback: None,
                                 });
                             }
                         }
@@ -353,6 +398,30 @@ impl State {
             let _ = ack.send(());
         }
         ready
+    }
+    pub fn begin_playback(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.page = None;
+        self.source = None;
+        self.requested = None;
+        self.selection = None;
+        self.center = true;
+        self.thumb_batch.clear();
+        self.error = None;
+        if let Some(t) = &mut self.thumbnails {
+            t.request(self.generation, vec![]);
+        }
+    }
+    pub fn replace_playback(
+        &mut self,
+        snapshot: Arc<crate::slideshow::PlaybackPreview>,
+        version: u64,
+    ) {
+        self.begin_playback();
+        self.source = Some(Source::Playback { snapshot, version });
+    }
+    pub fn is_playback(&self) -> bool {
+        matches!(self.source, Some(Source::Playback { .. }))
     }
     pub fn set_current(&mut self, path: Option<&PathBuf>) {
         self.requested = None;
@@ -528,25 +597,29 @@ impl State {
                             egui::Sense::click(),
                         );
                         ui.horizontal(|ui| {
+                            let playback = self.is_playback() && !full;
+                            if playback {
+                                ui.label("Pořadí přehrávání · minulost / další");
+                            }
                             for (kind, label) in [
                                 (Context::Folder, "Aktivní složka"),
                                 (Context::Favorites, "Oblíbené"),
                                 (Context::Slideshow, "Slideshow"),
                             ] {
                                 if ui
-                                    .selectable_label(self.context == kind, label)
+                                    .selectable_label(!playback && self.context == kind, label)
                                     .on_hover_text(if kind == Context::Slideshow {
                                         "Zapnuté zdroje s kladnou váhou, v pořadí zdrojů"
                                     } else {
                                         label
                                     })
                                     .clicked()
-                                    && self.context != kind
+                                    && (playback || self.context != kind)
                                 {
                                     context_change = Some(kind);
                                 }
                             }
-                            if self.context == Context::Slideshow {
+                            if !playback && self.context == Context::Slideshow {
                                 ui.label("Zapnuté zdroje s kladnou váhou · pořadí podle zdrojů");
                             }
                             if ui
@@ -562,7 +635,9 @@ impl State {
                                 self.focus_selection = self.expanded;
                             }
                             if let Some(page) = &self.page {
-                                ui.label(format!("{} položek", page.total));
+                                if !playback {
+                                    ui.label(format!("{} položek", page.total));
+                                }
                                 if page.unavailable > 0 {
                                     ui.label(format!("{} nedostupných indexů", page.unavailable));
                                 }
@@ -670,11 +745,24 @@ impl State {
                                         all.min + egui::vec2(x as f32 * step.x, y as f32 * step.y),
                                         cell,
                                     );
-                                    let response = ui.put(
-                                        rect,
-                                        egui::Button::new(format!("Fotografie {}", item.index + 1))
-                                            .frame(false),
+                                    let description = format!(
+                                        "{}\n{}",
+                                        item.path.file_name().unwrap_or_default().to_string_lossy(),
+                                        item.root
+                                            .as_ref()
+                                            .map(|r| r.display().to_string())
+                                            .unwrap_or_default()
                                     );
+                                    let response = ui
+                                        .put(
+                                            rect,
+                                            egui::Button::new(format!(
+                                                "Fotografie {}",
+                                                item.index + 1
+                                            ))
+                                            .frame(false),
+                                        )
+                                        .on_hover_text(description);
                                     if self.focus_selection && self.selection == Some(item.index) {
                                         response.request_focus();
                                         self.focus_selection = false;
@@ -703,6 +791,20 @@ impl State {
                                                 egui::Pos2::ZERO,
                                                 egui::pos2(1.0, 1.0),
                                             ),
+                                            egui::Color32::WHITE,
+                                        );
+                                    }
+                                    if let Some(pick) = &item.playback {
+                                        let label = match pick.target.offset {
+                                            0 => "Teď".to_owned(),
+                                            n if n > 0 => format!("+{n}"),
+                                            n => n.to_string(),
+                                        };
+                                        ui.painter().text(
+                                            rect.left_top() + egui::vec2(5.0, 5.0),
+                                            egui::Align2::LEFT_TOP,
+                                            label,
+                                            egui::FontId::proportional(13.0),
                                             egui::Color32::WHITE,
                                         );
                                     }
@@ -978,6 +1080,7 @@ mod tests {
                         path: p.clone(),
                         root: None,
                         source_position: n as u64,
+                        playback: None,
                     })
                     .collect(),
             }),
@@ -1019,6 +1122,71 @@ mod tests {
         assert_eq!(state.columns, 23);
     }
     #[test]
+    fn playback_window_keeps_textures_and_aligns_current_and_offsets() {
+        use crate::slideshow::{PlaybackPreview, PreviewPhoto};
+        let ctx = egui::Context::default();
+        let policy = unlocked();
+        let root = PathBuf::from("source");
+        let photo = |name: &str, offset| PreviewPhoto {
+            path: root.join(name),
+            root: root.clone(),
+            position: (offset + 2) as u64,
+            offset,
+        };
+        let a = photo("a.jpg", -1);
+        let b = photo("b.jpg", 0);
+        let c = photo("c.jpg", 1);
+        let snapshot = Arc::new(PlaybackPreview {
+            photos: vec![a.clone(), b.clone(), c.clone()],
+            current_index: 1,
+        });
+        let mut state = State::default();
+        state.generation = 2;
+        state.textures.insert(
+            b.path.clone(),
+            ctx.load_texture(
+                "test-playback",
+                egui::ColorImage::filled([1, 1], egui::Color32::WHITE),
+                egui::TextureOptions::LINEAR,
+            ),
+        );
+        state.replace_playback(snapshot.clone(), 41);
+        assert!(state.textures.contains_key(&b.path));
+        assert!(state.is_playback());
+        let req = request(state.source.clone().unwrap(), Some(b.path.clone()), 0, 1);
+        let opened = OpenGallery::open(&req, &policy).unwrap();
+        let page = opened.page(&req, &policy).unwrap();
+        assert_eq!(page.current, Some(1));
+        assert_eq!(page.items.len(), 3);
+        let pick = page.items[2].playback.as_ref().unwrap();
+        assert_eq!(
+            (
+                pick.version,
+                &pick.current.path,
+                &pick.target.path,
+                pick.target.offset
+            ),
+            (41, &b.path, &c.path, 1)
+        );
+        let next = Arc::new(PlaybackPreview {
+            photos: vec![
+                PreviewPhoto {
+                    offset: -1,
+                    ..b.clone()
+                },
+                PreviewPhoto {
+                    offset: 0,
+                    ..c.clone()
+                },
+            ],
+            current_index: 1,
+        });
+        state.replace_playback(next, 42);
+        assert!(state.textures.contains_key(&b.path));
+        assert_eq!(state.selection, None);
+        assert!(state.center);
+    }
+    #[test]
     fn stale_replies_are_discarded_and_current_change_keeps_textures() {
         let ctx = egui::Context::default();
         let policy = Arc::new(unlocked());
@@ -1050,6 +1218,7 @@ mod tests {
                     path: path.clone(),
                     root: None,
                     source_position: index,
+                    playback: None,
                 }],
                 unavailable: 0,
             }),

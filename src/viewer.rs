@@ -225,6 +225,7 @@ struct Viewer {
     gallery: crate::gallery::State,
     gallery_current: Option<PathBuf>,
     gallery_dirty: bool,
+    playback_request: Option<(u64, PathBuf, PathBuf, u64)>,
     source_progress: Vec<SourceProgress>,
     source_progress_token: u64,
     progress_dialog_open: bool,
@@ -379,6 +380,7 @@ impl Viewer {
             gallery: crate::gallery::State::default(),
             gallery_current: None,
             gallery_dirty: false,
+            playback_request: None,
             source_progress: Vec::new(),
             source_progress_token: 0,
             progress_dialog_open: false,
@@ -804,6 +806,16 @@ impl Viewer {
     fn gallery_select(&mut self, item: crate::gallery::Item) {
         self.playing = false;
         self.gallery.expanded = false;
+        if let Some(pick) = item.playback {
+            if pick.target.offset != 0 {
+                self.command(Command::StepPreview {
+                    version: pick.version,
+                    current: pick.current,
+                    target: pick.target,
+                });
+            }
+            return;
+        }
         if self.gallery.context == crate::gallery::Context::Folder
             && self
                 .view
@@ -1281,6 +1293,7 @@ impl Viewer {
         self.gallery.invalidate();
         self.gallery.expanded = false;
         self.gallery_current = None;
+        self.playback_request = None;
         self.unlocked = false;
         self.collection_active = false;
         *self.policy.write().unwrap() = privacy::snapshot(&self.config.privacy, false);
@@ -2564,11 +2577,70 @@ impl eframe::App for Viewer {
             let changed_folder = self.gallery_current.as_ref().and_then(|p| p.parent())
                 != self.path.as_ref().and_then(|p| p.parent());
             self.gallery_current = self.path.clone();
-            if changed_folder && self.gallery.context == crate::gallery::Context::Folder {
+            if self.collection_active && !self.gallery.expanded {
+                // Playback source is refreshed from the library actor below; preserve textures.
+            } else if changed_folder && self.gallery.context == crate::gallery::Context::Folder {
                 self.gallery_reset(self.gallery.context);
             } else {
                 self.gallery.set_current(self.path.as_ref());
             }
+        }
+        let playback_active = (self.overlay || self.gallery.expanded)
+            && !self.gallery.expanded
+            && self.collection_active
+            && self.view.as_ref().is_some_and(|v| v.catalog || v.mixed);
+        if playback_active
+            && !self.gallery_dirty
+            && !self.busy
+            && let (Some(path), Some(view)) = (&self.path, &self.view)
+        {
+            let key = (
+                self.generation,
+                path.clone(),
+                view.root.clone(),
+                view.position,
+            );
+            if self.playback_request.as_ref() != Some(&key) {
+                self.playback_request = Some(key);
+                self.gallery.begin_playback();
+                let _ = self.library.tx.send((
+                    self.generation,
+                    Command::PlaybackPreview {
+                        before: 12,
+                        after: 36,
+                    },
+                ));
+            }
+        }
+        while let Ok(reply) = self.library.playback_preview_rx.try_recv() {
+            let current = self.view.as_ref().and_then(|v| {
+                self.path
+                    .as_ref()
+                    .map(|p| (self.generation, p.clone(), v.root.clone(), v.position))
+            });
+            if playback_active
+                && !self.gallery_dirty
+                && !self.busy
+                && reply.id == self.generation
+                && current.as_ref() == self.playback_request.as_ref()
+            {
+                match reply.result {
+                    Ok(snapshot) => self
+                        .gallery
+                        .replace_playback(Arc::new(snapshot), reply.version),
+                    Err(error) => self.status = error,
+                }
+            } else if self
+                .playback_request
+                .as_ref()
+                .is_some_and(|key| key.0 == reply.id)
+            {
+                self.playback_request = None;
+            }
+        }
+        if !playback_active && self.gallery.is_playback() {
+            self.playback_request = None;
+            self.gallery_reset(self.gallery.context);
         }
         self.tick_transition();
         #[cfg(feature = "motion-benchmark")]
@@ -2744,11 +2816,24 @@ impl eframe::App for Viewer {
             && self.dialog == Dialog::None
             && !self.gallery_dirty
         {
+            let was_expanded = self.gallery.expanded;
             let (item, context) = self.gallery.show(&ctx, &self.policy, self.path.clone());
+            if !was_expanded && self.gallery.expanded {
+                self.playback_request = None;
+                self.gallery_reset(self.gallery.context);
+            }
+            if was_expanded && !self.gallery.expanded {
+                self.playback_request = None;
+            }
             if self.gallery.expanded {
                 self.playing = false;
             }
             if let Some(context) = context {
+                if playback_active {
+                    self.gallery.expanded = true;
+                    self.playing = false;
+                    self.playback_request = None;
+                }
                 self.gallery_reset(context);
             }
             if let Some(item) = item {
