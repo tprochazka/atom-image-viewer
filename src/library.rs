@@ -497,44 +497,91 @@ impl Worker {
                 let mut session = Session::Empty;
                 let mut session_version = 0u64;
                 let mut grid: Option<crate::slideshow::PlaybackGridPlanner> = None;
-                let mut grid_policy:Option<(bool,Vec<PathBuf>)>=None;
+                let mut grid_policy: Option<(bool, Vec<PathBuf>)> = None;
                 let mut deleted_folder_entries: std::collections::HashMap<
                     PathBuf,
                     (PathBuf, Entry, usize),
                 > = std::collections::HashMap::new();
                 let mut pending = None;
-                let mut jump:Option<(u64,i32,PreviewPhoto)>=None;
+                let mut jump: Option<(u64, i32, PreviewPhoto)> = None;
                 loop {
-                    let incoming=if jump.is_some() {
-                        if let Some(command)=pending.take() {Some(command)} else {
+                    let incoming = if jump.is_some() {
+                        if let Some(command) = pending.take() {
+                            Some(command)
+                        } else {
                             match commands.try_recv() {
-                                Ok(command)=>Some(command),
-                                Err(mpsc::TryRecvError::Empty)=>None,
-                                Err(mpsc::TryRecvError::Disconnected)=>break,
+                                Ok(command) => Some(command),
+                                Err(mpsc::TryRecvError::Empty) => None,
+                                Err(mpsc::TryRecvError::Disconnected) => break,
                             }
                         }
-                    } else {pending.take().or_else(||commands.recv().ok())};
+                    } else {
+                        pending.take().or_else(|| commands.recv().ok())
+                    };
                     let Some((mut id, mut command)) = incoming else {
-                        if let Some((jump_id,remaining,target))=jump.take() {
+                        if let Some((jump_id, remaining, target)) = jump.take() {
                             if cancelled.load(Ordering::Relaxed) {
-                                let result=session.view(&policy).map(|mut v|{v.playback_warning=Some("Navigace byla zrušena".into());v}).map_err(|e|e.to_string());
-                                if results.send(Reply{id:jump_id,result}).is_err(){break;}
-                                ctx.request_repaint();continue;
+                                let result = session
+                                    .view(&policy)
+                                    .map(|mut v| {
+                                        v.playback_warning = Some("Navigace byla zrušena".into());
+                                        v
+                                    })
+                                    .map_err(|e| e.to_string());
+                                if results
+                                    .send(Reply {
+                                        id: jump_id,
+                                        result,
+                                    })
+                                    .is_err()
+                                {
+                                    break;
+                                }
+                                ctx.request_repaint();
+                                continue;
                             }
-                            let step_result=match &mut session {Session::Mixed(mix)=>mix.step(1,&policy),_=>Err(anyhow::anyhow!("Prezentace již není aktivní"))};
+                            let step_result = match &mut session {
+                                Session::Mixed(mix) => mix.step(1, &policy),
+                                _ => Err(anyhow::anyhow!("Prezentace již není aktivní")),
+                            };
                             match step_result {
-                                Ok(()) if remaining>1=>{jump=Some((jump_id,remaining-1,target));}
-                                Ok(())=>{
+                                Ok(()) if remaining > 1 => {
+                                    jump = Some((jump_id, remaining - 1, target));
+                                }
+                                Ok(()) => {
                                     let result=session.view(&policy).map(|mut view|{
-                                        if view.path.as_ref()!=Some(&target.path) || view.root!=target.root || view.position!=target.position {view.playback_warning=Some("Pořadí se během navigace změnilo; zobrazena aktuální fotografie".into());}
-                                        view
-                                    }).map_err(|e|e.to_string());
-                                    if results.send(Reply{id:jump_id,result}).is_err(){break;}
+                                    if view.path.as_ref()!=Some(&target.path) || view.root!=target.root || view.position!=target.position {view.playback_warning=Some("Pořadí se během navigace změnilo; zobrazena aktuální fotografie".into());}
+                                    view
+                                }).map_err(|e|e.to_string());
+                                    if results
+                                        .send(Reply {
+                                            id: jump_id,
+                                            result,
+                                        })
+                                        .is_err()
+                                    {
+                                        break;
+                                    }
                                     ctx.request_repaint();
                                 }
-                                Err(error)=>{
-                                    let result=session.view(&policy).map(|mut view|{view.playback_warning=Some(format!("Navigace přerušena: {error}"));view}).map_err(|e|e.to_string());
-                                    if results.send(Reply{id:jump_id,result}).is_err(){break;}
+                                Err(error) => {
+                                    let result = session
+                                        .view(&policy)
+                                        .map(|mut view| {
+                                            view.playback_warning =
+                                                Some(format!("Navigace přerušena: {error}"));
+                                            view
+                                        })
+                                        .map_err(|e| e.to_string());
+                                    if results
+                                        .send(Reply {
+                                            id: jump_id,
+                                            result,
+                                        })
+                                        .is_err()
+                                    {
+                                        break;
+                                    }
                                     ctx.request_repaint();
                                 }
                             }
@@ -544,13 +591,48 @@ impl Worker {
                     };
                     if jump.is_some() {
                         match &command {
-                            Command::PlaybackPreview {..}=>{let _=playback_preview_tx.send(PreviewReply{id,version:session_version,result:Err("Probíhá navigace".into())});ctx.request_repaint();continue;}
-                            Command::PlaybackGrid {start,..}=>{let _=playback_grid_tx.send(PlaybackGridReply{id,version:session_version,start:*start,known_end:0,items:vec![],pending:false,truncated:false,complete:false,error:Some("Probíhá navigace".into())});ctx.request_repaint();continue;}
-                            _=>{}
+                            Command::PlaybackPreview { .. } => {
+                                let _ = playback_preview_tx.send(PreviewReply {
+                                    id,
+                                    version: session_version,
+                                    result: Err("Probíhá navigace".into()),
+                                });
+                                ctx.request_repaint();
+                                continue;
+                            }
+                            Command::PlaybackGrid { start, .. } => {
+                                let _ = playback_grid_tx.send(PlaybackGridReply {
+                                    id,
+                                    version: session_version,
+                                    start: *start,
+                                    known_end: 0,
+                                    items: vec![],
+                                    pending: false,
+                                    truncated: false,
+                                    complete: false,
+                                    error: Some("Probíhá navigace".into()),
+                                });
+                                ctx.request_repaint();
+                                continue;
+                            }
+                            _ => {}
                         }
-                        if !matches!(&command,Command::ReadSourceProgress(..)|Command::GalleryFolderSnapshot {..}) && let Some((jump_id,_,_))=jump.take() {
-                            let result=session.view(&policy).map(|mut view|{view.playback_warning=Some("Navigace byla přerušena".into());view}).map_err(|e|e.to_string());
-                            let _=results.send(Reply{id:jump_id,result});
+                        if !matches!(
+                            &command,
+                            Command::ReadSourceProgress(..) | Command::GalleryFolderSnapshot { .. }
+                        ) && let Some((jump_id, _, _)) = jump.take()
+                        {
+                            let result = session
+                                .view(&policy)
+                                .map(|mut view| {
+                                    view.playback_warning = Some("Navigace byla přerušena".into());
+                                    view
+                                })
+                                .map_err(|e| e.to_string());
+                            let _ = results.send(Reply {
+                                id: jump_id,
+                                result,
+                            });
                         }
                     }
                     if matches!(&command, Command::PlaybackPreview { .. }) {
@@ -581,8 +663,11 @@ impl Worker {
                     if let Command::PlaybackGrid { start, count } = &command {
                         let start = *start;
                         let count = *count;
-                        let identity=policy.read().ok().map(|p|(p.unlocked,p.folders.clone()));
-                        if identity!=grid_policy {grid=None;grid_policy=identity;}
+                        let identity = policy.read().ok().map(|p| (p.unlocked, p.folders.clone()));
+                        if identity != grid_policy {
+                            grid = None;
+                            grid_policy = identity;
+                        }
                         let result = (|| -> anyhow::Result<_> {
                             let Session::Mixed(mix) = &session else {
                                 anyhow::bail!("Vážená prezentace není aktivní")
@@ -735,22 +820,48 @@ impl Worker {
                         ctx.request_repaint();
                         continue;
                     }
-                    if let Command::StepPlaybackGrid {version,current,target}=&command {
-                        let valid=(|| -> anyhow::Result<()> {
-                            anyhow::ensure!(*version==session_version,"Náhled již není aktuální");
-                            anyhow::ensure!(target.offset>0,"Neplatná cílová pozice");
-                            let check=session.playback_preview(0,0,&policy)?;
-                            let actual=&check.photos[check.current_index];
-                            anyhow::ensure!(actual.path==current.path && actual.root==current.root && actual.position==current.position,"Aktuální fotografie se změnila");
-                            anyhow::ensure!(grid.as_ref().is_some_and(|g|g.contains(target)),"Cíl již není v načteném náhledu");
-                            anyhow::ensure!(allowed(&policy,&target.root) && allowed(&policy,&target.path) && target.path.is_file(),"Cílová fotografie není dostupná");
+                    if let Command::StepPlaybackGrid {
+                        version,
+                        current,
+                        target,
+                    } = &command
+                    {
+                        let valid = (|| -> anyhow::Result<()> {
+                            anyhow::ensure!(*version == session_version, "Náhled již není aktuální");
+                            anyhow::ensure!(target.offset > 0, "Neplatná cílová pozice");
+                            let check = session.playback_preview(0, 0, &policy)?;
+                            let actual = &check.photos[check.current_index];
+                            anyhow::ensure!(
+                                actual.path == current.path
+                                    && actual.root == current.root
+                                    && actual.position == current.position,
+                                "Aktuální fotografie se změnila"
+                            );
+                            anyhow::ensure!(
+                                grid.as_ref().is_some_and(|g| g.contains(target)),
+                                "Cíl již není v načteném náhledu"
+                            );
+                            anyhow::ensure!(
+                                allowed(&policy, &target.root)
+                                    && allowed(&policy, &target.path)
+                                    && target.path.is_file(),
+                                "Cílová fotografie není dostupná"
+                            );
                             Ok(())
                         })();
-                        if let Err(error)=valid {let _=results.send(Reply{id,result:Err(error.to_string())});ctx.request_repaint();continue;}
-                        let target=target.clone();
-                        cancelled.store(false,Ordering::Relaxed);
-                        session_version=session_version.wrapping_add(1);grid=None;
-                        jump=Some((id,target.offset,target));
+                        if let Err(error) = valid {
+                            let _ = results.send(Reply {
+                                id,
+                                result: Err(error.to_string()),
+                            });
+                            ctx.request_repaint();
+                            continue;
+                        }
+                        let target = target.clone();
+                        cancelled.store(false, Ordering::Relaxed);
+                        session_version = session_version.wrapping_add(1);
+                        grid = None;
+                        jump = Some((id, target.offset, target));
                         continue;
                     }
                     let command = if let Command::StepPreview {
