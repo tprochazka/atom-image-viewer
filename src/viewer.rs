@@ -2169,7 +2169,7 @@ impl Viewer {
         }
         egui::Area::new(egui::Id::unique("bottombar"))
             .order(egui::Order::Foreground)
-            .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -18.0))
+            .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, if self.dialog == Dialog::None { -158.0 } else { -18.0 }))
             .show(ctx, |ui| {
                 egui::Frame::new()
                     .fill(Color32::from_black_alpha(228))
