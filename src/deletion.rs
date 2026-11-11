@@ -52,6 +52,22 @@ struct Entry {
     original: PathBuf,
     staged: PathBuf,
     permanent: bool,
+    #[serde(default)]
+    fingerprint: Option<Fingerprint>,
+}
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct Fingerprint {
+    len: u64,
+    seconds: u64,
+    nanos: u32,
+}
+fn fingerprint(meta: &fs::Metadata) -> anyhow::Result<Fingerprint> {
+    let modified = meta.modified()?.duration_since(std::time::UNIX_EPOCH)?;
+    Ok(Fingerprint {
+        len: meta.len(),
+        seconds: modified.as_secs(),
+        nanos: modified.subsec_nanos(),
+    })
 }
 struct Pending {
     entry: Entry,
@@ -103,6 +119,14 @@ fn recycle(_path: &Path) -> anyhow::Result<()> {
 #[cfg(windows)]
 fn recycle(path: &Path) -> anyhow::Result<()> {
     crate::deletion_windows::recycle(path)
+}
+#[cfg(windows)]
+fn validate_recycle_location(path: &Path) -> anyhow::Result<()> {
+    crate::deletion_windows::validate_location(path)
+}
+#[cfg(not(windows))]
+fn validate_recycle_location(_path: &Path) -> anyhow::Result<()> {
+    anyhow::bail!("Koš není dostupný")
 }
 
 struct Actor {
@@ -252,16 +276,37 @@ impl Actor {
                     Err(e) => self.error(Some(entry.id), entry.original, e, false),
                 }
             } else if entry.original.exists() {
-                if let Err(e) = self.forget(entry.id) {
-                    self.error(Some(entry.id), entry.original, e, true);
+                let matches = entry.fingerprint.as_ref().is_some_and(|expected| {
+                    fs::metadata(&entry.original)
+                        .ok()
+                        .and_then(|m| fingerprint(&m).ok())
+                        .as_ref()
+                        == Some(expected)
+                });
+                if matches {
+                    if let Err(e) = self.forget(entry.id) {
+                        self.error(Some(entry.id), entry.original.clone(), e, true);
+                    }
+                    self.send(Event::Restored {
+                        id: entry.id,
+                        path: entry.original,
+                    });
+                } else {
+                    self.error(
+                        Some(entry.id),
+                        entry.original,
+                        "Původní soubor neodpovídá záznamu mazání",
+                        false,
+                    );
                 }
             } else {
-                self.error(
-                    Some(entry.id),
-                    entry.original,
-                    "Obnovovaný soubor nebyl nalezen",
-                    false,
-                );
+                if let Err(e) = self.forget(entry.id) {
+                    self.error(Some(entry.id), entry.original.clone(), e, false);
+                }
+                self.send(Event::Committed {
+                    id: entry.id,
+                    path: entry.original,
+                });
             }
         }
         Ok(())
@@ -318,6 +363,10 @@ impl Actor {
         );
         reject_reparse(path)?;
         let original = path.canonicalize()?;
+        if !permanent {
+            validate_recycle_location(&original)?;
+        }
+        let fingerprint = Some(fingerprint(&meta)?);
         anyhow::ensure!(
             self.allowed(path) && self.allowed(&original),
             "Soubor je chráněn"
@@ -339,6 +388,7 @@ impl Actor {
             original: original.clone(),
             staged: staged.clone(),
             permanent,
+            fingerprint,
         };
         self.entries.push(entry.clone());
         if let Err(e) = self.save() {
@@ -448,28 +498,51 @@ impl Actor {
                 }
             }
         } else {
-            match rename_no_replace(&entry.staged, &entry.original) {
-                Err(e) => self.error(Some(id), entry.original, e, false),
-                Ok(()) => match (self.recycler)(&entry.original) {
-                    Ok(()) => {
-                        if let Err(e) = self.forget(id) {
-                            self.error(Some(id), entry.original.clone(), e, false);
-                        }
-                        self.send(Event::Committed {
-                            id,
-                            path: entry.original,
+            if let Err(e) = rename_no_replace(&entry.staged, &entry.original) {
+                self.error(Some(id), entry.original, e, false);
+                return;
+            }
+            if let Err(e) = fs::hard_link(&entry.original, &entry.staged) {
+                if let Err(save) = self.forget(id) {
+                    self.error(Some(id), entry.original.clone(), save, true);
+                }
+                self.error(Some(id), entry.original, e, true);
+                return;
+            }
+            match (self.recycler)(&entry.original) {
+                Ok(()) => {
+                    if let Err(e) = fs::remove_file(&entry.staged) {
+                        self.error(Some(id), entry.original, e, false);
+                        return;
+                    }
+                    if let Err(e) = self.forget(id) {
+                        self.error(Some(id), entry.original.clone(), e, false);
+                    }
+                    self.send(Event::Committed {
+                        id,
+                        path: entry.original,
+                    });
+                }
+                Err(e) => {
+                    let restored = if !entry.original.exists() {
+                        rename_no_replace(&entry.staged, &entry.original).is_ok()
+                    } else {
+                        let matches = entry.fingerprint.as_ref().is_some_and(|expected| {
+                            fs::metadata(&entry.original)
+                                .ok()
+                                .and_then(|m| fingerprint(&m).ok())
+                                .as_ref()
+                                == Some(expected)
                         });
-                    }
-                    Err(e) => {
-                        let restored = entry.original.exists();
-                        if restored {
-                            if let Err(save) = self.forget(id) {
-                                self.error(Some(id), entry.original.clone(), save, true);
-                            }
+                        matches && fs::remove_file(&entry.staged).is_ok()
+                    };
+                    if restored {
+                        if let Err(save) = self.forget(id) {
+                            self.error(Some(id), entry.original.clone(), save, true);
                         }
-                        self.error(Some(id), entry.original, e, restored);
                     }
-                },
+                    self.error(Some(id), entry.original, e, restored);
+                }
             }
         }
     }
@@ -676,6 +749,7 @@ mod tests {
             original: original.clone(),
             staged: unrelated.clone(),
             permanent: true,
+            fingerprint: None,
         });
         first.save().unwrap();
         drop(first);
@@ -700,6 +774,109 @@ mod tests {
         assert_eq!(a.pending.len(), 1);
         a.restore(id);
         assert_eq!(fs::read(path).unwrap(), b"pixels");
+    }
+    #[test]
+    fn recovery_emits_restored_when_undo_renamed_before_crash() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        fs::write(&path, b"pixels").unwrap();
+        let mut first = actor(dir.path(), Box::new(|_| Ok(())));
+        first.try_stage(&path, true).unwrap();
+        let entry = first.pending[0].entry.clone();
+        rename_no_replace(&entry.staged, &entry.original).unwrap();
+        drop(first);
+        let (tx, rx) = mpsc::channel();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            folders: vec![],
+            unlocked: true,
+        }));
+        let mut second = Actor::new(
+            egui::Context::default(),
+            policy,
+            dir.path().join("state"),
+            tx,
+            Box::new(|_| Ok(())),
+        );
+        second.recover().unwrap();
+        assert!(matches!(rx.try_recv().unwrap(), Event::Restored { id, .. } if id == entry.id));
+    }
+    #[test]
+    fn recovery_emits_committed_if_completed_delete_journal_remains() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        fs::write(&path, b"pixels").unwrap();
+        let mut first = actor(dir.path(), Box::new(|_| Ok(())));
+        first.try_stage(&path, true).unwrap();
+        let entry = first.pending[0].entry.clone();
+        fs::remove_file(&entry.staged).unwrap();
+        drop(first);
+        let (tx, rx) = mpsc::channel();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            folders: vec![],
+            unlocked: true,
+        }));
+        let mut second = Actor::new(
+            egui::Context::default(),
+            policy,
+            dir.path().join("state"),
+            tx,
+            Box::new(|_| Ok(())),
+        );
+        second.recover().unwrap();
+        assert!(matches!(rx.try_recv().unwrap(), Event::Committed { id, .. } if id == entry.id));
+    }
+    #[test]
+    fn recovery_preserves_ambiguous_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        fs::write(&path, b"pixels").unwrap();
+        let mut first = actor(dir.path(), Box::new(|_| Ok(())));
+        first.try_stage(&path, true).unwrap();
+        let entry = first.pending[0].entry.clone();
+        fs::remove_file(&entry.staged).unwrap();
+        fs::write(&path, b"different replacement").unwrap();
+        let old_journal = first.journal.clone();
+        drop(first);
+        let (tx, rx) = mpsc::channel();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            folders: vec![],
+            unlocked: true,
+        }));
+        let mut second = Actor::new(
+            egui::Context::default(),
+            policy,
+            dir.path().join("state"),
+            tx,
+            Box::new(|_| Ok(())),
+        );
+        second.recover().unwrap();
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            Event::Error {
+                restored: false,
+                ..
+            }
+        ));
+        assert!(old_journal.exists());
+        assert_eq!(fs::read(path).unwrap(), b"different replacement");
+    }
+    #[test]
+    fn recycle_failure_after_original_disappears_restores_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        fs::write(&path, b"pixels").unwrap();
+        let mut a = actor(
+            dir.path(),
+            Box::new(|path| {
+                fs::remove_file(path)?;
+                anyhow::bail!("synthetic recycler lost original")
+            }),
+        );
+        a.try_stage(&path, false).unwrap();
+        let id = a.pending[0].entry.id;
+        a.commit(id);
+        assert_eq!(fs::read(path).unwrap(), b"pixels");
+        assert!(a.entries.is_empty());
     }
     #[test]
     fn interrupted_stage_recovers() {

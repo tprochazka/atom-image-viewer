@@ -125,7 +125,7 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
     }
 }
 
-pub fn recycle(path: &Path) -> anyhow::Result<()> {
+pub fn validate_location(path: &Path) -> anyhow::Result<()> {
     // Only a fixed local drive is eligible; reject network, removable, and UNC paths.
     let drive = match path.components().next() {
         Some(Component::Prefix(p)) => match p.kind() {
@@ -143,6 +143,11 @@ pub fn recycle(path: &Path) -> anyhow::Result<()> {
         unsafe { GetDriveTypeW(root.as_ptr()) } == 3,
         "Koš je podporován jen na místním pevném disku"
     );
+    Ok(())
+}
+
+pub fn recycle(path: &Path) -> anyhow::Result<()> {
+    validate_location(path)?;
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
     }
