@@ -10,6 +10,7 @@ default-run = "ATomImageViewer"
 [features]
 default = ["gui"]
 benchmark-backends = ["gui", "wgpu/vulkan", "wgpu/gles"]
+motion-benchmark = ["gui"]
 startup-profiling = ["gui", "dep:profiling", "profiling/profile-with-tracing", "dep:tracing"]
 gui = ["dep:eframe", "dep:wgpu", "dep:winreg", "dep:windows", "dep:windows-core", "dep:raw-window-handle", "dep:windows-future", "dep:pollster"]
 

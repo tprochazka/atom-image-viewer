@@ -227,8 +227,11 @@ struct Viewer {
     animation: Option<crate::animation::Stream>,
     animation_due: Instant,
     animation_count: u64,
+    #[cfg(feature = "motion-benchmark")]
     motion_probe: Option<crate::motion_probe::Probe>,
+    #[cfg(feature = "motion-benchmark")]
     motion_workload: Option<crate::motion_probe::Workload>,
+    #[cfg(feature = "motion-benchmark")]
     motion_alternate: Option<egui::TextureHandle>,
 }
 impl Viewer {
@@ -362,8 +365,11 @@ impl Viewer {
             animation: None,
             animation_due: Instant::now(),
             animation_count: 0,
+            #[cfg(feature = "motion-benchmark")]
             motion_probe: crate::motion_probe::Probe::from_env(),
+            #[cfg(feature = "motion-benchmark")]
             motion_workload: None,
+            #[cfg(feature = "motion-benchmark")]
             motion_alternate: None,
         };
         app.descending = app.config.descending;
@@ -492,6 +498,7 @@ impl Viewer {
             Color32::from_white_alpha(alpha)
         }
     }
+    #[cfg(feature = "motion-benchmark")]
     fn paint_photo(&self, ui: &egui::Ui, viewport: egui::Rect) -> bool {
         if !self
             .displayed_path
@@ -617,6 +624,87 @@ impl Viewer {
                                 TransitionStyle::CrossFade | TransitionStyle::FadeZoom
                             )
                     }),
+        );
+        sample.new_alpha > 0.0
+    }
+    #[cfg(not(feature = "motion-benchmark"))]
+    fn paint_photo(&self, ui: &egui::Ui, viewport: egui::Rect) -> bool {
+        if !self
+            .displayed_path
+            .as_ref()
+            .is_some_and(|p| self.allowed(p))
+        {
+            return false;
+        }
+        let Some((texture, photo)) = self.texture.as_ref().zip(self.photo.as_ref()) else {
+            return false;
+        };
+        let sample = self
+            .transition
+            .as_ref()
+            .map(|t| {
+                motion::sample(
+                    t.style,
+                    motion::elapsed_progress(
+                        t.started.elapsed(),
+                        u64::from(self.config.transition_ms.clamp(100, 1000)),
+                    ),
+                    t.direction,
+                    t.opening,
+                    self.config.reduce_motion,
+                )
+            })
+            .unwrap_or_else(|| motion::sample(TransitionStyle::None, 1.0, 1, false, true));
+        if let Some(previous) = self
+            .transition
+            .as_ref()
+            .and_then(|t| t.previous.as_ref())
+            .filter(|p| self.allowed(&p.path))
+        {
+            let rect = Self::photo_rect(
+                viewport,
+                previous.original,
+                ui.ctx().pixels_per_point(),
+                previous.fit,
+                previous.zoom,
+                previous.pan,
+            );
+            Self::paint_layer(
+                ui.painter(),
+                viewport,
+                &previous.texture,
+                rect,
+                sample.old_alpha,
+                1.0,
+                sample.old_offset,
+                sample.opaque_planes,
+                false,
+            );
+        }
+        let rect = Self::photo_rect(
+            viewport,
+            photo.original,
+            ui.ctx().pixels_per_point(),
+            self.fit,
+            self.zoom,
+            self.pan,
+        );
+        Self::paint_layer(
+            ui.painter(),
+            viewport,
+            texture,
+            rect,
+            sample.new_alpha,
+            sample.new_scale,
+            sample.new_offset,
+            sample.opaque_planes,
+            self.transition.as_ref().is_some_and(|t| {
+                !t.opening
+                    && matches!(
+                        t.style,
+                        TransitionStyle::CrossFade | TransitionStyle::FadeZoom
+                    )
+            }),
         );
         sample.new_alpha > 0.0
     }
@@ -2116,6 +2204,7 @@ if Instant::now()<self.retry_at{ui.label("Před dalším pokusem chvíli vyčkej
 }
 impl eframe::App for Viewer {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        #[cfg(feature = "motion-benchmark")]
         let probe_clock = self
             .motion_probe
             .as_ref()
@@ -2129,44 +2218,47 @@ impl eframe::App for Viewer {
         let ctx = ui.ctx().clone();
         self.drain();
         self.tick_transition();
-        if self.motion_probe.is_some() && self.motion_alternate.is_none() {
-            if let Some(pixels) = &self.displayed_pixels {
-                let mut alternate = (**pixels).clone();
-                for pixel in &mut alternate.pixels {
-                    *pixel = Color32::from_rgba_unmultiplied(
-                        255 - pixel.r(),
-                        255 - pixel.g(),
-                        255 - pixel.b(),
-                        pixel.a(),
-                    );
-                }
-                self.motion_alternate = Some(ctx.load_texture(
-                    "motion-benchmark-alternate",
-                    alternate,
-                    egui::TextureOptions::LINEAR,
-                ));
-            }
-        }
+        #[cfg(feature = "motion-benchmark")]
         let probe_frame =
-            self.motion_probe
-                .as_mut()
-                .zip(probe_clock)
-                .and_then(|(p, (now, unix_us, qpc))| {
-                    p.begin(
-                        self.texture.is_some()
-                            && self.photo.is_some()
-                            && self.motion_alternate.is_some()
-                            && !self.busy,
-                        now,
-                        unix_us,
-                        qpc,
-                    )
-                });
-        self.motion_workload =
-            probe_frame.map(|(_, elapsed, _, _, _)| crate::motion_probe::workload(elapsed));
-        if self.motion_probe.as_ref().is_some_and(|p| p.active()) {
-            ctx.request_repaint();
-        }
+            {
+                if self.motion_probe.is_some() && self.motion_alternate.is_none() {
+                    if let Some(pixels) = &self.displayed_pixels {
+                        let mut alternate = (**pixels).clone();
+                        for pixel in &mut alternate.pixels {
+                            *pixel = Color32::from_rgba_unmultiplied(
+                                255 - pixel.r(),
+                                255 - pixel.g(),
+                                255 - pixel.b(),
+                                pixel.a(),
+                            );
+                        }
+                        self.motion_alternate = Some(ctx.load_texture(
+                            "motion-benchmark-alternate",
+                            alternate,
+                            egui::TextureOptions::LINEAR,
+                        ));
+                    }
+                }
+                let probe_frame = self.motion_probe.as_mut().zip(probe_clock).and_then(
+                    |(p, (now, unix_us, qpc))| {
+                        p.begin(
+                            self.texture.is_some()
+                                && self.photo.is_some()
+                                && self.motion_alternate.is_some()
+                                && !self.busy,
+                            now,
+                            unix_us,
+                            qpc,
+                        )
+                    },
+                );
+                self.motion_workload =
+                    probe_frame.map(|(_, elapsed, _, _, _)| crate::motion_probe::workload(elapsed));
+                if self.motion_probe.as_ref().is_some_and(|p| p.active()) {
+                    ctx.request_repaint();
+                }
+                probe_frame
+            };
         if self.dialog != Dialog::Slideshow {
             self.progress_dialog_open = false;
         }
@@ -2313,6 +2405,7 @@ impl eframe::App for Viewer {
         if self.playing || self.busy {
             ctx.request_repaint_after(Duration::from_millis(30));
         }
+        #[cfg(feature = "motion-benchmark")]
         if let (Some(probe), Some((started, elapsed, phase, unix_us, qpc_ticks))) =
             (&mut self.motion_probe, probe_frame)
         {

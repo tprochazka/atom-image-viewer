@@ -19,7 +19,7 @@ pub mod media;
 pub mod media_keys;
 pub mod metadata;
 pub mod motion;
-#[cfg(feature = "gui")]
+#[cfg(feature = "motion-benchmark")]
 pub mod motion_probe;
 #[cfg(feature = "gui")]
 pub mod native_dialog;
