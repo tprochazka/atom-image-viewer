@@ -18,7 +18,10 @@ try {
     $bundle = Join-Path $root 'dist\ATomImageViewer'
     foreach ($name in @('ATomImageViewer.exe','vcruntime140.dll','START.txt','SHA256SUMS.txt','LICENSE','THIRD_PARTY_NOTICES.md','SOURCE.zip')) { Set-Content (Join-Path $bundle $name) "new-$name" }
     function Get-Process { @() }
-    function git { $global:LASTEXITCODE = 0; '0123456789012345678901234567890123456789' }
+    # Like a native process, the producer must finish before its exit code is
+    # reliable. Selecting its first output inline would interrupt this function.
+    $global:LASTEXITCODE = -1
+    function git { '0123456789012345678901234567890123456789'; $global:LASTEXITCODE = 0 }
     $global:registrationCalls = 0
     $global:failRegistration = $false
     function Start-Process {

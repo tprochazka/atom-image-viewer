@@ -54,8 +54,12 @@ $names = $packageNames + @('deployment.json')
 $versionLine = Select-String -LiteralPath (Join-Path $root 'Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
 if (-not $versionLine) { throw 'Could not determine package version.' }
 $version = $versionLine.Matches[0].Groups[1].Value
-$commit = (& git -C $root rev-parse HEAD 2>$null | Select-Object -First 1)
-if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-fA-F]{40}$') { throw 'Could not determine Git commit.' }
+# Drain native output before selecting a line: Select-Object -First can stop git
+# prematurely and report LASTEXITCODE=-1 in Windows PowerShell 5.1.
+$commitOutput = @(& git -C $root rev-parse HEAD 2>$null)
+$commitExit = $LASTEXITCODE
+$commit = $commitOutput | Select-Object -First 1
+if ($commitExit -ne 0 -or $commit -notmatch '^[0-9a-fA-F]{40}$') { throw 'Could not determine Git commit.' }
 New-Item -ItemType Directory -Path $install -Force | Out-Null
 $stage = [IO.Path]::Combine($install, '.stage-' + [Guid]::NewGuid().ToString('N'))
 if ([IO.Path]::GetDirectoryName($stage) -ne $install) { throw 'Invalid staging directory.' }
