@@ -48,6 +48,7 @@ pub struct Settings {
     pub sort: String,
     pub descending: bool,
     pub favorites: Vec<PathBuf>,
+    pub delete_permanently: bool,
     pub privacy: crate::privacy::PrivacyConfig,
 }
 impl Default for Settings {
@@ -63,6 +64,7 @@ impl Default for Settings {
             sort: "name".into(),
             descending: false,
             favorites: vec![],
+            delete_permanently: false,
             privacy: Default::default(),
         }
     }
@@ -233,6 +235,15 @@ fn copy_noclobber(destination: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn delete_mode_defaults_to_recycle_and_round_trips() {
+        let mut settings: super::Settings = serde_json::from_str("{}").unwrap();
+        assert!(!settings.delete_permanently);
+        settings.delete_permanently = true;
+        let restored: super::Settings =
+            serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert!(restored.delete_permanently);
+    }
     use super::*;
 
     #[test]

@@ -1,6 +1,37 @@
 use atom_image_viewer::catalog::{Catalog, CatalogOrder};
 use std::sync::atomic::AtomicBool;
 #[test]
+fn rescan_recovers_a_restored_file_before_undo_notification() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let file = root.join("b.jpg");
+    for name in ["a.jpg", "b.jpg", "c.jpg"] {
+        std::fs::write(root.join(name), b"pixels")?;
+    }
+    Catalog::build(root, false, |_| {}, &AtomicBool::new(false))?;
+    let mut db = Catalog::open(root)?;
+    db.set_favorite(&file, true)?;
+    db.reorder(CatalogOrder::Shuffle, false)?;
+    let original: Vec<_> = (0..db.len()).map(|i| db.get(i).unwrap()).collect();
+    let staged = root.join(".test.pending");
+    std::fs::rename(&file, &staged)?;
+    db.stage_delete(&file)?;
+    std::fs::rename(&staged, &file)?; // physical rollback, then simulated process loss
+    drop(db);
+    Catalog::build(root, false, |_| {}, &AtomicBool::new(false))?;
+    let mut db = Catalog::open(root)?;
+    assert_eq!(
+        (0..db.len())
+            .map(|i| db.get(i).unwrap())
+            .collect::<Vec<_>>(),
+        original
+    );
+    assert!(!db.undo_delete(&file)?);
+    db.reorder(CatalogOrder::Favorites, false)?;
+    assert_eq!(db.get(0)?, Some(file));
+    Ok(())
+}
+#[test]
 fn retired_stored_rule_resolves_without_modifying_index() -> anyhow::Result<()> {
     use atom_image_viewer::slideshow_options::SlideshowOrder;
     let dir = tempfile::tempdir()?;
@@ -311,6 +342,7 @@ fn staged_delete_survives_rescan_and_undo_preserves_order_keys_and_favorite() ->
     assert_eq!(db.len(), 2);
     std::fs::rename(&staged, &file)?;
     assert!(db.undo_delete(&file)?);
+    assert!(!db.undo_delete(&file)?); // repeated recovery notification is harmless
     assert_eq!(
         (0..db.len())
             .map(|i| db.get(i).unwrap())

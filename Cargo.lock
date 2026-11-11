@@ -372,6 +372,7 @@ dependencies = [
  "walkdir",
  "wgpu",
  "windows",
+ "windows-core",
  "windows-future",
  "winreg",
  "winresource",

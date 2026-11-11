@@ -31,6 +31,12 @@ struct BrowseEntry {
     name: String,
     directory: bool,
 }
+struct DeleteNotice {
+    id: u64,
+    path: PathBuf,
+    expires: Instant,
+    permanent: bool,
+}
 enum BrowseResult {
     Directory(PathBuf, Vec<BrowseEntry>),
     Image(PathBuf),
@@ -94,6 +100,10 @@ struct Viewer {
     policy: Arc<RwLock<privacy::PrivacySnapshot>>,
     media: media::Worker,
     library: library::Worker,
+    deletion: crate::deletion::Worker,
+    delete_pending: bool,
+    delete_notices: Vec<DeleteNotice>,
+    deferred_restores: Vec<PathBuf>,
     events: mpsc::Receiver<Event>,
     send: mpsc::Sender<Event>,
     ctx: egui::Context,
@@ -176,6 +186,11 @@ impl Viewer {
         let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
         let media = media::Worker::new(ctx.clone(), policy.clone());
         let library = library::Worker::new(ctx.clone(), policy.clone());
+        let deletion = crate::deletion::Worker::new(
+            ctx.clone(),
+            policy.clone(),
+            Settings::path().parent().unwrap().to_path_buf(),
+        );
         let (send, events) = mpsc::channel();
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         let hwnd = cc
@@ -192,6 +207,10 @@ impl Viewer {
             policy,
             media,
             library,
+            deletion,
+            delete_pending: false,
+            delete_notices: vec![],
+            deferred_restores: vec![],
             events,
             send,
             ctx,
@@ -724,6 +743,86 @@ impl Viewer {
         });
     }
     fn drain(&mut self) {
+        use crate::deletion::Event as DeleteEvent;
+        while let Ok(event) = self.deletion.rx.try_recv() {
+            match event {
+                DeleteEvent::Staged {
+                    id,
+                    path,
+                    permanent,
+                    expires,
+                } => {
+                    self.delete_pending = false;
+                    self.delete_notices.push(DeleteNotice {
+                        id,
+                        path: path.clone(),
+                        permanent,
+                        expires,
+                    });
+                    if self.path.as_ref() == Some(&path) {
+                        self.clear();
+                    }
+                    self.command(Command::StageDelete(path, self.deletion_roots()));
+                    self.refresh_source_progress();
+                }
+                DeleteEvent::Restored { id, path } => {
+                    self.delete_pending = false;
+                    self.delete_notices.retain(|n| n.id != id);
+                    if self.allowed(&path) {
+                        self.command(Command::UndoDelete(path, self.deletion_roots()));
+                        self.refresh_source_progress();
+                        self.status = "Fotka obnovena".into();
+                    } else {
+                        self.deferred_restores.push(path);
+                    }
+                }
+                DeleteEvent::Committed { id, path } => {
+                    self.delete_notices.retain(|n| n.id != id);
+                    self.config.favorites.retain(|p| !same_folder(p, &path));
+                    self.save();
+                    self.command(Command::CommitDelete(path, self.deletion_roots()));
+                    self.refresh_source_progress();
+                }
+                DeleteEvent::Error {
+                    id,
+                    path,
+                    message,
+                    restored,
+                } => {
+                    self.delete_pending = false;
+                    self.busy = false;
+                    if let Some(id) = id {
+                        self.delete_notices.retain(|n| n.id != id);
+                    }
+                    if restored {
+                        if self.allowed(&path) {
+                            self.command(Command::UndoDelete(path.clone(), self.deletion_roots()));
+                            self.refresh_source_progress();
+                        } else {
+                            self.deferred_restores.push(path.clone());
+                        }
+                    }
+                    self.status = if self.allowed(&path) {
+                        message
+                    } else {
+                        "Operace se soukromým souborem nebyla dokončena".into()
+                    };
+                }
+            }
+        }
+        let mut restored = Vec::new();
+        self.deferred_restores.retain(|path| {
+            if self.policy.read().is_ok_and(|p| p.allows(path)) {
+                restored.push(path.clone());
+                false
+            } else {
+                true
+            }
+        });
+        for path in restored {
+            self.command(Command::UndoDelete(path, self.deletion_roots()));
+            self.refresh_source_progress();
+        }
         while let Ok(e) = self.events.try_recv() {
             match e {
                 Event::SourceOrders(orders) => {
@@ -928,6 +1027,80 @@ impl Viewer {
             self.command(Command::Step(d));
         }
     }
+    fn deletion_roots(&self) -> Vec<PathBuf> {
+        self.config
+            .slideshow_sources
+            .iter()
+            .filter(|s| self.allowed(&s.root))
+            .map(|s| s.root.clone())
+            .collect()
+    }
+    fn delete_photo(&mut self) {
+        if self.busy || self.delete_pending || self.path != self.displayed_path {
+            return;
+        }
+        if let Some(path) = self.path.clone().filter(|p| self.allowed(p))
+            && self
+                .deletion
+                .tx
+                .send(crate::deletion::Command::Delete {
+                    path,
+                    permanent: self.config.delete_permanently,
+                })
+                .is_ok()
+        {
+            self.delete_pending = true;
+            self.busy = true;
+        }
+    }
+    fn delete_snackbar(&mut self, ctx: &egui::Context) {
+        let now = Instant::now();
+        self.delete_notices.retain(|n| n.expires > now);
+        let Some(notice) = self
+            .delete_notices
+            .iter()
+            .rev()
+            .find(|n| self.allowed(&n.path))
+        else {
+            return;
+        };
+        let (id, permanent, seconds) = (
+            notice.id,
+            notice.permanent,
+            notice.expires.saturating_duration_since(now).as_secs() + 1,
+        );
+        let mut undo = false;
+        egui::Area::new(egui::Id::unique("delete-snackbar"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -125.0])
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(if permanent {
+                            "Fotka odstraněna · trvalé smazání čeká"
+                        } else {
+                            "Fotka odstraněna · přesun do koše čeká"
+                        });
+                        undo = ui
+                            .add_enabled(
+                                !self.delete_pending,
+                                egui::Button::new(format!("Zpět ({seconds} s)")),
+                            )
+                            .clicked();
+                    });
+                });
+            });
+        if undo
+            && self
+                .deletion
+                .tx
+                .send(crate::deletion::Command::Undo(id))
+                .is_ok()
+        {
+            self.delete_pending = true;
+        }
+        ctx.request_repaint_after(Duration::from_millis(250));
+    }
     fn rename_dialog(&mut self) {
         if self.path != self.displayed_path {
             self.status = "Počkejte na načtení vybrané fotografie".into();
@@ -971,6 +1144,36 @@ impl Viewer {
             return;
         }
         let key = |k| ctx.input(|i| i.key_pressed(k));
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Z))
+            && !self.delete_pending
+            && let Some(notice) = self
+                .delete_notices
+                .iter()
+                .rev()
+                .find(|n| n.expires > Instant::now() && self.allowed(&n.path))
+            && self
+                .deletion
+                .tx
+                .send(crate::deletion::Command::Undo(notice.id))
+                .is_ok()
+        {
+            self.delete_pending = true;
+        }
+        if ctx.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::Key {
+                        key: egui::Key::Delete,
+                        pressed: true,
+                        repeat: false,
+                        ..
+                    }
+                )
+            })
+        }) {
+            self.delete_photo();
+        }
         if key(egui::Key::ArrowRight) || key(egui::Key::PageDown) {
             self.navigate(1)
         }
@@ -1166,6 +1369,7 @@ impl Viewer {
                             if ui.button("Přesun").on_hover_text("M").clicked() {
                                 self.dialog = Dialog::Move;
                             }
+                            if ui.add_enabled(!self.busy && !self.delete_pending && self.path.is_some() && self.path == self.displayed_path, egui::Button::new("Smazat")).on_hover_text("Delete · po smazání lze krátce použít Zpět").clicked() { self.delete_photo(); }
                             if self.collection_active {
                                 if ui.button("Řazení složek").clicked() {
                                     self.dialog = Dialog::Slideshow;
@@ -1285,6 +1489,9 @@ impl Viewer {
             },
             Dialog::Settings=>{
                 ui.heading("Vzhled a ovládání");if ui.add(egui::Slider::new(&mut self.config.ui_zoom,0.65..=2.5).text("Velikost celého UI")).changed(){self.save();}ui.label("Měřítko UI doplňuje systémové DPI Windows.");self.interval_control(ui);
+                ui.separator();ui.heading("Mazání fotografií");
+                if ui.checkbox(&mut self.config.delete_permanently, "Mazat trvale (bez koše)").changed() { self.save(); }
+                ui.add(egui::Label::new("Delete odstraní fotku bez dotazu. Po dobu 10 sekund ji lze vrátit tlačítkem Zpět; pak se přesune do koše, nebo smaže trvale podle této volby.").wrap());
                 if ui.button("Zaregistrovat podporované formáty ve Windows").clicked(){self.status=match crate::windows::register(){Ok(())=>"Registrace hotová. Výchozí aplikaci zvolte v Nastavení Windows.".into(),Err(e)=>e.to_string()};}
 if ui.button("Otevřít výchozí aplikace Windows").clicked()&& let Err(e)=crate::windows::open_default_apps(){self.status=e.to_string();}
                 ui.separator();ui.heading("Soukromé složky");
@@ -1321,9 +1528,9 @@ if Instant::now()<self.retry_at{ui.label("Před dalším pokusem chvíli vyčkej
                         remaining = remaining.saturating_add(row.remaining().unwrap_or(0));
                     } else { unknown += 1; }
                 }
-                ui.label(RichText::new(format!("Celkem: {position}/{count} · Zbývá: {remaining} fotek")).color(GOLD));
+                ui.label(RichText::new(format!("Součet pozic: {position}/{count} · Zbývá: {remaining} fotek")).color(GOLD));
                 if unknown > 0 { ui.label(format!("Nezjištěné zdroje: {unknown}. Souhrn zahrnuje jen známé indexy.")); }
-                ui.add(egui::Label::new(RichText::new("Zbývá = další fotky po uložené pozici. 0/N = ještě nezačato.").weak()).wrap()).on_hover_text("Po konci indexu se zdroj opakuje. Nejde o evidenci všech zhlédnutých fotografií.");
+                ui.add(egui::Label::new(RichText::new("Pozice není počet zhlédnutých fotek. Zbývá = další položky do konce indexu.").weak()).wrap()).on_hover_text("0/N = ještě nezačato. Po změně řazení se zachovává poslední soubor, takže se jeho pozice může posunout. Po konci indexu se zdroj opakuje.");
                 if let Some(p) = &self.path && let Some(parent) = p.parent() { ui.label(format!("Aktivní složka: {}", display_path(parent))); }
                 ui.separator();
                 if ui.button("Přidat složku…").clicked() { self.pick(true,true); }
@@ -1336,7 +1543,7 @@ if Instant::now()<self.retry_at{ui.label("Před dalším pokusem chvíli vyčkej
                     ui.separator();
                     ui.add(egui::Label::new(display_path(&source.root)).wrap());
                     ui.label(match rows[i].as_ref() {
-                        Some(row) if row.total.is_some() => format!("Pozice: {}/{} · Zbývá: {} fotek", row.position, row.total.unwrap(), row.remaining().unwrap_or(0)),
+                        Some(row) if row.total.is_some() => format!("Pozice v indexu: {}/{} · Zbývá: {} fotek", row.position, row.total.unwrap(), row.remaining().unwrap_or(0)),
                         Some(_) => "Index není připravený nebo dostupný".into(),
                         None => "Zjišťování počtu fotografií…".into(),
                     });
@@ -1376,7 +1583,7 @@ if Instant::now()<self.retry_at{ui.label("Před dalším pokusem chvíli vyčkej
                 ui.checkbox(&mut self.include_exif,"Nový sken: číst EXIF data pořízení (pomalejší)");
                 if ui.button("Zrušit probíhající sken").clicked(){self.library.cancel.store(true,Ordering::Relaxed);}
             },
-            Dialog::Help=>{egui::Grid::new("shortcuts").striped(true).show(ui,|ui|{for(k,a)in[("Ctrl+O / Ctrl+Shift+O","Obrázek / složka"),("← → / Page Up, Down","Předchozí / další"),("Home / End","První / poslední"),("0 / 1","Fit / skutečné 1:1"),("Kolečko / tažení","Zoom obrázku / posun"),("Levé / pravé tlačítko myši","Předchozí / další fotografie"),("Mediální předchozí / další","Předchozí / další fotografie"),("F / F2 / M","Oblíbená / název / přesun"),("R / Shift+R","JPEG EXIF vpravo / vlevo"),("Mezerník / S","Přehrávat / indexy"),("H / F11 / Esc","Overlay / fullscreen / zavřít"),("Ctrl+L","Zamknout soukromé složky"),("Tab / Shift+Tab / Enter","Fokus / aktivace")]{ui.label(RichText::new(k).color(GOLD));ui.label(a);ui.end_row();}});},_=>{}
+            Dialog::Help=>{egui::Grid::new("shortcuts").striped(true).show(ui,|ui|{for(k,a)in[("Ctrl+O / Ctrl+Shift+O","Obrázek / složka"),("← → / Page Up, Down","Předchozí / další"),("Home / End","První / poslední"),("0 / 1","Fit / skutečné 1:1"),("Kolečko / tažení","Zoom obrázku / posun"),("Levé / pravé tlačítko myši","Předchozí / další fotografie"),("Mediální předchozí / další","Předchozí / další fotografie"),("F / F2 / M","Oblíbená / název / přesun"),("Delete / Ctrl+Z","Smazat / vrátit během 10 s"),("R / Shift+R","JPEG EXIF vpravo / vlevo"),("Mezerník / S","Přehrávat / indexy"),("H / F11 / Esc","Overlay / fullscreen / zavřít"),("Ctrl+L","Zamknout soukromé složky"),("Tab / Shift+Tab / Enter","Fokus / aktivace")]{ui.label(RichText::new(k).color(GOLD));ui.label(a);ui.end_row();}});},_=>{}
         }ui.separator();ui.label(RichText::new(&self.status).weak());});
         if !open {
             self.dialog = Dialog::None;
@@ -1520,13 +1727,17 @@ impl eframe::App for Viewer {
                 });
         }
         self.dialogs(&ctx);
+        self.delete_snackbar(&ctx);
         if self.playing
-            && (self.busy || (self.dialog != Dialog::None && self.dialog != Dialog::Slideshow))
+            && (self.busy
+                || self.delete_pending
+                || (self.dialog != Dialog::None && self.dialog != Dialog::Slideshow))
         {
             self.slideshow_at = Instant::now();
         }
         if self.playing
             && !self.busy
+            && !self.delete_pending
             && (self.dialog == Dialog::None || self.dialog == Dialog::Slideshow)
             && self.slideshow_at.elapsed().as_secs_f32() >= self.config.slideshow_seconds
         {
@@ -1541,6 +1752,50 @@ impl eframe::App for Viewer {
 impl Drop for Viewer {
     fn drop(&mut self) {
         self.library.cancel.store(true, Ordering::Relaxed);
+        // Keep the library worker alive until pending filesystem rollbacks have
+        // repaired their indexes as well. Dropping the actor later would lose
+        // these final notifications when the UI has already stopped polling.
+        self.deletion.shutdown();
+        let roots = self.deletion_roots();
+        let mut cleanup = false;
+        while let Ok(event) = self.deletion.rx.try_recv() {
+            use crate::deletion::Event as D;
+            let command = match event {
+                D::Restored { path, .. }
+                | D::Error {
+                    path,
+                    restored: true,
+                    ..
+                } if self.allowed(&path) => Some(Command::UndoDelete(path, roots.clone())),
+                D::Committed { path, .. } if self.allowed(&path) => {
+                    self.config.favorites.retain(|p| !same_folder(p, &path));
+                    Some(Command::CommitDelete(path, roots.clone()))
+                }
+                _ => None,
+            };
+            if let Some(command) = command {
+                self.generation = self.generation.wrapping_add(1);
+                let _ = self.library.tx.send((self.generation, command));
+                cleanup = true;
+            }
+        }
+        if cleanup {
+            let token = self.source_progress_token.wrapping_add(1);
+            let _ = self
+                .library
+                .tx
+                .send((token, Command::ReadSourceProgress(vec![])));
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while let Ok((received, _)) = self
+                .library
+                .source_progress_rx
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            {
+                if received == token {
+                    break;
+                }
+            }
+        }
         let _ = self.config.save();
     }
 }

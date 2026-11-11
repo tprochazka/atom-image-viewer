@@ -778,6 +778,8 @@ pub fn update_catalog_delete(
     let old = *last;
     let removed = db.position_of(path)?;
     let last_path = old.map(|p| db.get(p)).transpose()?.flatten();
+    let removing = matches!(action, DeleteAction::Stage)
+        || matches!(action, DeleteAction::Commit) && !path.exists();
     match action {
         DeleteAction::Stage => {
             db.stage_delete(path)?;
@@ -787,7 +789,6 @@ pub fn update_catalog_delete(
         }
         DeleteAction::Commit => {
             db.commit_delete(path)?;
-            return Ok(());
         }
     }
     *last = if let Some(p) = last_path
@@ -795,7 +796,7 @@ pub fn update_catalog_delete(
         .filter(|p| *p != path || matches!(action, DeleteAction::Undo))
     {
         db.position_of(p)?
-    } else if matches!(action, DeleteAction::Stage) && removed.is_some() {
+    } else if removing && removed.is_some() {
         old.and_then(|n| {
             if removed.unwrap() <= n {
                 n.checked_sub(1)

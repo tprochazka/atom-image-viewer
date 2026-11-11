@@ -288,22 +288,28 @@ impl Catalog {
                 let rel = item.path().strip_prefix(root)?;
                 let name = rel.to_string_lossy().to_lowercase();
                 let encoded = encode(rel);
-                if tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM pending_deletes WHERE path=?)",
-                    [&encoded],
-                    |r| r.get::<_, bool>(0),
-                )? {
-                    continue;
+                let revived: Option<(i64, i64, Option<i64>, Option<String>)> = tx
+                    .query_row(
+                        "SELECT random,favorite,position,exif FROM pending_deletes WHERE path=?",
+                        [&encoded],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                    )
+                    .optional()?;
+                if revived.is_some() {
+                    // A filesystem rollback can finish just before a process crash,
+                    // before the index receives its Undo notification.
+                    tx.execute("DELETE FROM pending_deletes WHERE path=?", [&encoded])?;
                 }
-                let old: Option<(i64, i64, Option<i64>, Option<String>)> = match old_lookup.as_mut()
-                {
-                    Some(stmt) => stmt
-                        .query_row([&encoded], |r| {
-                            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-                        })
-                        .optional()?,
-                    None => None,
-                };
+                let old: Option<(i64, i64, Option<i64>, Option<String>)> =
+                    match old_lookup.as_mut() {
+                        Some(stmt) => stmt
+                            .query_row([&encoded], |r| {
+                                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                            })
+                            .optional()?,
+                        None => None,
+                    }
+                    .or(revived);
                 let cached_exif = old.as_ref().and_then(|x| x.3.clone());
                 let date = if exif || matches!(previous_order, Some((CatalogOrder::Exif, _))) {
                     exif_date(item.path()).or(cached_exif)
@@ -471,7 +477,9 @@ impl Catalog {
             |r| r.get(0),
         )?;
         if exists {
-            anyhow::bail!("Obnovovaný soubor již je v katalogu");
+            // Recovery can report the same successful filesystem restore again.
+            // An existing entry must remain untouched rather than fail the whole batch.
+            return Ok(false);
         }
         let pos: Option<i64> = tx
             .query_row(
@@ -508,6 +516,9 @@ impl Catalog {
         Ok(true)
     }
     pub fn commit_delete(&mut self, path: &Path) -> Result<()> {
+        if !path.exists() {
+            self.stage_delete(path)?;
+        }
         let key = self.relative_key(path)?;
         self.ensure_pending()?;
         self.conn

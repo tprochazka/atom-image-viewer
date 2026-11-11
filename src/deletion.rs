@@ -76,6 +76,12 @@ struct Pending {
 type Recycler = Box<dyn FnMut(&Path) -> anyhow::Result<()> + Send>;
 
 impl Worker {
+    pub fn shutdown(&mut self) {
+        if let Some(thread) = self.thread.take() {
+            let _ = self.tx.send(Command::Shutdown);
+            let _ = thread.join();
+        }
+    }
     pub fn new(
         ctx: egui::Context,
         policy: Arc<RwLock<PrivacySnapshot>>,
@@ -104,10 +110,7 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        let _ = self.tx.send(Command::Shutdown);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
+        self.shutdown();
     }
 }
 
@@ -228,6 +231,7 @@ impl Actor {
                 .read(true)
                 .write(true)
                 .create(true)
+                .truncate(false)
                 .open(lock_path)?;
             if lock.try_lock().is_err() {
                 continue;
@@ -536,10 +540,8 @@ impl Actor {
                         });
                         matches && fs::remove_file(&entry.staged).is_ok()
                     };
-                    if restored {
-                        if let Err(save) = self.forget(id) {
-                            self.error(Some(id), entry.original.clone(), save, true);
-                        }
+                    if restored && let Err(save) = self.forget(id) {
+                        self.error(Some(id), entry.original.clone(), save, true);
                     }
                     self.error(Some(id), entry.original, e, restored);
                 }

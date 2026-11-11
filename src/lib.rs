@@ -1,6 +1,10 @@
 #[cfg(feature = "gui")]
 pub mod animation;
 pub mod catalog;
+#[cfg(feature = "gui")]
+pub mod deletion;
+#[cfg(all(feature = "gui", windows))]
+mod deletion_windows;
 pub mod files;
 pub mod identity;
 #[cfg(feature = "gui")]
