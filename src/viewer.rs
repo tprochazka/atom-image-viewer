@@ -5,6 +5,7 @@ use crate::{
     path_display::display_path,
     privacy,
     settings::{Settings, SlideshowMode, SlideshowSource, same_folder},
+    slideshow::SourceProgress,
     slideshow_options::SlideshowOrder,
 };
 use eframe::egui::{self, Color32, RichText, Vec2};
@@ -102,6 +103,9 @@ struct Viewer {
     photo_request: u64,
     view: Option<library::View>,
     collection_active: bool,
+    source_progress: Vec<SourceProgress>,
+    source_progress_token: u64,
+    progress_dialog_open: bool,
     path: Option<PathBuf>,
     displayed_path: Option<PathBuf>,
     texture: Option<egui::TextureHandle>,
@@ -197,6 +201,9 @@ impl Viewer {
             photo_request: 0,
             view: None,
             collection_active: false,
+            source_progress: Vec::new(),
+            source_progress_token: 0,
+            progress_dialog_open: false,
             path: None,
             displayed_path: None,
             texture: None,
@@ -422,6 +429,7 @@ impl Viewer {
         Settings::remember(&mut self.config.slideshow_roots, root);
         self.save();
         self.update_mix();
+        self.refresh_source_progress();
     }
     fn source_order(&mut self, source: SlideshowSource, reshuffle: bool) {
         if self.allowed(&source.root) {
@@ -434,6 +442,41 @@ impl Viewer {
                 exif: self.include_exif,
                 favorites: self.config.favorites.clone(),
             });
+            self.refresh_source_progress();
+        }
+    }
+    fn refresh_source_progress(&mut self) {
+        self.source_progress_token = self.source_progress_token.wrapping_add(1);
+        let roots = self
+            .config
+            .slideshow_sources
+            .iter()
+            .filter(|s| self.allowed(&s.root))
+            .map(|s| s.root.clone())
+            .collect();
+        let _ = self.library.tx.send((
+            self.source_progress_token,
+            Command::ReadSourceProgress(roots),
+        ));
+    }
+    fn merge_source_progress(&mut self, progress: Vec<SourceProgress>) {
+        for row in progress {
+            if let Some(existing) = self
+                .source_progress
+                .iter_mut()
+                .find(|p| same_folder(&p.root, &row.root))
+            {
+                *existing = row;
+            } else {
+                self.source_progress.push(row);
+            }
+        }
+    }
+    fn reset_source_position(&mut self, root: PathBuf) {
+        if self.allowed(&root) {
+            self.slideshow_at = Instant::now();
+            self.command(Command::ResetSource(root));
+            self.refresh_source_progress();
         }
     }
 
@@ -814,13 +857,19 @@ impl Viewer {
                 _ => {}
             }
         }
+        while let Ok((token, rows)) = self.library.source_progress_rx.try_recv() {
+            if token == self.source_progress_token {
+                self.merge_source_progress(rows);
+            }
+        }
         while let Ok(r) = self.library.rx.try_recv() {
             if r.id != self.generation {
                 continue;
             }
             self.busy = false;
             match r.result {
-                Ok(v) => {
+                Ok(mut v) => {
+                    self.merge_source_progress(std::mem::take(&mut v.source_progress));
                     let path = v.path.clone();
                     let next = v.next.clone();
                     self.view = Some(v);
@@ -1253,6 +1302,7 @@ if Instant::now()<self.retry_at{ui.label("Před dalším pokusem chvíli vyčkej
             Dialog::Move=>{ui.label("Existující soubor se nikdy nepřepíše.");ui.add(egui::TextEdit::singleline(&mut self.move_target).hint_text("Cílová složka"));let recent=self.config.move_folders.clone();for p in recent.into_iter().filter(|p|self.allowed(p)).collect::<Vec<_>>(){if ui.button(display_path(&p)).clicked(){self.move_target=display_path(&p);}}
                 if ui.button("Přesunout").clicked()&& let Some(p)=self.path.clone().filter(|p|self.displayed_path.as_ref()==Some(p)&&self.allowed(p)){let folder=self.config.move_folders.iter().find(|p|display_path(p)==self.move_target).cloned().unwrap_or_else(||PathBuf::from(&self.move_target));if !self.allowed(&folder){self.status="Cílová složka je zamčená".into();}else{Settings::remember(&mut self.config.move_folders,folder.clone());self.save();let send=self.send.clone();let ctx=ctx.clone();self.busy=true;let token=self.operation_generation;std::thread::spawn(move||{let _=send.send(Event::Moved(token,p.clone(),crate::files::move_photo(&p,&folder).map_err(|e|e.to_string())));ctx.request_repaint();});self.dialog=Dialog::None;}}},
             Dialog::Slideshow=>{
+                if !self.progress_dialog_open { self.progress_dialog_open = true; self.refresh_source_progress(); }
                 ui.horizontal(|ui| {
                     let old = self.config.slideshow_mode;
                     ui.selectable_value(&mut self.config.slideshow_mode, SlideshowMode::Manual, "Ručně");
@@ -1261,17 +1311,35 @@ if Instant::now()<self.retry_at{ui.label("Před dalším pokusem chvíli vyčkej
                     if ui.button(if self.playing && self.collection_active { "Pauza" } else { "Spustit" }).clicked() { if self.playing && self.collection_active { self.set_playing(false); } else { self.start_selected_slideshow(); } }
                 });
                 self.interval_control(ui);
+                let rows: Vec<_> = self.config.slideshow_sources.iter().map(|s| self.source_progress.iter().find(|p| same_folder(&s.root, &p.root)).cloned()).collect();
+                let (mut position, mut count, mut remaining, mut unknown) = (0u64, 0u64, 0u64, 0usize);
+                for (source, row) in self.config.slideshow_sources.iter().zip(&rows) {
+                    if !source.enabled || source.weight == 0 || !self.allowed(&source.root) { continue; }
+                    if let Some(row) = row && let Some(total) = row.total {
+                        position = position.saturating_add(row.position);
+                        count = count.saturating_add(total);
+                        remaining = remaining.saturating_add(row.remaining().unwrap_or(0));
+                    } else { unknown += 1; }
+                }
+                ui.label(RichText::new(format!("Celkem: {position}/{count} · Zbývá: {remaining} fotek")).color(GOLD));
+                if unknown > 0 { ui.label(format!("Nezjištěné zdroje: {unknown}. Souhrn zahrnuje jen známé indexy.")); }
+                ui.add(egui::Label::new(RichText::new("Zbývá = další fotky po uložené pozici. 0/N = ještě nezačato.").weak()).wrap()).on_hover_text("Po konci indexu se zdroj opakuje. Nejde o evidenci všech zhlédnutých fotografií.");
                 if let Some(p) = &self.path && let Some(parent) = p.parent() { ui.label(format!("Aktivní složka: {}", display_path(parent))); }
                 ui.separator();
                 if ui.button("Přidat složku…").clicked() { self.pick(true,true); }
                 let allowed: Vec<bool> = self.config.slideshow_sources.iter().map(|s| self.allowed(&s.root)).collect();
                 let total: u64 = self.config.slideshow_sources.iter().zip(&allowed).filter(|(s, allowed)| **allowed && s.enabled).map(|(s, _)| s.weight as u64).sum();
                 if !allowed.iter().any(|a| *a) { ui.label("Přidejte složku pro prezentaci."); }
-                let mut changed = false; let mut remove = None; let mut orders = Vec::new(); let mut rescan = None;
+                let mut changed = false; let mut remove = None; let mut orders = Vec::new(); let mut rescan = None; let mut reset = None;
                 egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| { for (i, source) in self.config.slideshow_sources.iter_mut().enumerate() {
                     if !allowed[i] { continue; }
                     ui.separator();
                     ui.add(egui::Label::new(display_path(&source.root)).wrap());
+                    ui.label(match rows[i].as_ref() {
+                        Some(row) if row.total.is_some() => format!("Pozice: {}/{} · Zbývá: {} fotek", row.position, row.total.unwrap(), row.remaining().unwrap_or(0)),
+                        Some(_) => "Index není připravený nebo dostupný".into(),
+                        None => "Zjišťování počtu fotografií…".into(),
+                    });
                     ui.horizontal_wrapped(|ui| {
                         changed |= ui.checkbox(&mut source.enabled, "Zapnuto").changed();
                         ui.label("Váha:");
@@ -1288,6 +1356,7 @@ if Instant::now()<self.retry_at{ui.label("Před dalším pokusem chvíli vyčkej
                         ui.add_enabled(can_descend, egui::Checkbox::new(&mut source.descending, "Sestupně"));
                         if previous != (source.order, source.descending) { orders.push((source.clone(), false)); }
                         if source.order == SlideshowOrder::Random && ui.small_button("Zamíchat").clicked() { orders.push((source.clone(), true)); }
+                        if ui.small_button("Od začátku").on_hover_text("Vynuluje uloženou pozici této složky bez změny pořadí. Příští výběr začne první položkou; právě otevřený samostatný index zobrazí první fotku hned.").clicked() { reset = Some(source.root.clone()); }
                         if ui.small_button("Přeskenovat složku").on_hover_text("Pozastaví současnou prezentaci a otevře tuto složku").clicked() { rescan = Some(source.root.clone()); }
                         if ui.small_button("Odebrat").clicked() { remove = Some(i); }
                     });
@@ -1300,6 +1369,7 @@ if Instant::now()<self.retry_at{ui.label("Před dalším pokusem chvíli vyčkej
                 if changed || !orders.is_empty() { self.save(); }
                 if changed { self.update_mix(); }
                 for (source, reshuffle) in orders { self.source_order(source, reshuffle); }
+                if let Some(root) = reset { self.reset_source_position(root); }
                 if let Some(root) = rescan { self.open_catalog(root, true); self.dialog = Dialog::None; }
                 if total == 0 { ui.label("Zaškrtněte alespoň jednu složku a nastavte jí nenulovou váhu."); }
                 if ui.add_enabled(total > 0, egui::Button::new("Otevřít / použít zapnuté složky")).clicked() { self.open_mixed(); self.dialog = Dialog::None; }
@@ -1321,6 +1391,9 @@ impl eframe::App for Viewer {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.drain();
+        if self.dialog != Dialog::Slideshow {
+            self.progress_dialog_open = false;
+        }
         self.resolve_source_orders();
         self.keyboard(&ctx);
         while let Some(command) = self.media_keys.poll() {
