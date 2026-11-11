@@ -12,7 +12,11 @@ use crate::{
 use eframe::egui::{self, Color32, RichText, Vec2};
 use std::{
     path::PathBuf,
-    sync::{Arc, RwLock, atomic::Ordering, mpsc},
+    sync::{
+        Arc, RwLock,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 const GOLD: Color32 = Color32::from_rgb(225, 190, 116);
@@ -109,6 +113,13 @@ pub fn run() -> eframe::Result {
         let _s = crate::startup_profile::span("settings_load");
         Settings::load()
     };
+    let renderer_preference = config.renderer;
+    let renderer_override = std::env::var_os("ATOMIMAGEVIEWER_RENDERER").is_some();
+    let fallback_marker = std::env::var_os("ATOMIMAGEVIEWER_RENDERER_FALLBACK").is_some();
+    let benchmark_override = cfg!(feature = "benchmark-backends")
+        && std::env::var_os("ATOMIMAGEVIEWER_BENCH_BACKEND").is_some();
+    let created = Arc::new(AtomicBool::new(false));
+    let created_in_closure = created.clone();
     let policy = {
         let _s = crate::startup_profile::span("privacy_snapshot");
         Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)))
@@ -139,23 +150,42 @@ pub fn run() -> eframe::Result {
     }
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
-        wgpu_options: crate::gpu_options::configuration(),
+        wgpu_options: crate::gpu_options::configuration(renderer_preference),
         viewport,
         ..Default::default()
     };
     drop(_options_span);
     crate::startup_profile::mark("framework_run_begin");
-    eframe::run_native(
+    let result = eframe::run_native(
         &crate::identity::app().app_id,
         options,
         Box::new(move |cc| {
+            created_in_closure.store(true, Ordering::Release);
             crate::startup_profile::mark("creation_context_ready");
             let mut app = Viewer::new(cc, path, slide, config, policy, media);
             crate::startup_profile::mark("viewer_construct_end_closure");
             app.started = started;
             Ok(Box::new(app))
         }),
-    )
+    );
+    if crate::gpu_options::should_fallback(
+        renderer_preference,
+        renderer_override,
+        benchmark_override,
+        fallback_marker,
+        created.load(Ordering::Acquire),
+        result.is_err(),
+    ) {
+        if let Ok(executable) = std::env::current_exe() {
+            if crate::gpu_options::fallback_command(&executable, &args)
+                .spawn()
+                .is_ok()
+            {
+                return Ok(());
+            }
+        }
+    }
+    result
 }
 fn needs_photo_request(
     current: Option<&PathBuf>,
@@ -167,6 +197,7 @@ fn needs_photo_request(
 }
 struct Viewer {
     config: Settings,
+    renderer_info: String,
     unlocked: bool,
     policy: Arc<RwLock<privacy::PrivacySnapshot>>,
     media: media::Worker,
@@ -265,6 +296,14 @@ impl Viewer {
             let info = state.adapter.get_info();
             let _=std::fs::write(path,serde_json::json!({"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type)}).to_string());
         }
+        let renderer_info = cc
+            .wgpu_render_state
+            .as_ref()
+            .map(|state| {
+                let info = state.adapter.get_info();
+                format!("{} ({:?})", info.name, info.backend)
+            })
+            .unwrap_or_else(|| "Nedostupné".to_owned());
         let ctx = cc.egui_ctx.clone();
         let _styles = crate::startup_profile::span("styles_config");
         let mut v = egui::Visuals::dark();
@@ -309,6 +348,7 @@ impl Viewer {
             .unwrap_or(0);
         let mut app = Self {
             config,
+            renderer_info,
             unlocked: false,
             policy,
             media,
@@ -2368,6 +2408,14 @@ impl Viewer {
             },
             Dialog::Settings=>{
                 ui.heading("Vzhled a ovládání");if ui.add(egui::Slider::new(&mut self.config.ui_zoom,0.65..=2.5).text("Velikost celého UI")).changed(){self.save();}ui.label("Měřítko UI doplňuje systémové DPI Windows.");self.interval_control(ui);
+                ui.separator(); ui.heading("Vykreslování");
+                let old_renderer = self.config.renderer;
+                egui::ComboBox::from_id_salt("renderer-preference").selected_text(old_renderer.label()).show_ui(ui, |ui| {
+                    for value in [crate::settings::RendererPreference::Auto, crate::settings::RendererPreference::OpenGL, crate::settings::RendererPreference::DirectX12] { ui.selectable_value(&mut self.config.renderer, value, value.label()); }
+                });
+                if self.config.renderer != old_renderer { self.save(); }
+                ui.label("Změna se projeví po restartování aplikace.");
+                ui.label(format!("Aktuální adaptér: {}", self.renderer_info));
                 ui.separator();ui.heading("Animace fotografií");
                 let mut motion_changed = ui.checkbox(&mut self.config.animate_opening, "Úvodní zobrazení z černé s jemným přiblížením").changed();
                 motion_changed |= ui.checkbox(&mut self.config.reduce_motion, "Omezit pohyb — vypnout animace").changed();

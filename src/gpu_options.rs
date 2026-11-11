@@ -17,9 +17,56 @@ fn configure_limits(
     }
 }
 
-pub fn configuration() -> WgpuConfiguration {
+pub fn selected_backend(
+    preference: crate::settings::RendererPreference,
+    env: Option<&str>,
+) -> wgpu::Backends {
+    use crate::settings::RendererPreference;
+    match env {
+        Some("dx12") => wgpu::Backends::DX12,
+        Some("gl") => wgpu::Backends::GL,
+        _ => match preference {
+            RendererPreference::DirectX12 => wgpu::Backends::DX12,
+            _ => wgpu::Backends::GL,
+        },
+    }
+}
+
+pub fn should_fallback(
+    preference: crate::settings::RendererPreference,
+    renderer_override: bool,
+    benchmark_override: bool,
+    fallback_marker: bool,
+    created: bool,
+    failed: bool,
+) -> bool {
+    preference == crate::settings::RendererPreference::Auto
+        && !renderer_override
+        && !benchmark_override
+        && !fallback_marker
+        && !created
+        && failed
+}
+
+pub fn fallback_command(
+    executable: &std::path::Path,
+    args: &[std::ffi::OsString],
+) -> std::process::Command {
+    let mut command = std::process::Command::new(executable);
+    command
+        .args(args)
+        .env("ATOMIMAGEVIEWER_RENDERER", "dx12")
+        .env("ATOMIMAGEVIEWER_RENDERER_FALLBACK", "1");
+    command
+}
+
+pub fn configuration(preference: crate::settings::RendererPreference) -> WgpuConfiguration {
     let mut configuration = WgpuConfiguration::default();
     if let WgpuSetup::CreateNew(setup) = &mut configuration.wgpu_setup {
+        setup.instance_descriptor.backends = selected_backend(
+            preference,
+            std::env::var("ATOMIMAGEVIEWER_RENDERER").ok().as_deref(),
+        );
         #[cfg(feature = "benchmark-backends")]
         configure_benchmark_backend(setup);
         let original = setup.device_descriptor.clone();
@@ -111,6 +158,88 @@ mod tests {
             Some((wgpu::Backends::GL, true))
         );
         assert_eq!(parse_backend("cpu"), None);
+    }
+
+    #[test]
+    fn selection_and_restart_guards() {
+        use crate::settings::RendererPreference as P;
+        assert_eq!(selected_backend(P::Auto, None), wgpu::Backends::GL);
+        assert_eq!(selected_backend(P::OpenGL, None), wgpu::Backends::GL);
+        assert_eq!(selected_backend(P::DirectX12, None), wgpu::Backends::DX12);
+        assert_eq!(
+            selected_backend(P::Auto, Some("dx12")),
+            wgpu::Backends::DX12
+        );
+        assert_eq!(
+            selected_backend(P::DirectX12, Some("gl")),
+            wgpu::Backends::GL
+        );
+        assert!(should_fallback(P::Auto, false, false, false, false, true));
+        assert!(!should_fallback(
+            P::OpenGL,
+            false,
+            false,
+            false,
+            false,
+            true
+        ));
+        assert!(!should_fallback(
+            P::DirectX12,
+            false,
+            false,
+            false,
+            false,
+            true
+        ));
+        for flags in [
+            (true, false, false, false, true),
+            (false, true, false, false, true),
+            (false, false, true, false, true),
+            (false, false, false, true, true),
+            (false, false, false, false, false),
+        ] {
+            assert!(!should_fallback(
+                P::Auto,
+                flags.0,
+                flags.1,
+                flags.2,
+                flags.3,
+                flags.4
+            ));
+        }
+        let args = vec![
+            std::ffi::OsString::from("--slideshow"),
+            std::ffi::OsString::from(r"C:\my photos\image.jpg"),
+        ];
+        let command = fallback_command(std::path::Path::new("viewer.exe"), &args);
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            args.iter().map(|a| a.as_os_str()).collect::<Vec<_>>()
+        );
+        let env = command.get_envs().collect::<Vec<_>>();
+        assert!(
+            env.iter()
+                .any(|(key, value)| *key == "ATOMIMAGEVIEWER_RENDERER"
+                    && *value == Some(std::ffi::OsStr::new("dx12")))
+        );
+    }
+
+    #[test]
+    fn old_settings_default_to_auto() {
+        let settings: crate::settings::Settings =
+            serde_json::from_str(r#"{"fullscreen":false}"#).unwrap();
+        assert_eq!(settings.renderer, crate::settings::RendererPreference::Auto);
+        for value in [
+            crate::settings::RendererPreference::Auto,
+            crate::settings::RendererPreference::OpenGL,
+            crate::settings::RendererPreference::DirectX12,
+        ] {
+            let json = serde_json::to_string(&value).unwrap();
+            assert_eq!(
+                serde_json::from_str::<crate::settings::RendererPreference>(&json).unwrap(),
+                value
+            );
+        }
     }
 
     #[test]

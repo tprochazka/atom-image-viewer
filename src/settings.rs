@@ -35,9 +35,27 @@ pub enum SlideshowMode {
     Automatic,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RendererPreference {
+    #[default]
+    Auto,
+    OpenGL,
+    DirectX12,
+}
+impl RendererPreference {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Automaticky (OpenGL)",
+            Self::OpenGL => "OpenGL",
+            Self::DirectX12 => "DirectX 12",
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(default)]
 pub struct Settings {
+    pub renderer: RendererPreference,
     pub fullscreen: bool,
     pub ui_zoom: f32,
     pub animate_opening: bool,
@@ -58,6 +76,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            renderer: RendererPreference::Auto,
             fullscreen: true,
             ui_zoom: 1.0,
             animate_opening: true,
