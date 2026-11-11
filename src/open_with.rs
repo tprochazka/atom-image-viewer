@@ -236,6 +236,36 @@ mod tests {
         assert!(is_own_handler("LumenView.Image"));
         assert!(!is_own_handler("OtherImageViewer.exe"));
     }
+    // Exercises the machine's registered Shell handlers without invoking any of them.
+    // The result depends on the machine, so an empty list is a valid outcome.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires a Windows Shell and queries the machine's registered associations"]
+    fn windows_shell_enumerates_png_handlers_without_launching_apps() {
+        let directory = tempfile::tempdir().expect("create temporary directory");
+        let image = directory.path().join("association-smoke.png");
+        std::fs::write(&image, []).expect("create synthetic PNG path");
+        let handlers = enumerate(&image).expect("enumerate PNG associations");
+        let mut ids = std::collections::HashSet::new();
+        for handler in handlers {
+            assert!(!handler.id.trim().is_empty(), "handler ID is empty");
+            assert!(
+                !handler.name.trim().is_empty(),
+                "handler display name is empty"
+            );
+            assert!(!is_own_handler(&handler.id), "own handler was returned");
+            assert!(
+                ids.insert(handler.id.to_lowercase()),
+                "duplicate handler ID: {}",
+                handler.id
+            );
+            if let Some(icon) = handler.icon {
+                assert_eq!(icon.size, [32, 32]);
+                assert_eq!(icon.pixels.len(), 32 * 32);
+            }
+        }
+    }
+
     #[test]
     fn repairs_only_completely_missing_alpha() {
         let mut missing = [0, 0, 0, 0, 20, 10, 2, 0];
