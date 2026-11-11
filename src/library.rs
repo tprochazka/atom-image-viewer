@@ -548,7 +548,7 @@ impl Worker {
                             Command::PlaybackGrid {start,..}=>{let _=playback_grid_tx.send(PlaybackGridReply{id,version:session_version,start:*start,known_end:0,items:vec![],pending:false,truncated:false,complete:false,error:Some("Probíhá navigace".into())});ctx.request_repaint();continue;}
                             _=>{}
                         }
-                        if let Some((jump_id,_,_))=jump.take() {
+                        if !matches!(&command,Command::ReadSourceProgress(..)|Command::GalleryFolderSnapshot {..}) && let Some((jump_id,_,_))=jump.take() {
                             let result=session.view(&policy).map(|mut view|{view.playback_warning=Some("Navigace byla přerušena".into());view}).map_err(|e|e.to_string());
                             let _=results.send(Reply{id:jump_id,result});
                         }
@@ -748,6 +748,7 @@ impl Worker {
                         })();
                         if let Err(error)=valid {let _=results.send(Reply{id,result:Err(error.to_string())});ctx.request_repaint();continue;}
                         let target=target.clone();
+                        cancelled.store(false,Ordering::Relaxed);
                         session_version=session_version.wrapping_add(1);grid=None;
                         jump=Some((id,target.offset,target));
                         continue;
@@ -1371,6 +1372,202 @@ mod preview_tests {
         assert!(preview.truncated);
         assert_eq!(preview.photos.len(), 1);
         assert_eq!(preview.photos[0].offset, 0);
+    }
+    #[test]
+    fn playback_grid_worker_selects_distant_target_and_rejects_stale_click() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots: Vec<_> = ["a", "b"]
+            .into_iter()
+            .map(|name| {
+                let root = dir.path().join(name);
+                std::fs::create_dir(&root).unwrap();
+                for i in 0..4 {
+                    std::fs::write(root.join(format!("{i}.jpg")), b"x").unwrap();
+                }
+                root.canonicalize().unwrap()
+            })
+            .collect();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            folders: vec![],
+            unlocked: false,
+        }));
+        let worker = Worker::new(egui::Context::default(), policy);
+        let sources = roots
+            .iter()
+            .cloned()
+            .map(|root| SlideshowSource {
+                root,
+                weight: 1,
+                ..Default::default()
+            })
+            .collect();
+        worker
+            .tx
+            .send((
+                1,
+                Command::Mix {
+                    sources,
+                    exif: false,
+                    favorites: vec![],
+                },
+            ))
+            .unwrap();
+        worker
+            .rx
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap()
+            .result
+            .unwrap();
+        let page = |id, start| {
+            loop {
+                worker
+                    .tx
+                    .send((id, Command::PlaybackGrid { start, count: 128 }))
+                    .unwrap();
+                let reply = worker
+                    .playback_grid_rx
+                    .recv_timeout(Duration::from_secs(10))
+                    .unwrap();
+                assert!(reply.error.is_none(), "{:?}", reply.error);
+                if !reply.pending {
+                    break reply;
+                }
+            }
+        };
+        let first = page(2, 0);
+        let current = first.items[0].clone();
+        let second = page(3, 128);
+        let target = second
+            .items
+            .iter()
+            .find(|p| p.offset == 200)
+            .unwrap()
+            .clone();
+        worker
+            .tx
+            .send((
+                4,
+                Command::StepPlaybackGrid {
+                    version: second.version,
+                    current: current.clone(),
+                    target: target.clone(),
+                },
+            ))
+            .unwrap();
+        let result = worker
+            .rx
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap()
+            .result
+            .unwrap();
+        assert_eq!(
+            (
+                result.root,
+                result.path,
+                result.position,
+                result.playback_warning
+            ),
+            (
+                target.root.clone(),
+                Some(target.path.clone()),
+                target.position,
+                None
+            )
+        );
+        worker
+            .tx
+            .send((
+                5,
+                Command::StepPlaybackGrid {
+                    version: second.version,
+                    current,
+                    target,
+                },
+            ))
+            .unwrap();
+        assert!(
+            worker
+                .rx
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .result
+                .is_err()
+        );
+        // Read-only requests do not cancel the in-flight jump; the flag cancels it between steps.
+        let first_jump = page(6, 0);
+        let target = first_jump
+            .items
+            .iter()
+            .find(|p| p.offset == 100)
+            .unwrap()
+            .clone();
+        worker
+            .tx
+            .send((
+                7,
+                Command::StepPlaybackGrid {
+                    version: first_jump.version,
+                    current: first_jump.items[0].clone(),
+                    target,
+                },
+            ))
+            .unwrap();
+        worker
+            .tx
+            .send((
+                8,
+                Command::PlaybackPreview {
+                    before: 0,
+                    after: 0,
+                },
+            ))
+            .unwrap();
+        assert!(
+            worker
+                .playback_preview_rx
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .result
+                .is_err()
+        );
+        worker.cancel.store(true, Ordering::Relaxed);
+        let canceled = worker
+            .rx
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap()
+            .result
+            .unwrap();
+        assert!(canceled.playback_warning.is_some());
+        // A previous cancellation must not poison the next explicitly started jump.
+        let fresh = page(9, 0);
+        let current = fresh.items[0].clone();
+        let target = fresh
+            .items
+            .iter()
+            .find(|p| p.offset == 100)
+            .unwrap()
+            .clone();
+        worker
+            .tx
+            .send((
+                10,
+                Command::StepPlaybackGrid {
+                    version: fresh.version,
+                    current,
+                    target: target.clone(),
+                },
+            ))
+            .unwrap();
+        let result = worker
+            .rx
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap()
+            .result
+            .unwrap();
+        assert_eq!(
+            (result.path, result.position, result.playback_warning),
+            (Some(target.path), target.position, None)
+        );
     }
     #[test]
     fn preview_step_rejects_stale_version_then_advances_atomically() {
