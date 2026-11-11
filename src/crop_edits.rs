@@ -285,6 +285,119 @@ pub fn save(
     }
     Ok(())
 }
+/// Rotate the JPEG's orientation and update its validated crop in displayed coordinates.
+/// If updating the sidecar fails after the JPEG changes, the error explicitly reports the
+/// partial result; callers must reload the actual source and sidecar rather than assume rollback.
+pub fn rotate_jpeg_preserving_crop(
+    source: &Path,
+    clockwise: bool,
+    identity: &SourceIdentity,
+    original: [u32; 2],
+    orientation: u8,
+    expected_crop: Option<Bounds>,
+    policy: &RwLock<PrivacySnapshot>,
+) -> Result<()> {
+    use image::ImageDecoder;
+    let path = sidecar_path(source)?;
+    allowed(policy, source, &path)?;
+    ensure!(
+        crate::crop::source_identity(source)? == *identity,
+        "Fotografie se od načtení změnila"
+    );
+    let reader = image::ImageReader::open(source)?.with_guessed_format()?;
+    ensure!(
+        reader.format() == Some(image::ImageFormat::Jpeg),
+        "Otočit lze pouze JPEG"
+    );
+    let mut decoder = reader.into_decoder()?;
+    let size = decoder.dimensions();
+    let actual_orientation = decoder.orientation()?.to_exif();
+    let displayed = if (5..=8).contains(&actual_orientation) {
+        [size.1, size.0]
+    } else {
+        [size.0, size.1]
+    };
+    ensure!(
+        actual_orientation == orientation
+            && displayed == original
+            && crate::metadata::read(source).orientation == u32::from(orientation),
+        "Rozměry nebo orientace fotografie se od načtení změnily"
+    );
+    drop(decoder);
+    ensure!(
+        load(source, identity, original, orientation, policy)? == expected_crop,
+        "Ořez se od načtení změnil"
+    );
+    let rotated = if let Some(b) = expected_crop {
+        let right =
+            b.x.checked_add(b.width)
+                .context("Neplatné souřadnice ořezu")?;
+        let bottom =
+            b.y.checked_add(b.height)
+                .context("Neplatné souřadnice ořezu")?;
+        ensure!(
+            b.width > 0 && b.height > 0 && right <= original[0] && bottom <= original[1],
+            "Neplatné souřadnice ořezu"
+        );
+        Some(if clockwise {
+            Bounds {
+                x: original[1] - bottom,
+                y: b.x,
+                width: b.height,
+                height: b.width,
+            }
+        } else {
+            Bounds {
+                x: b.y,
+                y: original[0] - right,
+                width: b.height,
+                height: b.width,
+            }
+        })
+    } else {
+        None
+    };
+    allowed(policy, source, &path)?;
+    ensure!(
+        crate::crop::source_identity(source)? == *identity,
+        "Fotografie se od načtení změnila"
+    );
+    crate::metadata::rotate_jpeg(source, clockwise)?;
+    let update = (|| -> Result<()> {
+        let updated_identity = crate::crop::source_identity(source)?;
+        let updated_orientation =
+            crate::metadata::rotated_orientation(u32::from(orientation), clockwise) as u8;
+        let mut check = image::ImageReader::open(source)?
+            .with_guessed_format()?
+            .into_decoder()?;
+        let actual = check.orientation()?.to_exif();
+        let size = check.dimensions();
+        let displayed = if (5..=8).contains(&actual) {
+            [size.1, size.0]
+        } else {
+            [size.0, size.1]
+        };
+        ensure!(
+            actual == updated_orientation && displayed == [original[1], original[0]],
+            "Výsledná orientace neodpovídá očekávání"
+        );
+        drop(check);
+        if let Some(bounds) = rotated {
+            save(
+                source,
+                &updated_identity,
+                [original[1], original[0]],
+                updated_orientation,
+                bounds,
+                policy,
+                &AtomicBool::new(false),
+            )?;
+        }
+        Ok(())
+    })();
+    update.context("Fotografie byla otočena, ale následné ověření nebo aktualizace ořezu selhaly; znovu načtěte aktuální stav")?;
+    Ok(())
+}
 /// Deletes only a valid matching own edit, never the original photo.
 pub fn reset(
     source: &Path,
@@ -444,6 +557,177 @@ mod tests {
             Some(crop)
         );
         assert!(reset(&path, &current, [21, 10], 1, &policy, &cancel).unwrap());
+    }
+    fn jpeg_scan(bytes: &[u8]) -> &[u8] {
+        assert!(bytes.starts_with(&[0xff, 0xd8]));
+        let mut pos = 2;
+        while pos + 4 <= bytes.len() {
+            assert_eq!(bytes[pos], 0xff);
+            while bytes[pos] == 0xff {
+                pos += 1;
+            }
+            let marker = bytes[pos];
+            pos += 1;
+            let len = u16::from_be_bytes([bytes[pos], bytes[pos + 1]]) as usize;
+            if marker == 0xda {
+                return &bytes[pos - 2..];
+            }
+            pos += len;
+        }
+        panic!("missing JPEG scan");
+    }
+    fn displayed(
+        worker: &crate::media::Worker,
+        path: &Path,
+        id: u64,
+    ) -> std::sync::Arc<crate::media::Photo> {
+        worker
+            .tx
+            .send(crate::media::Command::LoadFresh(crate::media::Request {
+                id,
+                path: path.to_owned(),
+                prefetch: vec![],
+            }))
+            .unwrap();
+        worker
+            .rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+            .photo
+            .unwrap()
+    }
+    #[test]
+    fn rotation_updates_sidecar_and_display_both_directions_without_reencoding_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        let mut image = image::RgbImage::new(8, 6);
+        for (x, y, pixel) in image.enumerate_pixels_mut() {
+            *pixel = image::Rgb([(x * 25) as u8, (y * 35) as u8, 40]);
+        }
+        image.save(&path).unwrap();
+        let raw = fs::read(&path).unwrap();
+        let scan = jpeg_scan(&raw).to_vec();
+        let policy = std::sync::Arc::new(policy());
+        let cancel = AtomicBool::new(false);
+        let id = crate::crop::source_identity(&path).unwrap();
+        let original = Bounds {
+            x: 1,
+            y: 2,
+            width: 4,
+            height: 3,
+        };
+        save(&path, &id, [8, 6], 1, original, &policy, &cancel).unwrap();
+        let worker = crate::media::Worker::start(policy.clone());
+        let before = displayed(&worker, &path, 1);
+        assert_eq!(
+            (before.original, before.source_original, before.applied_crop),
+            ([4, 3], [8, 6], Some(original))
+        );
+        rotate_jpeg_preserving_crop(
+            &path,
+            true,
+            &before.source_identity,
+            before.source_original,
+            before.source_orientation,
+            before.applied_crop,
+            &policy,
+        )
+        .unwrap();
+        assert_eq!(jpeg_scan(&fs::read(&path).unwrap()), scan);
+        let after = displayed(&worker, &path, 2);
+        assert_eq!(
+            (
+                after.original,
+                after.source_original,
+                after.source_orientation,
+                after.applied_crop
+            ),
+            (
+                [3, 4],
+                [6, 8],
+                6,
+                Some(Bounds {
+                    x: 1,
+                    y: 1,
+                    width: 3,
+                    height: 4
+                })
+            )
+        );
+        for y in 0..3usize {
+            for x in 0..4usize {
+                let rotated_x = 2 - y;
+                let rotated_y = x;
+                assert_eq!(
+                    before.pixels.pixels[y * 4 + x],
+                    after.pixels.pixels[rotated_y * 3 + rotated_x]
+                );
+            }
+        }
+        rotate_jpeg_preserving_crop(
+            &path,
+            false,
+            &after.source_identity,
+            after.source_original,
+            after.source_orientation,
+            after.applied_crop,
+            &policy,
+        )
+        .unwrap();
+        assert_eq!(jpeg_scan(&fs::read(&path).unwrap()), scan);
+        let back = displayed(&worker, &path, 3);
+        assert_eq!(
+            (
+                back.original,
+                back.source_original,
+                back.source_orientation,
+                back.applied_crop
+            ),
+            ([4, 3], [8, 6], 1, Some(original))
+        );
+    }
+    #[test]
+    fn rotation_rejects_stale_or_locked_state_before_changing_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        image::RgbImage::new(8, 6).save(&path).unwrap();
+        let policy = policy();
+        let id = crate::crop::source_identity(&path).unwrap();
+        let crop = Bounds {
+            x: 1,
+            y: 1,
+            width: 4,
+            height: 3,
+        };
+        let cancel = AtomicBool::new(false);
+        save(&path, &id, [8, 6], 1, crop, &policy, &cancel).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        assert!(rotate_jpeg_preserving_crop(&path, true, &id, [8, 6], 1, None, &policy).is_err());
+        assert!(
+            rotate_jpeg_preserving_crop(&path, true, &id, [8, 6], 6, Some(crop), &policy).is_err()
+        );
+        assert!(
+            rotate_jpeg_preserving_crop(&path, true, &id, [9, 6], 1, Some(crop), &policy).is_err()
+        );
+        let mut stale = id.clone();
+        stale.len += 1;
+        assert!(
+            rotate_jpeg_preserving_crop(&path, true, &stale, [8, 6], 1, Some(crop), &policy)
+                .is_err()
+        );
+        let locked = RwLock::new(PrivacySnapshot {
+            folders: vec![dir.path().to_owned()],
+            unlocked: false,
+        });
+        assert!(
+            rotate_jpeg_preserving_crop(&path, true, &id, [8, 6], 1, Some(crop), &locked).is_err()
+        );
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        fs::write(sidecar_path(&path).unwrap(), b"foreign malformed").unwrap();
+        assert!(
+            rotate_jpeg_preserving_crop(&path, true, &id, [8, 6], 1, Some(crop), &policy).is_err()
+        );
+        assert_eq!(fs::read(&path).unwrap(), bytes);
     }
     #[test]
     fn locked_paths_and_animated_or_other_formats_are_denied() {
