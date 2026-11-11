@@ -30,7 +30,8 @@ fn registration(exe: &Path, display: &str) -> Vec<Value> {
         })
     };
     let command = format!("\"{}\" \"%1\"", exe.display());
-    let icon = format!("\"{}\",0", exe.display());
+    let app_icon = format!("\"{}\",0", exe.display());
+    let file_icon = format!("\"{}\",1", exe.display());
     // Legacy ProgID and executable handler remain valid aliases for old UserChoice values.
     for name in [id.executable_name.as_str(), "lumenview.exe"] {
         let key = format!("Software\\Classes\\Applications\\{name}");
@@ -48,7 +49,7 @@ fn registration(exe: &Path, display: &str) -> Vec<Value> {
         let key = format!("Software\\Classes\\{prog}");
         add(key.clone(), "", format!("{display} Image"));
         add(key.clone(), "FriendlyTypeName", format!("{display} Image"));
-        add(format!("{key}\\DefaultIcon"), "", icon.clone());
+        add(format!("{key}\\DefaultIcon"), "", file_icon.clone());
         add(format!("{key}\\shell\\open\\command"), "", command.clone());
     }
     let cap = format!(
@@ -61,7 +62,7 @@ fn registration(exe: &Path, display: &str) -> Vec<Value> {
         "ApplicationDescription",
         id.description.clone(),
     );
-    add(cap.clone(), "ApplicationIcon", icon);
+    add(cap.clone(), "ApplicationIcon", app_icon);
     for ext in crate::files::EXTENSIONS {
         add(
             format!("{cap}\\FileAssociations"),
@@ -161,6 +162,17 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(stable(old), stable(new));
+    }
+    #[test]
+    fn separate_embedded_icons_are_registered_for_app_and_file_types() {
+        let values = registration(
+            Path::new(r"C:\Program Folder\ATomImageViewer.exe"),
+            "ATomImageViewer",
+        );
+        assert!(values.iter().any(|v| v.key.ends_with("DefaultIcon")
+            && v.data == r#""C:\Program Folder\ATomImageViewer.exe",1"#));
+        assert!(values.iter().any(|v| v.name == "ApplicationIcon"
+            && v.data == r#""C:\Program Folder\ATomImageViewer.exe",0"#));
     }
     #[test]
     fn old_handlers_forward_to_new_exe_and_user_choice_is_untouched() {

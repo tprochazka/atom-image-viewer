@@ -12,6 +12,8 @@ pub mod files;
 pub mod gallery;
 #[cfg(feature = "gui")]
 pub mod gpu_options;
+#[cfg(feature = "gui")]
+pub mod icons;
 pub mod identity;
 #[cfg(feature = "gui")]
 pub mod library;

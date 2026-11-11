@@ -1,5 +1,7 @@
 fn main() {
     println!("cargo:rerun-if-changed=app-identity.json");
+    println!("cargo:rerun-if-changed=assets/icons/app.ico");
+    println!("cargo:rerun-if-changed=assets/icons/file.ico");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
@@ -7,6 +9,8 @@ fn main() {
         serde_json::from_str(include_str!("app-identity.json")).expect("app-identity.json");
     let text = |key| identity[key].as_str().expect("identity string");
     let mut resource = winresource::WindowsResource::new();
+    resource.set_icon_with_id("assets/icons/app.ico", "1");
+    resource.set_icon_with_id("assets/icons/file.ico", "2");
     resource.set("CompanyName", text("manufacturer"));
     resource.set("ProductName", text("display_name"));
     resource.set("FileDescription", text("display_name"));

@@ -129,6 +129,7 @@ pub fn run() -> eframe::Result {
     }
     let _options_span = crate::startup_profile::span("native_options");
     let mut viewport = egui::ViewportBuilder::default()
+        .with_icon(crate::icons::app_icon())
         .with_fullscreen(config.fullscreen)
         .with_title(&crate::identity::app().display_name)
         .with_min_inner_size([760.0, 520.0]);
