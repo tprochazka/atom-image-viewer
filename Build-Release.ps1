@@ -49,7 +49,8 @@ try {
 } finally { Pop-Location }
 
 $bundle = Join-Path $root 'dist\ATomImageViewer'
-$names = @($identity.executable_name, 'vcruntime140.dll', 'START.txt', 'SHA256SUMS.txt', 'deployment.json')
+$packageNames = @($identity.executable_name, 'vcruntime140.dll', 'START.txt', 'SHA256SUMS.txt', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'SOURCE.zip')
+$names = $packageNames + @('deployment.json')
 $versionLine = Select-String -LiteralPath (Join-Path $root 'Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
 if (-not $versionLine) { throw 'Could not determine package version.' }
 $version = $versionLine.Matches[0].Groups[1].Value
@@ -63,7 +64,7 @@ $changed = New-Object System.Collections.ArrayList
 $hadOldExe = Test-Path -LiteralPath $exe -PathType Leaf
 $rollbackErrors = @()
 try {
-    foreach ($name in $names[0..3]) {
+    foreach ($name in $packageNames) {
         $source = Join-Path $bundle $name
         if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Package file missing: $name" }
         $destination = Join-Path $stage $name
@@ -90,7 +91,7 @@ try {
     }
     $registration = Start-Process -FilePath $exe -ArgumentList '--register' -Wait -PassThru -WindowStyle Hidden
     if ($registration.ExitCode -ne 0) { throw "Registration failed ($($registration.ExitCode))." }
-    foreach ($name in $names[0..3]) {
+    foreach ($name in $packageNames) {
         if ((Get-FileHash -LiteralPath (Join-Path $install $name) -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath (Join-Path $bundle $name) -Algorithm SHA256).Hash) { throw "Installed hash changed during registration: $name" }
     }
     Write-Host "Deployed: $exe"

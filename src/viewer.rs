@@ -2,6 +2,7 @@ use crate::{
     library::{self, Command, Sort},
     media,
     media_keys::{MediaCommand, MediaKeys},
+    motion::{self, TransitionStyle},
     path_display::display_path,
     privacy,
     settings::{Settings, SlideshowMode, SlideshowSource, same_folder},
@@ -46,6 +47,21 @@ struct DeleteNotice {
     path: PathBuf,
     expires: Instant,
     permanent: bool,
+}
+struct PreviousFrame {
+    texture: egui::TextureHandle,
+    original: [u32; 2],
+    path: PathBuf,
+    fit: bool,
+    zoom: f32,
+    pan: Vec2,
+}
+struct ImageTransition {
+    started: Instant,
+    style: TransitionStyle,
+    opening: bool,
+    direction: i32,
+    previous: Option<PreviousFrame>,
 }
 enum BrowseResult {
     Directory(PathBuf, Vec<BrowseEntry>),
@@ -132,6 +148,8 @@ struct Viewer {
     displayed_path: Option<PathBuf>,
     displayed_pixels: Option<Arc<egui::ColorImage>>,
     texture: Option<egui::TextureHandle>,
+    transition: Option<ImageTransition>,
+    navigation_direction: i32,
     photo: Option<Arc<media::Photo>>,
     status: String,
     busy: bool,
@@ -241,6 +259,8 @@ impl Viewer {
             displayed_path: None,
             displayed_pixels: None,
             texture: None,
+            transition: None,
+            navigation_direction: 1,
             photo: None,
             status: "Připraveno".into(),
             busy: false,
@@ -294,6 +314,161 @@ impl Viewer {
     fn allowed(&self, p: &std::path::Path) -> bool {
         self.policy.read().is_ok_and(|s| s.allows(p))
     }
+    fn finish_transition(&mut self) {
+        self.transition = None;
+    }
+    fn tick_transition(&mut self) {
+        if let Some(transition) = &self.transition {
+            if self.config.reduce_motion
+                || motion::elapsed_progress(
+                    transition.started.elapsed(),
+                    u64::from(self.config.transition_ms.clamp(100, 1000)),
+                ) >= 1.0
+            {
+                self.finish_transition();
+            } else {
+                self.ctx.request_repaint_after(Duration::from_millis(16));
+            }
+        }
+    }
+    fn photo_rect(
+        viewport: egui::Rect,
+        original: [u32; 2],
+        dpi: f32,
+        fit: bool,
+        zoom: f32,
+        pan: Vec2,
+    ) -> egui::Rect {
+        let native = Vec2::new(original[0] as f32, original[1] as f32) / dpi;
+        let factor = if fit {
+            (viewport.width() / native.x).min(viewport.height() / native.y)
+        } else {
+            zoom
+        };
+        egui::Rect::from_center_size(viewport.center() + pan, native * factor)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn paint_layer(
+        painter: &egui::Painter,
+        viewport: egui::Rect,
+        texture: &egui::TextureHandle,
+        image_rect: egui::Rect,
+        alpha: f32,
+        scale: f32,
+        offset: f32,
+        opaque_plane: bool,
+        additive: bool,
+    ) {
+        if alpha <= 0.0 {
+            return;
+        }
+        let shift = Vec2::new(offset * viewport.width(), 0.0);
+        let plane = viewport.translate(shift);
+        let clip = viewport.intersect(plane);
+        if clip.width() <= 0.0 || clip.height() <= 0.0 {
+            return;
+        }
+        let painter = painter.with_clip_rect(clip);
+        if opaque_plane {
+            painter.rect_filled(plane, 0, Color32::BLACK);
+        }
+        let rect =
+            egui::Rect::from_center_size(image_rect.center() + shift, image_rect.size() * scale);
+        painter.image(
+            texture.id(),
+            rect,
+            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+            Self::transition_tint(alpha, additive),
+        );
+    }
+    fn transition_tint(alpha: f32, additive: bool) -> Color32 {
+        let alpha = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
+        if additive {
+            Color32::from_rgb_additive(alpha, alpha, alpha)
+        } else {
+            Color32::from_white_alpha(alpha)
+        }
+    }
+    fn paint_photo(&self, ui: &egui::Ui, viewport: egui::Rect) -> bool {
+        if !self
+            .displayed_path
+            .as_ref()
+            .is_some_and(|p| self.allowed(p))
+        {
+            return false;
+        }
+        let Some((texture, photo)) = self.texture.as_ref().zip(self.photo.as_ref()) else {
+            return false;
+        };
+        let sample = self
+            .transition
+            .as_ref()
+            .map(|t| {
+                motion::sample(
+                    t.style,
+                    motion::elapsed_progress(
+                        t.started.elapsed(),
+                        u64::from(self.config.transition_ms.clamp(100, 1000)),
+                    ),
+                    t.direction,
+                    t.opening,
+                    self.config.reduce_motion,
+                )
+            })
+            .unwrap_or_else(|| motion::sample(TransitionStyle::None, 1.0, 1, false, true));
+        if let Some(previous) = self
+            .transition
+            .as_ref()
+            .and_then(|t| t.previous.as_ref())
+            .filter(|p| self.allowed(&p.path))
+        {
+            let rect = Self::photo_rect(
+                viewport,
+                previous.original,
+                ui.ctx().pixels_per_point(),
+                previous.fit,
+                previous.zoom,
+                previous.pan,
+            );
+            Self::paint_layer(
+                ui.painter(),
+                viewport,
+                &previous.texture,
+                rect,
+                sample.old_alpha,
+                1.0,
+                sample.old_offset,
+                sample.opaque_planes,
+                false,
+            );
+        }
+        let rect = Self::photo_rect(
+            viewport,
+            photo.original,
+            ui.ctx().pixels_per_point(),
+            self.fit,
+            self.zoom,
+            self.pan,
+        );
+        Self::paint_layer(
+            ui.painter(),
+            viewport,
+            texture,
+            rect,
+            sample.new_alpha,
+            sample.new_scale,
+            sample.new_offset,
+            sample.opaque_planes,
+            self.transition.as_ref().is_some_and(|t| {
+                !t.opening
+                    && matches!(
+                        t.style,
+                        TransitionStyle::CrossFade | TransitionStyle::FadeZoom
+                    )
+            }),
+        );
+        sample.new_alpha > 0.0
+    }
     fn save(&mut self) {
         if let Err(e) = self.config.save() {
             self.status = format!("Nastavení nelze uložit: {e}");
@@ -311,6 +486,7 @@ impl Viewer {
             return;
         }
         self.photo_request += 1;
+        self.finish_transition();
         self.animation = None;
         self.path = Some(p.clone());
         self.busy = true;
@@ -321,6 +497,7 @@ impl Viewer {
         });
     }
     fn clear(&mut self) {
+        self.finish_transition();
         self.animation = None;
         self.photo_request += 1;
         self.path = None;
@@ -1017,6 +1194,38 @@ impl Viewer {
             self.busy = false;
             match r.photo {
                 Ok(p) => {
+                    let changed = self.displayed_path.as_ref() != Some(&r.path);
+                    let previous = if changed {
+                        self.texture
+                            .as_ref()
+                            .zip(self.photo.as_ref())
+                            .zip(self.displayed_path.as_ref())
+                            .map(|((texture, photo), path)| PreviousFrame {
+                                texture: texture.clone(),
+                                original: photo.original,
+                                path: path.clone(),
+                                fit: self.fit,
+                                zoom: self.zoom,
+                                pan: self.pan,
+                            })
+                    } else {
+                        None
+                    };
+                    let opening = previous.is_none();
+                    let animate = !self.config.reduce_motion
+                        && changed
+                        && if opening {
+                            self.config.animate_opening
+                        } else {
+                            self.config.transition_style != TransitionStyle::None
+                        };
+                    self.transition = animate.then(|| ImageTransition {
+                        started: Instant::now(),
+                        style: self.config.transition_style,
+                        opening,
+                        direction: self.navigation_direction,
+                        previous,
+                    });
                     self.displayed_path = Some(r.path.clone());
                     self.texture = Some(self.ctx.load_texture(
                         "photo",
@@ -1038,6 +1247,7 @@ impl Viewer {
                 }
                 Err(e) => {
                     self.photo = None;
+                    self.finish_transition();
                     self.displayed_path = None;
                     self.displayed_pixels = None;
                     self.texture = None;
@@ -1048,6 +1258,7 @@ impl Viewer {
         }
     }
     fn navigate(&mut self, d: i64) {
+        self.navigation_direction = if d < 0 { -1 } else { 1 };
         self.slideshow_at = Instant::now();
         if self.view.as_ref().is_some_and(|v| v.total > 0) {
             self.command(Command::Step(d));
@@ -1062,7 +1273,11 @@ impl Viewer {
             .collect()
     }
     fn delete_photo(&mut self) {
-        if self.busy || self.delete_pending || self.path != self.displayed_path {
+        if self.busy
+            || self.delete_pending
+            || self.transition.is_some()
+            || self.path != self.displayed_path
+        {
             return;
         }
         if let Some(path) = self.path.clone().filter(|p| self.allowed(p))
@@ -1259,10 +1474,12 @@ impl Viewer {
             self.set_playing(!self.playing);
         }
         if key(egui::Key::Num0) {
+            self.finish_transition();
             self.fit = true;
             self.pan = Vec2::ZERO;
         }
         if key(egui::Key::Num1) {
+            self.finish_transition();
             self.fit = false;
             self.zoom = 1.0;
             self.pan = Vec2::ZERO;
@@ -1440,6 +1657,7 @@ impl Viewer {
                                 .on_hover_text("0 = Fit · 1 = skutečné pixely")
                                 .clicked()
                             {
+                                self.finish_transition();
                                 self.fit = !self.fit;
                                 self.zoom = 1.0;
                                 self.pan = Vec2::ZERO;
@@ -1453,7 +1671,7 @@ impl Viewer {
                             if ui.button("Přesun").on_hover_text("M").clicked() {
                                 self.dialog = Dialog::Move;
                             }
-                            if ui.add_enabled(!self.busy && !self.delete_pending && self.path.is_some() && self.path == self.displayed_path, egui::Button::new("Smazat")).on_hover_text("Delete · po smazání lze krátce použít Zpět").clicked() { self.delete_photo(); }
+                            if ui.add_enabled(!self.busy && !self.delete_pending && self.transition.is_none() && self.path.is_some() && self.path == self.displayed_path, egui::Button::new("Smazat")).on_hover_text("Delete · po smazání lze krátce použít Zpět").clicked() { self.delete_photo(); }
                             if ui.add_enabled(!self.copy_pending && self.displayed_pixels.is_some() && self.path == self.displayed_path, egui::Button::new("Kopírovat")).on_hover_text("Ctrl+C · obrázek do schránky; u animace aktuální snímek").clicked() { self.copy_photo(); }
                             if self.collection_active {
                                 if ui.button("Řazení složek").clicked() {
@@ -1561,7 +1779,7 @@ impl Viewer {
             Dialog::Browse => "Otevřít",
             _ => "",
         };
-        egui::Window::new(title).id(egui::Id::unique("dialog")).open(&mut open).collapsible(false).resizable(true).default_width(510.0).anchor(egui::Align2::CENTER_CENTER,Vec2::ZERO).show(ctx,|ui|{match self.dialog{
+        egui::Window::new(title).id(egui::Id::unique("dialog")).open(&mut open).collapsible(false).resizable(true).vscroll(true).max_height((ctx.content_rect().height() - 80.0).max(200.0)).default_width(510.0).anchor(egui::Align2::CENTER_CENTER,Vec2::ZERO).show(ctx,|ui|{match self.dialog{
             Dialog::Browse=>{
                 ui.horizontal_wrapped(|ui|{if ui.button("↑ Nadřazená").clicked()&& let Some(p)=self.browse_path.as_ref().and_then(|p|p.parent()).map(|p|p.to_owned()){self.browse_to(p)}
                     let response=ui.add(egui::TextEdit::singleline(&mut self.browse_input).desired_width(320.0).hint_text("Cesta ke složce nebo obrázku"));
@@ -1574,6 +1792,20 @@ impl Viewer {
             },
             Dialog::Settings=>{
                 ui.heading("Vzhled a ovládání");if ui.add(egui::Slider::new(&mut self.config.ui_zoom,0.65..=2.5).text("Velikost celého UI")).changed(){self.save();}ui.label("Měřítko UI doplňuje systémové DPI Windows.");self.interval_control(ui);
+                ui.separator();ui.heading("Animace fotografií");
+                let mut motion_changed = ui.checkbox(&mut self.config.animate_opening, "Úvodní zobrazení z černé s jemným přiblížením").changed();
+                motion_changed |= ui.checkbox(&mut self.config.reduce_motion, "Omezit pohyb — vypnout animace").changed();
+                ui.add_enabled_ui(!self.config.reduce_motion, |ui| {
+                    ui.label("Při přepínání fotografií:");
+                    let old = self.config.transition_style;
+                    egui::ComboBox::from_id_salt("transition-style").selected_text(old.label()).show_ui(ui, |ui| {
+                        for style in TransitionStyle::ALL { ui.selectable_value(&mut self.config.transition_style, style, style.label()); }
+                    });
+                    motion_changed |= old != self.config.transition_style;
+                    self.config.transition_ms = self.config.transition_ms.clamp(100, 1000);
+                    motion_changed |= ui.add(egui::Slider::new(&mut self.config.transition_ms, 100..=1000).text("Délka přechodu (ms)")).changed();
+                });
+                if motion_changed { self.finish_transition(); self.save(); }
                 ui.separator();ui.heading("Mazání fotografií");
                 if ui.checkbox(&mut self.config.delete_permanently, "Mazat trvale (bez koše)").changed() { self.save(); }
                 ui.add(egui::Label::new("Delete odstraní fotku bez dotazu. Po dobu 10 sekund ji lze vrátit tlačítkem Zpět; pak se přesune do koše, nebo smaže trvale podle této volby.").wrap());
@@ -1668,7 +1900,7 @@ if Instant::now()<self.retry_at{ui.label("Před dalším pokusem chvíli vyčkej
                 ui.checkbox(&mut self.include_exif,"Nový sken: číst EXIF data pořízení (pomalejší)");
                 if ui.button("Zrušit probíhající sken").clicked(){self.library.cancel.store(true,Ordering::Relaxed);}
             },
-            Dialog::Help=>{egui::Grid::new("shortcuts").striped(true).show(ui,|ui|{for(k,a)in[("Ctrl+O / Ctrl+Shift+O","Obrázek / složka"),("← → / Page Up, Down","Předchozí / další"),("Home / End","První / poslední"),("0 / 1","Fit / skutečné 1:1"),("Kolečko / tažení","Zoom obrázku / posun"),("Levé / pravé tlačítko myši","Předchozí / další fotografie"),("Mediální předchozí / další","Předchozí / další fotografie"),("F / F2 / M","Oblíbená / název / přesun"),("Delete / Ctrl+Z","Smazat / vrátit během 10 s"),("Ctrl+C","Obrázek do schránky"),("R / Shift+R","JPEG EXIF vpravo / vlevo"),("Mezerník / S","Přehrávat / indexy"),("H / F11 / Esc","Overlay / fullscreen / zavřít"),("Ctrl+L","Zamknout soukromé složky"),("Tab / Shift+Tab / Enter","Fokus / aktivace")]{ui.label(RichText::new(k).color(GOLD));ui.label(a);ui.end_row();}});},_=>{}
+            Dialog::Help=>{egui::Grid::new("shortcuts").striped(true).show(ui,|ui|{for(k,a)in[("Ctrl+O / Ctrl+Shift+O","Obrázek / složka"),("← → / Page Up, Down","Předchozí / další"),("Home / End","První / poslední"),("0 / 1","Fit / skutečné 1:1"),("Kolečko / tažení","Zoom obrázku / posun"),("Levé / pravé tlačítko myši","Předchozí / další fotografie"),("Mediální předchozí / další","Předchozí / další fotografie"),("F / F2 / M","Oblíbená / název / přesun"),("Delete / Ctrl+Z","Smazat / vrátit během 10 s"),("Ctrl+C","Obrázek do schránky"),("R / Shift+R","JPEG EXIF vpravo / vlevo"),("Mezerník / S","Přehrávat / indexy"),("H / F11 / Esc","Overlay / fullscreen / zavřít"),("Ctrl+L","Zamknout soukromé složky"),("Tab / Shift+Tab / Enter","Fokus / aktivace")]{ui.label(RichText::new(k).color(GOLD));ui.label(a);ui.end_row();}});ui.separator();ui.label("ATomImageViewer · ATomSoft · bez záruky");ui.hyperlink_to("GPL-3.0-or-later", "https://www.gnu.org/licenses/gpl-3.0.html");ui.label("Zdrojové soubory a sestavení: SOURCE.zip vedle aplikace.");},_=>{}
         }ui.separator();ui.label(RichText::new(&self.status).weak());});
         if !open {
             self.dialog = Dialog::None;
@@ -1683,6 +1915,7 @@ impl eframe::App for Viewer {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.drain();
+        self.tick_transition();
         if self.dialog != Dialog::Slideshow {
             self.progress_dialog_open = false;
         }
@@ -1719,10 +1952,14 @@ impl eframe::App for Viewer {
             self.open(p);
         }
         let rect = ui.max_rect();
-        ui.painter()
-            .rect_filled(rect, 0, Color32::from_rgb(9, 11, 14));
+        ui.painter().rect_filled(rect, 0, Color32::BLACK);
         let r = ui.allocate_rect(rect, egui::Sense::click_and_drag());
-        if let (Some(texture), Some(photo)) = (&self.texture, &self.photo) {
+        if self.dialog == Dialog::None
+            && (r.dragged() || r.hovered() && ctx.input(|i| i.smooth_scroll_delta.y) != 0.0)
+        {
+            self.finish_transition();
+        }
+        if let (Some(_texture), Some(photo)) = (&self.texture, &self.photo) {
             let native = Vec2::new(photo.original[0] as f32, photo.original[1] as f32)
                 / ctx.pixels_per_point();
             let fit = (rect.width() / native.x).min(rect.height() / native.y);
@@ -1739,17 +1976,8 @@ impl eframe::App for Viewer {
             if r.dragged() && self.dialog == Dialog::None {
                 self.pan += r.drag_delta();
             }
-            let image_rect = egui::Rect::from_center_size(
-                rect.center() + self.pan,
-                native * if self.fit { fit } else { self.zoom },
-            );
-            ui.painter().with_clip_rect(rect).image(
-                texture.id(),
-                image_rect,
-                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-                Color32::WHITE,
-            );
-            if !self.first_drawn {
+            let visible = self.paint_photo(ui, rect);
+            if !self.first_drawn && visible {
                 self.first_drawn = true;
                 if let Some(path) = std::env::var_os("LUMENVIEW_METRICS") {
                     let _=std::fs::write(path,serde_json::json!({"first_drawable_ms":self.started.elapsed().as_secs_f64()*1000.0,"position":self.view.as_ref().map(|v|v.position),"total":self.view.as_ref().map(|v|v.total)}).to_string());
@@ -1810,6 +2038,7 @@ impl eframe::App for Viewer {
         if self.playing
             && (self.busy
                 || self.delete_pending
+                || self.transition.is_some()
                 || (self.dialog != Dialog::None && self.dialog != Dialog::Slideshow))
         {
             self.slideshow_at = Instant::now();
@@ -1817,6 +2046,7 @@ impl eframe::App for Viewer {
         if self.playing
             && !self.busy
             && !self.delete_pending
+            && self.transition.is_none()
             && (self.dialog == Dialog::None || self.dialog == Dialog::Slideshow)
             && self.slideshow_at.elapsed().as_secs_f32() >= self.config.slideshow_seconds
         {
@@ -1882,6 +2112,31 @@ impl Drop for Viewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn crossfade_does_not_dim_identical_images_in_the_overlap() {
+        for progress in [0.0, 0.1, 0.5, 0.9, 1.0] {
+            let sample = motion::sample(TransitionStyle::CrossFade, progress, 1, false, false);
+            let old = Viewer::transition_tint(sample.old_alpha, false);
+            let new = Viewer::transition_tint(sample.new_alpha, true);
+            // Egui uses premultiplied over blending: src + dst * (1 - src alpha).
+            // Additive new-image tint avoids attenuating the fading old image twice.
+            let brightness =
+                u16::from(new.r()) + u16::from(old.r()) * (255 - u16::from(new.a())) / 255;
+            assert!((254..=256).contains(&brightness));
+            assert_eq!(new.a(), 0);
+        }
+    }
+    #[test]
+    fn image_geometry_keeps_aspect_and_fit_across_dpi() {
+        let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+        for dpi in [1.0, 1.5, 2.0] {
+            let fit = Viewer::photo_rect(viewport, [4000, 3000], dpi, true, 1.0, Vec2::ZERO);
+            assert_eq!(fit.size(), egui::vec2(960.0, 720.0));
+            assert_eq!(fit.center(), viewport.center());
+        }
+        let original = Viewer::photo_rect(viewport, [4000, 3000], 2.0, false, 1.0, Vec2::ZERO);
+        assert_eq!(original.size(), egui::vec2(2000.0, 1500.0));
+    }
 
     #[test]
     fn rapid_primary_clicks_each_navigate_even_when_double_clicked() {

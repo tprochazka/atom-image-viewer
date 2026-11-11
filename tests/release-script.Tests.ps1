@@ -16,7 +16,7 @@ try {
     $script = $script.Replace('-ExecutablePath $exe', ('-ExecutablePath $exe -ProgramsDirectory ' + "'" + $programs.Replace("'", "''") + "'"))
     Set-Content -LiteralPath (Join-Path $root 'Build-Release.ps1') -Value $script -Encoding UTF8
     $bundle = Join-Path $root 'dist\ATomImageViewer'
-    foreach ($name in @('ATomImageViewer.exe','vcruntime140.dll','START.txt','SHA256SUMS.txt')) { Set-Content (Join-Path $bundle $name) "new-$name" }
+    foreach ($name in @('ATomImageViewer.exe','vcruntime140.dll','START.txt','SHA256SUMS.txt','LICENSE','THIRD_PARTY_NOTICES.md','SOURCE.zip')) { Set-Content (Join-Path $bundle $name) "new-$name" }
     function Get-Process { @() }
     function git { $global:LASTEXITCODE = 0; '0123456789012345678901234567890123456789' }
     $global:registrationCalls = 0
@@ -38,12 +38,12 @@ try {
     if ($shortcut.TargetPath -ne (Join-Path $installed 'ATomImageViewer.exe')) { throw 'Start shortcut target is incorrect' }
     [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($shortcut)
     [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell)
-    foreach ($name in @('ATomImageViewer.exe','vcruntime140.dll')) { Set-Content (Join-Path $installed $name) "old-$name" }
+    foreach ($name in @('ATomImageViewer.exe','vcruntime140.dll','LICENSE','THIRD_PARTY_NOTICES.md','SOURCE.zip')) { Set-Content (Join-Path $installed $name) "old-$name" }
     $global:registrationCalls = 0; $global:failRegistration = $true
     $failed = $false
     try { & (Join-Path $root 'Build-Release.ps1') -SkipBuild -NoStart } catch { $failed = $true }
     if (-not $failed -or $global:registrationCalls -ne 2) { throw 'Failed registration did not restore old registration' }
-    foreach ($name in @('ATomImageViewer.exe','vcruntime140.dll')) {
+    foreach ($name in @('ATomImageViewer.exe','vcruntime140.dll','LICENSE','THIRD_PARTY_NOTICES.md','SOURCE.zip')) {
         if ((Get-Content (Join-Path $installed $name) -Raw).Trim() -ne "old-$name") { throw "Rollback failed: $name" }
     }
     if (@(Get-ChildItem -LiteralPath $installed -Directory -Filter '.stage-*').Count -ne 0) { throw 'Staging cleanup failed' }

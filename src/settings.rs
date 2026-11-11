@@ -40,6 +40,10 @@ pub enum SlideshowMode {
 pub struct Settings {
     pub fullscreen: bool,
     pub ui_zoom: f32,
+    pub animate_opening: bool,
+    pub transition_style: crate::motion::TransitionStyle,
+    pub transition_ms: u32,
+    pub reduce_motion: bool,
     pub move_folders: Vec<PathBuf>,
     pub slideshow_roots: Vec<PathBuf>,
     pub slideshow_seconds: f32,
@@ -56,6 +60,10 @@ impl Default for Settings {
         Self {
             fullscreen: true,
             ui_zoom: 1.0,
+            animate_opening: true,
+            transition_style: Default::default(),
+            transition_ms: 250,
+            reduce_motion: false,
             move_folders: vec![],
             slideshow_roots: vec![],
             slideshow_seconds: 4.0,
@@ -235,6 +243,28 @@ fn copy_noclobber(destination: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn animation_defaults_preserve_legacy_settings_and_modes_round_trip() {
+        use crate::motion::TransitionStyle;
+        let mut settings: super::Settings =
+            serde_json::from_str(r#"{"ui_zoom":1.5,"fullscreen":false}"#).unwrap();
+        assert_eq!(settings.ui_zoom, 1.5);
+        assert!(!settings.fullscreen);
+        assert!(settings.animate_opening);
+        assert!(!settings.reduce_motion);
+        assert_eq!(settings.transition_style, TransitionStyle::CrossFade);
+        assert_eq!(settings.transition_ms, 250);
+        for style in TransitionStyle::ALL {
+            settings.transition_style = style;
+            settings.transition_ms = 700;
+            settings.reduce_motion = true;
+            let restored: super::Settings =
+                serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
+            assert_eq!(restored.transition_style, style);
+            assert_eq!(restored.transition_ms, 700);
+            assert!(restored.reduce_motion);
+        }
+    }
     #[test]
     fn delete_mode_defaults_to_recycle_and_round_trips() {
         let mut settings: super::Settings = serde_json::from_str("{}").unwrap();

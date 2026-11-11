@@ -56,7 +56,19 @@ JPEG, PNG/APNG, GIF, WebP, BMP, TIFF a ICO. EXIF orientace se uplatňuje při de
 
 Soukromý režim filtruje vlastní výběr obrazových souborů, historii, oblíbené, sken i načítání položek existujícího indexu. Po spuštění je zamčený; stav odemčení se neukládá. PIN je Argon2id hash s náhodnou solí. Windows Hello je implementováno pomocí desktop interop s HWND, ale skutečné systémové ověření vyžaduje podporované zařízení a nebylo automatizovaně potvrzeno. Výběr složek používá nativní Windows dialog, který může ukazovat názvy mimo vlastní filtrovaný seznam aplikace; po výběru aplikace zamítnutý root neskenuje ani z něj nenačte fotografie. Jde o ochranu uvnitř aplikace, nikoli šifrování nebo ochranu proti úpravě konfiguračních souborů uživatelem stejného účtu.
 
-Filmstrip, grid, Picasa fade při prvním otevření, vážená náhodná volba, přenosný slideshow recept, přímé otevření uloženého smíchaného seznamu poklepáním a systémové video zůstávají dalšími úkoly. Vícezdrojové vážené round-robin je implementováno ve zdrojích, ale čeká na GUI přejímku; 4K, fyzická média ani NAS runtime nejsou tímto ověřené. Vše je evidováno v HTML.
+Filmstrip, grid, vážená náhodná volba, přenosný slideshow recept, přímé otevření uloženého smíchaného seznamu poklepáním a systémové video zůstávají dalšími úkoly. Vícezdrojové vážené round-robin je implementováno ve zdrojích, ale čeká na úplnou GUI přejímku; 4K, fyzická média ani NAS runtime nejsou tímto ověřené. Vše je evidováno v HTML.
+
+## Animace a návrh UI
+
+První fotografie se standardně objeví z černé s jemným přiblížením. Nastavení nabízí úvodní animaci, omezení pohybu a přechody Bez přechodu / Prolnutí / Prolnutí s přiblížením / Posunutí / Překrytí / Prolnutí přes černou, s délkou 100–1000 ms (výchozí 250 ms). Přechod nemění Fit/1:1; ruční zoom nebo posun jej ukončí. Slideshow počítá interval až po dokončení přechodu. Vykreslení drží nejvýše aktuální a jednu předchozí texturu, bez přepočítávání pixelů na CPU v každém snímku. Vizuální kvalita a plynulost v reálném okně jsou samostatná přejímka.
+
+Interaktivní [UX návrh](ux-proposal.html) je návrh budoucího overlaye, nastavení a správy slideshow. Kompletní redesign není totožný s aktuálně implementovaným UI.
+
+## Licence a původ kódu
+
+Projekt používá GPL-3.0-or-later; viz [LICENSE](LICENSE) a [evidence původu](THIRD_PARTY_NOTICES.md). Přímé převzetí kódu SimpleImageVieweru je licenčně možné za splnění GPL, včetně zachování oznámení, označení úprav a odpovídajících zdrojových kódů při dalším šíření. V této verzi jeho zdrojové soubory přímo převzaté nejsou: členění nastavení a přechody slouží jako inspirace.
+
+Balíček obsahuje LICENSE, THIRD_PARTY_NOTICES.md a SOURCE.zip s verzovanými zdroji projektu a sestavovacími skripty. Licence jednotlivých závislostí se tím nemění; před externí distribucí je nutné dokončit kontrolu jejich podmínek a odpovídajících zdrojů.
 
 ## Ověření a benchmarky
 

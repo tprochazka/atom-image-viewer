@@ -19,6 +19,9 @@ try {
     New-Item -ItemType Directory -Path $packageDir -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path 'target\release' $identity.executable_name) -Destination (Join-Path $packageDir $identity.executable_name)
     Copy-Item -LiteralPath $RuntimePath -Destination (Join-Path $packageDir 'vcruntime140.dll')
+    Copy-Item -LiteralPath (Join-Path $projectRoot 'LICENSE'), (Join-Path $projectRoot 'THIRD_PARTY_NOTICES.md') -Destination $packageDir
+    & git -C $projectRoot archive --format=zip ('--output=' + (Join-Path $packageDir 'SOURCE.zip')) HEAD
+    if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
     @'
 ATomImageViewer 0.1.0 · ATomSoft — Windows x64
 
@@ -28,10 +31,11 @@ Ponechte vcruntime140.dll ve stejné složce (Microsoft Visual C++ runtime).
 Ctrl+O: obrázek; Ctrl+Shift+O: složka; šipky: předchozí / další.
 0: Fit; 1 (také numerická): 1:1; kolečko: zoom; tažení: posun.
 F: oblíbená; F2: přejmenovat; M: přesun; R / Shift+R: JPEG EXIF otočení.
+Delete: smazat; Zpět / Ctrl+Z: vrátit během 10 sekund; Ctrl+C: kopírovat obrázek.
 H: overlay; F11: fullscreen; S: indexy slideshow; mezerník: přehrát / pauza.
 Ctrl+L: okamžitě zamknout soukromé složky; F1: nápověda.
 
-Nastavení nabízí měřítko UI, PIN, soukromé složky a volitelné Windows Hello.
+Nastavení nabízí měřítko UI, animace, režim mazání, PIN a Windows Hello.
 Jde o ochranu uvnitř aplikace, nikoli šifrování souborů. Hello vyžaduje Windows 11.
 
 Registraci formátů proveďte v Nastavení aplikace. Výchozí aplikaci pak zvolíte
@@ -41,9 +45,12 @@ Index .lumenview.sqlite je přímo v kořeni slideshow, pořadí se zachová.
 Pozice je ukládaná lokálně. Nové soubory do indexu přidá výslovné přeskenování.
 
 První verze: EXIF zápis jen JPEG; velké textury nad 8192 px jsou náhled.
-Filmstrip, grid, procentní váhy více složek a video jsou další plánované části.
+Filmstrip, grid a video jsou další plánované části.
+
+Licence aplikace: GPL-3.0-or-later (LICENSE). Původ kódu: THIRD_PARTY_NOTICES.md.
+Verzované zdroje a sestavovací skripty této aplikace: SOURCE.zip.
 '@ | Set-Content -LiteralPath (Join-Path $packageDir 'START.txt') -Encoding utf8
-    $hashes = $identity.executable_name,'vcruntime140.dll','START.txt' | ForEach-Object {
+    $hashes = $identity.executable_name,'vcruntime140.dll','START.txt','LICENSE','THIRD_PARTY_NOTICES.md','SOURCE.zip' | ForEach-Object {
         $digest = Get-FileHash -LiteralPath (Join-Path $packageDir $_) -Algorithm SHA256
         "$($digest.Hash.ToLowerInvariant())  $_"
     }
