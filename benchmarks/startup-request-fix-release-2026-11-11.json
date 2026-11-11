@@ -1,0 +1,46 @@
+{
+  "timestamp": "2026-11-11T15:01:35.4145922+01:00",
+  "source_commit": "d19cd7816c41f9e7c360bcf9282377ed89471851",
+  "status": "deployed",
+  "exe_sha256": "8fcaa994e9f9b2979e574f65dd958cd442f55fd0716f239d6debcb5740de3a7c",
+  "build_package_install_and_pilot_production_hashes_match": true,
+  "start_menu_target_verified": true,
+  "startup_profiling_in_production": false,
+  "tests": {
+    "default_passed": 83,
+    "diagnostic_passed": 83,
+    "clippy_both": "passed",
+    "ignored_per_configuration": 2,
+    "request_scope_parser": "passed",
+    "source_review": "passed"
+  },
+  "functional_pilot": {
+    "cpu_preflight_average": 20.333333333333332,
+    "raw_record": ".local/startup-bench/results/phases-20261111-145653/results.json",
+    "old_photo_request_accepted": 2,
+    "trials_total": 10,
+    "trials_valid": 10,
+    "mode": "isolated synthetic 12 MP JPEG/PNG; animations off",
+    "new_photo_request_accepted": 1,
+    "timings_accepted": false
+  },
+  "performance": {
+    "status": "pending_quiet_machine",
+    "gate_maximum": 10,
+    "no_speedup_claim": true,
+    "rejected_cpu_preflights": [
+      15,
+      14.3333333333333
+    ]
+  },
+  "native_api_probe": {
+    "timings_discarded": true,
+    "functional_check": "D3D12 and D3D11 succeeded; D3D12 second call returned same interface pointer"
+  },
+  "limitations": [
+    "Performance A/B awaits quiet computer",
+    "No cold-cache or NAS measurements",
+    "No native 4K/multi-monitor acceptance in this run",
+    "Stable user-settings GUI not launched after deployment; identical production binary passed isolated pixel pilot"
+  ]
+}
