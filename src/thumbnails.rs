@@ -23,6 +23,18 @@ struct Batch {
     generation: u64,
     items: Vec<(PathBuf, u32)>,
 }
+impl Batch {
+    fn new(generation: u64, items: Vec<(PathBuf, u32)>) -> Self {
+        Self {
+            generation,
+            items: items
+                .into_iter()
+                .take(MAX_BATCH)
+                .map(|(path, size)| (path, size.clamp(1, MAX_SIZE)))
+                .collect(),
+        }
+    }
+}
 #[derive(Default)]
 struct State {
     batch: Option<Batch>,
@@ -61,14 +73,7 @@ impl Worker {
         if let Ok(mut state) = lock.lock() {
             state.generation = generation;
             state.results.clear();
-            state.batch = Some(Batch {
-                generation,
-                items: items
-                    .into_iter()
-                    .take(MAX_BATCH)
-                    .map(|(p, s)| (p, s.clamp(1, MAX_SIZE)))
-                    .collect(),
-            });
+            state.batch = Some(Batch::new(generation, items));
             wake.notify_one();
         }
     }
@@ -302,5 +307,80 @@ mod shell {
                 &bgra,
             ))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{ImageBuffer, Rgb, Rgba};
+
+    #[test]
+    fn lazy_start_batch_limit_and_stale_policy_filter() {
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            folders: vec![],
+            unlocked: false,
+        }));
+        let mut worker = Worker::new(egui::Context::default(), policy.clone());
+        assert!(!worker.started);
+        worker.request(1, vec![]);
+        assert!(!worker.started);
+        // Inspect a bounded pending batch without starting a background thread.
+        let items = (0..200)
+            .map(|n| (PathBuf::from(n.to_string()), 999))
+            .collect::<Vec<_>>();
+        let batch = Batch::new(2, items);
+        assert_eq!(batch.items.len(), MAX_BATCH);
+        assert!(batch.items.iter().all(|(_, size)| *size == 512));
+        let old = policy.read().unwrap().clone();
+        worker.shared.0.lock().unwrap().results.push_back(Ready {
+            generation: 1,
+            path: "private.jpg".into(),
+            size: 1,
+            image: Ok(Arc::new(ColorImage::from_rgba_unmultiplied(
+                [1, 1],
+                &[1, 2, 3, 255],
+            ))),
+            policy: old,
+        });
+        policy.write().unwrap().unlocked = true;
+        assert!(worker.poll().is_none());
+        worker.shared.0.lock().unwrap().results.push_back(Ready {
+            generation: 1,
+            path: "old.jpg".into(),
+            size: 1,
+            image: Err("old".into()),
+            policy: policy.read().unwrap().clone(),
+        });
+        worker.request(2, vec![]);
+        assert!(worker.poll().is_none());
+        assert_eq!(worker.shared.0.lock().unwrap().generation, 2);
+    }
+
+    #[test]
+    fn private_decode_applies_exif_orientation_and_rejects_excessive_width() {
+        let dir = tempfile::tempdir().unwrap();
+        let jpeg = dir.path().join("oriented.jpg");
+        ImageBuffer::from_pixel(80, 40, Rgb([220u8, 30, 10]))
+            .save(&jpeg)
+            .unwrap();
+        let encoded = std::fs::read(&jpeg).unwrap();
+        // APP1 Exif, TIFF little endian, orientation 6 = rotate 90 degrees clockwise.
+        let exif = [
+            0xff, 0xe1, 0x00, 0x22, b'E', b'x', b'i', b'f', 0, 0, b'I', b'I', 0x2a, 0, 8, 0, 0, 0,
+            1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0,
+        ];
+        let mut with_exif = encoded[..2].to_vec();
+        with_exif.extend_from_slice(&exif);
+        with_exif.extend_from_slice(&encoded[2..]);
+        std::fs::write(&jpeg, with_exif).unwrap();
+        let thumb = load(&jpeg, 40, true).unwrap();
+        assert_eq!(thumb.size, [20, 40]);
+        assert!(thumb.pixels[0].r() > thumb.pixels[0].g());
+        let png = dir.path().join("too-wide.png");
+        ImageBuffer::from_pixel(32769, 1, Rgba([4u8, 8, 12, 255]))
+            .save(&png)
+            .unwrap();
+        assert!(load(&png, 64, true).is_err());
     }
 }
