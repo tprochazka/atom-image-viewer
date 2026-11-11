@@ -76,7 +76,28 @@ struct OpenWithEntry {
     handler: crate::open_with::Handler,
     texture: Option<egui::TextureHandle>,
 }
+struct CropSession {
+    path: PathBuf,
+    identity: crate::crop::SourceIdentity,
+    original: [u32; 2],
+    orientation: u8,
+    existing: Option<crate::crop::Bounds>,
+    state: Option<crate::crop_ui::State>,
+    old_view: (bool, f32, Vec2, bool),
+    token: u64,
+    cancel: Arc<AtomicBool>,
+    saving: bool,
+    message: Option<String>,
+}
+enum CropCompletion {
+    Saved,
+    Reset,
+    Exported(PathBuf, Vec<String>),
+    Cancelled,
+}
 enum Event {
+    CropHints(u64, crate::crop_edges::Hints),
+    CropFinished(u64, Result<CropCompletion, String>),
     OpenWithListed(PathBuf, Result<Vec<crate::open_with::Handler>, String>),
     OpenWithInvoked(Result<(), String>),
     Copied(Result<(), String>),
@@ -257,6 +278,11 @@ struct Viewer {
     planned_navigation: Option<u64>,
     planned_warning: Option<String>,
     grid_seed: Option<(Arc<crate::slideshow::PlaybackPreview>, u64)>,
+    gallery_open_pending: bool,
+    crop_session: Option<CropSession>,
+    crop_serial: u64,
+    crop_notice: Option<String>,
+    sidecar_notice: Option<(String, Instant)>,
     source_progress: Vec<SourceProgress>,
     source_progress_token: u64,
     progress_dialog_open: bool,
@@ -421,6 +447,11 @@ impl Viewer {
             planned_navigation: None,
             planned_warning: None,
             grid_seed: None,
+            gallery_open_pending: false,
+            crop_session: None,
+            crop_serial: 0,
+            crop_notice: None,
+            sidecar_notice: None,
             source_progress: Vec::new(),
             source_progress_token: 0,
             progress_dialog_open: false,
@@ -861,6 +892,13 @@ impl Viewer {
         }
     }
     fn gallery_expand(&mut self) {
+        if self.busy || self.gallery_dirty {
+            self.gallery_open_pending = true;
+            self.gallery.expanded = false;
+            self.playing = false;
+            return;
+        }
+        self.gallery_open_pending = false;
         self.cancel_grid_selection();
         let planned = planned_grid_requested(
             self.collection_active,
@@ -1013,6 +1051,273 @@ impl Viewer {
         self.busy = true;
         let _ = self.library.tx.send((self.generation, c));
     }
+    fn draw_crop_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        viewport: egui::Rect,
+        photo_viewport: egui::Rect,
+    ) {
+        let Some(session) = &mut self.crop_session else {
+            return;
+        };
+        let mut action = crate::crop_ui::Action::None;
+        let mut controls = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("crop-editor")
+                .max_rect(viewport.shrink(12.0))
+                .layout(egui::Layout::top_down(egui::Align::LEFT)),
+        );
+        controls.label(egui::RichText::new("Ořez · originál zůstane beze změny").strong());
+        if session.state.is_none() {
+            controls.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Načítám neoříznutý originál…");
+                if ui.button("Zrušit").clicked() {
+                    action = crate::crop_ui::Action::Cancel;
+                }
+            });
+        } else if let (Some(state), Some(texture), Some(photo)) =
+            (&mut session.state, &self.texture, &self.photo)
+        {
+            let image_rect = Self::photo_rect(
+                photo_viewport,
+                photo.original,
+                ui.ctx().pixels_per_point(),
+                true,
+                1.0,
+                Vec2::ZERO,
+            );
+            action = state.show(
+                &mut controls,
+                texture.id(),
+                image_rect,
+                session.original,
+                photo.pixels.size,
+                session.saving,
+            );
+            if session.saving {
+                controls.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Ukládám…");
+                    if ui.button("Zrušit ukládání").clicked() {
+                        action = crate::crop_ui::Action::Cancel;
+                    }
+                });
+            }
+        }
+        if let Some(message) = &session.message {
+            controls.colored_label(Color32::LIGHT_RED, message);
+        }
+        controls.small("Táhněte za roh nebo okraj. Alt vypne přichytávání; podržení u hrany umožní přesné doladění. Šipky: 1 px, Shift: 10 px.");
+        self.crop_action(action);
+    }
+    fn begin_crop(&mut self) {
+        if self.crop_session.is_some()
+            || self.busy
+            || self.photo_in_flight
+            || self.delete_pending
+            || self.path != self.displayed_path
+            || self.dialog != Dialog::None
+        {
+            return;
+        }
+        let (Some(path), Some(photo)) = (self.displayed_path.clone(), self.photo.clone()) else {
+            return;
+        };
+        if !self.allowed(&path) {
+            return;
+        }
+        self.playing = false;
+        self.finish_transition();
+        self.cancel_grid_selection();
+        self.gallery.expanded = false;
+        self.gallery_open_pending = false;
+        self.crop_serial = self.crop_serial.wrapping_add(1);
+        self.sidecar_notice = None;
+        self.crop_session = Some(CropSession {
+            path: path.clone(),
+            identity: photo.source_identity.clone(),
+            original: photo.source_original,
+            orientation: photo.source_orientation,
+            existing: photo.applied_crop,
+            state: None,
+            old_view: (self.fit, self.zoom, self.pan, self.overlay),
+            token: self.crop_serial,
+            cancel: Arc::new(AtomicBool::new(false)),
+            saving: false,
+            message: None,
+        });
+        self.fit = true;
+        self.zoom = 1.0;
+        self.pan = Vec2::ZERO;
+        self.overlay = false;
+        self.animation = None;
+        self.photo_request = self.photo_request.wrapping_add(1);
+        self.photo_in_flight = self
+            .media
+            .tx
+            .send(media::Command::LoadOriginal(media::Request {
+                id: self.photo_request,
+                path,
+                prefetch: vec![],
+            }))
+            .is_ok();
+        self.busy = self.photo_in_flight;
+        self.status = "Načítám originál pro ořez…".into();
+    }
+    fn cancel_crop(&mut self, reload: bool) {
+        let Some(session) = self.crop_session.take() else {
+            return;
+        };
+        session.cancel.store(true, Ordering::Release);
+        (self.fit, self.zoom, self.pan, self.overlay) = session.old_view;
+        if reload && self.allowed(&session.path) {
+            self.reload_cropped_photo(session.path);
+        }
+    }
+    fn reload_cropped_photo(&mut self, path: PathBuf) {
+        self.photo_request = self.photo_request.wrapping_add(1);
+        self.finish_transition();
+        self.animation = None;
+        self.photo = None;
+        self.texture = None;
+        self.displayed_path = None;
+        self.displayed_pixels = None;
+        self.pending_prefetch.clear();
+        self.path = Some(path.clone());
+        self.photo_in_flight = self
+            .media
+            .tx
+            .send(media::Command::LoadFresh(media::Request {
+                id: self.photo_request,
+                path,
+                prefetch: vec![],
+            }))
+            .is_ok();
+        self.busy = self.photo_in_flight;
+        self.gallery.invalidate();
+        self.gallery_current = None;
+        self.grid_seed = None;
+        self.playback_request = None;
+    }
+    fn crop_original_ready(&mut self, path: &PathBuf, photo: &media::Photo) {
+        let Some(session) = self
+            .crop_session
+            .as_mut()
+            .filter(|s| s.path == *path && s.state.is_none())
+        else {
+            return;
+        };
+        if session.identity != photo.source_identity {
+            session.existing = None;
+            session.message = Some("Zdroj se změnil; načetl se aktuální originál.".into());
+        }
+        session.identity = photo.source_identity.clone();
+        session.original = photo.source_original;
+        session.orientation = photo.source_orientation;
+        let mut state = crate::crop_ui::State::new();
+        if let Some(bounds) = session.existing {
+            state.set_bounds(bounds, session.original);
+        }
+        state.set_reset_available(photo.sidecar_present);
+        session.state = Some(state);
+        let (token, cancel) = (session.token, session.cancel.clone());
+        let (pixels, policy, send, ctx, path) = (
+            photo.pixels.clone(),
+            self.policy.clone(),
+            self.send.clone(),
+            self.ctx.clone(),
+            path.clone(),
+        );
+        std::thread::spawn(move || {
+            if !policy.read().is_ok_and(|p| p.allows(&path)) {
+                return;
+            }
+            let hints = crate::crop_edges::detect(&pixels, &cancel);
+            if !cancel.load(Ordering::Acquire) && policy.read().is_ok_and(|p| p.allows(&path)) {
+                let _ = send.send(Event::CropHints(token, hints));
+                ctx.request_repaint();
+            }
+        });
+    }
+    fn crop_action(&mut self, action: crate::crop_ui::Action) {
+        use crate::crop_ui::Action;
+        if matches!(action, Action::Cancel) {
+            self.cancel_crop(true);
+            return;
+        }
+        if matches!(action, Action::None) {
+            return;
+        }
+        let Some(session) = self
+            .crop_session
+            .as_mut()
+            .filter(|s| !s.saving && s.state.is_some())
+        else {
+            return;
+        };
+        session.saving = true;
+        session.message = None;
+        let (path, identity, original, orientation, token, cancel) = (
+            session.path.clone(),
+            session.identity.clone(),
+            session.original,
+            session.orientation,
+            session.token,
+            session.cancel.clone(),
+        );
+        let (policy, send, ctx) = (self.policy.clone(), self.send.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let result = (|| -> anyhow::Result<CropCompletion> {
+                match action {
+                    Action::Save(bounds) => {
+                        crate::crop_edits::save(
+                            &path,
+                            &identity,
+                            original,
+                            orientation,
+                            bounds,
+                            &policy,
+                            &cancel,
+                        )?;
+                        Ok(CropCompletion::Saved)
+                    }
+                    Action::Reset => {
+                        crate::crop_edits::reset(
+                            &path,
+                            &identity,
+                            original,
+                            orientation,
+                            &policy,
+                            &cancel,
+                        )?;
+                        Ok(CropCompletion::Reset)
+                    }
+                    Action::Export(bounds) => {
+                        let destination = crate::native_dialog::save_copy_path(&path)
+                            .map_err(anyhow::Error::msg)?;
+                        let Some(destination) = destination else {
+                            return Ok(CropCompletion::Cancelled);
+                        };
+                        let saved = crate::crop::save_copy(
+                            &path,
+                            &destination,
+                            bounds,
+                            original,
+                            &identity,
+                            &policy,
+                            &cancel,
+                        )?;
+                        Ok(CropCompletion::Exported(saved.path, saved.warnings))
+                    }
+                    _ => unreachable!(),
+                }
+            })()
+            .map_err(|error| error.to_string());
+            let _ = send.send(Event::CropFinished(token, result));
+            ctx.request_repaint();
+        });
+    }
     fn request(&mut self, p: PathBuf, next: Vec<PathBuf>) {
         if !self.allowed(&p) {
             self.clear();
@@ -1036,6 +1341,7 @@ impl Viewer {
             .is_ok();
     }
     fn clear(&mut self) {
+        self.cancel_crop(false);
         self.finish_transition();
         self.animation = None;
         self.photo_request += 1;
@@ -1049,6 +1355,7 @@ impl Viewer {
         self.pan = Vec2::ZERO;
     }
     fn open(&mut self, p: PathBuf) {
+        self.cancel_crop(false);
         let p = p.canonicalize().unwrap_or(p);
         if !self.allowed(&p) {
             self.status = "Složka je zamčená nebo nedostupná".into();
@@ -1412,6 +1719,9 @@ impl Viewer {
         }
     }
     fn lock(&mut self) {
+        self.sidecar_notice = None;
+        self.cancel_crop(false);
+        self.gallery_open_pending = false;
         self.cancel_grid_selection();
         self.grid_seed = None;
         self.planned_navigation = None;
@@ -1474,13 +1784,28 @@ impl Viewer {
             self.status = "Trvalé otočení bez přepočtu je zatím dostupné pro JPEG".into();
             return;
         }
+        if self.busy || self.photo_in_flight || self.delete_pending {
+            return;
+        }
+        let Some(photo) = self.photo.clone() else {
+            return;
+        };
         self.busy = true;
+        let policy = self.policy.clone();
         let send = self.send.clone();
         let ctx = self.ctx.clone();
         std::thread::spawn(move || {
-            let _ = send.send(Event::Rotated(
-                crate::metadata::rotate_jpeg(&p, cw).map_err(|e| e.to_string()),
-            ));
+            let result = crate::crop_edits::rotate_jpeg_preserving_crop(
+                &p,
+                cw,
+                &photo.source_identity,
+                photo.source_original,
+                photo.source_orientation,
+                photo.applied_crop,
+                &policy,
+            )
+            .map_err(|error| error.to_string());
+            let _ = send.send(Event::Rotated(result));
             ctx.request_repaint();
         });
     }
@@ -1567,6 +1892,56 @@ impl Viewer {
         }
         while let Ok(e) = self.events.try_recv() {
             match e {
+                Event::CropHints(token, hints) => {
+                    if self
+                        .crop_session
+                        .as_ref()
+                        .is_some_and(|s| s.token == token && self.allowed(&s.path))
+                        && let Some(state) =
+                            self.crop_session.as_mut().and_then(|s| s.state.as_mut())
+                    {
+                        state.set_edge_hints(hints.vertical, hints.horizontal);
+                    }
+                }
+                Event::CropFinished(token, result) => {
+                    if !self
+                        .crop_session
+                        .as_ref()
+                        .is_some_and(|s| s.token == token && self.allowed(&s.path))
+                    {
+                        continue;
+                    }
+                    match result {
+                        Ok(completion @ (CropCompletion::Saved | CropCompletion::Reset)) => {
+                            self.cancel_crop(true);
+                            self.fit = true;
+                            self.pan = Vec2::ZERO;
+                            self.crop_notice =
+                                Some(if matches!(completion, CropCompletion::Reset) {
+                                    "Ořez odstraněn; zobrazuje se celý originál.".into()
+                                } else {
+                                    "Nedestruktivní ořez uložen; originál se nezměnil.".into()
+                                });
+                        }
+                        Ok(CropCompletion::Exported(path, warnings)) => {
+                            self.cancel_crop(false);
+                            self.open(path);
+                            self.crop_notice =
+                                Some(format!("Oříznutá kopie uložena. {}", warnings.join(" ")));
+                        }
+                        Ok(CropCompletion::Cancelled) => {
+                            if let Some(session) = &mut self.crop_session {
+                                session.saving = false;
+                            }
+                        }
+                        Err(error) => {
+                            if let Some(session) = &mut self.crop_session {
+                                session.saving = false;
+                                session.message = Some(error);
+                            }
+                        }
+                    }
+                }
                 Event::OpenWithListed(path, result) => {
                     if self.open_with_path.as_ref() == Some(&path) && self.allowed(&path) {
                         self.open_with_loading = false;
@@ -1697,15 +2072,12 @@ impl Viewer {
                 }
                 Event::Rotated(r) => {
                     self.busy = false;
-                    match r {
-                        Ok(()) => {
-                            if let Some(p) = self.path.clone() {
-                                self.media =
-                                    media::Worker::new(self.ctx.clone(), self.policy.clone());
-                                self.request(p, vec![]);
-                            }
-                        }
-                        Err(e) => self.status = e,
+                    if let Err(error) = r {
+                        self.status = error.clone();
+                        self.crop_notice = Some(format!("Otočení: {error}"));
+                    }
+                    if let Some(p) = self.path.clone().filter(|p| self.allowed(p)) {
+                        self.reload_cropped_photo(p);
                     }
                 }
                 Event::Unlocked(token, ok) if token == self.operation_generation => {
@@ -1848,29 +2220,49 @@ impl Viewer {
                             egui::TextureOptions::LINEAR,
                         )
                     });
+                    self.crop_original_ready(&r.path, &p);
+                    self.sidecar_notice = p
+                        .sidecar_warning
+                        .clone()
+                        .map(|message| (message, Instant::now() + Duration::from_secs(8)));
                     self.status = self
-                        .planned_warning
+                        .crop_notice
                         .take()
-                        .unwrap_or_else(|| format!("Načteno za {:.0} ms", p.elapsed_ms));
+                        .or_else(|| p.sidecar_warning.clone())
+                        .unwrap_or_else(|| {
+                            self.planned_warning
+                                .take()
+                                .unwrap_or_else(|| format!("Načteno za {:.0} ms", p.elapsed_ms))
+                        });
                     self.displayed_pixels = Some(p.pixels.clone());
                     self.photo = Some(p);
-                    self.animation = Some(crate::animation::Stream::start(
-                        r.path.clone(),
-                        self.policy.clone(),
-                        self.ctx.clone(),
-                    ));
+                    self.animation = self.crop_session.is_none().then(|| {
+                        crate::animation::Stream::start(
+                            r.path.clone(),
+                            self.policy.clone(),
+                            self.ctx.clone(),
+                        )
+                    });
                     self.animation_due = Instant::now();
                     self.animation_count = 0;
                     self.pan = Vec2::ZERO;
                     self.slideshow_at = Instant::now();
                 }
                 Err(e) => {
+                    let crop_failed = self
+                        .crop_session
+                        .as_ref()
+                        .is_some_and(|s| s.state.is_none());
                     self.photo = None;
                     self.finish_transition();
                     self.displayed_path = None;
                     self.displayed_pixels = None;
                     self.texture = None;
-                    self.status = e;
+                    self.status = e.clone();
+                    if crop_failed {
+                        self.cancel_crop(true);
+                        self.crop_notice = Some(e);
+                    }
                     self.slideshow_at = Instant::now();
                 }
             }
@@ -1924,13 +2316,18 @@ impl Viewer {
             return;
         };
         self.copy_pending = true;
+        let include_original_file = self
+            .photo
+            .as_ref()
+            .is_some_and(|photo| photo.applied_crop.is_none());
         let policy = self.policy.clone();
         let hwnd = self.hwnd;
         let send = self.send.clone();
         let ctx = self.ctx.clone();
         std::thread::spawn(move || {
-            let result = crate::clipboard::copy_image(&pixels, &path, hwnd, &policy)
-                .map_err(|e| e.to_string());
+            let result =
+                crate::clipboard::copy_image(&pixels, &path, hwnd, &policy, include_original_file)
+                    .map_err(|e| e.to_string());
             let _ = send.send(Event::Copied(result));
             ctx.request_repaint();
         });
@@ -2007,6 +2404,18 @@ impl Viewer {
             self.lock();
             return;
         }
+        if self.crop_session.is_some() {
+            if ctx.input(|i| i.key_pressed(egui::Key::F11)) {
+                self.set_fullscreen(ctx, !self.config.fullscreen);
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.save();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::C)) {
+                self.cancel_crop(true);
+            }
+            return;
+        }
         if ctx.input_mut(|i| {
             i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::O)
         }) {
@@ -2039,6 +2448,10 @@ impl Viewer {
         let key = |k| ctx.input(|i| i.key_pressed(k));
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::C)) {
             self.copy_photo();
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::C)) {
+            self.begin_crop();
+            return;
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Z))
             && !self.delete_pending
@@ -2206,7 +2619,16 @@ impl Viewer {
                                 self.displayed_path.as_ref() == Some(p) && self.allowed(p)
                             });
                             ui.add_enabled_ui(open_path.is_some(), |ui| {
-                                ui.menu_button("Otevřít v…", |ui| {
+                                let open_with_label = if self
+                                    .photo
+                                    .as_ref()
+                                    .is_some_and(|photo| photo.applied_crop.is_some())
+                                {
+                                    "Otevřít originál v…"
+                                } else {
+                                    "Otevřít v…"
+                                };
+                                ui.menu_button(open_with_label, |ui| {
                                     ui.set_min_width(260.0);
                                     ui.set_min_height(320.0);
                                     let Some(path) = open_path.clone() else {
@@ -2426,6 +2848,9 @@ impl Viewer {
                             }
                             if ui.button("Otočit").on_hover_text("JPEG EXIF · R").clicked() {
                                 self.rotate(true)
+                            }
+                            if ui.add_enabled(!self.busy && !self.delete_pending && self.path == self.displayed_path && self.photo.is_some(), egui::Button::new("Ořez")).on_hover_text("C · nedestruktivní ořez statického JPEG / PNG").clicked() {
+                                self.begin_crop();
                             }
                             if ui.button("Název").on_hover_text("F2").clicked() {
                                 self.rename_dialog()
@@ -2696,6 +3121,9 @@ impl eframe::App for Viewer {
         self.ui_frames = self.ui_frames.saturating_add(1);
         let ctx = ui.ctx().clone();
         self.drain();
+        if self.gallery_open_pending && !self.busy && !self.gallery_dirty {
+            self.gallery_expand();
+        }
         while let Ok((generation, source)) = self.library.gallery_folder_rx.try_recv() {
             if generation == self.gallery.generation
                 && self.gallery.context == crate::gallery::Context::Folder
@@ -2903,6 +3331,7 @@ impl eframe::App for Viewer {
         while let Some(command) = self.media_keys.poll() {
             if ctx.input(|i| i.viewport().focused == Some(true))
                 && matches!(self.dialog, Dialog::None | Dialog::Slideshow)
+                && self.crop_session.is_none()
             {
                 match command {
                     MediaCommand::Next => self.navigate(1),
@@ -2931,9 +3360,18 @@ impl eframe::App for Viewer {
             self.open(p);
         }
         let rect = ui.max_rect();
+        let photo_viewport = if self.crop_session.is_some() {
+            egui::Rect::from_min_max(
+                rect.min + egui::vec2(16.0, 112.0),
+                rect.max - egui::vec2(16.0, 24.0),
+            )
+        } else {
+            rect
+        };
         ui.painter().rect_filled(rect, 0, Color32::BLACK);
         let r = ui.allocate_rect(rect, egui::Sense::click_and_drag());
         if !self.gallery.expanded
+            && self.crop_session.is_none()
             && self.dialog == Dialog::None
             && (r.dragged() || r.hovered() && ctx.input(|i| i.smooth_scroll_delta.y) != 0.0)
         {
@@ -2945,7 +3383,11 @@ impl eframe::App for Viewer {
             let native = Vec2::new(photo.original[0] as f32, photo.original[1] as f32)
                 / ctx.pixels_per_point();
             let fit = (rect.width() / native.x).min(rect.height() / native.y);
-            if r.hovered() && self.dialog == Dialog::None && !self.gallery.expanded {
+            if r.hovered()
+                && self.dialog == Dialog::None
+                && !self.gallery.expanded
+                && self.crop_session.is_none()
+            {
                 let scroll = ctx.input(|i| i.smooth_scroll_delta.y);
                 if scroll != 0.0 {
                     if self.fit {
@@ -2955,10 +3397,14 @@ impl eframe::App for Viewer {
                     self.zoom = (self.zoom * (scroll * 0.002).exp()).clamp(0.01, 32.0);
                 }
             }
-            if r.dragged() && self.dialog == Dialog::None && !self.gallery.expanded {
+            if r.dragged()
+                && self.dialog == Dialog::None
+                && !self.gallery.expanded
+                && self.crop_session.is_none()
+            {
                 self.pan += r.drag_delta();
             }
-            let visible = !self.gallery.expanded && self.paint_photo(ui, rect);
+            let visible = !self.gallery.expanded && self.paint_photo(ui, photo_viewport);
             if !self.first_drawn && visible {
                 crate::startup_profile::mark("first_photo_paint_enqueued");
                 self.first_drawn = true;
@@ -3000,6 +3446,7 @@ impl eframe::App for Viewer {
             );
         }
         if self.photo.is_some()
+            && self.crop_session.is_none()
             && !self.gallery.expanded
             && self.dialog == Dialog::None
             && !ctx.egui_wants_keyboard_input()
@@ -3007,9 +3454,31 @@ impl eframe::App for Viewer {
         {
             self.navigate(direction);
         }
-        if self.overlay {
+        self.draw_crop_ui(ui, rect, photo_viewport);
+        if self.crop_session.is_none()
+            && let Some((message, until)) = &self.sidecar_notice
+            && *until > Instant::now()
+        {
+            let message = message.clone();
+            ctx.request_repaint_after(until.saturating_duration_since(Instant::now()));
+            egui::Area::new(egui::Id::unique("crop-sidecar-notice"))
+                .order(egui::Order::Foreground)
+                .anchor(egui::Align2::CENTER_TOP, [0.0, 118.0])
+                .show(&ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.set_max_width((rect.width() - 40.0).clamp(100.0, 700.0));
+                        ui.colored_label(Color32::LIGHT_RED, message);
+                        if ui.small_button("Skrýt oznámení").clicked() {
+                            self.sidecar_notice = None;
+                        }
+                    });
+                });
+        }
+        if self.crop_session.is_none() && self.overlay {
             self.toolbar(&ctx, rect)
-        } else if self.dialog != Dialog::None || self.restore_button_ready(&ctx) {
+        } else if self.crop_session.is_none()
+            && (self.dialog != Dialog::None || self.restore_button_ready(&ctx))
+        {
             if !self.restore_marked {
                 crate::startup_profile::mark("first_ui_restore_paint");
                 self.restore_marked = true;
@@ -3023,6 +3492,7 @@ impl eframe::App for Viewer {
                 });
         }
         if (self.overlay || self.gallery.expanded)
+            && self.crop_session.is_none()
             && self.dialog == Dialog::None
             && !self.gallery_dirty
         {
@@ -3141,6 +3611,9 @@ impl eframe::App for Viewer {
 }
 impl Drop for Viewer {
     fn drop(&mut self) {
+        if let Some(session) = &self.crop_session {
+            session.cancel.store(true, Ordering::Release);
+        }
         self.library.cancel.store(true, Ordering::Relaxed);
         // Keep the library worker alive until pending filesystem rollbacks have
         // repaired their indexes as well. Dropping the actor later would lose

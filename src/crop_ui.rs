@@ -53,9 +53,12 @@ impl Default for State {
     }
 }
 impl State {
+    pub fn set_reset_available(&mut self, available: bool) {
+        self.existing_crop = available;
+    }
     pub fn new() -> Self {
         Self {
-            rect: Rect::from_min_max(Pos2::new(0.05, 0.05), Pos2::new(0.95, 0.95)),
+            rect: Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
             snap: true,
             loupe: true,
             active: None,
@@ -125,57 +128,59 @@ impl State {
             ui.scope_id().with("crop-image"),
             Sense::click_and_drag(),
         );
-        if !saving && response.drag_started() {
-            if let Some(pos) = response.interact_pointer_pos() {
-                self.active = handles
-                    .iter()
-                    .find(|(_, p)| p.distance(pos) <= 12.0)
-                    .map(|(h, _)| *h)
-                    .or_else(|| screen.contains(pos).then_some(Handle::Move));
-                if let Some(h) = self.active {
-                    self.selected = h;
-                    self.drag_origin = Some(self.rect);
-                }
+        if !saving
+            && response.drag_started()
+            && let Some(pos) = response.interact_pointer_pos()
+        {
+            self.active = handles
+                .iter()
+                .find(|(_, p)| p.distance(pos) <= 12.0)
+                .map(|(h, _)| *h)
+                .or_else(|| screen.contains(pos).then_some(Handle::Move));
+            if let Some(h) = self.active {
+                self.selected = h;
+                self.drag_origin = Some(self.rect);
             }
         }
-        if !saving && response.dragged() {
-            if let Some(h) = self.active {
-                let (pointer, now, alt) =
-                    ui.input(|i| (i.pointer.interact_pos(), i.time, i.modifiers.alt));
-                if let Some(pointer) = pointer {
-                    if let Some((anchor, mouse)) = self.fine_anchor {
-                        self.rect = anchor;
-                        let d = fine_delta(pointer - mouse, original);
-                        let snap = self.snap;
-                        self.snap = false;
-                        self.adjust(h, d, image_rect, original);
-                        self.snap = snap;
-                    } else {
-                        if let Some(origin) = self.drag_origin {
-                            self.rect = origin;
-                        }
-                        let delta = response.drag_delta();
-                        let snap = self.snap;
-                        self.snap &= !alt;
-                        self.adjust(
-                            h,
-                            Vec2::new(delta.x / image_rect.width(), delta.y / image_rect.height()),
-                            image_rect,
-                            original,
-                        );
-                        self.snap = snap;
-                        let snapped = self.snap_x.is_some() || self.snap_y.is_some();
-                        if self
-                            .hold
-                            .update(pointer, now, snapped && !alt && h != Handle::Move)
-                        {
-                            self.fine_anchor = Some((self.rect, pointer));
-                            self.snap_x = None;
-                            self.snap_y = None;
-                        } else if snapped && !alt && h != Handle::Move {
-                            ui.ctx()
-                                .request_repaint_after(std::time::Duration::from_millis(50));
-                        }
+        if !saving
+            && response.dragged()
+            && let Some(h) = self.active
+        {
+            let (pointer, now, alt) =
+                ui.input(|i| (i.pointer.interact_pos(), i.time, i.modifiers.alt));
+            if let Some(pointer) = pointer {
+                if let Some((anchor, mouse)) = self.fine_anchor {
+                    self.rect = anchor;
+                    let d = fine_delta(pointer - mouse, original);
+                    let snap = self.snap;
+                    self.snap = false;
+                    self.adjust(h, d, image_rect, original);
+                    self.snap = snap;
+                } else {
+                    if let Some(origin) = self.drag_origin {
+                        self.rect = origin;
+                    }
+                    let delta = response.drag_delta();
+                    let snap = self.snap;
+                    self.snap &= !alt;
+                    self.adjust(
+                        h,
+                        Vec2::new(delta.x / image_rect.width(), delta.y / image_rect.height()),
+                        image_rect,
+                        original,
+                    );
+                    self.snap = snap;
+                    let snapped = self.snap_x.is_some() || self.snap_y.is_some();
+                    if self
+                        .hold
+                        .update(pointer, now, snapped && !alt && h != Handle::Move)
+                    {
+                        self.fine_anchor = Some((self.rect, pointer));
+                        self.snap_x = None;
+                        self.snap_y = None;
+                    } else if snapped && !alt && h != Handle::Move {
+                        ui.ctx()
+                            .request_repaint_after(std::time::Duration::from_millis(50));
                     }
                 }
             }
@@ -282,7 +287,7 @@ impl State {
                 .find(|(v, _)| *v == h)
                 .unwrap()
                 .1;
-            draw_loupe(ui, texture, image_rect, corner);
+            draw_loupe(ui, texture, image_rect, corner, preview);
         }
         let b = pixel_bounds(self.rect, original);
         let mut action = Action::None;
@@ -297,11 +302,28 @@ impl State {
                 if self.existing_crop && ui.button("Odstranit ořez").clicked() {
                     action = Action::Reset;
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.button("Zrušit").clicked() {
                     action = Action::Cancel;
                 }
-                ui.checkbox(&mut self.snap, "Snap");
-                ui.checkbox(&mut self.loupe, "Loupe");
+                ui.checkbox(&mut self.snap, "Přichytávat");
+                ui.checkbox(&mut self.loupe, "Lupa");
+                egui::ComboBox::from_id_salt("crop-keyboard-handle")
+                    .selected_text(handle_label(self.selected))
+                    .show_ui(ui, |ui| {
+                        for handle in [
+                            Handle::Move,
+                            Handle::Nw,
+                            Handle::N,
+                            Handle::Ne,
+                            Handle::E,
+                            Handle::Se,
+                            Handle::S,
+                            Handle::Sw,
+                            Handle::W,
+                        ] {
+                            ui.selectable_value(&mut self.selected, handle, handle_label(handle));
+                        }
+                    });
                 if self.fine_anchor.is_some() {
                     ui.label("Přesné doladění · 1 px");
                 } else if self.active.is_some() && (self.snap_x.is_some() || self.snap_y.is_some())
@@ -309,12 +331,12 @@ impl State {
                     ui.label("Přichyceno · podržte pro přesné doladění");
                 }
                 ui.label(format!(
-                    "Crop: x={} y={}  {} × {} px",
+                    "Výřez: x={} y={}  {} × {} px",
                     b.x, b.y, b.width, b.height
                 ));
                 if preview[0] < original[0] as usize || preview[1] < original[1] as usize {
                     ui.label(format!(
-                        "Preview {} × {}; saved from original",
+                        "Náhled {} × {}; ukládá se z originálu",
                         preview[0], preview[1]
                     ));
                 }
@@ -506,6 +528,19 @@ fn pixel_bounds(r: Rect, size: [u32; 2]) -> crate::crop::Bounds {
     }
 }
 
+fn handle_label(handle: Handle) -> &'static str {
+    match handle {
+        Handle::Move => "Celý výřez",
+        Handle::Nw => "Levý horní roh",
+        Handle::N => "Horní okraj",
+        Handle::Ne => "Pravý horní roh",
+        Handle::E => "Pravý okraj",
+        Handle::Se => "Pravý dolní roh",
+        Handle::S => "Dolní okraj",
+        Handle::Sw => "Levý dolní roh",
+        Handle::W => "Levý okraj",
+    }
+}
 fn handle_positions(r: Rect) -> [(Handle, Pos2); 8] {
     [
         (Handle::Nw, r.left_top()),
@@ -518,7 +553,13 @@ fn handle_positions(r: Rect) -> [(Handle, Pos2); 8] {
         (Handle::W, Pos2::new(r.left(), r.center().y)),
     ]
 }
-fn draw_loupe(ui: &egui::Ui, texture: egui::TextureId, image: Rect, corner: Pos2) {
+fn draw_loupe(
+    ui: &egui::Ui,
+    texture: egui::TextureId,
+    image: Rect,
+    corner: Pos2,
+    preview: [usize; 2],
+) {
     let viewport = ui.ctx().content_rect();
     let size = Vec2::splat(128.0);
     let mut top_left = corner + Vec2::new(24.0, 24.0);
@@ -543,8 +584,8 @@ fn draw_loupe(ui: &egui::Ui, texture: egui::TextureId, image: Rect, corner: Pos2
         (corner.y - image.top()) / image.height(),
     );
     let half = Vec2::new(
-        (32.0 / image.width()).min(0.5),
-        (32.0 / image.height()).min(0.5),
+        (16.0 / preview[0].max(1) as f32).min(0.5),
+        (16.0 / preview[1].max(1) as f32).min(0.5),
     );
     let uv_min = Pos2::new(
         (uv_center.x - half.x).clamp(0.0, 1.0 - 2.0 * half.x),
@@ -627,6 +668,7 @@ mod tests {
         assert_eq!(s.vertical_edges, vec![0.515]);
         for display_width in [300.0, 900.0] {
             let mut state = State::new();
+            state.rect = Rect::from_min_max(Pos2::new(0.05, 0.05), Pos2::new(0.95, 0.95));
             state.snap = false;
             let before = state.rect;
             state.adjust(
@@ -669,6 +711,7 @@ mod tests {
     #[test]
     fn movement_stays_inside_image_and_keyboard_step_is_source_pixel() {
         let mut s = State::new();
+        s.rect = Rect::from_min_max(Pos2::new(0.05, 0.05), Pos2::new(0.95, 0.95));
         let image = Rect::from_min_size(Pos2::ZERO, Vec2::new(500.0, 300.0));
         s.snap = false;
         let before = s.rect.left();

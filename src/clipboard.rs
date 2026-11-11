@@ -109,6 +109,7 @@ pub fn copy_image(
     source: &Path,
     hwnd: isize,
     policy: &std::sync::RwLock<crate::privacy::PrivacySnapshot>,
+    include_original_file: bool,
 ) -> Result<()> {
     use std::os::windows::ffi::OsStrExt;
     ensure!(hwnd != 0, "Clipboard requires a window handle");
@@ -123,7 +124,14 @@ pub fn copy_image(
     let bitmap = dibv5(image, &rgba)?;
     let png_data = png(image, &rgba)?;
     let file = dropfiles(&source.as_os_str().encode_wide().collect::<Vec<_>>())?;
-    win::publish(hwnd, &bitmap, &png_data, &file, source, policy)
+    win::publish(
+        hwnd,
+        &bitmap,
+        &png_data,
+        include_original_file.then_some(file.as_slice()),
+        source,
+        policy,
+    )
 }
 
 #[cfg(not(windows))]
@@ -132,6 +140,7 @@ pub fn copy_image(
     _source: &Path,
     _hwnd: isize,
     _policy: &std::sync::RwLock<crate::privacy::PrivacySnapshot>,
+    _include_original_file: bool,
 ) -> Result<()> {
     anyhow::bail!("Copying images is only supported on Windows")
 }
@@ -201,13 +210,13 @@ mod win {
         hwnd: isize,
         bitmap: &[u8],
         png: &[u8],
-        file: &[u8],
+        file: Option<&[u8]>,
         source: &std::path::Path,
         policy: &std::sync::RwLock<crate::privacy::PrivacySnapshot>,
     ) -> Result<()> {
         let bitmap = Memory::new(bitmap)?;
         let png = Memory::new(png)?;
-        let file = Memory::new(file)?;
+        let file = file.map(Memory::new).transpose()?;
         let png_name: Vec<u16> = "PNG\0".encode_utf16().collect();
         let png_format = unsafe { RegisterClipboardFormatW(png_name.as_ptr()) };
         ensure!(png_format != 0, "Could not register PNG clipboard format");
@@ -235,7 +244,9 @@ mod win {
         );
         bitmap.set(17)?; // CF_DIBV5
         png.set(png_format)?;
-        file.set(15)?; // CF_HDROP
+        if let Some(file) = file {
+            file.set(15)?;
+        } // CF_HDROP only for unedited originals.
         Ok(())
     }
 }

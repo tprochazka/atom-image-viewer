@@ -17,6 +17,13 @@ Autorské a licenční hlavičky převzatého kódu se zachovají.
 
 ## Závislosti
 
+Export výřezu JPEG používá jpeg-encoder 0.7.1, autor Volker Ströbel:
+https://github.com/vstroebel/jpeg-encoder. Deklarovaná licence crate je
+`(MIT OR Apache-2.0) AND IJG`; původní licenční texty jsou zachovány v
+`docs/licenses/jpeg-encoder/`. Komprese je nové kódování s převzatými
+kvantizačními tabulkami a vzorkováním, nikoli převzetí kódu jiného prohlížeče.
+This software is based in part on the work of the Independent JPEG Group.
+
 Knihovny určené Cargo.lock si zachovávají vlastní licence; licence projektu
 jejich původní oznámení nenahrazuje. Microsoft Visual C++ runtime dodávaný
 v balíčku je samostatná komponenta Microsoftu s vlastními podmínkami.

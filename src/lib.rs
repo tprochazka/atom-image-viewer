@@ -3,6 +3,13 @@ pub mod animation;
 pub mod catalog;
 #[cfg(feature = "gui")]
 pub mod clipboard;
+pub mod crop;
+#[cfg(feature = "gui")]
+pub mod crop_edges;
+#[cfg(feature = "gui")]
+pub mod crop_edits;
+#[cfg(feature = "gui")]
+pub mod crop_ui;
 #[cfg(feature = "gui")]
 pub mod deletion;
 #[cfg(all(feature = "gui", windows))]

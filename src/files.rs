@@ -216,6 +216,11 @@ fn unchanged_companion(c: &Companion) -> bool {
 }
 fn same_file_contents(a: &Path, b: &Path) -> bool {
     use std::io::Read;
+    if [a, b].iter().any(|path| {
+        !fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && !m.file_type().is_symlink())
+    }) {
+        return false;
+    }
     let Ok(mut a) = fs::File::open(a) else {
         return false;
     };
@@ -274,25 +279,28 @@ where
     match result {
         Ok(()) => {
             // If an external process has changed either side, retain both copies.
-            if let (Some(old), Some(new)) = (&old, &new) {
-                if unchanged_companion(old) && unchanged_companion(new) {
-                    let _ = fs::remove_file(&old.path);
-                }
+            if let (Some(old), Some(new)) = (&old, &new)
+                && unchanged_companion(old)
+                && unchanged_companion(new)
+            {
+                let _ = fs::remove_file(&old.path);
             }
             Ok(())
         }
         Err(e) => {
+            if new.is_none() {
+                return Err(e);
+            }
             // A cross-volume copy can succeed even if removing the source fails.
             // Keep the companion with both byte-identical images in that case.
             let both_images_match = same_file_contents(source, dest)
                 && crate::crop::source_identity(source).ok().as_ref() == Some(&source_image)
                 && crate::crop::source_identity(dest).ok().as_ref() == Some(&source_image);
-            if !both_images_match {
-                if let Some(new) = &new {
-                    if unchanged_companion(new) {
-                        let _ = fs::remove_file(&new.path);
-                    }
-                }
+            if !both_images_match
+                && let Some(new) = &new
+                && unchanged_companion(new)
+            {
+                let _ = fs::remove_file(&new.path);
             }
             Err(e)
         }

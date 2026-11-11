@@ -20,6 +20,30 @@ pub struct Bounds {
     pub width: u32,
     pub height: u32,
 }
+impl Bounds {
+    pub fn rotated(self, original: [u32; 2], clockwise: bool) -> Option<Self> {
+        let right = self.x.checked_add(self.width)?;
+        let bottom = self.y.checked_add(self.height)?;
+        if self.width == 0 || self.height == 0 || right > original[0] || bottom > original[1] {
+            return None;
+        }
+        Some(if clockwise {
+            Self {
+                x: original[1] - bottom,
+                y: self.x,
+                width: self.height,
+                height: self.width,
+            }
+        } else {
+            Self {
+                x: self.y,
+                y: original[0] - right,
+                width: self.height,
+                height: self.width,
+            }
+        })
+    }
+}
 pub struct CropResult {
     pub path: PathBuf,
     pub warnings: Vec<String>,

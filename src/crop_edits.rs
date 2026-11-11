@@ -328,35 +328,13 @@ pub fn rotate_jpeg_preserving_crop(
         load(source, identity, original, orientation, policy)? == expected_crop,
         "Ořez se od načtení změnil"
     );
-    let rotated = if let Some(b) = expected_crop {
-        let right =
-            b.x.checked_add(b.width)
-                .context("Neplatné souřadnice ořezu")?;
-        let bottom =
-            b.y.checked_add(b.height)
-                .context("Neplatné souřadnice ořezu")?;
-        ensure!(
-            b.width > 0 && b.height > 0 && right <= original[0] && bottom <= original[1],
-            "Neplatné souřadnice ořezu"
-        );
-        Some(if clockwise {
-            Bounds {
-                x: original[1] - bottom,
-                y: b.x,
-                width: b.height,
-                height: b.width,
-            }
-        } else {
-            Bounds {
-                x: b.y,
-                y: original[0] - right,
-                width: b.height,
-                height: b.width,
-            }
+    let rotated = expected_crop
+        .map(|bounds| {
+            bounds
+                .rotated(original, clockwise)
+                .context("Neplatne souradnice orezu")
         })
-    } else {
-        None
-    };
+        .transpose()?;
     allowed(policy, source, &path)?;
     ensure!(
         crate::crop::source_identity(source)? == *identity,
