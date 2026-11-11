@@ -184,6 +184,14 @@ pub fn run() -> eframe::Result {
     }
     result
 }
+fn planned_selection_page(is_grid: bool, item: &crate::gallery::Item) -> Option<u64> {
+    (is_grid
+        && item
+            .playback
+            .as_ref()
+            .is_some_and(|pick| pick.target.offset != 0))
+    .then(|| item.index / crate::gallery::PAGE_SIZE * crate::gallery::PAGE_SIZE)
+}
 fn needs_photo_request(
     current: Option<&PathBuf>,
     requested: &PathBuf,
@@ -835,6 +843,16 @@ impl Viewer {
             self.gallery.start_playback_grid();
         } else {
             self.gallery_reset(self.gallery.context);
+        }
+    }
+    fn request_gallery_select(&mut self, item: crate::gallery::Item) {
+        if let Some(start) = planned_selection_page(self.gallery.is_playback_grid(), &item) {
+            self.grid_inflight = None;
+            self.grid_continue = Some(start);
+            self.grid_click = Some(item);
+            self.grid_verifying = true;
+        } else {
+            self.gallery_select(item);
         }
     }
     fn gallery_select(&mut self, item: crate::gallery::Item) {
@@ -1967,7 +1985,7 @@ impl Viewer {
                 return;
             }
             if let Some(item) = self.gallery.key(ctx) {
-                self.gallery_select(item);
+                self.request_gallery_select(item);
             }
             return;
         }
@@ -2978,20 +2996,7 @@ impl eframe::App for Viewer {
                 self.gallery_reset(context);
             }
             if let Some(item) = item {
-                if self.gallery.is_playback_grid()
-                    && item
-                        .playback
-                        .as_ref()
-                        .is_some_and(|pick| pick.target.offset != 0)
-                {
-                    self.grid_inflight = None;
-                    self.grid_continue =
-                        Some(item.index / crate::gallery::PAGE_SIZE * crate::gallery::PAGE_SIZE);
-                    self.grid_click = Some(item);
-                    self.grid_verifying = true;
-                } else {
-                    self.gallery_select(item);
-                }
+                self.request_gallery_select(item);
             }
             if self.gallery.is_playback_grid()
                 && !self.busy
@@ -3131,6 +3136,31 @@ impl Drop for Viewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn planned_selection_requires_page_revalidation_except_current() {
+        let photo = |offset| crate::slideshow::PreviewPhoto {
+            path: format!("{offset}.jpg").into(),
+            root: "root".into(),
+            position: offset as u64,
+            offset,
+        };
+        let mut item = crate::gallery::Item {
+            index: 333,
+            path: "333.jpg".into(),
+            root: Some("root".into()),
+            source_position: 333,
+            playback: Some(crate::gallery::PlaybackPick {
+                version: 5,
+                current: photo(0),
+                target: photo(333),
+            }),
+        };
+        assert_eq!(planned_selection_page(true, &item), Some(256));
+        assert_eq!(planned_selection_page(false, &item), None);
+        item.playback.as_mut().unwrap().target = photo(0);
+        assert_eq!(planned_selection_page(true, &item), None);
+    }
+
     #[test]
     fn library_result_reuses_in_flight_photo_but_retries_failures_and_navigation() {
         let first = PathBuf::from("first.png");
