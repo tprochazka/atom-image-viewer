@@ -92,7 +92,7 @@ pub fn move_photo(path: &Path, folder: &Path) -> Result<PathBuf> {
 // Unlike std::fs::rename, this operation cannot replace an existing target,
 // including when the target is created after the UI's collision check.
 #[cfg(windows)]
-fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+pub fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -114,7 +114,7 @@ fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 #[cfg(not(windows))]
-fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+pub fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
     fs::hard_link(from, to)?;
     fs::remove_file(from)
 }
