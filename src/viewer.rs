@@ -696,13 +696,35 @@ impl Viewer {
                 .collect();
             let points: Vec<egui::Pos2> = points;
             let color = Color32::from_rgba_unmultiplied(255, 205, 55, (sample.alpha * 255.0) as u8);
-            for i in 0..10 {
-                painter.add(egui::Shape::convex_polygon(
-                    vec![center, points[i], points[(i + 1) % 10]],
-                    color,
-                    egui::Stroke::NONE,
-                ));
+            // Share the fan vertices so only the outer contour is feathered.
+            // Separate antialiased triangles leave translucent seams inside the star.
+            let mut mesh = egui::Mesh::default();
+            mesh.colored_vertex(center, color);
+            for &point in &points {
+                mesh.colored_vertex(point, color);
             }
+            let feather = 1.0 / self.ctx.pixels_per_point();
+            for i in 0..10 {
+                let prev = points[(i + 9) % 10];
+                let point = points[i];
+                let next = points[(i + 1) % 10];
+                let incoming = (point - prev).normalized();
+                let outgoing = (next - point).normalized();
+                // The points run clockwise in screen coordinates. Intersect the
+                // offset edges, including at the concave valleys of the star.
+                let n1 = Vec2::new(incoming.y, -incoming.x);
+                let n2 = Vec2::new(outgoing.y, -outgoing.x);
+                let miter = (n1 + n2).normalized();
+                let offset = miter * (feather / miter.dot(n1));
+                mesh.colored_vertex(point + offset, Color32::TRANSPARENT);
+            }
+            for i in 0..10_u32 {
+                let next = (i + 1) % 10;
+                mesh.add_triangle(0, 1 + i, 1 + next);
+                mesh.add_triangle(1 + i, 11 + i, 11 + next);
+                mesh.add_triangle(1 + i, 11 + next, 1 + next);
+            }
+            painter.add(egui::Shape::mesh(mesh));
         } else {
             let frame = effect.frame.as_ref();
             let current = self
@@ -2723,21 +2745,38 @@ impl Viewer {
                 ui.set_opacity(sample.alpha);
                 ui.set_max_width((ctx.content_rect().width() - 32.0).max(160.0));
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.add(
-                            egui::Label::new(if recycle_unavailable {
-                                "Koš není dostupný · po odpočtu bude fotka trvale smazána"
-                            } else if permanent {
-                                "Fotka odstraněna · trvalé smazání čeká"
-                            } else {
-                                "Fotka odstraněna · přesun do koše čeká"
-                            })
-                            .wrap(),
-                        );
+                    let undo_text = format!("Zpět ({seconds} s)");
+                    let button_width = ui
+                        .painter()
+                        .layout_no_wrap(
+                            undo_text.clone(),
+                            egui::TextStyle::Button.resolve(ui.style()),
+                            ui.visuals().text_color(),
+                        )
+                        .size()
+                        .x
+                        + 2.0 * ui.spacing().button_padding.x;
+                    ui.horizontal(|ui| {
+                        ui.scope(|ui| {
+                            ui.set_max_width(
+                                (ui.available_width() - button_width - ui.spacing().item_spacing.x)
+                                    .max(40.0),
+                            );
+                            ui.add(
+                                egui::Label::new(if recycle_unavailable {
+                                    "Koš není dostupný · po odpočtu bude fotka trvale smazána"
+                                } else if permanent {
+                                    "Fotka odstraněna · trvalé smazání čeká"
+                                } else {
+                                    "Fotka odstraněna · přesun do koše čeká"
+                                })
+                                .wrap(),
+                            );
+                        });
                         undo = ui
                             .add_enabled(
                                 !self.delete_pending && !hiding,
-                                egui::Button::new(format!("Zpět ({seconds} s)")),
+                                egui::Button::new(undo_text),
                             )
                             .clicked();
                     });
