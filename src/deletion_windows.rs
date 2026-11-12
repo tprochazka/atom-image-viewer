@@ -125,12 +125,13 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
     }
 }
 
-pub fn validate_location(path: &Path) -> anyhow::Result<()> {
-    // Only a fixed local drive is eligible; reject network, removable, and UNC paths.
+pub fn validate_location(path: &Path) -> anyhow::Result<bool> {
+    // UNC and non-fixed volumes do not support the guaranteed recycle workflow.
     let drive = match path.components().next() {
         Some(Component::Prefix(p)) => match p.kind() {
             Prefix::Disk(d) | Prefix::VerbatimDisk(d) => d,
-            _ => anyhow::bail!("Koš není pro síťové cesty dostupný"),
+            Prefix::UNC(..) | Prefix::VerbatimUNC(..) => return Ok(false),
+            _ => anyhow::bail!("Nelze určit místní disk"),
         },
         _ => anyhow::bail!("Nelze určit místní disk"),
     };
@@ -139,15 +140,15 @@ pub fn validate_location(path: &Path) -> anyhow::Result<()> {
     unsafe extern "system" {
         fn GetDriveTypeW(root: *const u16) -> u32;
     }
-    anyhow::ensure!(
-        unsafe { GetDriveTypeW(root.as_ptr()) } == 3,
-        "Koš je podporován jen na místním pevném disku"
-    );
-    Ok(())
+    match unsafe { GetDriveTypeW(root.as_ptr()) } {
+        0 | 1 => anyhow::bail!("Nelze určit typ disku"),
+        3 => Ok(true),
+        _ => Ok(false),
+    }
 }
 
 pub fn recycle(path: &Path) -> anyhow::Result<()> {
-    validate_location(path)?;
+    anyhow::ensure!(validate_location(path)?, "Koš není dostupný");
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
     }
@@ -192,6 +193,13 @@ pub fn recycle(path: &Path) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unc_locations_are_unavailable_and_malformed_paths_error() {
+        use std::path::Path;
+        assert!(!super::validate_location(Path::new(r"\\server\share\photo.jpg")).unwrap());
+        assert!(!super::validate_location(Path::new(r"\\?\UNC\server\share\photo.jpg")).unwrap());
+        assert!(super::validate_location(Path::new("relative-photo.jpg")).is_err());
+    }
     #[test]
     #[ignore = "Moves only a generated fixture into the real Recycle Bin"]
     fn real_recycle_fixture() {

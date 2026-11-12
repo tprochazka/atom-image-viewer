@@ -32,6 +32,7 @@ Ctrl+O: obrázek; Ctrl+Shift+O: složka; šipky: předchozí / další.
 0: Fit; 1 (také numerická): 1:1; + / - nebo kolečko: zoom; tažení: posun.
 F: oblíbená; F2: přejmenovat; M: přesun; R / Shift+R: JPEG EXIF otočení.
 Delete: smazat; Zpět / Ctrl+Z: vrátit během 10 sekund; Ctrl+C: kopírovat obrázek.
+Pokud Koš není dostupný (např. síť), upozornění a 30 s na vrácení před trvalým smazáním.
 Start se skrytým overlayem. H: zobrazit / skrýt UI; F11: fullscreen.
 G: rozbalit / sbalit grid; Otevřít v nabídne další registrované aplikace.
 C: nedestruktivní ořez JPEG/PNG; ukládá se do souboru obrázek.ext.atomimage.json.

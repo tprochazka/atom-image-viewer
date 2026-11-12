@@ -69,6 +69,18 @@ fn shutdown_rollback_can_repair_the_active_index_before_library_exit() -> anyhow
         .map_err(anyhow::Error::msg)?;
     assert_eq!(removed.total, 1);
     assert_ne!(removed.path.as_ref(), Some(&file));
+    // A renewed fallback notice can repeat StageDelete for the same path.
+    library.tx.send((
+        4,
+        library::Command::StageDelete(file.clone(), vec![root.clone()]),
+    ))?;
+    let repeated = library
+        .rx
+        .recv_timeout(Duration::from_secs(5))?
+        .result
+        .map_err(anyhow::Error::msg)?;
+    assert_eq!(repeated.total, 1);
+    assert_ne!(repeated.path.as_ref(), Some(&file));
     deletion.shutdown();
     assert!(matches!(
         deletion.rx.recv_timeout(Duration::from_secs(5))?,

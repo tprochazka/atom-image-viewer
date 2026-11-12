@@ -51,6 +51,7 @@ struct DeleteNotice {
     path: PathBuf,
     expires: Instant,
     permanent: bool,
+    recycle_unavailable: bool,
 }
 struct PreviousFrame {
     texture: egui::TextureHandle,
@@ -1817,6 +1818,7 @@ impl Viewer {
                     id,
                     path,
                     permanent,
+                    recycle_unavailable,
                     expires,
                 } => {
                     self.delete_pending = false;
@@ -1824,6 +1826,7 @@ impl Viewer {
                         id,
                         path: path.clone(),
                         permanent,
+                        recycle_unavailable,
                         expires,
                     });
                     if self.path.as_ref() == Some(&path) {
@@ -2343,23 +2346,34 @@ impl Viewer {
         else {
             return;
         };
-        let (id, permanent, seconds) = (
+        let (id, permanent, recycle_unavailable, seconds) = (
             notice.id,
             notice.permanent,
-            notice.expires.saturating_duration_since(now).as_secs() + 1,
+            notice.recycle_unavailable,
+            notice
+                .expires
+                .saturating_duration_since(now)
+                .as_secs_f64()
+                .ceil() as u64,
         );
         let mut undo = false;
         egui::Area::new(egui::Id::unique("delete-snackbar"))
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -125.0])
             .show(ctx, |ui| {
+                ui.set_max_width((ctx.content_rect().width() - 32.0).max(160.0));
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(if permanent {
-                            "Fotka odstraněna · trvalé smazání čeká"
-                        } else {
-                            "Fotka odstraněna · přesun do koše čeká"
-                        });
+                        ui.add(
+                            egui::Label::new(if recycle_unavailable {
+                                "Koš není dostupný · po odpočtu bude fotka trvale smazána"
+                            } else if permanent {
+                                "Fotka odstraněna · trvalé smazání čeká"
+                            } else {
+                                "Fotka odstraněna · přesun do koše čeká"
+                            })
+                            .wrap(),
+                        );
                         undo = ui
                             .add_enabled(
                                 !self.delete_pending,
@@ -3003,7 +3017,7 @@ impl Viewer {
                 if motion_changed { self.finish_transition(); self.save(); }
                 ui.separator();ui.heading("Mazání fotografií");
                 if ui.checkbox(&mut self.config.delete_permanently, "Mazat trvale (bez koše)").changed() { self.save(); }
-                ui.add(egui::Label::new("Delete odstraní fotku bez dotazu. Po dobu 10 sekund ji lze vrátit tlačítkem Zpět; pak se přesune do koše, nebo smaže trvale podle této volby.").wrap());
+                ui.add(egui::Label::new("Delete odstraní fotku bez dotazu. Po dobu 10 sekund ji lze vrátit tlačítkem Zpět; pak se přesune do koše, nebo smaže trvale podle této volby. Pokud koš není dostupný, trvalé smazání čeká 30 sekund.").wrap());
                 if ui.button("Zaregistrovat podporované formáty ve Windows").clicked(){self.status=match crate::windows::register(){Ok(())=>"Registrace hotová. Výchozí aplikaci zvolte v Nastavení Windows.".into(),Err(e)=>e.to_string()};}
 if ui.button("Otevřít výchozí aplikace Windows").clicked()&& let Err(e)=crate::windows::open_default_apps(){self.status=e.to_string();}
                 ui.separator();ui.heading("Soukromé složky");
@@ -3095,7 +3109,7 @@ if Instant::now()<self.retry_at{ui.label("Před dalším pokusem chvíli vyčkej
                 ui.checkbox(&mut self.include_exif,"Nový sken: číst EXIF data pořízení (pomalejší)");
                 if ui.button("Zrušit probíhající sken").clicked(){self.library.cancel.store(true,Ordering::Relaxed);}
             },
-            Dialog::Help=>{egui::Grid::new("shortcuts").striped(true).show(ui,|ui|{for(k,a)in[("Ctrl+O / Ctrl+Shift+O","Obrázek / složka"),("← → / Page Up, Down","Předchozí / další"),("Home / End","První / poslední"),("0 / 1","Fit / skutečné 1:1"),("+ / − / kolečko / tažení","Zoom obrázku / posun"),("Levé / pravé tlačítko myši","Předchozí / další fotografie"),("Mediální předchozí / další","Předchozí / další fotografie"),("F / F2 / M","Oblíbená / název / přesun"),("Delete / Ctrl+Z","Smazat / vrátit během 10 s"),("Ctrl+C","Obrázek do schránky"),("R / Shift+R","JPEG EXIF vpravo / vlevo"),("Mezerník / S","Přehrávat / indexy"),("H / F11 / Esc","Overlay / fullscreen / zavřít"),("Ctrl+L","Zamknout soukromé složky"),("Tab / Shift+Tab / Enter","Fokus / aktivace")]{ui.label(RichText::new(k).color(GOLD));ui.label(a);ui.end_row();}});ui.separator();ui.label("ATomImageViewer · ATomSoft · bez záruky");ui.hyperlink_to("GPL-3.0-or-later", "https://www.gnu.org/licenses/gpl-3.0.html");ui.label("Zdrojové soubory a sestavení: SOURCE.zip vedle aplikace.");},_=>{}
+            Dialog::Help=>{egui::Grid::new("shortcuts").striped(true).show(ui,|ui|{for(k,a)in[("Ctrl+O / Ctrl+Shift+O","Obrázek / složka"),("← → / Page Up, Down","Předchozí / další"),("Home / End","První / poslední"),("0 / 1","Fit / skutečné 1:1"),("+ / − / kolečko / tažení","Zoom obrázku / posun"),("Levé / pravé tlačítko myši","Předchozí / další fotografie"),("Mediální předchozí / další","Předchozí / další fotografie"),("F / F2 / M","Oblíbená / název / přesun"),("Delete / Ctrl+Z","Smazat / vrátit během 10 s (nedostupný koš 30 s)"),("Ctrl+C","Obrázek do schránky"),("R / Shift+R","JPEG EXIF vpravo / vlevo"),("Mezerník / S","Přehrávat / indexy"),("H / F11 / Esc","Overlay / fullscreen / zavřít"),("Ctrl+L","Zamknout soukromé složky"),("Tab / Shift+Tab / Enter","Fokus / aktivace")]{ui.label(RichText::new(k).color(GOLD));ui.label(a);ui.end_row();}});ui.separator();ui.label("ATomImageViewer · ATomSoft · bez záruky");ui.hyperlink_to("GPL-3.0-or-later", "https://www.gnu.org/licenses/gpl-3.0.html");ui.label("Zdrojové soubory a sestavení: SOURCE.zip vedle aplikace.");},_=>{}
         }ui.separator();ui.label(RichText::new(&self.status).weak());});
         if !open {
             self.dialog = Dialog::None;

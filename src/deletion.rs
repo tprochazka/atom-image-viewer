@@ -24,6 +24,7 @@ pub enum Event {
         id: u64,
         path: PathBuf,
         permanent: bool,
+        recycle_unavailable: bool,
         expires: Instant,
     },
     Restored {
@@ -73,6 +74,7 @@ struct Pending {
     entry: Entry,
     expires: Instant,
 }
+type LocationValidator = Box<dyn Fn(&Path) -> anyhow::Result<bool> + Send>;
 type Recycler = Box<dyn FnMut(&Path) -> anyhow::Result<()> + Send>;
 
 impl Worker {
@@ -124,12 +126,12 @@ fn recycle(path: &Path) -> anyhow::Result<()> {
     crate::deletion_windows::recycle(path)
 }
 #[cfg(windows)]
-fn validate_recycle_location(path: &Path) -> anyhow::Result<()> {
+fn validate_recycle_location(path: &Path) -> anyhow::Result<bool> {
     crate::deletion_windows::validate_location(path)
 }
 #[cfg(not(windows))]
-fn validate_recycle_location(_path: &Path) -> anyhow::Result<()> {
-    anyhow::bail!("Koš není dostupný")
+fn validate_recycle_location(_path: &Path) -> anyhow::Result<bool> {
+    Ok(false)
 }
 
 struct Actor {
@@ -143,6 +145,7 @@ struct Actor {
     next: u64,
     events: Sender<Event>,
     recycler: Recycler,
+    location_validator: LocationValidator,
     ready: bool,
 }
 impl Actor {
@@ -164,6 +167,7 @@ impl Actor {
             next: 1,
             events,
             recycler,
+            location_validator: Box::new(validate_recycle_location),
             ready: false,
         }
     }
@@ -358,6 +362,14 @@ impl Actor {
         }
     }
     fn try_stage(&mut self, path: &Path, permanent: bool) -> anyhow::Result<()> {
+        self.try_stage_with_fallback(path, permanent, None)
+    }
+    fn try_stage_with_fallback(
+        &mut self,
+        path: &Path,
+        permanent: bool,
+        expected_fingerprint: Option<&Fingerprint>,
+    ) -> anyhow::Result<()> {
         anyhow::ensure!(self.ready, "Záznam mazání nelze načíst");
         anyhow::ensure!(self.allowed(path), "Soubor je chráněn");
         let meta = fs::symlink_metadata(path)?;
@@ -367,10 +379,16 @@ impl Actor {
         );
         reject_reparse(path)?;
         let original = path.canonicalize()?;
-        if !permanent {
-            validate_recycle_location(&original)?;
-        }
+        let recycle_unavailable = !permanent
+            && (expected_fingerprint.is_some() || !(self.location_validator)(&original)?);
+        let permanent = permanent || recycle_unavailable;
         let fingerprint = Some(fingerprint(&meta)?);
+        if let Some(expected) = expected_fingerprint {
+            anyhow::ensure!(
+                fingerprint.as_ref() == Some(expected),
+                "Obnovený soubor se změnil"
+            );
+        }
         anyhow::ensure!(
             self.allowed(path) && self.allowed(&original),
             "Soubor je chráněn"
@@ -403,6 +421,14 @@ impl Actor {
             self.forget(id)?;
             anyhow::bail!("Soubor je chráněn");
         }
+        if let Some(expected) = expected_fingerprint {
+            let current = fs::symlink_metadata(&original)
+                .and_then(|meta| self::fingerprint(&meta).map_err(io::Error::other));
+            if current.as_ref().ok() != Some(expected) {
+                self.forget(id)?;
+                anyhow::bail!("Obnovený soubor se změnil");
+            }
+        }
         if let Err(e) = rename_no_replace(&original, &staged) {
             self.forget(id)?;
             return Err(e.into());
@@ -416,12 +442,14 @@ impl Actor {
             }
             anyhow::bail!("Soubor je chráněn");
         }
-        let expires = Instant::now() + Duration::from_secs(10);
+        let expires =
+            Instant::now() + Duration::from_secs(if recycle_unavailable { 30 } else { 10 });
         self.pending.push(Pending { entry, expires });
         self.send(Event::Staged {
             id,
             path: original,
             permanent,
+            recycle_unavailable,
             expires,
         });
         Ok(())
@@ -540,10 +568,35 @@ impl Actor {
                         });
                         matches && fs::remove_file(&entry.staged).is_ok()
                     };
-                    if restored && let Err(save) = self.forget(id) {
-                        self.error(Some(id), entry.original.clone(), save, true);
+                    if restored && matches!((self.location_validator)(&entry.original), Ok(false)) {
+                        if let Err(save) = self.forget(id) {
+                            self.error(Some(id), entry.original, save, true);
+                            return;
+                        }
+                        // Only restage the same recovered file; unknown identity is not safe.
+                        let result = match entry.fingerprint.as_ref() {
+                            Some(expected) => {
+                                self.try_stage_with_fallback(&entry.original, false, Some(expected))
+                            }
+                            None => Err(anyhow::anyhow!("Chybí identita obnoveného souboru")),
+                        };
+                        if let Err(stage_error) = result {
+                            let still_restored =
+                                entry.fingerprint.as_ref().is_some_and(|expected| {
+                                    fs::symlink_metadata(&entry.original)
+                                        .ok()
+                                        .and_then(|m| fingerprint(&m).ok())
+                                        .as_ref()
+                                        == Some(expected)
+                                });
+                            self.error(Some(id), entry.original, stage_error, still_restored);
+                        }
+                    } else {
+                        if restored && let Err(save) = self.forget(id) {
+                            self.error(Some(id), entry.original.clone(), save, true);
+                        }
+                        self.error(Some(id), entry.original, e, restored);
                     }
-                    self.error(Some(id), entry.original, e, restored);
                 }
             }
         }
@@ -622,9 +675,175 @@ mod tests {
             tx,
             recycler,
         );
+        actor.location_validator = Box::new(|_| Ok(true));
         actor.recover().unwrap();
         actor.ready = true;
         actor
+    }
+    #[test]
+    fn unavailable_bin_stages_thirty_seconds_and_can_undo_or_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        fs::write(&path, b"pixels").unwrap();
+        let (tx, rx) = mpsc::channel();
+        let mut a = actor(dir.path(), Box::new(|_| Ok(())));
+        a.events = tx;
+        a.location_validator = Box::new(|_| Ok(false));
+        let before = Instant::now();
+        a.try_stage(&path, false).unwrap();
+        let id = match rx.try_recv().unwrap() {
+            Event::Staged {
+                id,
+                permanent: true,
+                recycle_unavailable: true,
+                expires,
+                ..
+            } => {
+                assert!(expires.duration_since(before) >= Duration::from_secs(30));
+                id
+            }
+            event => panic!("Unexpected event: {event:?}"),
+        };
+        assert!(a.entries[0].permanent);
+        a.undo(id);
+        assert_eq!(fs::read(&path).unwrap(), b"pixels");
+        a.try_stage(&path, false).unwrap();
+        let id = a.pending[0].entry.id;
+        a.pending[0].expires = Instant::now();
+        a.commit(id);
+        assert!(!path.exists());
+        assert!(a.entries.is_empty());
+    }
+    #[test]
+    fn normal_and_explicit_permanent_use_ten_seconds_and_errors_do_not_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        fs::write(&path, b"pixels").unwrap();
+        let mut a = actor(dir.path(), Box::new(|_| Ok(())));
+        for permanent in [false, true] {
+            let before = Instant::now();
+            a.try_stage(&path, permanent).unwrap();
+            let p = &a.pending[0];
+            assert!(p.expires.duration_since(before) >= Duration::from_secs(10));
+            assert!(p.expires.duration_since(before) < Duration::from_secs(20));
+            let id = p.entry.id;
+            a.undo(id);
+        }
+        a.location_validator = Box::new(|_| anyhow::bail!("unknown disk"));
+        assert!(a.try_stage(&path, false).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"pixels");
+        *a.policy.write().unwrap() = PrivacySnapshot {
+            folders: vec![dir.path().to_path_buf()],
+            unlocked: false,
+        };
+        assert!(a.try_stage(&path, false).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"pixels");
+    }
+    #[test]
+    fn bin_becoming_unavailable_gets_fresh_fallback_window() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        fs::write(&path, b"pixels").unwrap();
+        let available = Arc::new(AtomicBool::new(true));
+        let changed = available.clone();
+        let mut a = actor(
+            dir.path(),
+            Box::new(move |_| {
+                changed.store(false, Ordering::SeqCst);
+                anyhow::bail!("unavailable")
+            }),
+        );
+        let check = available.clone();
+        a.location_validator = Box::new(move |_| Ok(check.load(Ordering::SeqCst)));
+        let (tx, rx) = mpsc::channel();
+        a.events = tx;
+        a.try_stage(&path, false).unwrap();
+        let id = a.pending[0].entry.id;
+        rx.try_recv().unwrap();
+        let before = Instant::now();
+        a.commit(id);
+        assert!(
+            matches!(rx.try_recv().unwrap(), Event::Staged { permanent: true, recycle_unavailable: true, expires, .. } if expires.duration_since(before) >= Duration::from_secs(30))
+        );
+        let fallback_id = a.pending[0].entry.id;
+        a.undo(fallback_id);
+        assert_eq!(fs::read(path).unwrap(), b"pixels");
+    }
+    #[test]
+    fn late_fallback_failure_reports_restored_file() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        fs::write(&path, b"pixels").unwrap();
+        let mut a = actor(dir.path(), Box::new(|_| anyhow::bail!("unavailable")));
+        let policy = a.policy.clone();
+        let folder = dir.path().to_path_buf();
+        let calls = AtomicUsize::new(0);
+        a.location_validator = Box::new(move |_| {
+            if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                Ok(true)
+            } else {
+                *policy.write().unwrap() = PrivacySnapshot {
+                    folders: vec![folder.clone()],
+                    unlocked: false,
+                };
+                Ok(false)
+            }
+        });
+        let (tx, rx) = mpsc::channel();
+        a.events = tx;
+        a.try_stage(&path, false).unwrap();
+        let id = a.pending[0].entry.id;
+        rx.try_recv().unwrap();
+        a.commit(id);
+        assert!(
+            matches!(rx.try_recv().unwrap(), Event::Error { id: Some(n), restored: true, .. } if n == id)
+        );
+        assert_eq!(fs::read(path).unwrap(), b"pixels");
+        assert!(a.pending.is_empty());
+        assert!(a.entries.is_empty());
+    }
+    #[test]
+    fn late_fallback_rejects_changed_restored_file() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        fs::write(&path, b"pixels").unwrap();
+        let count = Arc::new(AtomicUsize::new(0));
+        let check_count = count.clone();
+        let mut a = actor(dir.path(), Box::new(|_| anyhow::bail!("unavailable")));
+        a.location_validator = Box::new(move |p| {
+            if check_count.fetch_add(1, Ordering::SeqCst) == 0 {
+                Ok(true)
+            } else {
+                fs::write(p, b"replacement with changed bytes")?;
+                Ok(false)
+            }
+        });
+        let (tx, rx) = mpsc::channel();
+        a.events = tx;
+        a.try_stage(&path, false).unwrap();
+        let id = a.pending[0].entry.id;
+        rx.try_recv().unwrap();
+        a.commit(id);
+        assert!(
+            matches!(rx.try_recv().unwrap(), Event::Error { id: Some(n), restored: false, .. } if n == id)
+        );
+        assert!(a.pending.is_empty());
+        assert_eq!(fs::read(path).unwrap(), b"replacement with changed bytes");
+    }
+    #[test]
+    fn unavailable_fallback_recovers_after_interruption() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        fs::write(&path, b"pixels").unwrap();
+        let mut a = actor(dir.path(), Box::new(|_| Ok(())));
+        a.location_validator = Box::new(|_| Ok(false));
+        a.try_stage(&path, false).unwrap();
+        drop(a);
+        let _b = actor(dir.path(), Box::new(|_| Ok(())));
+        assert_eq!(fs::read(path).unwrap(), b"pixels");
     }
     #[test]
     fn stage_undo_preserves_bytes_and_never_overwrites() {
