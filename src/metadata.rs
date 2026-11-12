@@ -243,11 +243,15 @@ pub fn rotate_jpeg(path: &Path, clockwise: bool) -> Result<()> {
     let times = fs::FileTimes::new().set_modified(meta.modified()?);
     tmp.as_file().set_times(times)?;
     tmp.as_file().sync_all()?;
-    let now = fs::metadata(path)?;
-    ensure!(
-        now.len() == meta.len() && now.modified()? == meta.modified()?,
-        "Soubor mezitím změnila jiná aplikace"
-    );
-    tmp.persist(path).map_err(|e| e.error)?;
-    Ok(())
+    crate::files::persist_replacing(tmp, path, || {
+        let now = fs::symlink_metadata(path)?;
+        ensure!(
+            now.is_file()
+                && !now.file_type().is_symlink()
+                && now.len() == meta.len()
+                && now.modified()? == meta.modified()?,
+            "Soubor mezitím změnila jiná aplikace"
+        );
+        Ok(())
+    })
 }

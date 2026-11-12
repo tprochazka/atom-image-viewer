@@ -97,7 +97,31 @@ fn shutdown_rollback_can_repair_the_active_index_before_library_exit() -> anyhow
         .result
         .map_err(anyhow::Error::msg)?;
     assert_eq!(restored.total, 2);
-    assert_eq!(restored.path, Some(file));
+    assert_eq!(restored.path, Some(file.clone()));
+    // Simulate a late Undo after the user has moved on: reinstate the index
+    // entry while preserving the actor's current selection.
+    library.tx.send((
+        4,
+        library::Command::StageDelete(file.clone(), vec![root.clone()]),
+    ))?;
+    let after_stage = library
+        .rx
+        .recv_timeout(Duration::from_secs(5))?
+        .result
+        .map_err(anyhow::Error::msg)?;
+    let selected = after_stage.path.clone();
+    assert_ne!(selected.as_ref(), Some(&file));
+    library.tx.send((
+        5,
+        library::Command::UndoDeleteKeepingSelection(file.clone(), vec![root.clone()]),
+    ))?;
+    let kept = library
+        .rx
+        .recv_timeout(Duration::from_secs(5))?
+        .result
+        .map_err(anyhow::Error::msg)?;
+    assert_eq!(kept.total, 2);
+    assert_eq!(kept.path, selected);
     library
         .tx
         .send((99, library::Command::ReadSourceProgress(vec![])))?;

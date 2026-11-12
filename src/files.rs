@@ -4,6 +4,72 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Atomically replace an existing file. Transient Windows sharing/access errors
+/// retain both the old destination and the same temporary file. A caller which
+/// edits an existing image must revalidate its identity before every attempt.
+pub(crate) fn persist_replacing(
+    file: tempfile::NamedTempFile,
+    path: &Path,
+    mut validate: impl FnMut() -> Result<()>,
+) -> Result<()> {
+    #[cfg(not(windows))]
+    {
+        validate()?;
+        file.persist(path).map_err(|error| error.error)?;
+        Ok(())
+    }
+    #[cfg(windows)]
+    {
+        let mut file = file;
+        let mut delays = [5, 10, 20, 40, 80].into_iter();
+        loop {
+            validate()?;
+            match file.persist(path) {
+                Ok(_) => return Ok(()),
+                Err(error) => {
+                    if matches!(error.error.raw_os_error(), Some(5 | 32 | 33))
+                        && let Some(ms) = delays.next()
+                    {
+                        file = error.file;
+                        std::thread::sleep(std::time::Duration::from_millis(ms));
+                    } else {
+                        return Err(error.error.into());
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn replacement_revalidates_before_retry_and_keeps_changed_destination() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("destination");
+    fs::write(&target, b"original").unwrap();
+    let original_permissions = fs::metadata(&target).unwrap().permissions();
+    let mut readonly = original_permissions.clone();
+    readonly.set_readonly(true);
+    fs::set_permissions(&target, readonly).unwrap();
+    let mut temporary = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+    std::io::Write::write_all(&mut temporary, b"replacement").unwrap();
+    let mut attempts = 0;
+    let result = persist_replacing(temporary, &target, || {
+        attempts += 1;
+        if attempts > 1 {
+            fs::set_permissions(&target, original_permissions.clone())?;
+            fs::write(&target, b"external change")?;
+            anyhow::bail!("The caller detected a changed original");
+        }
+        Ok(())
+    });
+    // Also restore permissions if an unexpected first-attempt result occurs.
+    fs::set_permissions(&target, original_permissions).unwrap();
+    assert!(result.is_err());
+    assert_eq!(attempts, 2);
+    assert_eq!(fs::read(target).unwrap(), b"external change");
+}
+
 pub const EXTENSIONS: &[&str] = &[
     "jpg", "jpeg", "jpe", "png", "gif", "webp", "bmp", "tif", "tiff", "ico",
 ];

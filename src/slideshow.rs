@@ -47,8 +47,14 @@ pub fn save_cursor(root: &Path, pos: u64) -> Result<()> {
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
     file.write_all(&serde_json::to_vec(&pos)?)?;
     file.as_file().sync_all()?;
-    file.persist(path).map_err(|e| e.error)?;
-    Ok(())
+    persist_cursor(file, &path)
+}
+
+// Windows replacement may briefly be denied by another file-system participant.
+// Keep the original temporary file and destination intact while retrying only
+// the observed access/sharing failures, with a strictly bounded total wait.
+fn persist_cursor(file: tempfile::NamedTempFile, path: &Path) -> Result<()> {
+    crate::files::persist_replacing(file, path, || Ok(()))
 }
 pub fn clear_cursor(root: &Path) -> Result<()> {
     match std::fs::remove_file(cursor_path(root)) {
@@ -1479,6 +1485,51 @@ pub fn update_catalog_delete(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn cursor_readonly_target_returns_error_without_replacing_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("cursor.json");
+        std::fs::write(&target, b"old").unwrap();
+        let original_permissions = std::fs::metadata(&target).unwrap().permissions();
+        let mut permissions = original_permissions.clone();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&target, permissions).unwrap();
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        std::io::Write::write_all(&mut file, b"new").unwrap();
+        let started = std::time::Instant::now();
+        let result = persist_cursor(file, &target);
+        let elapsed = started.elapsed();
+        let contents = std::fs::read(&target).unwrap();
+        std::fs::set_permissions(&target, original_permissions).unwrap();
+        assert!(result.is_err());
+        assert!(elapsed < std::time::Duration::from_secs(3));
+        assert_eq!(contents, b"old");
+    }
+
+    #[test]
+    fn cursor_replacement_preserves_value_on_invalid_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("cursor.json");
+        for value in 0..128 {
+            let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+            std::io::Write::write_all(&mut file, value.to_string().as_bytes()).unwrap();
+            persist_cursor(file, &target).unwrap();
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), value.to_string());
+        }
+        let invalid = dir.path().join("destination-directory");
+        std::fs::create_dir(&invalid).unwrap();
+        let marker = invalid.join("marker");
+        std::fs::write(&marker, b"unchanged").unwrap();
+        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        std::io::Write::write_all(&mut file, b"new").unwrap();
+        let started = std::time::Instant::now();
+        assert!(persist_cursor(file, &invalid).is_err());
+        assert!(started.elapsed() < std::time::Duration::from_secs(3));
+        assert_eq!(std::fs::read(&marker).unwrap(), b"unchanged");
+        assert_eq!(std::fs::read_to_string(target).unwrap(), "127");
+    }
+
     use super::*;
     use std::sync::atomic::AtomicBool;
 

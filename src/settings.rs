@@ -140,14 +140,15 @@ impl Settings {
         changed
     }
     pub fn save(&self) -> anyhow::Result<()> {
-        let path = Self::path();
+        self.save_to(&Self::path())
+    }
+    pub fn save_to(&self, path: &std::path::Path) -> anyhow::Result<()> {
         let dir = path.parent().unwrap();
         std::fs::create_dir_all(dir)?;
         let mut f = tempfile::NamedTempFile::new_in(dir)?;
         f.write_all(&serde_json::to_vec_pretty(self)?)?;
         f.as_file().sync_all()?;
-        f.persist(path).map_err(|e| e.error)?;
-        Ok(())
+        crate::files::persist_replacing(f, path, || Ok(()))
     }
     pub fn remember(list: &mut Vec<PathBuf>, path: PathBuf) {
         list.retain(|p| *p != path);

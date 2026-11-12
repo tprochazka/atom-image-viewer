@@ -105,6 +105,7 @@ pub enum Command {
     },
     StageDelete(PathBuf, Vec<PathBuf>),
     UndoDelete(PathBuf, Vec<PathBuf>),
+    UndoDeleteKeepingSelection(PathBuf, Vec<PathBuf>),
     CommitDelete(PathBuf, Vec<PathBuf>),
     ReadSourceProgress(Vec<PathBuf>),
     PlaybackPreview {
@@ -939,6 +940,7 @@ impl Worker {
                     let command_kind = match &command {
                         Command::StageDelete(..) => 0,
                         Command::UndoDelete(..) => 1,
+                        Command::UndoDeleteKeepingSelection(..) => 4,
                         Command::CommitDelete(..) => 2,
                         _ => 3,
                     };
@@ -946,10 +948,11 @@ impl Worker {
                         match command {
                             Command::StageDelete(path, roots)
                             | Command::UndoDelete(path, roots)
+                            | Command::UndoDeleteKeepingSelection(path, roots)
                             | Command::CommitDelete(path, roots) => {
                                 let action = match &command_kind {
                                     0 => DeleteAction::Stage,
-                                    1 => DeleteAction::Undo,
+                                    1 | 4 => DeleteAction::Undo,
                                     _ => DeleteAction::Commit,
                                 };
                                 anyhow::ensure!(
@@ -959,7 +962,9 @@ impl Worker {
                                 let mut handled = Vec::new();
                                 match &mut session {
                                     Session::Mixed(mixed) => {
-                                        handled = mixed.delete_catalogs(&path, action, &policy)?
+                                        let current = if command_kind == 4 { mixed.view(&policy).ok().and_then(|view| view.path.map(|path| (view.root, path))) } else { None };
+                                        handled = mixed.delete_catalogs(&path, action, &policy)?;
+                                        if let Some((root, current)) = current { mixed.jump_source(&root, 0, Some(&current), &policy)?; }
                                     }
                                     Session::Index { root, db, pos }
                                         if path.starts_with(&*root) && allowed(&policy, root) =>
@@ -969,9 +974,8 @@ impl Worker {
                                         let mut last = crate::slideshow::load_cursor(root);
                                         update_catalog_delete(db, root, &path, action, &mut last)?;
                                         if matches!(action, DeleteAction::Undo) {
-                                            if let Some(restored) = db.position_of(&path)? {
-                                                *pos = restored;
-                                            }
+                                            let selected = if command_kind == 4 { current.as_ref() } else { Some(&path) };
+                                            if let Some(selected) = selected && let Some(position) = db.position_of(selected)? { *pos = position; }
                                         } else if matches!(action, DeleteAction::Stage) {
                                             if was_current {
                                                 *pos = (*pos).min(db.len().saturating_sub(1));
@@ -1004,8 +1008,9 @@ impl Worker {
                                                 && crate::settings::same_folder(root, &saved_root)
                                             {
                                                 let i = i.min(entries.len());
+                                                let current = entries.get(*pos).map(|e| e.path.clone());
                                                 entries.insert(i, entry);
-                                                *pos = i;
+                                                *pos = if command_kind == 4 { current.and_then(|p| entries.iter().position(|e| e.path == p)).unwrap_or(i) } else { i };
                                             }
                                             deleted_folder_entries.remove(&path);
                                         }

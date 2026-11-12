@@ -33,6 +33,8 @@ Ctrl+O: obrázek; Ctrl+Shift+O: složka; šipky: předchozí / další.
 F: oblíbená; F2: přejmenovat; M: přesun; R / Shift+R: JPEG EXIF otočení.
 Delete: smazat; Zpět / Ctrl+Z: vrátit během 10 sekund; Ctrl+C: kopírovat obrázek.
 Pokud Koš není dostupný (např. síť), upozornění a 30 s na vrácení před trvalým smazáním.
+Během Undo lze dál prohlížet. Snackbar zůstává i při skrytém UI; fotka mizí i z náhledů.
+Mazání a oblíbenost mají krátkou animaci; nastavení Omezení pohybu ji vypne.
 Start se skrytým overlayem. H: zobrazit / skrýt UI; F11: fullscreen.
 G: rozbalit / sbalit grid; Otevřít v nabídne další registrované aplikace.
 C: nedestruktivní ořez JPEG/PNG; ukládá se do souboru obrázek.ext.atomimage.json.

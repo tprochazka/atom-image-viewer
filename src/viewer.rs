@@ -53,6 +53,7 @@ struct DeleteNotice {
     permanent: bool,
     recycle_unavailable: bool,
 }
+#[derive(Clone)]
 struct PreviousFrame {
     texture: egui::TextureHandle,
     original: [u32; 2],
@@ -60,6 +61,12 @@ struct PreviousFrame {
     fit: bool,
     zoom: f32,
     pan: Vec2,
+}
+struct Feedback {
+    kind: motion::FeedbackKind,
+    started: Instant,
+    frame: Option<PreviousFrame>,
+    backdrop: Option<PreviousFrame>,
 }
 struct ImageTransition {
     started: Instant,
@@ -241,6 +248,7 @@ fn needs_photo_request(
 }
 struct Viewer {
     config: Settings,
+    settings_path: PathBuf,
     renderer_info: String,
     unlocked: bool,
     policy: Arc<RwLock<privacy::PrivacySnapshot>>,
@@ -248,6 +256,10 @@ struct Viewer {
     library: library::Worker,
     deletion: crate::deletion::Worker,
     delete_pending: bool,
+    delete_capture: Option<PreviousFrame>,
+    feedback: Option<Feedback>,
+    restore_feedback_path: Option<PathBuf>,
+    undo_generation: Option<u64>,
     copy_pending: bool,
     open_with_path: Option<PathBuf>,
     open_with_loading: bool,
@@ -363,7 +375,39 @@ impl Viewer {
                 format!("{} ({:?})", info.name, info.backend)
             })
             .unwrap_or_else(|| "Nedostupné".to_owned());
-        let ctx = cc.egui_ctx.clone();
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let hwnd = cc
+            .window_handle()
+            .ok()
+            .and_then(|h| match h.as_raw() {
+                RawWindowHandle::Win32(w) => Some(w.hwnd.get()),
+                _ => None,
+            })
+            .unwrap_or(0);
+        Self::new_in_context(
+            cc.egui_ctx.clone(),
+            hwnd,
+            renderer_info,
+            path,
+            slide,
+            config,
+            policy,
+            media,
+            Settings::path(),
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn new_in_context(
+        ctx: egui::Context,
+        hwnd: isize,
+        renderer_info: String,
+        path: Option<PathBuf>,
+        slide: bool,
+        config: Settings,
+        policy: Arc<RwLock<privacy::PrivacySnapshot>>,
+        media: media::Worker,
+        settings_path: PathBuf,
+    ) -> Self {
         let _styles = crate::startup_profile::span("styles_config");
         let mut v = egui::Visuals::dark();
         v.panel_fill = Color32::from_rgb(12, 14, 18);
@@ -392,21 +436,13 @@ impl Viewer {
             crate::deletion::Worker::new(
                 ctx.clone(),
                 policy.clone(),
-                Settings::path().parent().unwrap().to_path_buf(),
+                settings_path.parent().unwrap().to_path_buf(),
             )
         };
         let (send, events) = mpsc::channel();
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        let hwnd = cc
-            .window_handle()
-            .ok()
-            .and_then(|h| match h.as_raw() {
-                RawWindowHandle::Win32(w) => Some(w.hwnd.get()),
-                _ => None,
-            })
-            .unwrap_or(0);
         let mut app = Self {
             config,
+            settings_path,
             renderer_info,
             unlocked: false,
             policy,
@@ -414,6 +450,10 @@ impl Viewer {
             library,
             deletion,
             delete_pending: false,
+            delete_capture: None,
+            feedback: None,
+            restore_feedback_path: None,
+            undo_generation: None,
             copy_pending: false,
             open_with_path: None,
             open_with_loading: false,
@@ -423,11 +463,11 @@ impl Viewer {
             deferred_restores: vec![],
             events,
             send,
-            ctx,
+            ctx: ctx.clone(),
             hwnd,
             media_keys: {
                 let _s = crate::startup_profile::span("media_keys_install");
-                MediaKeys::install(hwnd, cc.egui_ctx.clone())
+                MediaKeys::install(hwnd, ctx.clone())
             },
             generation: 0,
             photo_request: 0,
@@ -552,6 +592,113 @@ impl Viewer {
             } else {
                 self.ctx.request_repaint_after(Duration::from_millis(16));
             }
+        }
+    }
+    fn paint_feedback(&mut self, ui: &egui::Ui, viewport: egui::Rect) {
+        let Some(effect) = &self.feedback else {
+            return;
+        };
+        let sample = motion::feedback_sample(
+            effect.kind,
+            motion::elapsed_progress(
+                effect.started.elapsed(),
+                motion::feedback_duration_ms(effect.kind),
+            ),
+            self.config.reduce_motion,
+        );
+        if sample.finished {
+            self.feedback = None;
+            self.ctx.request_repaint();
+            return;
+        }
+        self.ctx.request_repaint_after(Duration::from_millis(16));
+        if self.gallery.expanded || self.crop_session.is_some() {
+            return;
+        }
+        let painter = ui.painter().with_clip_rect(viewport);
+        if let Some(backdrop) = &effect.backdrop
+            && self.allowed(&backdrop.path)
+        {
+            let rect = Self::photo_rect(
+                viewport,
+                backdrop.original,
+                self.ctx.pixels_per_point(),
+                backdrop.fit,
+                backdrop.zoom,
+                backdrop.pan,
+            );
+            painter.image(
+                backdrop.texture.id(),
+                rect,
+                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+        if matches!(
+            effect.kind,
+            motion::FeedbackKind::FavoriteAdded | motion::FeedbackKind::FavoriteRemoved
+        ) {
+            let center = viewport.center() + Vec2::new(0.0, sample.offset_y * viewport.height());
+            let radius = 64.0 * sample.scale;
+            let points = (0..10)
+                .map(|i| {
+                    let angle =
+                        -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
+                    let r = if i % 2 == 0 { radius } else { radius * 0.43 };
+                    center + Vec2::new(angle.cos() * r, angle.sin() * r)
+                })
+                .collect();
+            let points: Vec<egui::Pos2> = points;
+            let color = Color32::from_rgba_unmultiplied(255, 205, 55, (sample.alpha * 255.0) as u8);
+            for i in 0..10 {
+                painter.add(egui::Shape::convex_polygon(
+                    vec![center, points[i], points[(i + 1) % 10]],
+                    color,
+                    egui::Stroke::NONE,
+                ));
+            }
+        } else {
+            let frame = effect.frame.as_ref();
+            let current = self
+                .texture
+                .as_ref()
+                .zip(self.photo.as_ref())
+                .zip(self.displayed_path.as_ref());
+            let (texture, original, path, fit, zoom, pan) = if let Some(frame) = frame {
+                (
+                    &frame.texture,
+                    frame.original,
+                    &frame.path,
+                    frame.fit,
+                    frame.zoom,
+                    frame.pan,
+                )
+            } else if let Some(((texture, photo), path)) = current {
+                (texture, photo.original, path, self.fit, self.zoom, self.pan)
+            } else {
+                return;
+            };
+            if !self.allowed(path) {
+                return;
+            }
+            let rect = Self::photo_rect(
+                viewport,
+                original,
+                self.ctx.pixels_per_point(),
+                fit,
+                zoom,
+                pan,
+            );
+            let rect = egui::Rect::from_center_size(
+                rect.center() + Vec2::new(0.0, sample.offset_y * viewport.height()),
+                rect.size() * sample.scale,
+            );
+            painter.image(
+                texture.id(),
+                rect,
+                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                Color32::from_white_alpha((sample.alpha * 255.0) as u8),
+            );
         }
     }
     fn photo_rect(
@@ -1004,7 +1151,7 @@ impl Viewer {
         });
     }
     fn save(&mut self) {
-        if let Err(e) = self.config.save() {
+        if let Err(e) = self.config.save_to(&self.settings_path) {
             self.status = format!("Nastavení nelze uložit: {e}");
         }
     }
@@ -1031,6 +1178,7 @@ impl Viewer {
                 | Command::SourceOrder { .. }
                 | Command::StageDelete(..)
                 | Command::UndoDelete(..)
+                | Command::UndoDeleteKeepingSelection(..)
                 | Command::CommitDelete(..)
                 | Command::Favorites(..)
                 | Command::Sort(..)
@@ -1113,6 +1261,9 @@ impl Viewer {
         self.crop_action(action);
     }
     fn begin_crop(&mut self) {
+        self.feedback = None;
+        self.delete_capture = None;
+        self.restore_feedback_path = None;
         if self.crop_session.is_some()
             || self.busy
             || self.photo_in_flight
@@ -1320,6 +1471,18 @@ impl Viewer {
         });
     }
     fn request(&mut self, p: PathBuf, next: Vec<PathBuf>) {
+        if self.displayed_path.as_ref() != Some(&p)
+            && self.feedback.as_ref().is_some_and(|f| {
+                matches!(
+                    f.kind,
+                    motion::FeedbackKind::FavoriteAdded
+                        | motion::FeedbackKind::FavoriteRemoved
+                        | motion::FeedbackKind::Restore
+                )
+            })
+        {
+            self.feedback = None;
+        }
         if !self.allowed(&p) {
             self.clear();
             self.status = "Položka je zamčená nebo nedostupná".into();
@@ -1356,6 +1519,9 @@ impl Viewer {
         self.pan = Vec2::ZERO;
     }
     fn open(&mut self, p: PathBuf) {
+        self.feedback = None;
+        self.delete_capture = None;
+        self.restore_feedback_path = None;
         self.cancel_crop(false);
         let p = p.canonicalize().unwrap_or(p);
         if !self.allowed(&p) {
@@ -1378,6 +1544,9 @@ impl Viewer {
         self.command(Command::Open(p, self.sort, self.descending));
     }
     fn open_catalog(&mut self, root: PathBuf, scan: bool) {
+        self.feedback = None;
+        self.delete_capture = None;
+        self.restore_feedback_path = None;
         let root = root.canonicalize().unwrap_or(root);
         if !self.allowed(&root) {
             self.status = "Složka je zamčená nebo nedostupná".into();
@@ -1720,6 +1889,9 @@ impl Viewer {
         }
     }
     fn lock(&mut self) {
+        self.feedback = None;
+        self.delete_capture = None;
+        self.restore_feedback_path = None;
         self.sidecar_notice = None;
         self.cancel_crop(false);
         self.gallery_open_pending = false;
@@ -1764,6 +1936,19 @@ impl Viewer {
             self.config.favorites.retain(|x| *x != p)
         }
         self.save();
+        if !self.config.reduce_motion {
+            self.feedback = Some(Feedback {
+                kind: if value {
+                    motion::FeedbackKind::FavoriteAdded
+                } else {
+                    motion::FeedbackKind::FavoriteRemoved
+                },
+                started: Instant::now(),
+                frame: None,
+                backdrop: None,
+            });
+            self.ctx.request_repaint();
+        }
         let _ = self
             .library
             .tx
@@ -1822,6 +2007,17 @@ impl Viewer {
                     expires,
                 } => {
                     self.delete_pending = false;
+                    self.gallery.stage_deleted(&path);
+                    if let Some(frame) = self.delete_capture.take().filter(|f| {
+                        f.path == path && self.allowed(&path) && !self.config.reduce_motion
+                    }) {
+                        self.feedback = Some(Feedback {
+                            kind: motion::FeedbackKind::Discard,
+                            started: Instant::now(),
+                            frame: Some(frame),
+                            backdrop: None,
+                        });
+                    }
                     self.delete_notices.push(DeleteNotice {
                         id,
                         path: path.clone(),
@@ -1831,6 +2027,14 @@ impl Viewer {
                     });
                     if self.path.as_ref() == Some(&path) {
                         self.clear();
+                    } else if self.displayed_path.as_ref() == Some(&path) {
+                        // A newer load may already be in flight; discard only the old display.
+                        self.finish_transition();
+                        self.animation = None;
+                        self.displayed_path = None;
+                        self.displayed_pixels = None;
+                        self.photo = None;
+                        self.texture = None;
                     }
                     self.command(Command::StageDelete(path, self.deletion_roots()));
                     self.refresh_source_progress();
@@ -1838,8 +2042,17 @@ impl Viewer {
                 DeleteEvent::Restored { id, path } => {
                     self.delete_pending = false;
                     self.delete_notices.retain(|n| n.id != id);
+                    self.gallery.restore_deleted(&path);
+                    let return_to_photo = self.undo_generation.take() == Some(self.generation);
+                    self.restore_feedback_path =
+                        (return_to_photo && self.allowed(&path)).then(|| path.clone());
                     if self.allowed(&path) {
-                        self.command(Command::UndoDelete(path, self.deletion_roots()));
+                        let command = if return_to_photo {
+                            Command::UndoDelete(path, self.deletion_roots())
+                        } else {
+                            Command::UndoDeleteKeepingSelection(path, self.deletion_roots())
+                        };
+                        self.command(command);
                         self.refresh_source_progress();
                         self.status = "Fotka obnovena".into();
                     } else {
@@ -1850,7 +2063,8 @@ impl Viewer {
                     self.delete_notices.retain(|n| n.id != id);
                     self.config.favorites.retain(|p| !same_folder(p, &path));
                     self.save();
-                    self.command(Command::CommitDelete(path, self.deletion_roots()));
+                    self.command(Command::CommitDelete(path.clone(), self.deletion_roots()));
+                    self.gallery.restore_deleted(&path);
                     self.refresh_source_progress();
                 }
                 DeleteEvent::Error {
@@ -1861,6 +2075,18 @@ impl Viewer {
                 } => {
                     self.delete_pending = false;
                     self.busy = false;
+                    self.delete_capture = None;
+                    if self.displayed_path.as_ref() == Some(&path) && self.animation.is_none() {
+                        self.animation = Some(crate::animation::Stream::start(
+                            path.clone(),
+                            self.policy.clone(),
+                            self.ctx.clone(),
+                        ));
+                        self.animation_due = Instant::now();
+                    }
+                    if restored {
+                        self.gallery.restore_deleted(&path);
+                    }
                     if let Some(id) = id {
                         self.delete_notices.retain(|n| n.id != id);
                     }
@@ -2199,6 +2425,11 @@ impl Viewer {
                     } else {
                         None
                     };
+                    let restore_backdrop = if self.restore_feedback_path.as_ref() == Some(&r.path) {
+                        previous.clone()
+                    } else {
+                        None
+                    };
                     let opening = previous.is_none();
                     let animate = !self.config.reduce_motion
                         && changed
@@ -2239,6 +2470,20 @@ impl Viewer {
                         });
                     self.displayed_pixels = Some(p.pixels.clone());
                     self.photo = Some(p);
+                    if self
+                        .restore_feedback_path
+                        .take()
+                        .is_some_and(|path| path == r.path)
+                        && !self.config.reduce_motion
+                    {
+                        self.feedback = Some(Feedback {
+                            kind: motion::FeedbackKind::Restore,
+                            started: Instant::now(),
+                            frame: None,
+                            backdrop: restore_backdrop,
+                        });
+                        self.transition = None;
+                    }
                     self.animation = self.crop_session.is_none().then(|| {
                         crate::animation::Stream::start(
                             r.path.clone(),
@@ -2252,6 +2497,8 @@ impl Viewer {
                     self.slideshow_at = Instant::now();
                 }
                 Err(e) => {
+                    self.feedback = None;
+                    self.restore_feedback_path = None;
                     let crop_failed = self
                         .crop_session
                         .as_ref()
@@ -2272,6 +2519,7 @@ impl Viewer {
         }
     }
     fn navigate(&mut self, d: i64) {
+        self.restore_feedback_path = None;
         self.navigation_direction = if d < 0 { -1 } else { 1 };
         self.slideshow_at = Instant::now();
         if self.view.as_ref().is_some_and(|v| v.total > 0) {
@@ -2299,11 +2547,24 @@ impl Viewer {
                 .deletion
                 .tx
                 .send(crate::deletion::Command::Delete {
-                    path,
+                    path: path.clone(),
                     permanent: self.config.delete_permanently,
                 })
                 .is_ok()
         {
+            self.delete_capture =
+                self.texture
+                    .as_ref()
+                    .zip(self.photo.as_ref())
+                    .map(|(texture, photo)| PreviousFrame {
+                        texture: texture.clone(),
+                        original: photo.original,
+                        path,
+                        fit: self.fit,
+                        zoom: self.zoom,
+                        pan: self.pan,
+                    });
+            self.animation = None;
             self.delete_pending = true;
             self.busy = true;
         }
@@ -2391,6 +2652,7 @@ impl Viewer {
                 .is_ok()
         {
             self.delete_pending = true;
+            self.undo_generation = Some(self.generation);
         }
         ctx.request_repaint_after(Duration::from_millis(250));
     }
@@ -2481,6 +2743,7 @@ impl Viewer {
                 .is_ok()
         {
             self.delete_pending = true;
+            self.undo_generation = Some(self.generation);
         }
         if ctx.input(|i| {
             i.events.iter().any(|e| {
@@ -3014,7 +3277,7 @@ impl Viewer {
                     self.config.transition_ms = self.config.transition_ms.clamp(100, 1000);
                     motion_changed |= ui.add(egui::Slider::new(&mut self.config.transition_ms, 100..=1000).text("Délka přechodu (ms)")).changed();
                 });
-                if motion_changed { self.finish_transition(); self.save(); }
+                if motion_changed { self.finish_transition(); self.feedback = None; self.delete_capture = None; self.restore_feedback_path = None; self.save(); }
                 ui.separator();ui.heading("Mazání fotografií");
                 if ui.checkbox(&mut self.config.delete_permanently, "Mazat trvale (bez koše)").changed() { self.save(); }
                 ui.add(egui::Label::new("Delete odstraní fotku bez dotazu. Po dobu 10 sekund ji lze vrátit tlačítkem Zpět; pak se přesune do koše, nebo smaže trvale podle této volby. Pokud koš není dostupný, trvalé smazání čeká 30 sekund.").wrap());
@@ -3418,7 +3681,20 @@ impl eframe::App for Viewer {
             {
                 self.pan += r.drag_delta();
             }
-            let visible = !self.gallery.expanded && self.paint_photo(ui, photo_viewport);
+            let restoring = self.feedback.as_ref().is_some_and(|f| {
+                f.kind == motion::FeedbackKind::Restore
+                    && !motion::feedback_sample(
+                        f.kind,
+                        motion::elapsed_progress(
+                            f.started.elapsed(),
+                            motion::feedback_duration_ms(f.kind),
+                        ),
+                        self.config.reduce_motion,
+                    )
+                    .finished
+            });
+            let visible =
+                !self.gallery.expanded && !restoring && self.paint_photo(ui, photo_viewport);
             if !self.first_drawn && visible {
                 crate::startup_profile::mark("first_photo_paint_enqueued");
                 self.first_drawn = true;
@@ -3459,6 +3735,7 @@ impl eframe::App for Viewer {
                 Color32::from_gray(100),
             );
         }
+        self.paint_feedback(ui, photo_viewport);
         if self.photo.is_some()
             && self.crop_session.is_none()
             && !self.gallery.expanded
@@ -3673,13 +3950,130 @@ impl Drop for Viewer {
                 }
             }
         }
-        let _ = self.config.save();
+        let _ = self.config.save_to(&self.settings_path);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hidden_controls_keep_undo_visible_and_navigation_available() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("photos");
+        std::fs::create_dir(&root).unwrap();
+        for name in ["a.png", "b.png", "c.png"] {
+            image::RgbImage::from_pixel(2, 2, image::Rgb([20, 40, 60]))
+                .save(root.join(name))
+                .unwrap();
+        }
+        let ctx = egui::Context::default();
+        let policy = Arc::new(RwLock::new(privacy::PrivacySnapshot {
+            folders: vec![],
+            unlocked: false,
+        }));
+        let media = media::Worker::new(ctx.clone(), policy.clone());
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            String::new(),
+            None,
+            false,
+            Settings::default(),
+            policy,
+            media,
+            dir.path().join("profile").join("settings.json"),
+        );
+        app.open(root);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while (app.busy || app.view.is_none() || app.photo_in_flight) && Instant::now() < deadline {
+            app.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!app.busy);
+        assert!(app.photo.is_some());
+        app.overlay = false;
+        app.delete_notices.push(DeleteNotice {
+            id: 123,
+            path: app.path.clone().unwrap(),
+            expires: Instant::now() + Duration::from_secs(10),
+            permanent: false,
+            recycle_unavailable: false,
+        });
+        let before = app.path.clone();
+        app.navigate(1);
+        while (app.busy || app.photo_in_flight) && Instant::now() < deadline {
+            app.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_ne!(app.path, before);
+        assert!(!app.delete_pending);
+        assert_eq!(app.delete_notices.len(), 1);
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 600.0),
+                )),
+                ..Default::default()
+            },
+            |ui| app.delete_snackbar(ui.ctx()),
+        );
+        assert!(
+            !output.shapes.is_empty(),
+            "undo notice must paint when controls are hidden"
+        );
+        assert!(!app.overlay);
+        output.textures_delta.clear();
+        // Exercise the real stage worker against only these temporary files.
+        app.delete_notices.clear();
+        app.finish_transition();
+        let deleted = app.path.clone().unwrap();
+        app.delete_photo();
+        while (app.delete_pending
+            || app.busy
+            || app.photo_in_flight
+            || app.delete_notices.is_empty())
+            && Instant::now() < deadline
+        {
+            app.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!deleted.exists());
+        assert!(!app.delete_pending && !app.busy);
+        assert_eq!(app.delete_notices.len(), 1);
+        let after_delete = app.path.clone();
+        app.navigate(1);
+        while (app.busy || app.photo_in_flight) && Instant::now() < deadline {
+            app.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_ne!(app.path, after_delete);
+        assert_eq!(app.delete_notices.len(), 1);
+        app.feedback = Some(Feedback {
+            kind: motion::FeedbackKind::FavoriteAdded,
+            started: Instant::now(),
+            frame: None,
+            backdrop: None,
+        });
+        app.config.reduce_motion = true;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            app.paint_feedback(ui, ui.max_rect())
+        });
+        output.textures_delta.clear();
+        assert!(app.feedback.is_none());
+        app.feedback = Some(Feedback {
+            kind: motion::FeedbackKind::FavoriteAdded,
+            started: Instant::now(),
+            frame: None,
+            backdrop: None,
+        });
+        app.lock();
+        assert!(app.feedback.is_none());
+        assert!(app.delete_capture.is_none());
+        // Drop rolls the temporary staged file back; no commit or settings save.
+    }
+
     #[test]
     fn mixed_grid_requests_fresh_preview_even_when_strip_was_hidden() {
         use crate::gallery::Context;

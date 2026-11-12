@@ -332,6 +332,8 @@ pub struct State {
     thumbnails: Option<crate::thumbnails::Worker>,
     page: Option<Page>,
     requested: Option<(u64, u64)>,
+    tombstones: std::collections::HashSet<PathBuf>,
+    hidden_grid_indices: std::collections::HashSet<u64>,
     thumb_batch: Vec<(PathBuf, u32)>,
     textures: std::collections::HashMap<PathBuf, egui::TextureHandle>,
     placeholder: Option<egui::TextureHandle>,
@@ -369,6 +371,8 @@ impl Default for State {
             thumbnails: None,
             page: None,
             requested: None,
+            tombstones: Default::default(),
+            hidden_grid_indices: Default::default(),
             thumb_batch: vec![],
             textures: Default::default(),
             placeholder: None,
@@ -391,6 +395,18 @@ impl Default for State {
     }
 }
 impl State {
+    pub fn stage_deleted(&mut self, path: &PathBuf) {
+        self.tombstones.insert(path.clone());
+        if let Some(page) = &mut self.page {
+            page.items.retain(|item| &item.path != path);
+        }
+        self.textures.remove(path);
+        self.texture_sizes.remove(path);
+        self.thumb_batch.retain(|(p, _)| p != path);
+    }
+    pub fn restore_deleted(&mut self, path: &PathBuf) {
+        self.tombstones.remove(path);
+    }
     pub fn sync_policy(&mut self, policy: &Arc<RwLock<PrivacySnapshot>>) -> bool {
         let identity = policy.read().ok().map(|p| (p.unlocked, p.folders.clone()));
         if identity != self.policy_identity {
@@ -406,6 +422,7 @@ impl State {
     pub fn invalidate_release(&mut self) -> mpsc::Receiver<()> {
         self.generation = self.generation.wrapping_add(1);
         self.page = None;
+        self.hidden_grid_indices.clear();
         self.source = None;
         self.strip_offset = 0.0;
         self.strip_rect = None;
@@ -522,6 +539,7 @@ impl State {
             return;
         }
         self.generation = self.generation.wrapping_add(1);
+        self.hidden_grid_indices.clear();
         self.playback_grid = true;
         self.context = Context::Playback;
         self.playback_pending = true;
@@ -573,6 +591,11 @@ impl State {
         });
         for (n, photo) in photos.into_iter().enumerate() {
             let index = start + n as u64;
+            if self.tombstones.contains(&photo.path) {
+                self.hidden_grid_indices.insert(index);
+                continue;
+            }
+            self.hidden_grid_indices.remove(&index);
             page.items.retain(|item| item.index != index);
             page.items.push(Item {
                 index,
@@ -670,7 +693,9 @@ impl State {
                 if reply.generation != self.generation || reply.revision != self.revision {
                     continue;
                 }
-                if let Ok(page) = reply.result {
+                if let Ok(mut page) = reply.result {
+                    page.items
+                        .retain(|item| !self.tombstones.contains(&item.path));
                     self.error = None;
                     if self.recenter_current && page.current.is_some() {
                         self.selection = page.current;
@@ -960,7 +985,7 @@ impl State {
                                 let last = last.min(total);
                                 let start = first / PAGE_SIZE * PAGE_SIZE;
                                 if self.playback_grid {
-                                    let missing = (first..last.min(self.grid_known_end)).find(|index| !page.items.iter().any(|item| item.index == *index));
+                                    let missing = (first..last.min(self.grid_known_end)).find(|index| !self.hidden_grid_indices.contains(index) && !page.items.iter().any(|item| item.index == *index));
                                     self.grid_demand = missing.map(|index| index / PAGE_SIZE * PAGE_SIZE).or_else(|| {
                                         (!self.grid_complete && !self.grid_truncated && last.saturating_add(PAGE_SIZE) >= self.grid_known_end).then_some(self.grid_known_end)
                                     });
@@ -974,7 +999,7 @@ impl State {
                                 for item in page
                                     .items
                                     .iter()
-                                    .filter(|v| v.index >= first && v.index < last)
+                                    .filter(|v| v.index >= first && v.index < last && !self.tombstones.contains(&v.path))
                                     .take(MAX_VISIBLE_THUMBNAILS)
                                 {
                                     let (x, y) = if full {
@@ -1151,6 +1176,38 @@ mod tests {
     use super::*;
     use rusqlite::{Connection, params};
 
+    #[test]
+    fn staged_path_is_removed_from_all_visible_duplicates_and_survives_invalidation() {
+        let path = PathBuf::from("deleted.jpg");
+        let other = PathBuf::from("next.jpg");
+        let mut state = State::default();
+        let item = |index, path: PathBuf| Item {
+            index,
+            path,
+            root: None,
+            source_position: 0,
+            playback: None,
+        };
+        state.page = Some(Page {
+            generation: 0,
+            start: 0,
+            total: 3,
+            current: Some(0),
+            items: vec![
+                item(0, path.clone()),
+                item(1, other.clone()),
+                item(2, path.clone()),
+            ],
+            unavailable: 0,
+        });
+        state.stage_deleted(&path);
+        assert_eq!(state.page.as_ref().unwrap().items.len(), 1);
+        assert_eq!(state.page.as_ref().unwrap().items[0].path, other);
+        state.invalidate();
+        assert!(state.tombstones.contains(&path));
+        state.restore_deleted(&path);
+        assert!(!state.tombstones.contains(&path));
+    }
     fn encoded(name: &str) -> Vec<u8> {
         #[cfg(windows)]
         {

@@ -66,6 +66,75 @@ pub fn elapsed_progress(elapsed: Duration, ms: u64) -> f32 {
     (elapsed.as_secs_f64() / Duration::from_millis(ms).as_secs_f64()).clamp(0.0, 1.0) as f32
 }
 
+/// Short, non-interactive feedback independent of navigation transitions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FeedbackKind {
+    Discard,
+    Restore,
+    FavoriteAdded,
+    FavoriteRemoved,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FeedbackSample {
+    pub alpha: f32,
+    pub scale: f32,
+    /// Vertical displacement as a fraction of the photo viewport height.
+    pub offset_y: f32,
+    pub finished: bool,
+}
+
+pub const fn feedback_duration_ms(kind: FeedbackKind) -> u64 {
+    match kind {
+        FeedbackKind::Discard | FeedbackKind::FavoriteRemoved => 480,
+        FeedbackKind::Restore => 420,
+        FeedbackKind::FavoriteAdded => 680,
+    }
+}
+
+pub fn feedback_sample(kind: FeedbackKind, progress: f32, reduce_motion: bool) -> FeedbackSample {
+    let finished = reduce_motion || !progress.is_finite() || progress >= 1.0;
+    let t = if finished {
+        1.0
+    } else {
+        progress.clamp(0.0, 1.0)
+    };
+    let smooth = |v: f32| {
+        let v = v.clamp(0.0, 1.0);
+        v * v * (3.0 - 2.0 * v)
+    };
+    let (alpha, scale, offset_y) = match kind {
+        FeedbackKind::Discard | FeedbackKind::Restore => {
+            let travel = if kind == FeedbackKind::Restore {
+                1.0 - t
+            } else {
+                t
+            };
+            let depth = smooth(travel);
+            (1.0 - depth, 1.0 - 0.88 * depth, 0.65 * travel * travel)
+        }
+        FeedbackKind::FavoriteAdded => {
+            let alpha = smooth(t / 0.22) * (1.0 - smooth((t - 0.55) / 0.45));
+            let scale = if t < 0.32 {
+                0.55 + 0.63 * smooth(t / 0.32)
+            } else {
+                1.18 - 0.18 * smooth((t - 0.32) / 0.23)
+            };
+            (alpha, scale, 0.0)
+        }
+        FeedbackKind::FavoriteRemoved => {
+            let depth = smooth(t);
+            (1.0 - depth, 1.0 - 0.65 * depth, 0.32 * t * t)
+        }
+    };
+    FeedbackSample {
+        alpha,
+        scale,
+        offset_y,
+        finished,
+    }
+}
+
 /// Samples a transition. Smoothstep gives a gentle start and stop. Non-finite
 /// progress finishes safely; direction is normalized to the sign of navigation.
 pub fn sample(
@@ -129,6 +198,78 @@ pub fn sample(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discard_and_restore_are_inverse_and_depth_is_monotone() {
+        let mut previous = feedback_sample(FeedbackKind::Discard, 0.0, false);
+        assert_eq!(previous.alpha, 1.0);
+        assert_eq!(previous.scale, 1.0);
+        assert_eq!(previous.offset_y, 0.0);
+        for step in 1..=100 {
+            let t = step as f32 / 100.0;
+            let next = feedback_sample(FeedbackKind::Discard, t, false);
+            let back = feedback_sample(FeedbackKind::Restore, 1.0 - t, false);
+            assert!((next.alpha - back.alpha).abs() < 0.00001);
+            assert!((next.scale - back.scale).abs() < 0.00001);
+            assert!((next.offset_y - back.offset_y).abs() < 0.00001);
+            assert!(next.alpha <= previous.alpha && next.scale <= previous.scale);
+            assert!(next.offset_y >= previous.offset_y);
+            previous = next;
+        }
+        assert_eq!(previous.alpha, 0.0);
+        assert!(previous.finished);
+        let restored = feedback_sample(FeedbackKind::Restore, 1.0, false);
+        assert_eq!(
+            (restored.alpha, restored.scale, restored.offset_y),
+            (1.0, 1.0, 0.0)
+        );
+    }
+
+    #[test]
+    fn star_feedback_has_readable_peak_and_no_motion_after_completion() {
+        let appearing = feedback_sample(FeedbackKind::FavoriteAdded, 0.0, false);
+        let peak = feedback_sample(FeedbackKind::FavoriteAdded, 0.32, false);
+        assert_eq!(appearing.alpha, 0.0);
+        assert_eq!(peak.alpha, 1.0);
+        assert!(peak.scale > 1.0 && peak.scale > appearing.scale);
+        let falling = feedback_sample(FeedbackKind::FavoriteRemoved, 0.7, false);
+        assert!(falling.alpha < 1.0 && falling.scale < 1.0 && falling.offset_y > 0.0);
+        for kind in [FeedbackKind::FavoriteAdded, FeedbackKind::FavoriteRemoved] {
+            assert_eq!(feedback_sample(kind, 1.0, false).alpha, 0.0);
+        }
+    }
+
+    #[test]
+    fn feedback_is_bounded_and_reduced_motion_finishes_without_a_trail() {
+        for kind in [
+            FeedbackKind::Discard,
+            FeedbackKind::Restore,
+            FeedbackKind::FavoriteAdded,
+            FeedbackKind::FavoriteRemoved,
+        ] {
+            for t in [0.0, 0.1, 0.5, 0.9, 1.0] {
+                let value = feedback_sample(kind, t, false);
+                assert!((0.0..=1.0).contains(&value.alpha));
+                assert!((0.1..=1.2).contains(&value.scale));
+                assert!((0.0..=0.65).contains(&value.offset_y));
+                assert_eq!(
+                    feedback_sample(kind, t, true),
+                    feedback_sample(kind, 1.0, false)
+                );
+            }
+            for t in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                assert_eq!(
+                    feedback_sample(kind, t, false),
+                    feedback_sample(kind, 1.0, false)
+                );
+            }
+            assert_eq!(
+                feedback_sample(kind, -1.0, false),
+                feedback_sample(kind, 0.0, false)
+            );
+            assert!((100..=1000).contains(&feedback_duration_ms(kind)));
+        }
+    }
 
     #[test]
     fn endpoints_and_invalid_progress_finish_safely() {
