@@ -1,0 +1,1694 @@
+{
+  "checks": [
+    {
+      "name": "page and local art load",
+      "ok": true
+    },
+    {
+      "name": "one custom titlebar, no duplicate toolbar",
+      "ok": true
+    },
+    {
+      "name": "all app actions live in titlebar",
+      "ok": true
+    },
+    {
+      "name": "canonical lower dock groups",
+      "ok": true
+    },
+    {
+      "name": "single movable collection selector and grid toggle",
+      "ok": true
+    },
+    {
+      "name": "no demo mode controls",
+      "ok": true
+    },
+    {
+      "name": "titlebar window controls are demo notices",
+      "ok": true
+    },
+    {
+      "name": "no overflow 1440 window",
+      "ok": true,
+      "scroll": 1440,
+      "client": 1440,
+      "stage": 1351.625,
+      "title": {
+        "x": 44.1875,
+        "y": 214.8125,
+        "width": 1351.625,
+        "height": 56,
+        "top": 214.8125,
+        "right": 1395.8125,
+        "bottom": 270.8125,
+        "left": 44.1875
+      },
+      "actions": {
+        "x": 202.28125,
+        "y": 221.3125,
+        "width": 336.703125,
+        "height": 42,
+        "top": 221.3125,
+        "right": 538.984375,
+        "bottom": 263.3125,
+        "left": 202.28125
+      },
+      "window": {
+        "x": 1267.8125,
+        "y": 222.3125,
+        "width": 120,
+        "height": 40,
+        "top": 222.3125,
+        "right": 1387.8125,
+        "bottom": 262.3125,
+        "left": 1267.8125
+      }
+    },
+    {
+      "name": "titlebar controls fit 1440 window",
+      "ok": true,
+      "actions": {
+        "x": 202.28125,
+        "y": 221.3125,
+        "width": 336.703125,
+        "height": 42,
+        "top": 221.3125,
+        "right": 538.984375,
+        "bottom": 263.3125,
+        "left": 202.28125
+      },
+      "window": {
+        "x": 1267.8125,
+        "y": 222.3125,
+        "width": 120,
+        "height": 40,
+        "top": 222.3125,
+        "right": 1387.8125,
+        "bottom": 262.3125,
+        "left": 1267.8125
+      },
+      "title": {
+        "x": 44.1875,
+        "y": 214.8125,
+        "width": 1351.625,
+        "height": 56,
+        "top": 214.8125,
+        "right": 1395.8125,
+        "bottom": 270.8125,
+        "left": 44.1875
+      }
+    },
+    {
+      "name": "window photo begins below titlebar",
+      "ok": true,
+      "title": {
+        "x": 44.1875,
+        "y": 214.8125,
+        "width": 1351.625,
+        "height": 56
+      },
+      "scene": {
+        "x": 44.1875,
+        "y": 270.8125,
+        "width": 1351.625,
+        "height": 522
+      }
+    },
+    {
+      "name": "edit menu opens with canonical groups",
+      "ok": true
+    },
+    {
+      "name": "editMenu anchored to edit",
+      "ok": true,
+      "expectedLeft": 249.375,
+      "actualLeft": 249.375,
+      "expectedTop": 56.5,
+      "actualTop": 56.5,
+      "menuWidth": 274,
+      "stageWidth": 1351.625
+    },
+    {
+      "name": "rotate action gives feedback",
+      "ok": true
+    },
+    {
+      "name": "rename action gives feedback",
+      "ok": true
+    },
+    {
+      "name": "move action gives feedback",
+      "ok": true
+    },
+    {
+      "name": "delete has undo affordance",
+      "ok": true
+    },
+    {
+      "name": "more menu opens expected actions",
+      "ok": true
+    },
+    {
+      "name": "moreMenu anchored to more",
+      "ok": true,
+      "expectedLeft": 450.796875,
+      "actualLeft": 450.796875,
+      "expectedTop": 56.5,
+      "actualTop": 56.5,
+      "menuWidth": 274,
+      "stageWidth": 1351.625
+    },
+    {
+      "name": "image info opens and close restores focus",
+      "ok": true
+    },
+    {
+      "name": "info close restores More focus",
+      "ok": true
+    },
+    {
+      "name": "shortcut help content opens",
+      "ok": true
+    },
+    {
+      "name": "Escape closes info and restores focus",
+      "ok": true
+    },
+    {
+      "name": "open-with menu action",
+      "ok": true
+    },
+    {
+      "name": "copy menu action",
+      "ok": true
+    },
+    {
+      "name": "settings opens from More menu",
+      "ok": true
+    },
+    {
+      "name": "settings close returns to More trigger",
+      "ok": true
+    },
+    {
+      "name": "hide UI reveals re-entry control",
+      "ok": true
+    },
+    {
+      "name": "re-entry restores titlebar",
+      "ok": true
+    },
+    {
+      "name": "source selector changes strip and grid source",
+      "ok": true
+    },
+    {
+      "name": "gallery moves single controls into grid",
+      "ok": true
+    },
+    {
+      "name": "grid dropdown changes same strip/grid collection",
+      "ok": true
+    },
+    {
+      "name": "grid controls return to strip, still unique",
+      "ok": true,
+      "previousParent": ""
+    },
+    {
+      "name": "slideshow remains nonmodal",
+      "ok": true
+    },
+    {
+      "name": "slideshow pin in wide window",
+      "ok": true
+    },
+    {
+      "name": "playback starts from panel",
+      "ok": true
+    },
+    {
+      "name": "pause syncs between panel and dock",
+      "ok": true
+    },
+    {
+      "name": "slideshow Escape restores focus",
+      "ok": true
+    },
+    {
+      "name": "fullscreen toggle updates state",
+      "ok": true
+    },
+    {
+      "name": "crop from edit menu opens and returns focus to edit on cancel",
+      "ok": true
+    },
+    {
+      "name": "crop keyboard handle changes crop",
+      "ok": true,
+      "before": "1344 × 800 px · x 128, y 100",
+      "after": "1334 × 800 px · x 128, y 100"
+    },
+    {
+      "name": "crop aspect ratio 3:2",
+      "ok": true,
+      "ar": "1334 × 889 px · x 128, y 100",
+      "ratio": 1.500562429696288
+    },
+    {
+      "name": "crop Escape returns to edit trigger",
+      "ok": true
+    },
+    {
+      "name": "stage keyboard advances photo",
+      "ok": true
+    },
+    {
+      "name": "stage keyboard toggles playback",
+      "ok": true
+    },
+    {
+      "name": "no overflow 1440 window",
+      "ok": true,
+      "scroll": 1440,
+      "client": 1440,
+      "stage": 1351.625,
+      "title": {
+        "x": 44.1875,
+        "y": 109.8125,
+        "width": 1351.625,
+        "height": 56,
+        "top": 109.8125,
+        "right": 1395.8125,
+        "bottom": 165.8125,
+        "left": 44.1875
+      },
+      "actions": {
+        "x": 202.28125,
+        "y": 116.3125,
+        "width": 336.703125,
+        "height": 42,
+        "top": 116.3125,
+        "right": 538.984375,
+        "bottom": 158.3125,
+        "left": 202.28125
+      },
+      "window": {
+        "x": 1267.8125,
+        "y": 117.3125,
+        "width": 120,
+        "height": 40,
+        "top": 117.3125,
+        "right": 1387.8125,
+        "bottom": 157.3125,
+        "left": 1267.8125
+      }
+    },
+    {
+      "name": "titlebar controls fit 1440 window",
+      "ok": true,
+      "actions": {
+        "x": 202.28125,
+        "y": 116.3125,
+        "width": 336.703125,
+        "height": 42,
+        "top": 116.3125,
+        "right": 538.984375,
+        "bottom": 158.3125,
+        "left": 202.28125
+      },
+      "window": {
+        "x": 1267.8125,
+        "y": 117.3125,
+        "width": 120,
+        "height": 40,
+        "top": 117.3125,
+        "right": 1387.8125,
+        "bottom": 157.3125,
+        "left": 1267.8125
+      },
+      "title": {
+        "x": 44.1875,
+        "y": 109.8125,
+        "width": 1351.625,
+        "height": 56,
+        "top": 109.8125,
+        "right": 1395.8125,
+        "bottom": 165.8125,
+        "left": 44.1875
+      }
+    },
+    {
+      "name": "editMenu anchored to edit",
+      "ok": true,
+      "expectedLeft": 249.375,
+      "actualLeft": 249.375,
+      "expectedTop": 56.5,
+      "actualTop": 56.5,
+      "menuWidth": 274,
+      "stageWidth": 1351.625
+    },
+    {
+      "name": "moreMenu anchored to more",
+      "ok": true,
+      "expectedLeft": 450.796875,
+      "actualLeft": 450.796875,
+      "expectedTop": 56.5,
+      "actualTop": 56.5,
+      "menuWidth": 274,
+      "stageWidth": 1351.625
+    },
+    {
+      "name": "no overflow 1440 slideshow panel",
+      "ok": true,
+      "scroll": 1440,
+      "client": 1440,
+      "stage": 1351.625,
+      "title": {
+        "x": 44.1875,
+        "y": 109.8125,
+        "width": 1351.625,
+        "height": 56,
+        "top": 109.8125,
+        "right": 1395.8125,
+        "bottom": 165.8125,
+        "left": 44.1875
+      },
+      "actions": {
+        "x": 202.28125,
+        "y": 116.3125,
+        "width": 336.703125,
+        "height": 42,
+        "top": 116.3125,
+        "right": 538.984375,
+        "bottom": 158.3125,
+        "left": 202.28125
+      },
+      "window": {
+        "x": 1267.8125,
+        "y": 117.3125,
+        "width": 120,
+        "height": 40,
+        "top": 117.3125,
+        "right": 1387.8125,
+        "bottom": 157.3125,
+        "left": 1267.8125
+      }
+    },
+    {
+      "name": "titlebar controls fit 1440 slideshow panel",
+      "ok": true,
+      "actions": {
+        "x": 202.28125,
+        "y": 116.3125,
+        "width": 336.703125,
+        "height": 42,
+        "top": 116.3125,
+        "right": 538.984375,
+        "bottom": 158.3125,
+        "left": 202.28125
+      },
+      "window": {
+        "x": 1267.8125,
+        "y": 117.3125,
+        "width": 120,
+        "height": 40,
+        "top": 117.3125,
+        "right": 1387.8125,
+        "bottom": 157.3125,
+        "left": 1267.8125
+      },
+      "title": {
+        "x": 44.1875,
+        "y": 109.8125,
+        "width": 1351.625,
+        "height": 56,
+        "top": 109.8125,
+        "right": 1395.8125,
+        "bottom": 165.8125,
+        "left": 44.1875
+      }
+    },
+    {
+      "name": "no overflow 1440 pinned panel",
+      "ok": true,
+      "scroll": 1440,
+      "client": 1440,
+      "stage": 1351.625,
+      "title": {
+        "x": 44.1875,
+        "y": -109.1875,
+        "width": 1351.625,
+        "height": 56,
+        "top": -109.1875,
+        "right": 1395.8125,
+        "bottom": -53.1875,
+        "left": 44.1875
+      },
+      "actions": {
+        "x": 202.28125,
+        "y": -102.6875,
+        "width": 336.703125,
+        "height": 42,
+        "top": -102.6875,
+        "right": 538.984375,
+        "bottom": -60.6875,
+        "left": 202.28125
+      },
+      "window": {
+        "x": 1267.8125,
+        "y": -101.6875,
+        "width": 120,
+        "height": 40,
+        "top": -101.6875,
+        "right": 1387.8125,
+        "bottom": -61.6875,
+        "left": 1267.8125
+      }
+    },
+    {
+      "name": "titlebar controls fit 1440 pinned panel",
+      "ok": true,
+      "actions": {
+        "x": 202.28125,
+        "y": -102.6875,
+        "width": 336.703125,
+        "height": 42,
+        "top": -102.6875,
+        "right": 538.984375,
+        "bottom": -60.6875,
+        "left": 202.28125
+      },
+      "window": {
+        "x": 1267.8125,
+        "y": -101.6875,
+        "width": 120,
+        "height": 40,
+        "top": -101.6875,
+        "right": 1387.8125,
+        "bottom": -61.6875,
+        "left": 1267.8125
+      },
+      "title": {
+        "x": 44.1875,
+        "y": -109.1875,
+        "width": 1351.625,
+        "height": 56,
+        "top": -109.1875,
+        "right": 1395.8125,
+        "bottom": -53.1875,
+        "left": 44.1875
+      }
+    },
+    {
+      "name": "no overflow 1440 fullscreen",
+      "ok": true,
+      "scroll": 1440,
+      "client": 1440,
+      "stage": 1351.625,
+      "title": {
+        "x": 58.1875,
+        "y": -71.1875,
+        "width": 1323.625,
+        "height": 52,
+        "top": -71.1875,
+        "right": 1381.8125,
+        "bottom": -19.1875,
+        "left": 58.1875
+      },
+      "actions": {
+        "x": 217.28125,
+        "y": -66.1875,
+        "width": 336.703125,
+        "height": 42,
+        "top": -66.1875,
+        "right": 553.984375,
+        "bottom": -24.1875,
+        "left": 217.28125
+      },
+      "window": {
+        "x": 1252.8125,
+        "y": -65.1875,
+        "width": 120,
+        "height": 40,
+        "top": -65.1875,
+        "right": 1372.8125,
+        "bottom": -25.1875,
+        "left": 1252.8125
+      }
+    },
+    {
+      "name": "titlebar controls fit 1440 fullscreen",
+      "ok": true,
+      "actions": {
+        "x": 217.28125,
+        "y": -66.1875,
+        "width": 336.703125,
+        "height": 42,
+        "top": -66.1875,
+        "right": 553.984375,
+        "bottom": -24.1875,
+        "left": 217.28125
+      },
+      "window": {
+        "x": 1252.8125,
+        "y": -65.1875,
+        "width": 120,
+        "height": 40,
+        "top": -65.1875,
+        "right": 1372.8125,
+        "bottom": -25.1875,
+        "left": 1252.8125
+      },
+      "title": {
+        "x": 58.1875,
+        "y": -71.1875,
+        "width": 1323.625,
+        "height": 52,
+        "top": -71.1875,
+        "right": 1381.8125,
+        "bottom": -19.1875,
+        "left": 58.1875
+      }
+    },
+    {
+      "name": "no overflow 1440 crop",
+      "ok": true,
+      "scroll": 1440,
+      "client": 1440,
+      "stage": 1351.625,
+      "title": {
+        "x": 44.1875,
+        "y": 214.8125,
+        "width": 1351.625,
+        "height": 56,
+        "top": 214.8125,
+        "right": 1395.8125,
+        "bottom": 270.8125,
+        "left": 44.1875
+      },
+      "actions": {
+        "x": 202.28125,
+        "y": 221.3125,
+        "width": 336.703125,
+        "height": 42,
+        "top": 221.3125,
+        "right": 538.984375,
+        "bottom": 263.3125,
+        "left": 202.28125
+      },
+      "window": {
+        "x": 1267.8125,
+        "y": 222.3125,
+        "width": 120,
+        "height": 40,
+        "top": 222.3125,
+        "right": 1387.8125,
+        "bottom": 262.3125,
+        "left": 1267.8125
+      }
+    },
+    {
+      "name": "titlebar controls fit 1440 crop",
+      "ok": true,
+      "actions": {
+        "x": 202.28125,
+        "y": 221.3125,
+        "width": 336.703125,
+        "height": 42,
+        "top": 221.3125,
+        "right": 538.984375,
+        "bottom": 263.3125,
+        "left": 202.28125
+      },
+      "window": {
+        "x": 1267.8125,
+        "y": 222.3125,
+        "width": 120,
+        "height": 40,
+        "top": 222.3125,
+        "right": 1387.8125,
+        "bottom": 262.3125,
+        "left": 1267.8125
+      },
+      "title": {
+        "x": 44.1875,
+        "y": 214.8125,
+        "width": 1351.625,
+        "height": 56,
+        "top": 214.8125,
+        "right": 1395.8125,
+        "bottom": 270.8125,
+        "left": 44.1875
+      }
+    },
+    {
+      "name": "no overflow 850 window",
+      "ok": true,
+      "scroll": 850,
+      "client": 850,
+      "stage": 797,
+      "title": {
+        "x": 26.5,
+        "y": 187.421875,
+        "width": 797,
+        "height": 56,
+        "top": 187.421875,
+        "right": 823.5,
+        "bottom": 243.421875,
+        "left": 26.5
+      },
+      "actions": {
+        "x": 71.5,
+        "y": 193.921875,
+        "width": 336.703125,
+        "height": 42,
+        "top": 193.921875,
+        "right": 408.203125,
+        "bottom": 235.921875,
+        "left": 71.5
+      },
+      "window": {
+        "x": 695.5,
+        "y": 194.921875,
+        "width": 120,
+        "height": 40,
+        "top": 194.921875,
+        "right": 815.5,
+        "bottom": 234.921875,
+        "left": 695.5
+      }
+    },
+    {
+      "name": "titlebar controls fit 850 window",
+      "ok": true,
+      "actions": {
+        "x": 71.5,
+        "y": 193.921875,
+        "width": 336.703125,
+        "height": 42,
+        "top": 193.921875,
+        "right": 408.203125,
+        "bottom": 235.921875,
+        "left": 71.5
+      },
+      "window": {
+        "x": 695.5,
+        "y": 194.921875,
+        "width": 120,
+        "height": 40,
+        "top": 194.921875,
+        "right": 815.5,
+        "bottom": 234.921875,
+        "left": 695.5
+      },
+      "title": {
+        "x": 26.5,
+        "y": 187.421875,
+        "width": 797,
+        "height": 56,
+        "top": 187.421875,
+        "right": 823.5,
+        "bottom": 243.421875,
+        "left": 26.5
+      }
+    },
+    {
+      "name": "editMenu anchored to edit",
+      "ok": true,
+      "expectedLeft": 136.28125,
+      "actualLeft": 136.28125,
+      "expectedTop": 56.5,
+      "actualTop": 56.5,
+      "menuWidth": 274,
+      "stageWidth": 797
+    },
+    {
+      "name": "moreMenu anchored to more",
+      "ok": true,
+      "expectedLeft": 337.703125,
+      "actualLeft": 337.703125,
+      "expectedTop": 56.5,
+      "actualTop": 56.5,
+      "menuWidth": 274,
+      "stageWidth": 797
+    },
+    {
+      "name": "no overflow 850 slideshow panel",
+      "ok": true,
+      "scroll": 850,
+      "client": 850,
+      "stage": 797,
+      "title": {
+        "x": 26.5,
+        "y": 187.421875,
+        "width": 797,
+        "height": 56,
+        "top": 187.421875,
+        "right": 823.5,
+        "bottom": 243.421875,
+        "left": 26.5
+      },
+      "actions": {
+        "x": 71.5,
+        "y": 193.921875,
+        "width": 336.703125,
+        "height": 42,
+        "top": 193.921875,
+        "right": 408.203125,
+        "bottom": 235.921875,
+        "left": 71.5
+      },
+      "window": {
+        "x": 695.5,
+        "y": 194.921875,
+        "width": 120,
+        "height": 40,
+        "top": 194.921875,
+        "right": 815.5,
+        "bottom": 234.921875,
+        "left": 695.5
+      }
+    },
+    {
+      "name": "titlebar controls fit 850 slideshow panel",
+      "ok": true,
+      "actions": {
+        "x": 71.5,
+        "y": 193.921875,
+        "width": 336.703125,
+        "height": 42,
+        "top": 193.921875,
+        "right": 408.203125,
+        "bottom": 235.921875,
+        "left": 71.5
+      },
+      "window": {
+        "x": 695.5,
+        "y": 194.921875,
+        "width": 120,
+        "height": 40,
+        "top": 194.921875,
+        "right": 815.5,
+        "bottom": 234.921875,
+        "left": 695.5
+      },
+      "title": {
+        "x": 26.5,
+        "y": 187.421875,
+        "width": 797,
+        "height": 56,
+        "top": 187.421875,
+        "right": 823.5,
+        "bottom": 243.421875,
+        "left": 26.5
+      }
+    },
+    {
+      "name": "no overflow 850 pinned panel",
+      "ok": true,
+      "scroll": 850,
+      "client": 850,
+      "stage": 797,
+      "title": {
+        "x": 26.5,
+        "y": -109.578125,
+        "width": 797,
+        "height": 56,
+        "top": -109.578125,
+        "right": 823.5,
+        "bottom": -53.578125,
+        "left": 26.5
+      },
+      "actions": {
+        "x": 71.5,
+        "y": -103.078125,
+        "width": 336.703125,
+        "height": 42,
+        "top": -103.078125,
+        "right": 408.203125,
+        "bottom": -61.078125,
+        "left": 71.5
+      },
+      "window": {
+        "x": 695.5,
+        "y": -102.078125,
+        "width": 120,
+        "height": 40,
+        "top": -102.078125,
+        "right": 815.5,
+        "bottom": -62.078125,
+        "left": 695.5
+      }
+    },
+    {
+      "name": "titlebar controls fit 850 pinned panel",
+      "ok": true,
+      "actions": {
+        "x": 71.5,
+        "y": -103.078125,
+        "width": 336.703125,
+        "height": 42,
+        "top": -103.078125,
+        "right": 408.203125,
+        "bottom": -61.078125,
+        "left": 71.5
+      },
+      "window": {
+        "x": 695.5,
+        "y": -102.078125,
+        "width": 120,
+        "height": 40,
+        "top": -102.078125,
+        "right": 815.5,
+        "bottom": -62.078125,
+        "left": 695.5
+      },
+      "title": {
+        "x": 26.5,
+        "y": -109.578125,
+        "width": 797,
+        "height": 56,
+        "top": -109.578125,
+        "right": 823.5,
+        "bottom": -53.578125,
+        "left": 26.5
+      }
+    },
+    {
+      "name": "no overflow 850 fullscreen",
+      "ok": true,
+      "scroll": 850,
+      "client": 850,
+      "stage": 797,
+      "title": {
+        "x": 40.5,
+        "y": -71.578125,
+        "width": 769,
+        "height": 52,
+        "top": -71.578125,
+        "right": 809.5,
+        "bottom": -19.578125,
+        "left": 40.5
+      },
+      "actions": {
+        "x": 86.5,
+        "y": -66.578125,
+        "width": 336.703125,
+        "height": 42,
+        "top": -66.578125,
+        "right": 423.203125,
+        "bottom": -24.578125,
+        "left": 86.5
+      },
+      "window": {
+        "x": 680.5,
+        "y": -65.578125,
+        "width": 120,
+        "height": 40,
+        "top": -65.578125,
+        "right": 800.5,
+        "bottom": -25.578125,
+        "left": 680.5
+      }
+    },
+    {
+      "name": "titlebar controls fit 850 fullscreen",
+      "ok": true,
+      "actions": {
+        "x": 86.5,
+        "y": -66.578125,
+        "width": 336.703125,
+        "height": 42,
+        "top": -66.578125,
+        "right": 423.203125,
+        "bottom": -24.578125,
+        "left": 86.5
+      },
+      "window": {
+        "x": 680.5,
+        "y": -65.578125,
+        "width": 120,
+        "height": 40,
+        "top": -65.578125,
+        "right": 800.5,
+        "bottom": -25.578125,
+        "left": 680.5
+      },
+      "title": {
+        "x": 40.5,
+        "y": -71.578125,
+        "width": 769,
+        "height": 52,
+        "top": -71.578125,
+        "right": 809.5,
+        "bottom": -19.578125,
+        "left": 40.5
+      }
+    },
+    {
+      "name": "no overflow 850 crop",
+      "ok": true,
+      "scroll": 850,
+      "client": 850,
+      "stage": 797,
+      "title": {
+        "x": 26.5,
+        "y": 187.421875,
+        "width": 797,
+        "height": 56,
+        "top": 187.421875,
+        "right": 823.5,
+        "bottom": 243.421875,
+        "left": 26.5
+      },
+      "actions": {
+        "x": 71.5,
+        "y": 193.921875,
+        "width": 336.703125,
+        "height": 42,
+        "top": 193.921875,
+        "right": 408.203125,
+        "bottom": 235.921875,
+        "left": 71.5
+      },
+      "window": {
+        "x": 695.5,
+        "y": 194.921875,
+        "width": 120,
+        "height": 40,
+        "top": 194.921875,
+        "right": 815.5,
+        "bottom": 234.921875,
+        "left": 695.5
+      }
+    },
+    {
+      "name": "titlebar controls fit 850 crop",
+      "ok": true,
+      "actions": {
+        "x": 71.5,
+        "y": 193.921875,
+        "width": 336.703125,
+        "height": 42,
+        "top": 193.921875,
+        "right": 408.203125,
+        "bottom": 235.921875,
+        "left": 71.5
+      },
+      "window": {
+        "x": 695.5,
+        "y": 194.921875,
+        "width": 120,
+        "height": 40,
+        "top": 194.921875,
+        "right": 815.5,
+        "bottom": 234.921875,
+        "left": 695.5
+      },
+      "title": {
+        "x": 26.5,
+        "y": 187.421875,
+        "width": 797,
+        "height": 56,
+        "top": 187.421875,
+        "right": 823.5,
+        "bottom": 243.421875,
+        "left": 26.5
+      }
+    },
+    {
+      "name": "no overflow 390 window",
+      "ok": true,
+      "scroll": 390,
+      "client": 390,
+      "stage": 366,
+      "title": {
+        "x": 12,
+        "y": 241.953125,
+        "width": 366,
+        "height": 52,
+        "top": 241.953125,
+        "right": 378,
+        "bottom": 293.953125,
+        "left": 12
+      },
+      "actions": {
+        "x": 43,
+        "y": 247.453125,
+        "width": 140,
+        "height": 40,
+        "top": 247.453125,
+        "right": 183,
+        "bottom": 287.453125,
+        "left": 43
+      },
+      "window": {
+        "x": 282,
+        "y": 248.453125,
+        "width": 90,
+        "height": 38,
+        "top": 248.453125,
+        "right": 372,
+        "bottom": 286.453125,
+        "left": 282
+      }
+    },
+    {
+      "name": "titlebar controls fit 390 window",
+      "ok": true,
+      "actions": {
+        "x": 43,
+        "y": 247.453125,
+        "width": 140,
+        "height": 40,
+        "top": 247.453125,
+        "right": 183,
+        "bottom": 287.453125,
+        "left": 43
+      },
+      "window": {
+        "x": 282,
+        "y": 248.453125,
+        "width": 90,
+        "height": 38,
+        "top": 248.453125,
+        "right": 372,
+        "bottom": 286.453125,
+        "left": 282
+      },
+      "title": {
+        "x": 12,
+        "y": 241.953125,
+        "width": 366,
+        "height": 52,
+        "top": 241.953125,
+        "right": 378,
+        "bottom": 293.953125,
+        "left": 12
+      }
+    },
+    {
+      "name": "editMenu anchored to edit",
+      "ok": true,
+      "expectedLeft": 66,
+      "actualLeft": 66,
+      "expectedTop": 53.5,
+      "actualTop": 53.5,
+      "menuWidth": 274,
+      "stageWidth": 366
+    },
+    {
+      "name": "moreMenu anchored to more",
+      "ok": true,
+      "expectedLeft": 80,
+      "actualLeft": 80,
+      "expectedTop": 53.5,
+      "actualTop": 53.5,
+      "menuWidth": 274,
+      "stageWidth": 366
+    },
+    {
+      "name": "no overflow 390 slideshow panel",
+      "ok": true,
+      "scroll": 390,
+      "client": 390,
+      "stage": 366,
+      "title": {
+        "x": 12,
+        "y": 241.953125,
+        "width": 366,
+        "height": 52,
+        "top": 241.953125,
+        "right": 378,
+        "bottom": 293.953125,
+        "left": 12
+      },
+      "actions": {
+        "x": 43,
+        "y": 247.453125,
+        "width": 140,
+        "height": 40,
+        "top": 247.453125,
+        "right": 183,
+        "bottom": 287.453125,
+        "left": 43
+      },
+      "window": {
+        "x": 282,
+        "y": 248.453125,
+        "width": 90,
+        "height": 38,
+        "top": 248.453125,
+        "right": 372,
+        "bottom": 286.453125,
+        "left": 282
+      }
+    },
+    {
+      "name": "titlebar controls fit 390 slideshow panel",
+      "ok": true,
+      "actions": {
+        "x": 43,
+        "y": 247.453125,
+        "width": 140,
+        "height": 40,
+        "top": 247.453125,
+        "right": 183,
+        "bottom": 287.453125,
+        "left": 43
+      },
+      "window": {
+        "x": 282,
+        "y": 248.453125,
+        "width": 90,
+        "height": 38,
+        "top": 248.453125,
+        "right": 372,
+        "bottom": 286.453125,
+        "left": 282
+      },
+      "title": {
+        "x": 12,
+        "y": 241.953125,
+        "width": 366,
+        "height": 52,
+        "top": 241.953125,
+        "right": 378,
+        "bottom": 293.953125,
+        "left": 12
+      }
+    },
+    {
+      "name": "mobile/tablet uses unpinned bottom sheet 390",
+      "ok": true
+    },
+    {
+      "name": "no overflow 390 fullscreen",
+      "ok": true,
+      "scroll": 390,
+      "client": 390,
+      "stage": 366,
+      "title": {
+        "x": 19,
+        "y": 147.953125,
+        "width": 352,
+        "height": 48,
+        "top": 147.953125,
+        "right": 371,
+        "bottom": 195.953125,
+        "left": 19
+      },
+      "actions": {
+        "x": 51,
+        "y": 151.953125,
+        "width": 140,
+        "height": 40,
+        "top": 151.953125,
+        "right": 191,
+        "bottom": 191.953125,
+        "left": 51
+      },
+      "window": {
+        "x": 274,
+        "y": 152.953125,
+        "width": 90,
+        "height": 38,
+        "top": 152.953125,
+        "right": 364,
+        "bottom": 190.953125,
+        "left": 274
+      }
+    },
+    {
+      "name": "titlebar controls fit 390 fullscreen",
+      "ok": true,
+      "actions": {
+        "x": 51,
+        "y": 151.953125,
+        "width": 140,
+        "height": 40,
+        "top": 151.953125,
+        "right": 191,
+        "bottom": 191.953125,
+        "left": 51
+      },
+      "window": {
+        "x": 274,
+        "y": 152.953125,
+        "width": 90,
+        "height": 38,
+        "top": 152.953125,
+        "right": 364,
+        "bottom": 190.953125,
+        "left": 274
+      },
+      "title": {
+        "x": 19,
+        "y": 147.953125,
+        "width": 352,
+        "height": 48,
+        "top": 147.953125,
+        "right": 371,
+        "bottom": 195.953125,
+        "left": 19
+      }
+    },
+    {
+      "name": "no overflow 390 crop",
+      "ok": true,
+      "scroll": 390,
+      "client": 390,
+      "stage": 366,
+      "title": {
+        "x": 12,
+        "y": 139.953125,
+        "width": 366,
+        "height": 52,
+        "top": 139.953125,
+        "right": 378,
+        "bottom": 191.953125,
+        "left": 12
+      },
+      "actions": {
+        "x": 43,
+        "y": 145.453125,
+        "width": 140,
+        "height": 40,
+        "top": 145.453125,
+        "right": 183,
+        "bottom": 185.453125,
+        "left": 43
+      },
+      "window": {
+        "x": 282,
+        "y": 146.453125,
+        "width": 90,
+        "height": 38,
+        "top": 146.453125,
+        "right": 372,
+        "bottom": 184.453125,
+        "left": 282
+      }
+    },
+    {
+      "name": "titlebar controls fit 390 crop",
+      "ok": true,
+      "actions": {
+        "x": 43,
+        "y": 145.453125,
+        "width": 140,
+        "height": 40,
+        "top": 145.453125,
+        "right": 183,
+        "bottom": 185.453125,
+        "left": 43
+      },
+      "window": {
+        "x": 282,
+        "y": 146.453125,
+        "width": 90,
+        "height": 38,
+        "top": 146.453125,
+        "right": 372,
+        "bottom": 184.453125,
+        "left": 282
+      },
+      "title": {
+        "x": 12,
+        "y": 139.953125,
+        "width": 366,
+        "height": 52,
+        "top": 139.953125,
+        "right": 378,
+        "bottom": 191.953125,
+        "left": 12
+      }
+    },
+    {
+      "name": "no overflow 320 window",
+      "ok": true,
+      "scroll": 320,
+      "client": 320,
+      "stage": 296,
+      "title": {
+        "x": 12,
+        "y": 193.40625,
+        "width": 296,
+        "height": 52,
+        "top": 193.40625,
+        "right": 308,
+        "bottom": 245.40625,
+        "left": 12
+      },
+      "actions": {
+        "x": 41,
+        "y": 198.90625,
+        "width": 140,
+        "height": 40,
+        "top": 198.90625,
+        "right": 181,
+        "bottom": 238.90625,
+        "left": 41
+      },
+      "window": {
+        "x": 221,
+        "y": 199.90625,
+        "width": 81,
+        "height": 38,
+        "top": 199.90625,
+        "right": 302,
+        "bottom": 237.90625,
+        "left": 221
+      }
+    },
+    {
+      "name": "titlebar controls fit 320 window",
+      "ok": true,
+      "actions": {
+        "x": 41,
+        "y": 198.90625,
+        "width": 140,
+        "height": 40,
+        "top": 198.90625,
+        "right": 181,
+        "bottom": 238.90625,
+        "left": 41
+      },
+      "window": {
+        "x": 221,
+        "y": 199.90625,
+        "width": 81,
+        "height": 38,
+        "top": 199.90625,
+        "right": 302,
+        "bottom": 237.90625,
+        "left": 221
+      },
+      "title": {
+        "x": 12,
+        "y": 193.40625,
+        "width": 296,
+        "height": 52,
+        "top": 193.40625,
+        "right": 308,
+        "bottom": 245.40625,
+        "left": 12
+      }
+    },
+    {
+      "name": "editMenu anchored to edit",
+      "ok": true,
+      "expectedLeft": 12,
+      "actualLeft": 12,
+      "expectedTop": 53.5,
+      "actualTop": 53.5,
+      "menuWidth": 272,
+      "stageWidth": 296
+    },
+    {
+      "name": "moreMenu anchored to more",
+      "ok": true,
+      "expectedLeft": 12,
+      "actualLeft": 12,
+      "expectedTop": 53.5,
+      "actualTop": 53.5,
+      "menuWidth": 272,
+      "stageWidth": 296
+    },
+    {
+      "name": "no overflow 320 slideshow panel",
+      "ok": true,
+      "scroll": 320,
+      "client": 320,
+      "stage": 296,
+      "title": {
+        "x": 12,
+        "y": 193.40625,
+        "width": 296,
+        "height": 52,
+        "top": 193.40625,
+        "right": 308,
+        "bottom": 245.40625,
+        "left": 12
+      },
+      "actions": {
+        "x": 41,
+        "y": 198.90625,
+        "width": 140,
+        "height": 40,
+        "top": 198.90625,
+        "right": 181,
+        "bottom": 238.90625,
+        "left": 41
+      },
+      "window": {
+        "x": 221,
+        "y": 199.90625,
+        "width": 81,
+        "height": 38,
+        "top": 199.90625,
+        "right": 302,
+        "bottom": 237.90625,
+        "left": 221
+      }
+    },
+    {
+      "name": "titlebar controls fit 320 slideshow panel",
+      "ok": true,
+      "actions": {
+        "x": 41,
+        "y": 198.90625,
+        "width": 140,
+        "height": 40,
+        "top": 198.90625,
+        "right": 181,
+        "bottom": 238.90625,
+        "left": 41
+      },
+      "window": {
+        "x": 221,
+        "y": 199.90625,
+        "width": 81,
+        "height": 38,
+        "top": 199.90625,
+        "right": 302,
+        "bottom": 237.90625,
+        "left": 221
+      },
+      "title": {
+        "x": 12,
+        "y": 193.40625,
+        "width": 296,
+        "height": 52,
+        "top": 193.40625,
+        "right": 308,
+        "bottom": 245.40625,
+        "left": 12
+      }
+    },
+    {
+      "name": "mobile/tablet uses unpinned bottom sheet 320",
+      "ok": true
+    },
+    {
+      "name": "no overflow 320 fullscreen",
+      "ok": true,
+      "scroll": 320,
+      "client": 320,
+      "stage": 296,
+      "title": {
+        "x": 19,
+        "y": 287.40625,
+        "width": 282,
+        "height": 48,
+        "top": 287.40625,
+        "right": 301,
+        "bottom": 335.40625,
+        "left": 19
+      },
+      "actions": {
+        "x": 49,
+        "y": 291.40625,
+        "width": 140,
+        "height": 40,
+        "top": 291.40625,
+        "right": 189,
+        "bottom": 331.40625,
+        "left": 49
+      },
+      "window": {
+        "x": 213,
+        "y": 292.40625,
+        "width": 81,
+        "height": 38,
+        "top": 292.40625,
+        "right": 294,
+        "bottom": 330.40625,
+        "left": 213
+      }
+    },
+    {
+      "name": "titlebar controls fit 320 fullscreen",
+      "ok": true,
+      "actions": {
+        "x": 49,
+        "y": 291.40625,
+        "width": 140,
+        "height": 40,
+        "top": 291.40625,
+        "right": 189,
+        "bottom": 331.40625,
+        "left": 49
+      },
+      "window": {
+        "x": 213,
+        "y": 292.40625,
+        "width": 81,
+        "height": 38,
+        "top": 292.40625,
+        "right": 294,
+        "bottom": 330.40625,
+        "left": 213
+      },
+      "title": {
+        "x": 19,
+        "y": 287.40625,
+        "width": 282,
+        "height": 48,
+        "top": 287.40625,
+        "right": 301,
+        "bottom": 335.40625,
+        "left": 19
+      }
+    },
+    {
+      "name": "no overflow 320 crop",
+      "ok": true,
+      "scroll": 320,
+      "client": 320,
+      "stage": 296,
+      "title": {
+        "x": 12,
+        "y": 279.40625,
+        "width": 296,
+        "height": 52,
+        "top": 279.40625,
+        "right": 308,
+        "bottom": 331.40625,
+        "left": 12
+      },
+      "actions": {
+        "x": 41,
+        "y": 284.90625,
+        "width": 140,
+        "height": 40,
+        "top": 284.90625,
+        "right": 181,
+        "bottom": 324.90625,
+        "left": 41
+      },
+      "window": {
+        "x": 221,
+        "y": 285.90625,
+        "width": 81,
+        "height": 38,
+        "top": 285.90625,
+        "right": 302,
+        "bottom": 323.90625,
+        "left": 221
+      }
+    },
+    {
+      "name": "titlebar controls fit 320 crop",
+      "ok": true,
+      "actions": {
+        "x": 41,
+        "y": 284.90625,
+        "width": 140,
+        "height": 40,
+        "top": 284.90625,
+        "right": 181,
+        "bottom": 324.90625,
+        "left": 41
+      },
+      "window": {
+        "x": 221,
+        "y": 285.90625,
+        "width": 81,
+        "height": 38,
+        "top": 285.90625,
+        "right": 302,
+        "bottom": 323.90625,
+        "left": 221
+      },
+      "title": {
+        "x": 12,
+        "y": 279.40625,
+        "width": 296,
+        "height": 52,
+        "top": 279.40625,
+        "right": 308,
+        "bottom": 331.40625,
+        "left": 12
+      }
+    },
+    {
+      "name": "minimize is documented prototype notice",
+      "ok": true
+    },
+    {
+      "name": "maximize is documented prototype notice",
+      "ok": true
+    },
+    {
+      "name": "close-window is documented prototype notice",
+      "ok": true
+    },
+    {
+      "name": "no page errors",
+      "ok": true,
+      "errors": []
+    },
+    {
+      "name": "no failed network requests",
+      "ok": true,
+      "failures": []
+    },
+    {
+      "name": "no console errors",
+      "ok": true,
+      "errors": []
+    }
+  ],
+  "pageErrors": [],
+  "requestFailures": [],
+  "consoleErrors": [],
+  "finished": "2026-11-12T00:27:42.819Z",
+  "scope": "Interactive UX proposal v03 only. No native viewer code change, no Windows non-client behavior or GPU benchmark claim.",
+  "browser": "Headless Microsoft Edge via Playwright",
+  "passed": 96,
+  "failed": 0,
+  "widths": [
+    1440,
+    850,
+    390,
+    320
+  ],
+  "source_sha256": {
+    "ux-proposal.html": "7fcc55e87c46779daf1d8890b96df945abc709b2baeedb7b87ab5c91c9d5e90c",
+    "docs/ux-proposal/prototype.js": "6c6fe3eba3a75173d4720640811a155d622d9b4188956ba58340f3ecebfd9047",
+    "docs/ux-proposal/layout-v3.css": "ad8804fd56c0b1cf7037e7f8d7f52cb9bad93afff6f060ebe2cff412d26bc23f",
+    "docs/ux-proposal/landscape.svg": "337e2664448469e5d7178ad20a1edcd870494dd0abbc1c6ba0dbf4135483751f"
+  },
+  "visual_review": [
+    "Root reviewed window, edit menu, more menu and stationary mobile slideshow sheet screenshots.",
+    "Final More popup is anchored to its trigger; no bottom demonstration row."
+  ],
+  "limitations": [
+    "Window buttons simulate actions with notices; HTML does not validate native dragging, Snap, hit testing, window resize or Windows DPI.",
+    "File management, rotation, clipboard and crop saving are synthetic demonstrations; no actual files or clipboard contents are modified.",
+    "No new executable build or release needed for this documentation-only change."
+  ]
+}

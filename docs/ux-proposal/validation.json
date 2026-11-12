@@ -1,0 +1,362 @@
+{
+  "scope": "Interactive HTML design prototype only; not native viewer implementation or GPU benchmark.",
+  "finished": "2026-11-12T00:00:24.175Z",
+  "automated_browser": "Headless Microsoft Edge via Playwright",
+  "passed": 62,
+  "failed": 0,
+  "tested_widths": [
+    1440,
+    850,
+    390,
+    320
+  ],
+  "checks": [
+    {
+      "name": "page loaded",
+      "ok": true,
+      "status": 200
+    },
+    {
+      "name": "local illustration loaded",
+      "ok": true
+    },
+    {
+      "name": "no overflow 1440 window",
+      "ok": true,
+      "scroll": 1440,
+      "client": 1440
+    },
+    {
+      "name": "window chrome outside photo",
+      "ok": true,
+      "bounds": {
+        "top": "70px",
+        "bottom": "194px"
+      }
+    },
+    {
+      "name": "fullscreen mode",
+      "ok": true
+    },
+    {
+      "name": "window mode",
+      "ok": true
+    },
+    {
+      "name": "grid opens",
+      "ok": true
+    },
+    {
+      "name": "folder count",
+      "ok": true,
+      "tiles": 42,
+      "expected": 42
+    },
+    {
+      "name": "folder strip/grid count parity",
+      "ok": true,
+      "tiles": 42,
+      "thumbs": 42
+    },
+    {
+      "name": "folder ordering parity",
+      "ok": true
+    },
+    {
+      "name": "favorites count",
+      "ok": true,
+      "tiles": 6,
+      "expected": 6
+    },
+    {
+      "name": "favorites strip/grid count parity",
+      "ok": true,
+      "tiles": 6,
+      "thumbs": 6
+    },
+    {
+      "name": "favorites ordering parity",
+      "ok": true
+    },
+    {
+      "name": "slideshow count",
+      "ok": true,
+      "tiles": 42,
+      "expected": 42
+    },
+    {
+      "name": "slideshow strip/grid count parity",
+      "ok": true,
+      "tiles": 42,
+      "thumbs": 42
+    },
+    {
+      "name": "slideshow ordering parity",
+      "ok": true
+    },
+    {
+      "name": "loadMore adds 24",
+      "ok": true,
+      "tiles": 66,
+      "thumbs": 66
+    },
+    {
+      "name": "same selected photo returns",
+      "ok": true
+    },
+    {
+      "name": "live panel nonmodal",
+      "ok": true
+    },
+    {
+      "name": "panel pins",
+      "ok": true
+    },
+    {
+      "name": "switch panel",
+      "ok": true
+    },
+    {
+      "name": "close restores focus",
+      "ok": true
+    },
+    {
+      "name": "play starts",
+      "ok": true
+    },
+    {
+      "name": "pause synchronized",
+      "ok": true
+    },
+    {
+      "name": "escape closes/restores focus",
+      "ok": true
+    },
+    {
+      "name": "glass fallback",
+      "ok": true
+    },
+    {
+      "name": "reduced motion",
+      "ok": true
+    },
+    {
+      "name": "crop opens and pauses",
+      "ok": true
+    },
+    {
+      "name": "crop pointer drag",
+      "ok": true,
+      "before": "1344 × 800 px · x 128, y 100",
+      "after": "1399 × 857 px · x 128, y 100"
+    },
+    {
+      "name": "crop keyboard handle",
+      "ok": true,
+      "dragText": "1399 × 857 px · x 128, y 100",
+      "keyText": "1389 × 857 px · x 128, y 100"
+    },
+    {
+      "name": "crop aspect 3:2",
+      "ok": true,
+      "aspectText": "1350 × 900 px · x 128, y 100",
+      "ratio": 1.5
+    },
+    {
+      "name": "crop reset full frame",
+      "ok": true
+    },
+    {
+      "name": "crop save and focus return",
+      "ok": true
+    },
+    {
+      "name": "crop save persists",
+      "ok": true,
+      "w": "100%",
+      "h": "100%"
+    },
+    {
+      "name": "crop export feedback",
+      "ok": true
+    },
+    {
+      "name": "crop cancel exits",
+      "ok": true
+    },
+    {
+      "name": "lock scrubs paths/previews",
+      "ok": true,
+      "hero": true,
+      "info": true,
+      "strip": true,
+      "tiles": true,
+      "text": "Otevřít\nOtevřít v…\nSložka\nOblíbené\nPořadí slideshow\nGalerie\nSoukromí má svůj prostor.\n\nFotografie, názvy, filmový pás i rozpracované náhledy chráněných složek jsou skryté.\n\nUkázat odemčený návrh\nPouze demonstrace; žádné ověřování PIN ani Windows Hello."
+    },
+    {
+      "name": "unlock focus",
+      "ok": true
+    },
+    {
+      "name": "no overflow 1440 grid",
+      "ok": true,
+      "scroll": 1440,
+      "client": 1440
+    },
+    {
+      "name": "no overflow 850 grid",
+      "ok": true,
+      "scroll": 850,
+      "client": 850
+    },
+    {
+      "name": "no overflow 390 grid",
+      "ok": true,
+      "scroll": 390,
+      "client": 390
+    },
+    {
+      "name": "no overflow 320 grid",
+      "ok": true,
+      "scroll": 320,
+      "client": 320
+    },
+    {
+      "name": "no overflow 1440 window",
+      "ok": true,
+      "scroll": 1440,
+      "client": 1440
+    },
+    {
+      "name": "no overflow 1440 panel",
+      "ok": true,
+      "scroll": 1440,
+      "client": 1440
+    },
+    {
+      "name": "no overflow 1440 pinned",
+      "ok": true,
+      "scroll": 1440,
+      "client": 1440
+    },
+    {
+      "name": "no overflow 1440 crop",
+      "ok": true,
+      "scroll": 1440,
+      "client": 1440
+    },
+    {
+      "name": "no overflow 850 window",
+      "ok": true,
+      "scroll": 850,
+      "client": 850
+    },
+    {
+      "name": "no overflow 850 panel",
+      "ok": true,
+      "scroll": 850,
+      "client": 850
+    },
+    {
+      "name": "no overflow 850 pinned",
+      "ok": true,
+      "scroll": 850,
+      "client": 850
+    },
+    {
+      "name": "no overflow 850 crop",
+      "ok": true,
+      "scroll": 850,
+      "client": 850
+    },
+    {
+      "name": "no overflow 390 window",
+      "ok": true,
+      "scroll": 390,
+      "client": 390
+    },
+    {
+      "name": "no overflow 390 panel",
+      "ok": true,
+      "scroll": 390,
+      "client": 390
+    },
+    {
+      "name": "mobile panel uses bottom sheet",
+      "ok": true
+    },
+    {
+      "name": "no overflow 390 crop",
+      "ok": true,
+      "scroll": 390,
+      "client": 390
+    },
+    {
+      "name": "no overflow 320 window",
+      "ok": true,
+      "scroll": 320,
+      "client": 320
+    },
+    {
+      "name": "no overflow 320 panel",
+      "ok": true,
+      "scroll": 320,
+      "client": 320
+    },
+    {
+      "name": "mobile panel uses bottom sheet",
+      "ok": true
+    },
+    {
+      "name": "no overflow 320 crop",
+      "ok": true,
+      "scroll": 320,
+      "client": 320
+    },
+    {
+      "name": "no overflow 390 mobile panel",
+      "ok": true,
+      "scroll": 390,
+      "client": 390
+    },
+    {
+      "name": "no page errors",
+      "ok": true,
+      "errors": []
+    },
+    {
+      "name": "no failed requests",
+      "ok": true,
+      "failures": []
+    },
+    {
+      "name": "no console errors",
+      "ok": true,
+      "errors": []
+    }
+  ],
+  "page_errors": [],
+  "request_failures": [],
+  "console_errors": [],
+  "root_visual_review": [
+    "Desktop fullscreen",
+    "Grid",
+    "Pinned slideshow panel",
+    "Crop editor",
+    "390px slideshow sheet",
+    "390px grid",
+    "390px crop editor"
+  ],
+  "source_sha256": {
+    "ux-proposal.html": "3cfea13f5d2fa387b446e621356662edb86304001320edc57c6a19819aaa8df3",
+    "docs/ux-proposal/prototype.js": "9c409b1c557c1a2538565f11a91119158bec73720c722fcf33d7e2c8c9023baa",
+    "docs/ux-proposal/landscape.svg": "337e2664448469e5d7178ad20a1edcd870494dd0abbc1c6ba0dbf4135483751f"
+  },
+  "limitations": [
+    "Synthetic local SVG illustrations and indices only.",
+    "Actions do not edit actual files, Windows settings, associations or clipboard.",
+    "No native application build or release required for this documentation-only change.",
+    "No physical 4K, GPU frame-time, NAS performance or Windows DPI measurements.",
+    "Pin is intentionally hidden at widths <=700px; panel uses bottom-sheet layout."
+  ]
+}
