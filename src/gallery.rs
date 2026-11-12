@@ -336,7 +336,10 @@ pub struct State {
     hidden_grid_indices: std::collections::HashSet<u64>,
     thumb_batch: Vec<(PathBuf, u32)>,
     textures: std::collections::HashMap<PathBuf, egui::TextureHandle>,
-    placeholder: Option<egui::TextureHandle>,
+    loading_since: std::collections::HashMap<PathBuf, std::time::Instant>,
+    failed_thumbnails: std::collections::HashSet<PathBuf>,
+    was_expanded: bool,
+    grid_opened: Option<std::time::Instant>,
     texture_sizes: std::collections::HashMap<PathBuf, u32>,
     texture_arrivals: std::collections::HashMap<PathBuf, std::time::Instant>,
     selection_frame: Option<egui::Rect>,
@@ -385,7 +388,10 @@ impl Default for State {
             hidden_grid_indices: Default::default(),
             thumb_batch: vec![],
             textures: Default::default(),
-            placeholder: None,
+            loading_since: Default::default(),
+            failed_thumbnails: Default::default(),
+            was_expanded: false,
+            grid_opened: None,
             texture_sizes: Default::default(),
             texture_arrivals: Default::default(),
             selection_frame: None,
@@ -423,6 +429,8 @@ impl State {
         self.textures.remove(path);
         self.texture_sizes.remove(path);
         self.texture_arrivals.remove(path);
+        self.loading_since.remove(path);
+        self.failed_thumbnails.remove(path);
         self.thumb_batch.retain(|(p, _)| p != path);
     }
     pub fn restore_deleted(&mut self, path: &PathBuf) {
@@ -459,6 +467,8 @@ impl State {
         self.textures.clear();
         self.texture_sizes.clear();
         self.texture_arrivals.clear();
+        self.loading_since.clear();
+        self.failed_thumbnails.clear();
         self.selection_frame = None;
         self.selection_velocity = [egui::Vec2::ZERO; 2];
         self.strip_target_offset = None;
@@ -581,6 +591,8 @@ impl State {
         self.textures.clear();
         self.texture_sizes.clear();
         self.texture_arrivals.clear();
+        self.loading_since.clear();
+        self.failed_thumbnails.clear();
         self.selection_frame = None;
         self.selection_velocity = [egui::Vec2::ZERO; 2];
         self.strip_target_offset = None;
@@ -658,6 +670,8 @@ impl State {
         self.textures.clear();
         self.texture_sizes.clear();
         self.texture_arrivals.clear();
+        self.loading_since.clear();
+        self.failed_thumbnails.clear();
         self.selection_frame = None;
         self.selection_velocity = [egui::Vec2::ZERO; 2];
         self.strip_target_offset = None;
@@ -750,8 +764,17 @@ impl State {
             while let Some(r) = t.poll() {
                 if r.generation == self.generation
                     && self.thumb_batch.iter().any(|(p, _)| p == &r.path)
-                    && let Ok(image) = r.image
                 {
+                    let image = match r.image {
+                        Ok(image) => image,
+                        Err(_) => {
+                            self.loading_since.remove(&r.path);
+                            self.failed_thumbnails.insert(r.path);
+                            continue;
+                        }
+                    };
+                    self.loading_since.remove(&r.path);
+                    self.failed_thumbnails.remove(&r.path);
                     let used: usize = self
                         .textures
                         .values()
@@ -762,6 +785,7 @@ impl State {
                         .get(&r.path)
                         .map_or(0, |t| t.size()[0] * t.size()[1] * 4);
                     if used.saturating_sub(old) + image.pixels.len() * 4 > TEXTURE_BUDGET {
+                        self.failed_thumbnails.insert(r.path);
                         continue;
                     }
                     let tex = ctx.load_texture(
@@ -889,6 +913,12 @@ impl State {
         reduce_motion: bool,
     ) -> (Option<Item>, Option<Context>) {
         self.poll(ctx, policy);
+        if self.expanded && !self.was_expanded {
+            self.grid_opened = Some(std::time::Instant::now());
+        } else if !self.expanded {
+            self.grid_opened = None;
+        }
+        self.was_expanded = self.expanded;
         if self.source.is_none() {
             if self.expanded && self.context == Context::Playback {
                 egui::Area::new(egui::Id::unique("playback-grid-loading"))
@@ -904,16 +934,6 @@ impl State {
             }
             return (None, None);
         }
-        let placeholder = self
-            .placeholder
-            .get_or_insert_with(|| {
-                ctx.load_texture(
-                    "image-file-placeholder",
-                    crate::icons::file_placeholder(),
-                    egui::TextureOptions::LINEAR,
-                )
-            })
-            .clone();
         if self.page.is_none() {
             self.fetch(ctx, policy, 0, 1, current.clone());
         }
@@ -929,6 +949,12 @@ impl State {
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_BOTTOM, [0.0, 0.0])
             .show(ctx, |ui| {
+                if full {
+                    let alpha = self.grid_opened.map_or(1.0, |start| grid_open_alpha(start.elapsed(), reduce_motion));
+                    ui.set_opacity(alpha);
+                    if alpha < 0.05 { ui.disable(); }
+                    if alpha < 1.0 { ctx.request_repaint_after(std::time::Duration::from_millis(16)); }
+                }
                 let width = ctx.content_rect().width();
                 let height = if full {
                     ctx.content_rect().height().max(160.0)
@@ -1188,10 +1214,19 @@ impl State {
                                             egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
                                             egui::Color32::from_white_alpha((alpha * 255.0) as u8),
                                         );
-                                    } else {
-                                        let size = egui::Vec2::splat(rect.size().min_elem().min(64.0) * 0.8);
-                                        ui.painter().image(placeholder.id(), egui::Rect::from_center_size(rect.center(), size),
-                                            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0,1.0)), egui::Color32::WHITE);
+                                    } else if !self.failed_thumbnails.contains(&item.path) {
+                                        let started = *self.loading_since.entry(item.path.clone()).or_insert_with(std::time::Instant::now);
+                                        let elapsed = started.elapsed();
+                                        if elapsed >= std::time::Duration::from_millis(500) {
+                                            let phase = if reduce_motion { 0.0 } else { elapsed.as_secs_f32() * 3.0 };
+                                            for dot in 0..3 {
+                                                let brightness = if reduce_motion { 110 } else { (90.0 + 55.0 * (phase - dot as f32 * 0.8).sin().mul_add(0.5, 0.5)) as u8 };
+                                                ui.painter().circle_filled(rect.center() + egui::vec2((dot as f32 - 1.0) * 8.0, 0.0), 2.0, egui::Color32::from_gray(brightness));
+                                            }
+                                            if !reduce_motion { ctx.request_repaint_after(std::time::Duration::from_millis(50)); }
+                                        } else {
+                                            ctx.request_repaint_after(std::time::Duration::from_millis(500) - elapsed);
+                                        }
                                     }
                                     if let Some(pick) = &item.playback {
                                         let label = match pick.target.offset {
@@ -1253,13 +1288,19 @@ impl State {
                 .retain(|path, _| batch.iter().any(|(p, _)| p == path));
             self.texture_arrivals
                 .retain(|path, _| batch.iter().any(|(p, _)| p == path));
+            self.loading_since
+                .retain(|path, _| batch.iter().any(|(p, _)| p == path));
+            self.failed_thumbnails
+                .retain(|path| batch.iter().any(|(p, _)| p == path));
             self.thumb_batch = batch.clone();
             let missing = batch
                 .into_iter()
                 .filter(|(path, size)| {
-                    self.texture_sizes
-                        .get(path)
-                        .is_none_or(|cached| cached < size)
+                    !self.failed_thumbnails.contains(path)
+                        && self
+                            .texture_sizes
+                            .get(path)
+                            .is_none_or(|cached| cached < size)
                 })
                 .collect();
             self.thumbnails
@@ -1267,6 +1308,14 @@ impl State {
                 .request(self.generation, missing);
         }
         (chosen, context_change)
+    }
+}
+
+fn grid_open_alpha(elapsed: std::time::Duration, reduce_motion: bool) -> f32 {
+    if reduce_motion {
+        1.0
+    } else {
+        (elapsed.as_secs_f32() / 0.22).clamp(0.0, 1.0)
     }
 }
 
@@ -1764,6 +1813,14 @@ mod tests {
         for path in paths.iter().take(last_visible as usize) {
             assert!(state.thumb_batch.iter().any(|(p, _)| p == path));
         }
+    }
+    #[test]
+    fn opening_fade_is_bounded_and_respects_reduced_motion() {
+        use std::time::Duration;
+        assert_eq!(grid_open_alpha(Duration::ZERO, false), 0.0);
+        assert!(grid_open_alpha(Duration::from_millis(110), false) > 0.0);
+        assert_eq!(grid_open_alpha(Duration::from_secs(1), false), 1.0);
+        assert_eq!(grid_open_alpha(Duration::ZERO, true), 1.0);
     }
     #[test]
     fn resetting_strip_cancels_existing_egui_scroll_animation() {
