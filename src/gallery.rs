@@ -343,6 +343,7 @@ pub struct State {
     texture_sizes: std::collections::HashMap<PathBuf, u32>,
     texture_arrivals: std::collections::HashMap<PathBuf, std::time::Instant>,
     selection_frame: Option<egui::Rect>,
+    selection_content_origin: Option<(bool, egui::Pos2)>,
     selection_velocity: [egui::Vec2; 2],
     strip_target_offset: Option<f32>,
     strip_velocity: f32,
@@ -395,6 +396,7 @@ impl Default for State {
             texture_sizes: Default::default(),
             texture_arrivals: Default::default(),
             selection_frame: None,
+            selection_content_origin: None,
             selection_velocity: [egui::Vec2::ZERO; 2],
             strip_target_offset: None,
             strip_velocity: 0.0,
@@ -470,6 +472,7 @@ impl State {
         self.loading_since.clear();
         self.failed_thumbnails.clear();
         self.selection_frame = None;
+        self.selection_content_origin = None;
         self.selection_velocity = [egui::Vec2::ZERO; 2];
         self.strip_target_offset = None;
         self.strip_velocity = 0.0;
@@ -594,6 +597,7 @@ impl State {
         self.loading_since.clear();
         self.failed_thumbnails.clear();
         self.selection_frame = None;
+        self.selection_content_origin = None;
         self.selection_velocity = [egui::Vec2::ZERO; 2];
         self.strip_target_offset = None;
         self.strip_velocity = 0.0;
@@ -673,6 +677,7 @@ impl State {
         self.loading_since.clear();
         self.failed_thumbnails.clear();
         self.selection_frame = None;
+        self.selection_content_origin = None;
         self.selection_velocity = [egui::Vec2::ZERO; 2];
         self.strip_target_offset = None;
         self.strip_velocity = 0.0;
@@ -1255,7 +1260,12 @@ impl State {
                                 }
                                 if let Some(target) = selected_rect {
                                     let dt = ctx.input(|i| i.stable_dt).clamp(0.0, 0.05);
-                                    let old = self.selection_frame.unwrap_or(target);
+                                    let old = match (self.selection_frame, self.selection_content_origin) {
+                                        (Some(frame), Some((was_full, origin))) if was_full == full =>
+                                            frame_in_content_position(frame, origin, all.min),
+                                        _ => target,
+                                    };
+                                    self.selection_content_origin = Some((full, all.min));
                                     let (min_x, vx1) = spring_step(old.min.x, self.selection_velocity[0].x, target.min.x, dt, reduce_motion);
                                     let (min_y, vy1) = spring_step(old.min.y, self.selection_velocity[0].y, target.min.y, dt, reduce_motion);
                                     let (max_x, vx2) = spring_step(old.max.x, self.selection_velocity[1].x, target.max.x, dt, reduce_motion);
@@ -1265,7 +1275,7 @@ impl State {
                                     if frame != target || self.selection_velocity != [egui::Vec2::ZERO; 2] { ctx.request_repaint_after(std::time::Duration::from_millis(16)); }
                                     self.selection_frame = Some(frame);
                                     ui.painter().rect_stroke(frame, 4.0, egui::Stroke::new(2.0, egui::Color32::GOLD), egui::StrokeKind::Inside);
-                                } else { self.selection_frame = None; self.selection_velocity = [egui::Vec2::ZERO; 2]; }
+                                } else { self.selection_frame = None; self.selection_content_origin = None; self.selection_velocity = [egui::Vec2::ZERO; 2]; }
                             });
                         if full {
                             self.grid_rect = Some(output.inner_rect);
@@ -1309,6 +1319,14 @@ impl State {
         }
         (chosen, context_change)
     }
+}
+
+fn frame_in_content_position(
+    frame: egui::Rect,
+    previous_origin: egui::Pos2,
+    origin: egui::Pos2,
+) -> egui::Rect {
+    frame.translate(origin - previous_origin)
 }
 
 fn grid_open_alpha(elapsed: std::time::Duration, reduce_motion: bool) -> f32 {
@@ -1813,6 +1831,20 @@ mod tests {
         for path in paths.iter().take(last_visible as usize) {
             assert!(state.thumb_batch.iter().any(|(p, _)| p == path));
         }
+    }
+    #[test]
+    fn selection_frame_tracks_content_scroll_and_still_animates_selection() {
+        let old_origin = egui::pos2(-100.0, 10.0);
+        let new_origin = egui::pos2(-125.0, 10.0);
+        let old_frame = egui::Rect::from_min_size(egui::pos2(144.0, 10.0), egui::vec2(112.0, 96.0));
+        let moved = frame_in_content_position(old_frame, old_origin, new_origin);
+        let same_item = old_frame.translate(new_origin - old_origin);
+        assert_eq!(moved, same_item);
+        let (x, velocity) = spring_step(moved.min.x, 0.0, same_item.min.x, 0.016, false);
+        assert_eq!((x, velocity), (same_item.min.x, 0.0));
+        let next_item = same_item.translate(egui::vec2(122.0, 0.0));
+        let (x, velocity) = spring_step(moved.min.x, 0.0, next_item.min.x, 0.016, false);
+        assert!(x > moved.min.x && x < next_item.min.x && velocity > 0.0);
     }
     #[test]
     fn opening_fade_is_bounded_and_respects_reduced_motion() {
