@@ -2596,17 +2596,14 @@ impl Viewer {
             ctx.request_repaint();
         });
     }
-    fn delete_snackbar(&mut self, ctx: &egui::Context) {
+    fn delete_snackbar(&mut self, ctx: &egui::Context) -> Option<egui::Rect> {
         let now = Instant::now();
         self.delete_notices.retain(|n| n.expires > now);
-        let Some(notice) = self
+        let notice = self
             .delete_notices
             .iter()
             .rev()
-            .find(|n| self.allowed(&n.path))
-        else {
-            return;
-        };
+            .find(|n| self.allowed(&n.path))?;
         let (id, permanent, recycle_unavailable, seconds) = (
             notice.id,
             notice.permanent,
@@ -2618,9 +2615,9 @@ impl Viewer {
                 .ceil() as u64,
         );
         let mut undo = false;
-        egui::Area::new(egui::Id::unique("delete-snackbar"))
+        let snackbar = egui::Area::new(egui::Id::unique("delete-snackbar"))
             .order(egui::Order::Foreground)
-            .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -125.0])
+            .anchor(egui::Align2::CENTER_TOP, [0.0, 16.0])
             .show(ctx, |ui| {
                 ui.set_max_width((ctx.content_rect().width() - 32.0).max(160.0));
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
@@ -2655,6 +2652,7 @@ impl Viewer {
             self.undo_generation = Some(self.generation);
         }
         ctx.request_repaint_after(Duration::from_millis(250));
+        Some(snackbar.response.rect)
     }
     fn rename_dialog(&mut self) {
         if self.path != self.displayed_path {
@@ -2871,10 +2869,13 @@ impl Viewer {
             let _=std::fs::write(path,serde_json::json!({"frames":self.animation_count,"running":self.animation.is_some()}).to_string());
         }
     }
-    fn toolbar(&mut self, ctx: &egui::Context, rect: egui::Rect) {
+    fn toolbar(&mut self, ctx: &egui::Context, rect: egui::Rect, snackbar: Option<egui::Rect>) {
+        let top = snackbar.map_or(rect.top() + 18.0, |notice| {
+            (notice.bottom() + 12.0).max(rect.top() + 18.0)
+        });
         let topbar = egui::Area::new(egui::Id::unique("topbar"))
             .order(egui::Order::Foreground)
-            .fixed_pos(rect.left_top() + Vec2::new(20.0, 18.0))
+            .fixed_pos(egui::pos2(rect.left() + 20.0, top))
             .show(ctx, |ui| {
                 egui::Frame::new()
                     .fill(Color32::from_black_alpha(224))
@@ -3051,7 +3052,7 @@ impl Viewer {
                 (rect.width() - 64.0).max(100.0)
             };
             let y = if beside {
-                rect.top() + 18.0
+                topbar.response.rect.top()
             } else {
                 topbar.response.rect.bottom() + 8.0
             };
@@ -3746,6 +3747,10 @@ impl eframe::App for Viewer {
             self.navigate(direction);
         }
         self.draw_crop_ui(ui, rect, photo_viewport);
+        let snackbar = self.delete_snackbar(&ctx);
+        let below_snackbar = snackbar.map_or(0.0, |notice| {
+            notice.bottom() + 12.0 - ctx.content_rect().top()
+        });
         if self.crop_session.is_none()
             && let Some((message, until)) = &self.sidecar_notice
             && *until > Instant::now()
@@ -3754,7 +3759,10 @@ impl eframe::App for Viewer {
             ctx.request_repaint_after(until.saturating_duration_since(Instant::now()));
             egui::Area::new(egui::Id::unique("crop-sidecar-notice"))
                 .order(egui::Order::Foreground)
-                .anchor(egui::Align2::CENTER_TOP, [0.0, 118.0])
+                .anchor(
+                    egui::Align2::CENTER_TOP,
+                    [0.0, 118.0_f32.max(below_snackbar)],
+                )
                 .show(&ctx, |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
                         ui.set_max_width((rect.width() - 40.0).clamp(100.0, 700.0));
@@ -3766,7 +3774,7 @@ impl eframe::App for Viewer {
                 });
         }
         if self.crop_session.is_none() && self.overlay {
-            self.toolbar(&ctx, rect)
+            self.toolbar(&ctx, rect, snackbar)
         } else if self.crop_session.is_none()
             && (self.dialog != Dialog::None || self.restore_button_ready(&ctx))
         {
@@ -3775,7 +3783,7 @@ impl eframe::App for Viewer {
                 self.restore_marked = true;
             }
             egui::Area::new(egui::Id::unique("restore-ui"))
-                .anchor(egui::Align2::LEFT_TOP, [16.0, 16.0])
+                .anchor(egui::Align2::LEFT_TOP, [16.0, 16.0_f32.max(below_snackbar)])
                 .show(&ctx, |ui| {
                     if ui.small_button("Ovládání · H").clicked() {
                         self.overlay = true;
@@ -3835,7 +3843,10 @@ impl eframe::App for Viewer {
         }
         if self.grid_verifying && self.gallery.expanded {
             egui::Area::new(egui::Id::unique("planned-selection-verification"))
-                .anchor(egui::Align2::CENTER_TOP, [0.0, 24.0])
+                .anchor(
+                    egui::Align2::CENTER_TOP,
+                    [0.0, 24.0_f32.max(below_snackbar)],
+                )
                 .show(&ctx, |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
                         ui.horizontal(|ui| {
@@ -3853,7 +3864,10 @@ impl eframe::App for Viewer {
             .is_some_and(|id| id == self.generation)
         {
             egui::Area::new(egui::Id::unique("planned-navigation-progress"))
-                .anchor(egui::Align2::CENTER_TOP, [0.0, 24.0])
+                .anchor(
+                    egui::Align2::CENTER_TOP,
+                    [0.0, 24.0_f32.max(below_snackbar)],
+                )
                 .show(&ctx, |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
                         ui.horizontal(|ui| {
@@ -3867,7 +3881,6 @@ impl eframe::App for Viewer {
                 });
         }
         self.dialogs(&ctx);
-        self.delete_snackbar(&ctx);
         if self.playing
             && (self.busy
                 || self.delete_pending
@@ -4017,7 +4030,9 @@ mod tests {
                 )),
                 ..Default::default()
             },
-            |ui| app.delete_snackbar(ui.ctx()),
+            |ui| {
+                let _ = app.delete_snackbar(ui.ctx());
+            },
         );
         assert!(
             !output.shapes.is_empty(),
