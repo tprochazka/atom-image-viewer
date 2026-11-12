@@ -338,11 +338,21 @@ pub struct State {
     textures: std::collections::HashMap<PathBuf, egui::TextureHandle>,
     placeholder: Option<egui::TextureHandle>,
     texture_sizes: std::collections::HashMap<PathBuf, u32>,
+    texture_arrivals: std::collections::HashMap<PathBuf, std::time::Instant>,
+    selection_frame: Option<egui::Rect>,
+    selection_velocity: [egui::Vec2; 2],
+    strip_target_offset: Option<f32>,
+    strip_velocity: f32,
     error: Option<String>,
     focus_selection: bool,
     pub selection: Option<u64>,
     center: bool,
     columns: u64,
+    grid_scale: f32,
+    grid_rect: Option<egui::Rect>,
+    grid_offset: f32,
+    grid_scroll_id: Option<egui::Id>,
+    grid_anchor: Option<(u64, f32)>,
     item_focused: bool,
     recenter_current: bool,
     revision: u64,
@@ -377,11 +387,21 @@ impl Default for State {
             textures: Default::default(),
             placeholder: None,
             texture_sizes: Default::default(),
+            texture_arrivals: Default::default(),
+            selection_frame: None,
+            selection_velocity: [egui::Vec2::ZERO; 2],
+            strip_target_offset: None,
+            strip_velocity: 0.0,
             error: None,
             focus_selection: false,
             selection: None,
             center: false,
             columns: 1,
+            grid_scale: 1.0,
+            grid_rect: None,
+            grid_offset: 0.0,
+            grid_scroll_id: None,
+            grid_anchor: None,
             item_focused: false,
             recenter_current: false,
             revision: 0,
@@ -402,6 +422,7 @@ impl State {
         }
         self.textures.remove(path);
         self.texture_sizes.remove(path);
+        self.texture_arrivals.remove(path);
         self.thumb_batch.retain(|(p, _)| p != path);
     }
     pub fn restore_deleted(&mut self, path: &PathBuf) {
@@ -437,6 +458,11 @@ impl State {
         self.thumb_batch.clear();
         self.textures.clear();
         self.texture_sizes.clear();
+        self.texture_arrivals.clear();
+        self.selection_frame = None;
+        self.selection_velocity = [egui::Vec2::ZERO; 2];
+        self.strip_target_offset = None;
+        self.strip_velocity = 0.0;
         self.error = None;
         self.focus_selection = self.expanded;
         if let Some(t) = &mut self.thumbnails {
@@ -554,6 +580,11 @@ impl State {
         self.thumb_batch.clear();
         self.textures.clear();
         self.texture_sizes.clear();
+        self.texture_arrivals.clear();
+        self.selection_frame = None;
+        self.selection_velocity = [egui::Vec2::ZERO; 2];
+        self.strip_target_offset = None;
+        self.strip_velocity = 0.0;
         if let Some(t) = &mut self.thumbnails {
             t.request(self.generation, vec![]);
         }
@@ -626,6 +657,11 @@ impl State {
         self.page = None;
         self.textures.clear();
         self.texture_sizes.clear();
+        self.texture_arrivals.clear();
+        self.selection_frame = None;
+        self.selection_velocity = [egui::Vec2::ZERO; 2];
+        self.strip_target_offset = None;
+        self.strip_velocity = 0.0;
         self.thumb_batch.clear();
         self.generation = self.generation.wrapping_add(1);
         if let Some(t) = &mut self.thumbnails {
@@ -733,6 +769,10 @@ impl State {
                         (*image).clone(),
                         egui::TextureOptions::LINEAR,
                     );
+                    if !self.textures.contains_key(&r.path) {
+                        self.texture_arrivals
+                            .insert(r.path.clone(), std::time::Instant::now());
+                    }
                     self.texture_sizes.insert(r.path.clone(), r.size);
                     self.textures.insert(r.path, tex);
                 }
@@ -740,6 +780,76 @@ impl State {
         }
         // Merely compare snapshots in the UI; all path checks are on workers.
         let _ = policy;
+    }
+    pub fn zoom_grid(&mut self, factor: f32) {
+        if !self.expanded || !factor.is_finite() || factor <= 0.0 {
+            return;
+        }
+        let scale = (self.grid_scale * factor).clamp(0.9, 3.0);
+        if (scale - self.grid_scale).abs() > f32::EPSILON {
+            self.grid_scale = scale;
+            if self.grid_anchor.is_none() {
+                self.center = true;
+            }
+        } else {
+            self.grid_anchor = None;
+        }
+    }
+    #[cfg(test)]
+    pub fn test_grid_scale(&self) -> f32 {
+        self.grid_scale
+    }
+    fn grid_wheel(&mut self, ctx: &egui::Context) {
+        let Some(rect) = self
+            .grid_rect
+            .filter(|r| ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| r.contains(p))))
+        else {
+            return;
+        };
+        let delta = ctx.input_mut(|i| {
+            let mut delta = 0.0;
+            i.events.retain(|event| {
+                if let egui::Event::MouseWheel {
+                    unit,
+                    delta: wheel,
+                    modifiers,
+                    ..
+                } = event
+                    && modifiers.ctrl
+                    && !modifiers.alt
+                    && !modifiers.mac_cmd
+                {
+                    let unit_scale = match unit {
+                        egui::MouseWheelUnit::Point => 0.002,
+                        egui::MouseWheelUnit::Line => 0.18,
+                        egui::MouseWheelUnit::Page => 0.6,
+                    };
+                    delta += wheel.y * unit_scale;
+                    false
+                } else {
+                    true
+                }
+            });
+            if delta != 0.0 {
+                i.smooth_scroll_delta = egui::Vec2::ZERO;
+            }
+            delta
+        });
+        if delta != 0.0 {
+            if let Some(pointer) = ctx.input(|i| i.pointer.hover_pos()) {
+                let step = egui::vec2(165.0, 150.0) * self.grid_scale;
+                let col = ((pointer.x - rect.left()).max(0.0) / step.x).floor() as u64;
+                let row =
+                    ((pointer.y - rect.top() + self.grid_offset).max(0.0) / step.y).floor() as u64;
+                let index = row
+                    .saturating_mul(self.columns)
+                    .saturating_add(col.min(self.columns.saturating_sub(1)));
+                if self.page.as_ref().is_some_and(|p| index < p.total) {
+                    self.grid_anchor = Some((index, pointer.y - rect.top()));
+                }
+            }
+            self.zoom_grid(delta.clamp(-2.0, 2.0).exp());
+        }
     }
     pub fn key(&mut self, ctx: &egui::Context) -> Option<Item> {
         if !self.expanded || !self.item_focused || self.playback_pending {
@@ -776,6 +886,7 @@ impl State {
         ctx: &egui::Context,
         policy: &Arc<RwLock<PrivacySnapshot>>,
         current: Option<PathBuf>,
+        reduce_motion: bool,
     ) -> (Option<Item>, Option<Context>) {
         self.poll(ctx, policy);
         if self.source.is_none() {
@@ -811,6 +922,9 @@ impl State {
         let mut viewport = (0u64, 1u64);
         let mut batch = Vec::new();
         let full = self.expanded;
+        if full {
+            self.grid_wheel(ctx);
+        }
         egui::Area::new(egui::Id::unique("gallery-panel"))
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_BOTTOM, [0.0, 0.0])
@@ -879,6 +993,7 @@ impl State {
                                 self.center = true;
                                 self.focus_selection = self.expanded;
                             }
+                            if full { ui.small("Ctrl+kolečko / + −"); }
                             if let Some(page) = &self.page {
                                 if !playback {
                                     ui.label(format!("{} položek", page.total));
@@ -905,18 +1020,18 @@ impl State {
                         };
                         let total = page.total;
                         let columns = if full {
-                            ((width / 165.0).floor() as u64).clamp(1, 32)
+                            ((ui.available_width() / (165.0 * self.grid_scale)).floor() as u64).clamp(1, 128)
                         } else {
                             total.max(1)
                         };
                         self.columns = columns;
                         let cell = if full {
-                            egui::vec2(155.0, 140.0)
+                            egui::vec2(155.0, 140.0) * self.grid_scale
                         } else {
                             egui::vec2(112.0, 96.0)
                         };
                         let step = if full {
-                            egui::vec2(165.0, 150.0)
+                            egui::vec2(165.0, 150.0) * self.grid_scale
                         } else {
                             egui::vec2(122.0, 106.0)
                         };
@@ -927,7 +1042,11 @@ impl State {
                             egui::ScrollArea::horizontal()
                         };
                         if full {
-                            if self.center && let Some(index) = self.selection {
+                            if let Some((index, y)) = self.grid_anchor.take() {
+                                reset_strip_motion(ctx, self.grid_scroll_id);
+                                scroll = scroll.vertical_scroll_offset(((index / columns) as f32 * step.y - y).max(0.0));
+                                self.center = false;
+                            } else if self.center && let Some(index) = self.selection {
                                 scroll = scroll.vertical_scroll_offset(
                                     ((index / columns) as f32 * step.y - height / 2.0).max(0.0),
                                 );
@@ -939,15 +1058,26 @@ impl State {
                             });
                             let left_strip = self.strip_hovered && !hovered;
                             self.strip_hovered = hovered;
+                            if hovered && ctx.input(|i| i.smooth_scroll_delta != egui::Vec2::ZERO || i.pointer.any_down()) {
+                                self.strip_target_offset = None;
+                                self.strip_velocity = 0.0;
+                            }
                             let view_width = ui.available_width().max(0.0);
-                            let shifted = self.strip_offset + self.strip_shift as f32 * step.x;
+                            let shifted = self.strip_target_offset.unwrap_or(self.strip_offset) + self.strip_shift as f32 * step.x;
+                            let reposition = self.center || left_strip || self.strip_shift != 0;
                             self.strip_shift = 0;
-                            let offset = strip_target(shifted, self.selection, total, step.x,
-                                                      cell.x, view_width, hovered,
-                                                      self.center || left_strip);
-                            if (offset - self.strip_offset).abs() > 0.01 || self.center || left_strip {
+                            if reposition {
+                                self.strip_target_offset = Some(strip_target(shifted, self.selection, total, step.x,
+                                                      cell.x, view_width, hovered, true));
+                            }
+                            if let Some(target) = self.strip_target_offset {
+                                let dt = ctx.input(|i| i.stable_dt).clamp(0.0, 0.05);
+                                let (offset, velocity) = spring_step(self.strip_offset, self.strip_velocity, target, dt, reduce_motion);
+                                self.strip_velocity = velocity;
+                                let done = offset == target && velocity == 0.0;
                                 reset_strip_motion(ctx, self.strip_id);
-                                scroll = scroll.horizontal_scroll_offset(offset);
+                                scroll = scroll.horizontal_scroll_offset(if done { target } else { offset });
+                                if done { self.strip_target_offset = None; self.strip_velocity = 0.0; } else { ctx.request_repaint_after(std::time::Duration::from_millis(16)); }
                             }
                             self.center = false;
                         }
@@ -996,6 +1126,7 @@ impl State {
                                         .div_ceil(PAGE_SIZE)
                                         .clamp(1, MAX_PAGES),
                                 );
+                                let mut selected_rect = None;
                                 for item in page
                                     .items
                                     .iter()
@@ -1050,14 +1181,12 @@ impl State {
                                             rect.center(),
                                             size * scale,
                                         );
+                                        let alpha = self.texture_arrivals.get(&item.path).map_or(1.0, |started| thumbnail_alpha(started.elapsed(), reduce_motion));
+                                        if alpha < 1.0 { ctx.request_repaint_after(std::time::Duration::from_millis(16)); }
                                         ui.painter().image(
-                                            tex.id(),
-                                            fitted,
-                                            egui::Rect::from_min_max(
-                                                egui::Pos2::ZERO,
-                                                egui::pos2(1.0, 1.0),
-                                            ),
-                                            egui::Color32::WHITE,
+                                            tex.id(), fitted,
+                                            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                                            egui::Color32::from_white_alpha((alpha * 255.0) as u8),
                                         );
                                     } else {
                                         let size = egui::Vec2::splat(rect.size().min_elem().min(64.0) * 0.8);
@@ -1080,14 +1209,7 @@ impl State {
                                             egui::Color32::WHITE,
                                         );
                                     }
-                                    if self.selection == Some(item.index) {
-                                        ui.painter().rect_stroke(
-                                            rect,
-                                            4.0,
-                                            egui::Stroke::new(2.0, egui::Color32::GOLD),
-                                            egui::StrokeKind::Inside,
-                                        );
-                                    }
+                                    if self.selection == Some(item.index) { selected_rect = Some(rect); }
                                     if response.clicked() && !self.playback_pending {
                                         self.selection = Some(item.index);
                                         chosen = Some(item.clone());
@@ -1096,8 +1218,25 @@ impl State {
                                         (cell.max_elem() * ctx.pixels_per_point()).ceil() as u32;
                                     batch.push((item.path.clone(), pixels.clamp(1, 512)));
                                 }
+                                if let Some(target) = selected_rect {
+                                    let dt = ctx.input(|i| i.stable_dt).clamp(0.0, 0.05);
+                                    let old = self.selection_frame.unwrap_or(target);
+                                    let (min_x, vx1) = spring_step(old.min.x, self.selection_velocity[0].x, target.min.x, dt, reduce_motion);
+                                    let (min_y, vy1) = spring_step(old.min.y, self.selection_velocity[0].y, target.min.y, dt, reduce_motion);
+                                    let (max_x, vx2) = spring_step(old.max.x, self.selection_velocity[1].x, target.max.x, dt, reduce_motion);
+                                    let (max_y, vy2) = spring_step(old.max.y, self.selection_velocity[1].y, target.max.y, dt, reduce_motion);
+                                    self.selection_velocity = [egui::vec2(vx1, vy1), egui::vec2(vx2, vy2)];
+                                    let frame = egui::Rect::from_min_max(egui::pos2(min_x, min_y), egui::pos2(max_x, max_y));
+                                    if frame != target || self.selection_velocity != [egui::Vec2::ZERO; 2] { ctx.request_repaint_after(std::time::Duration::from_millis(16)); }
+                                    self.selection_frame = Some(frame);
+                                    ui.painter().rect_stroke(frame, 4.0, egui::Stroke::new(2.0, egui::Color32::GOLD), egui::StrokeKind::Inside);
+                                } else { self.selection_frame = None; self.selection_velocity = [egui::Vec2::ZERO; 2]; }
                             });
-                        if !full {
+                        if full {
+                            self.grid_rect = Some(output.inner_rect);
+                            self.grid_offset = output.state.clamped_offset().y;
+                            self.grid_scroll_id = Some(output.id);
+                        } else {
                             self.strip_offset = output.state.clamped_offset().x;
                             self.strip_id = Some(output.id);
                             let mut hover_rect = output.inner_rect;
@@ -1111,6 +1250,8 @@ impl State {
             self.textures
                 .retain(|path, _| batch.iter().any(|(p, _)| p == path));
             self.texture_sizes
+                .retain(|path, _| batch.iter().any(|(p, _)| p == path));
+            self.texture_arrivals
                 .retain(|path, _| batch.iter().any(|(p, _)| p == path));
             self.thumb_batch = batch.clone();
             let missing = batch
@@ -1126,6 +1267,37 @@ impl State {
                 .request(self.generation, missing);
         }
         (chosen, context_change)
+    }
+}
+
+fn spring_step(
+    position: f32,
+    velocity: f32,
+    target: f32,
+    dt: f32,
+    reduce_motion: bool,
+) -> (f32, f32) {
+    if reduce_motion {
+        return (target, 0.0);
+    }
+    let dt = dt.clamp(0.0, 0.05);
+    let displacement = position - target;
+    let term = velocity + 24.0 * displacement;
+    let decay = (-24.0 * dt).exp();
+    let next = target + (displacement + term * dt) * decay;
+    let velocity = (velocity - 24.0 * term * dt) * decay;
+    if (next - target).abs() < 0.1 && velocity.abs() < 1.0 {
+        (target, 0.0)
+    } else {
+        (next, velocity)
+    }
+}
+
+fn thumbnail_alpha(elapsed: std::time::Duration, reduce_motion: bool) -> f32 {
+    if reduce_motion {
+        1.0
+    } else {
+        (elapsed.as_secs_f32() / 0.20).clamp(0.0, 1.0)
     }
 }
 
@@ -1208,6 +1380,101 @@ mod tests {
         state.restore_deleted(&path);
         assert!(!state.tombstones.contains(&path));
     }
+    #[test]
+    fn grid_zoom_is_bounded_persistent_and_consumes_only_inside_ctrl_wheel() {
+        let ctx = egui::Context::default();
+        let mut state = State {
+            expanded: true,
+            grid_rect: Some(egui::Rect::from_min_max(
+                egui::pos2(0.0, 100.0),
+                egui::pos2(800.0, 600.0),
+            )),
+            ..Default::default()
+        };
+        state.zoom_grid(100.0);
+        assert_eq!(state.grid_scale, 3.0);
+        state.zoom_grid(0.001);
+        assert_eq!(state.grid_scale, 0.9);
+        state.invalidate();
+        assert_eq!(state.grid_scale, 0.9);
+        let wheel = || egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, 1.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::CTRL,
+        };
+        let input = |point| egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            events: vec![egui::Event::PointerMoved(point), wheel()],
+            ..Default::default()
+        };
+        let mut remaining = 0;
+        let mut out = ctx.run_ui(input(egui::pos2(50.0, 50.0)), |ui| {
+            state.grid_wheel(ui.ctx());
+            remaining = ui.input(|i| {
+                i.events
+                    .iter()
+                    .filter(|e| matches!(e, egui::Event::MouseWheel { .. }))
+                    .count()
+            });
+        });
+        out.textures_delta.clear();
+        assert_eq!(state.grid_scale, 0.9);
+        assert_eq!(remaining, 1);
+        let mut out = ctx.run_ui(input(egui::pos2(50.0, 150.0)), |ui| {
+            state.grid_wheel(ui.ctx());
+            remaining = ui.input(|i| {
+                i.events
+                    .iter()
+                    .filter(|e| matches!(e, egui::Event::MouseWheel { .. }))
+                    .count()
+            });
+            assert_eq!(ui.input(|i| i.smooth_scroll_delta), egui::Vec2::ZERO);
+        });
+        out.textures_delta.clear();
+        assert!(state.grid_scale > 0.9);
+        assert_eq!(remaining, 0);
+        assert_eq!(ctx.zoom_factor(), 1.0, "grid wheel must not zoom the UI");
+    }
+
+    #[test]
+    fn thumbnail_fade_is_bounded_and_skipped_for_reduced_motion() {
+        assert_eq!(thumbnail_alpha(std::time::Duration::ZERO, false), 0.0);
+        assert_eq!(
+            thumbnail_alpha(std::time::Duration::from_millis(100), false),
+            0.5
+        );
+        assert_eq!(
+            thumbnail_alpha(std::time::Duration::from_secs(1), false),
+            1.0
+        );
+        assert_eq!(thumbnail_alpha(std::time::Duration::ZERO, true), 1.0);
+    }
+
+    #[test]
+    fn selection_spring_accelerates_decelerates_and_keeps_velocity_on_retarget() {
+        let (mut position, mut velocity) = (0.0, 0.0);
+        let mut speeds = Vec::new();
+        for _ in 0..40 {
+            (position, velocity) = spring_step(position, velocity, 100.0, 0.01, false);
+            assert!((0.0..=100.0).contains(&position));
+            speeds.push(velocity.abs());
+        }
+        assert!(speeds[1] > speeds[0]);
+        assert!(speeds[20] < speeds[5]);
+        assert!((position - 100.0).abs() < 0.1);
+        let (moving, speed) = spring_step(0.0, 0.0, 100.0, 0.01, false);
+        let (repositioned, continued) = spring_step(moving, speed, 150.0, 0.0, false);
+        assert_eq!((repositioned, continued), (moving, speed));
+        let (next, next_speed) = spring_step(moving, speed, 150.0, 0.01, false);
+        assert!(next > moving && next_speed > 0.0);
+        assert_eq!(spring_step(moving, speed, 150.0, 0.01, true), (150.0, 0.0));
+    }
+
     fn encoded(name: &str) -> Vec<u8> {
         #[cfg(windows)]
         {
@@ -1461,7 +1728,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    state.show(ui.ctx(), &policy, Some(paths[0].clone()));
+                    state.show(ui.ctx(), &policy, Some(paths[0].clone()), false);
                 },
             );
             output.textures_delta.clear();
@@ -1473,6 +1740,30 @@ mod tests {
         );
         assert!(state.thumb_batch.len() <= MAX_VISIBLE_THUMBNAILS);
         assert_eq!(state.columns, 23);
+        state.zoom_grid(0.01);
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(3840.0, 2160.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    state.show(ui.ctx(), &policy, Some(paths[0].clone()), false);
+                },
+            );
+            output.textures_delta.clear();
+        }
+        let visible_rows =
+            (state.grid_rect.unwrap().height() / (150.0 * state.grid_scale)).ceil() as u64;
+        let last_visible = (visible_rows * state.columns).min(paths.len() as u64);
+        assert!(state.columns > 23);
+        assert!(state.thumb_batch.len() <= MAX_VISIBLE_THUMBNAILS);
+        for path in paths.iter().take(last_visible as usize) {
+            assert!(state.thumb_batch.iter().any(|(p, _)| p == path));
+        }
     }
     #[test]
     fn resetting_strip_cancels_existing_egui_scroll_animation() {

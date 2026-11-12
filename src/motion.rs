@@ -84,6 +84,30 @@ pub struct FeedbackSample {
     pub finished: bool,
 }
 
+/// Shared gentle appearance/disappearance for transient UI, independent of Undo TTL.
+pub fn popup_sample(progress: f32, from: f32, hiding: bool, reduce_motion: bool) -> FeedbackSample {
+    let finished = reduce_motion || !progress.is_finite() || progress >= 1.0;
+    let t = if finished {
+        1.0
+    } else {
+        progress.clamp(0.0, 1.0)
+    };
+    let eased = t * t * (3.0 - 2.0 * t);
+    let from = if from.is_finite() {
+        from.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let target = if hiding { 0.0 } else { 1.0 };
+    let visibility = from + (target - from) * eased;
+    FeedbackSample {
+        alpha: visibility,
+        scale: 0.965 + 0.035 * visibility,
+        offset_y: 0.0,
+        finished,
+    }
+}
+
 pub const fn feedback_duration_ms(kind: FeedbackKind) -> u64 {
     match kind {
         FeedbackKind::Discard | FeedbackKind::FavoriteRemoved => 480,
@@ -197,6 +221,33 @@ pub fn sample(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn popup_fades_scales_and_reverses_without_a_visibility_jump() {
+        let mut previous = popup_sample(0.0, 0.0, false, false);
+        assert_eq!(previous.alpha, 0.0);
+        for i in 1..=100 {
+            let next = popup_sample(i as f32 / 100.0, 0.0, false, false);
+            assert!(next.alpha >= previous.alpha && next.scale >= previous.scale);
+            previous = next;
+        }
+        assert_eq!(previous.alpha, 1.0);
+        assert_eq!(previous.scale, 1.0);
+        let interrupted = popup_sample(0.3, 0.0, false, false).alpha;
+        assert_eq!(
+            popup_sample(0.0, interrupted, true, false).alpha,
+            interrupted
+        );
+        let mut previous = interrupted;
+        for i in 1..=100 {
+            let next = popup_sample(i as f32 / 100.0, interrupted, true, false);
+            assert!(next.alpha <= previous);
+            previous = next.alpha;
+        }
+        assert_eq!(previous, 0.0);
+        assert_eq!(popup_sample(0.0, 0.0, false, true).alpha, 1.0);
+        assert_eq!(popup_sample(0.0, 1.0, true, true).alpha, 0.0);
+        assert!(popup_sample(f32::NAN, 0.0, false, false).finished);
+    }
     use super::*;
 
     #[test]

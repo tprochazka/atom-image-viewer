@@ -46,12 +46,29 @@ struct BrowseEntry {
     name: String,
     directory: bool,
 }
+#[derive(Clone)]
 struct DeleteNotice {
     id: u64,
     path: PathBuf,
     expires: Instant,
     permanent: bool,
     recycle_unavailable: bool,
+}
+struct SnackbarVisual {
+    notice: DeleteNotice,
+    started: Instant,
+    hiding: bool,
+    from_visibility: f32,
+}
+impl SnackbarVisual {
+    fn sample(&self, now: Instant, reduce_motion: bool) -> motion::FeedbackSample {
+        motion::popup_sample(
+            motion::elapsed_progress(now.saturating_duration_since(self.started), 180),
+            self.from_visibility,
+            self.hiding,
+            reduce_motion,
+        )
+    }
 }
 #[derive(Clone)]
 struct PreviousFrame {
@@ -266,6 +283,7 @@ struct Viewer {
     open_with_entries: Vec<OpenWithEntry>,
     open_with_error: Option<String>,
     delete_notices: Vec<DeleteNotice>,
+    snackbar_visual: Option<SnackbarVisual>,
     deferred_restores: Vec<PathBuf>,
     events: mpsc::Receiver<Event>,
     send: mpsc::Sender<Event>,
@@ -460,6 +478,7 @@ impl Viewer {
             open_with_entries: Vec::new(),
             open_with_error: None,
             delete_notices: vec![],
+            snackbar_visual: None,
             deferred_restores: vec![],
             events,
             send,
@@ -1081,6 +1100,13 @@ impl Viewer {
         }
     }
     fn gallery_select(&mut self, item: crate::gallery::Item) {
+        let opening_from_grid = self.gallery.expanded;
+        if opening_from_grid {
+            self.clear();
+            self.feedback = None;
+            self.restore_feedback_path = None;
+            self.busy = true;
+        }
         self.playing = false;
         self.gallery.expanded = false;
         if let Some(pick) = item.playback {
@@ -1108,6 +1134,8 @@ impl Viewer {
                     self.planned_navigation = Some(self.generation);
                     self.status = "Přecházím v pořadí přehrávání…".into();
                 }
+            } else if opening_from_grid {
+                self.request(item.path, vec![]);
             }
             return;
         }
@@ -1131,6 +1159,7 @@ impl Viewer {
             {
                 let Some(root) = item.root.clone() else {
                     self.status = "Chybí zdroj".into();
+                    self.busy = false;
                     return;
                 };
                 self.collection_active = true;
@@ -2598,12 +2627,52 @@ impl Viewer {
     }
     fn delete_snackbar(&mut self, ctx: &egui::Context) -> Option<egui::Rect> {
         let now = Instant::now();
+        let layer =
+            egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("delete-snackbar"));
+        // Clear a previous animation transform even when privacy hides the notice immediately.
+        ctx.set_transform_layer(layer, egui::emath::TSTransform::IDENTITY);
         self.delete_notices.retain(|n| n.expires > now);
-        let notice = self
+        let active = self
             .delete_notices
             .iter()
             .rev()
-            .find(|n| self.allowed(&n.path))?;
+            .find(|n| self.allowed(&n.path))
+            .cloned();
+        if self
+            .snackbar_visual
+            .as_ref()
+            .is_some_and(|v| !self.allowed(&v.notice.path))
+        {
+            self.snackbar_visual = None;
+        }
+        if let Some(notice) = active {
+            if self
+                .snackbar_visual
+                .as_ref()
+                .is_none_or(|v| v.notice.id != notice.id || v.hiding)
+            {
+                self.snackbar_visual = Some(SnackbarVisual {
+                    notice,
+                    started: now,
+                    hiding: false,
+                    from_visibility: 0.0,
+                });
+            }
+        } else if let Some(visual) = &mut self.snackbar_visual
+            && !visual.hiding
+        {
+            visual.from_visibility = visual.sample(now, self.config.reduce_motion).alpha;
+            visual.started = now;
+            visual.hiding = true;
+        }
+        let visual = self.snackbar_visual.as_ref()?;
+        let sample = visual.sample(now, self.config.reduce_motion);
+        if visual.hiding && sample.finished {
+            self.snackbar_visual = None;
+            return None;
+        }
+        let hiding = visual.hiding;
+        let notice = &visual.notice;
         let (id, permanent, recycle_unavailable, seconds) = (
             notice.id,
             notice.permanent,
@@ -2619,6 +2688,7 @@ impl Viewer {
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_TOP, [0.0, 16.0])
             .show(ctx, |ui| {
+                ui.set_opacity(sample.alpha);
                 ui.set_max_width((ctx.content_rect().width() - 32.0).max(160.0));
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
@@ -2634,13 +2704,21 @@ impl Viewer {
                         );
                         undo = ui
                             .add_enabled(
-                                !self.delete_pending,
+                                !self.delete_pending && !hiding,
                                 egui::Button::new(format!("Zpět ({seconds} s)")),
                             )
                             .clicked();
                     });
                 });
             });
+        let center = snackbar.response.rect.center();
+        ctx.set_transform_layer(
+            snackbar.response.layer_id,
+            egui::emath::TSTransform {
+                scaling: sample.scale,
+                translation: center.to_vec2() * (1.0 - sample.scale),
+            },
+        );
         if undo
             && self
                 .deletion
@@ -2651,7 +2729,11 @@ impl Viewer {
             self.delete_pending = true;
             self.undo_generation = Some(self.generation);
         }
-        ctx.request_repaint_after(Duration::from_millis(250));
+        if sample.finished {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        } else {
+            ctx.request_repaint();
+        }
         Some(snackbar.response.rect)
     }
     fn rename_dialog(&mut self) {
@@ -2706,6 +2788,24 @@ impl Viewer {
             return;
         }
         if self.gallery.expanded {
+            if self.dialog != Dialog::None || ctx.text_edit_focused() {
+                return;
+            }
+            let zoom_steps = ctx.input_mut(|i| {
+                let mut steps = Vec::new();
+                i.events.retain(|event| {
+                    if let Some(factor) = Self::keyboard_zoom_factor(event) {
+                        steps.push(factor);
+                        false
+                    } else {
+                        true
+                    }
+                });
+                steps
+            });
+            for step in zoom_steps {
+                self.gallery.zoom_grid(step);
+            }
             if ctx.input(|i| i.key_pressed(egui::Key::G)) {
                 self.cancel_grid_selection();
                 self.gallery.expanded = false;
@@ -3798,7 +3898,12 @@ impl eframe::App for Viewer {
             self.gallery.grid_available =
                 self.grid_seed.is_some() && self.view.as_ref().is_some_and(|v| v.mixed);
             let was_expanded = self.gallery.expanded;
-            let (item, context) = self.gallery.show(&ctx, &self.policy, self.path.clone());
+            let (item, context) = self.gallery.show(
+                &ctx,
+                &self.policy,
+                self.path.clone(),
+                self.config.reduce_motion,
+            );
             if !was_expanded && self.gallery.expanded {
                 self.playback_request = None;
                 self.gallery_expand();
@@ -3881,6 +3986,13 @@ impl eframe::App for Viewer {
                 });
         }
         self.dialogs(&ctx);
+        if snackbar.is_some() {
+            // A full gallery is another foreground area; keep Undo above it as well.
+            ctx.move_to_top(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::unique("delete-snackbar"),
+            ));
+        }
         if self.playing
             && (self.busy
                 || self.delete_pending
@@ -3980,6 +4092,7 @@ mod tests {
                 .save(root.join(name))
                 .unwrap();
         }
+        let root = root.canonicalize().unwrap();
         let ctx = egui::Context::default();
         let policy = Arc::new(RwLock::new(privacy::PrivacySnapshot {
             folders: vec![],
@@ -3997,7 +4110,7 @@ mod tests {
             media,
             dir.path().join("profile").join("settings.json"),
         );
-        app.open(root);
+        app.open(root.clone());
         let deadline = Instant::now() + Duration::from_secs(5);
         while (app.busy || app.view.is_none() || app.photo_in_flight) && Instant::now() < deadline {
             app.drain();
@@ -4005,6 +4118,89 @@ mod tests {
         }
         assert!(!app.busy);
         assert!(app.photo.is_some());
+        let plus = || egui::Event::Key {
+            key: egui::Key::Plus,
+            physical_key: None,
+            pressed: true,
+            repeat: true,
+            modifiers: egui::Modifiers::SHIFT,
+        };
+        app.gallery.expanded = true;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: vec![plus()],
+                ..Default::default()
+            },
+            |ui| {
+                ui.button("thumbnail").request_focus();
+                assert!(ui.ctx().egui_wants_keyboard_input());
+                app.keyboard(ui.ctx());
+            },
+        );
+        output.textures_delta.clear();
+        assert!(app.gallery.test_grid_scale() > 1.0);
+        assert!(app.fit, "grid zoom must not change the photo zoom");
+        let scale = app.gallery.test_grid_scale();
+        app.dialog = Dialog::Settings;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: vec![plus()],
+                ..Default::default()
+            },
+            |ui| app.keyboard(ui.ctx()),
+        );
+        output.textures_delta.clear();
+        assert_eq!(app.gallery.test_grid_scale(), scale);
+        app.dialog = Dialog::None;
+        app.gallery.expanded = false;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: vec![plus()],
+                ..Default::default()
+            },
+            |ui| app.keyboard(ui.ctx()),
+        );
+        output.textures_delta.clear();
+        assert!(
+            !app.fit,
+            "photo zoom must still work when the grid is closed"
+        );
+        assert_eq!(app.gallery.test_grid_scale(), scale);
+        app.fit = true;
+        let selected = if app.path.as_ref().unwrap().ends_with("a.png") {
+            root.join("b.png")
+        } else {
+            root.join("a.png")
+        };
+        let old_request = app.photo_request;
+        app.gallery.expanded = true;
+        app.gallery.context = crate::gallery::Context::Folder;
+        app.gallery_select(crate::gallery::Item {
+            index: 0,
+            path: selected.clone(),
+            root: None,
+            source_position: 0,
+            playback: None,
+        });
+        assert!(!app.gallery.expanded && app.busy);
+        assert!(app.texture.is_none() && app.photo.is_none() && app.displayed_path.is_none());
+        assert!(
+            app.photo_request > old_request,
+            "old decode must be invalidated"
+        );
+        while (app.busy || app.photo_in_flight || app.displayed_path.as_ref() != Some(&selected))
+            && Instant::now() < deadline
+        {
+            app.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(app.displayed_path.as_ref(), Some(&selected));
+        assert!(
+            app.transition
+                .as_ref()
+                .is_some_and(|transition| transition.opening && transition.previous.is_none())
+        );
+        app.finish_transition();
         app.overlay = false;
         app.delete_notices.push(DeleteNotice {
             id: 123,
@@ -4022,6 +4218,7 @@ mod tests {
         assert_ne!(app.path, before);
         assert!(!app.delete_pending);
         assert_eq!(app.delete_notices.len(), 1);
+        let mut notice_rect = None;
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -4031,17 +4228,28 @@ mod tests {
                 ..Default::default()
             },
             |ui| {
-                let _ = app.delete_snackbar(ui.ctx());
+                notice_rect = app.delete_snackbar(ui.ctx());
             },
         );
         assert!(
-            !output.shapes.is_empty(),
-            "undo notice must paint when controls are hidden"
+            notice_rect.is_some(),
+            "undo notice reserves its space even during transparent first frame"
         );
         assert!(!app.overlay);
         output.textures_delta.clear();
         // Exercise the real stage worker against only these temporary files.
         app.delete_notices.clear();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            assert!(app.delete_snackbar(ui.ctx()).is_some());
+        });
+        output.textures_delta.clear();
+        assert!(app.snackbar_visual.as_ref().unwrap().hiding);
+        app.snackbar_visual.as_mut().unwrap().started = Instant::now() - Duration::from_secs(1);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            assert!(app.delete_snackbar(ui.ctx()).is_none());
+        });
+        output.textures_delta.clear();
+        assert!(app.snackbar_visual.is_none());
         app.finish_transition();
         let deleted = app.path.clone().unwrap();
         app.delete_photo();
@@ -4086,7 +4294,7 @@ mod tests {
         app.lock();
         assert!(app.feedback.is_none());
         assert!(app.delete_capture.is_none());
-        // Drop rolls the temporary staged file back; no commit or settings save.
+        // Drop rolls the staged fixture back and saves only its temporary settings path.
     }
 
     #[test]
