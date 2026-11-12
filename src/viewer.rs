@@ -155,9 +155,9 @@ pub fn run() -> eframe::Result {
     let slide = args.first().is_some_and(|s| s == "--slideshow");
     let path = args.get(usize::from(slide)).map(PathBuf::from);
     crate::startup_profile::mark("args_ready");
-    let config = {
+    let (config, settings_warning) = {
         let _s = crate::startup_profile::span("settings_load");
-        Settings::load()
+        Settings::load_with_warning()
     };
     let renderer_preference = config.renderer;
     let renderer_override = std::env::var_os("ATOMIMAGEVIEWER_RENDERER").is_some();
@@ -209,6 +209,7 @@ pub fn run() -> eframe::Result {
             created_in_closure.store(true, Ordering::Release);
             crate::startup_profile::mark("creation_context_ready");
             let mut app = Viewer::new(cc, path, slide, config, policy, media);
+            app.settings_warning = settings_warning;
             crate::startup_profile::mark("viewer_construct_end_closure");
             app.started = started;
             Ok(Box::new(app))
@@ -265,6 +266,7 @@ fn needs_photo_request(
 }
 struct Viewer {
     config: Settings,
+    settings_warning: bool,
     settings_path: PathBuf,
     renderer_info: String,
     unlocked: bool,
@@ -459,6 +461,7 @@ impl Viewer {
         };
         let (send, events) = mpsc::channel();
         let mut app = Self {
+            settings_warning: false,
             config,
             settings_path,
             renderer_info,
@@ -3986,6 +3989,19 @@ impl eframe::App for Viewer {
                 });
         }
         self.dialogs(&ctx);
+        if self.settings_warning {
+            egui::Window::new("Obnova nastavení")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .show(&ctx, |ui| {
+                    ui.label("Nastavení nebylo možné načíst. Byla použita poslední platná záloha, pokud byla dostupná; jinak výchozí hodnoty.");
+                    ui.label("Původní soubor bude před dalším uložením zachován v adresáři settings.json.backups.");
+                    if ui.button("Rozumím").clicked() {
+                        self.settings_warning = false;
+                    }
+                });
+        }
         if snackbar.is_some() {
             // A full gallery is another foreground area; keep Undo above it as well.
             ctx.move_to_top(egui::LayerId::new(

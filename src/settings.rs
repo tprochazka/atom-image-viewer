@@ -105,20 +105,23 @@ impl Settings {
         settings_path(&legacy, &current)
     }
     pub fn load() -> Self {
+        Self::load_with_warning().0
+    }
+    pub fn load_with_warning() -> (Self, bool) {
         if config_override().is_none() {
             let (legacy, current) = default_dirs();
             // If migration fails, path() continues to use the legacy settings until
             // a new settings file exists. Never discard the original files.
             let _ = migrate_between(&legacy, &current);
         }
-        let mut settings: Self = std::fs::read(Self::path())
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
-        if settings.merge_slideshow_roots() {
-            let _ = settings.save();
+        let path = Self::path();
+        let (mut settings, primary_valid) = load_from(&path);
+        if settings.merge_slideshow_roots() && primary_valid {
+            let _ = settings.save_to(&path);
         }
-        settings
+        let warning = !primary_valid
+            && (path.exists() || backup_entries(&path).is_ok_and(|entries| !entries.is_empty()));
+        (settings, warning)
     }
     pub fn merge_slideshow_roots(&mut self) -> bool {
         let mut changed = false;
@@ -145,8 +148,22 @@ impl Settings {
     pub fn save_to(&self, path: &std::path::Path) -> anyhow::Result<()> {
         let dir = path.parent().unwrap();
         std::fs::create_dir_all(dir)?;
+        let bytes = serde_json::to_vec_pretty(self)?;
+        match std::fs::read(path) {
+            Ok(previous) => {
+                if parse_settings(&previous).is_some() {
+                    if previous != bytes {
+                        backup_settings(path, &previous, std::time::SystemTime::now())?;
+                    }
+                } else {
+                    archive_corrupt(path, &previous)?;
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
         let mut f = tempfile::NamedTempFile::new_in(dir)?;
-        f.write_all(&serde_json::to_vec_pretty(self)?)?;
+        f.write_all(&bytes)?;
         f.as_file().sync_all()?;
         crate::files::persist_replacing(f, path, || Ok(()))
     }
@@ -155,6 +172,139 @@ impl Settings {
         list.insert(0, path);
         list.truncate(12);
     }
+}
+
+// A valid empty object is a legitimate settings file, not a recovery signal.
+fn parse_settings(bytes: &[u8]) -> Option<Settings> {
+    serde_json::from_slice(bytes).ok()
+}
+
+fn backup_dir(path: &Path) -> PathBuf {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    path.with_file_name(format!("{name}.backups"))
+}
+
+fn backup_entries(path: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let dir = backup_dir(path);
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let mut files = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if (name.starts_with("recent-") || name.starts_with("daily-"))
+            && name.ends_with(".json")
+            && entry.file_type()?.is_file()
+        {
+            files.push(entry.path());
+        }
+    }
+    // Timestamp follows the category prefix; newest valid snapshot wins.
+    files.sort_by_key(|p| {
+        let name = p.file_name().unwrap().to_string_lossy().into_owned();
+        name.strip_prefix("recent-")
+            .or_else(|| name.strip_prefix("daily-"))
+            .unwrap_or("")
+            .to_owned()
+    });
+    Ok(files)
+}
+
+fn load_from(path: &Path) -> (Settings, bool) {
+    if let Ok(bytes) = std::fs::read(path)
+        && let Some(settings) = parse_settings(&bytes)
+    {
+        return (settings, true);
+    }
+    if let Ok(entries) = backup_entries(path) {
+        for entry in entries.iter().rev() {
+            if let Ok(bytes) = std::fs::read(entry)
+                && let Some(settings) = parse_settings(&bytes)
+            {
+                return (settings, false);
+            }
+        }
+    }
+    (Settings::default(), false)
+}
+
+fn backup_settings(path: &Path, bytes: &[u8], now: std::time::SystemTime) -> anyhow::Result<()> {
+    let elapsed = now.duration_since(std::time::UNIX_EPOCH)?;
+    let day = elapsed.as_secs() / 86_400;
+    let stamp = elapsed.as_nanos();
+    let dir = backup_dir(path);
+    std::fs::create_dir_all(&dir)?;
+    let entries = backup_entries(path)?;
+    let latest_recent = entries.iter().rev().find(|p| {
+        p.file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("recent-")
+    });
+    if !latest_recent
+        .map(|p| std::fs::read(p).map(|b| b == bytes).unwrap_or(false))
+        .unwrap_or(false)
+    {
+        write_backup(&dir.join(format!("recent-{stamp:039}.json")), bytes)?;
+    }
+    // First snapshot each UTC day survives frequent subsequent saves.
+    let has_day = entries.iter().any(|p| {
+        let name = p.file_name().unwrap().to_string_lossy().into_owned();
+        name.strip_prefix("daily-")
+            .and_then(|s| s.strip_suffix(".json"))
+            .and_then(|s| s.parse::<u128>().ok())
+            .map(|n| n / 1_000_000_000 / 86_400 == day as u128)
+            .unwrap_or(false)
+    });
+    if !has_day {
+        write_backup(&dir.join(format!("daily-{stamp:039}.json")), bytes)?;
+    }
+    let entries = backup_entries(path)?;
+    for (prefix, limit) in [("recent-", 8usize), ("daily-", 30usize)] {
+        let matching: Vec<_> = entries
+            .iter()
+            .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(prefix))
+            .collect();
+        for old in matching.iter().take(matching.len().saturating_sub(limit)) {
+            std::fs::remove_file(old)?;
+        }
+    }
+    Ok(())
+}
+
+fn archive_corrupt(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    let dir = backup_dir(path);
+    std::fs::create_dir_all(&dir)?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos();
+    write_backup(&dir.join(format!("corrupt-{stamp:039}.bin")), bytes)?;
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(&dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("corrupt-") && name.ends_with(".bin") && entry.file_type()?.is_file() {
+            entries.push(entry.path());
+        }
+    }
+    entries.sort();
+    for old in entries.iter().take(entries.len().saturating_sub(8)) {
+        std::fs::remove_file(old)?;
+    }
+    Ok(())
+}
+
+fn write_backup(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    file.persist_noclobber(path).map_err(|e| e.error)?;
+    Ok(())
 }
 
 // Compare stored Windows paths without touching the filesystem or a network share.
@@ -263,6 +413,148 @@ fn copy_noclobber(destination: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn backups_recover_newest_valid_and_preserve_corrupt_primary() {
+        use super::*;
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("settings.json");
+        let mut settings = Settings::default();
+        settings.save_to(&path).unwrap();
+        assert!(!backup_dir(&path).exists());
+        settings.ui_zoom = 1.5;
+        settings.save_to(&path).unwrap();
+        settings.ui_zoom = 2.0;
+        settings.save_to(&path).unwrap();
+        std::fs::write(&path, b"{broken").unwrap();
+        let (recovered, valid) = load_from(&path);
+        assert!(!valid);
+        assert_eq!(recovered.ui_zoom, 1.5);
+        let mut recovered = recovered;
+        recovered.ui_zoom = 1.75;
+        recovered.save_to(&path).unwrap();
+        assert_eq!(load_from(&path).0.ui_zoom, 1.75);
+        let archives: Vec<_> = std::fs::read_dir(backup_dir(&path))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| {
+                p.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("corrupt-")
+            })
+            .collect();
+        assert_eq!(archives.len(), 1);
+        assert_eq!(std::fs::read(&archives[0]).unwrap(), b"{broken");
+        std::fs::write(&path, b"{}").unwrap();
+        let (empty, valid) = load_from(&path);
+        assert!(valid);
+        assert_eq!(empty.ui_zoom, 1.0);
+    }
+
+    #[test]
+    fn skips_damaged_backup_and_blocks_when_corrupt_archive_cannot_be_created() {
+        use super::*;
+        use std::time::{Duration, UNIX_EPOCH};
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("settings.json");
+        backup_settings(
+            &path,
+            br#"{"ui_zoom":1.5}"#,
+            UNIX_EPOCH + Duration::from_secs(1),
+        )
+        .unwrap();
+        write_backup(
+            &backup_dir(&path).join(format!("recent-{:039}.json", 2_000_000_000u128)),
+            b"bad",
+        )
+        .unwrap();
+        std::fs::write(&path, b"damaged").unwrap();
+        assert_eq!(load_from(&path).0.ui_zoom, 1.5);
+        std::fs::remove_dir_all(backup_dir(&path)).unwrap();
+        std::fs::write(backup_dir(&path), b"blocks directory").unwrap();
+        assert!(Settings::default().save_to(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"damaged");
+    }
+
+    #[test]
+    fn retention_and_daily_snapshots_survive_many_saves() {
+        use super::*;
+        use std::time::{Duration, UNIX_EPOCH};
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("settings.json");
+        for n in 0..40u64 {
+            let bytes = format!(r#"{{"ui_zoom":{}}}"#, n + 1);
+            backup_settings(
+                &path,
+                bytes.as_bytes(),
+                UNIX_EPOCH + Duration::from_secs(n * 86400),
+            )
+            .unwrap();
+        }
+        let entries = backup_entries(&path).unwrap();
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|p| p
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("recent-"))
+                .count(),
+            8
+        );
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|p| p
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("daily-"))
+                .count(),
+            30
+        );
+        for n in 0..20u64 {
+            let bytes = format!(r#"{{"ui_zoom":{}}}"#, n + 100);
+            backup_settings(
+                &path,
+                bytes.as_bytes(),
+                UNIX_EPOCH + Duration::from_secs(39 * 86400 + n + 1),
+            )
+            .unwrap();
+        }
+        let entries = backup_entries(&path).unwrap();
+        let daily = entries
+            .iter()
+            .find(|p| {
+                p.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with(&format!("daily-{:039}", 39u128 * 86400 * 1_000_000_000))
+            })
+            .unwrap();
+        assert_eq!(std::fs::read(daily).unwrap(), br#"{"ui_zoom":40}"#);
+        let count = entries.len();
+        backup_settings(
+            &path,
+            br#"{"ui_zoom":119}"#,
+            UNIX_EPOCH + Duration::from_secs(39 * 86400 + 50),
+        )
+        .unwrap();
+        assert_eq!(backup_entries(&path).unwrap().len(), count);
+    }
+
+    #[test]
+    fn failed_backup_prevents_overwrite() {
+        use super::*;
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("settings.json");
+        std::fs::write(&path, b"{}").unwrap();
+        std::fs::write(backup_dir(&path), b"blocks directory").unwrap();
+        assert!(Settings::default().save_to(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"{}");
+    }
+
     #[test]
     fn animation_defaults_preserve_legacy_settings_and_modes_round_trip() {
         use crate::motion::TransitionStyle;
