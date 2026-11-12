@@ -15,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, RwLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     time::UNIX_EPOCH,
@@ -163,6 +163,7 @@ pub struct PlaybackGridReply {
 pub struct PreviewReply {
     pub id: u64,
     pub version: u64,
+    pub generation: u64,
     pub result: Result<PlaybackPreview, String>,
 }
 pub struct View {
@@ -182,6 +183,7 @@ pub struct Worker {
     pub rx: mpsc::Receiver<Reply>,
     pub source_progress_rx: mpsc::Receiver<(u64, Vec<SourceProgress>)>,
     pub playback_preview_rx: mpsc::Receiver<PreviewReply>,
+    pub preview_generation: Arc<AtomicU64>,
     pub playback_grid_rx: mpsc::Receiver<PlaybackGridReply>,
     pub gallery_folder_rx: mpsc::Receiver<(u64, crate::gallery::Source)>,
     pub progress: Arc<std::sync::atomic::AtomicU64>,
@@ -285,6 +287,20 @@ impl Session {
         after: usize,
         policy: &RwLock<PrivacySnapshot>,
     ) -> anyhow::Result<PlaybackPreview> {
+        self.playback_preview_budget(
+            before,
+            after,
+            policy,
+            crate::slideshow::PreviewBudget::new(),
+        )
+    }
+    fn playback_preview_budget(
+        &self,
+        before: usize,
+        after: usize,
+        policy: &RwLock<PrivacySnapshot>,
+        mut budget: crate::slideshow::PreviewBudget,
+    ) -> anyhow::Result<PlaybackPreview> {
         if let Session::Mixed(mixed) = self {
             return mixed.preview(before, after, policy);
         }
@@ -310,7 +326,6 @@ impl Session {
         let path = get(current)?
             .filter(|p| allowed(policy, p))
             .ok_or_else(|| anyhow::anyhow!("Aktuální fotografie není dostupná"))?;
-        let mut budget = crate::slideshow::PreviewBudget::new();
         let mut previous = Vec::new();
         let mut next = Vec::new();
         for (direction, limit, out) in [(-1i64, before, &mut previous), (1, after, &mut next)] {
@@ -480,21 +495,346 @@ impl Session {
         })
     }
 }
+
+// Separate queues prevent a sleeping UNC or mapped network drive from occupying
+// the workers reserved for local folders. Workers are reused across refreshes.
+struct ProgressJob {
+    id: u64,
+    root: PathBuf,
+    active: Option<SourceProgress>,
+}
+type ProgressRead = Arc<dyn Fn(&ProgressJob) -> Option<SourceProgress> + Send + Sync>;
+struct ProgressQueue {
+    jobs: std::sync::Mutex<Option<std::collections::VecDeque<ProgressJob>>>,
+    ready: std::sync::Condvar,
+}
+impl ProgressQueue {
+    fn new() -> Self {
+        Self {
+            jobs: std::sync::Mutex::new(Some(Default::default())),
+            ready: std::sync::Condvar::new(),
+        }
+    }
+    fn replace(&self, jobs: std::collections::VecDeque<ProgressJob>) {
+        if let Ok(mut queue) = self.jobs.lock() {
+            *queue = Some(jobs);
+            self.ready.notify_all();
+        }
+    }
+    fn next(&self) -> Option<ProgressJob> {
+        let mut queue = self.jobs.lock().ok()?;
+        loop {
+            if let Some(job) = queue.as_mut()?.pop_front() {
+                return Some(job);
+            }
+            queue = self.ready.wait(queue).ok()?;
+        }
+    }
+    fn close(&self) {
+        if let Ok(mut queue) = self.jobs.lock() {
+            *queue = None;
+            self.ready.notify_all();
+        }
+    }
+}
+struct ProgressReader {
+    local: Arc<ProgressQueue>,
+    network: Arc<ProgressQueue>,
+    generation: Arc<AtomicU64>,
+}
+impl Drop for ProgressReader {
+    fn drop(&mut self) {
+        self.local.close();
+        self.network.close();
+    }
+}
+fn progress_allowed(policy: &RwLock<PrivacySnapshot>, path: &Path) -> bool {
+    policy
+        .read()
+        .ok()
+        .map(|p| p.clone())
+        .is_some_and(|p| p.allows(path))
+}
+fn network_path(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let text = path.as_os_str().to_string_lossy();
+        // Extended-length drive paths are local or mapped drives, while extended
+        // UNC paths are network paths just like ordinary UNC paths.
+        let text = if let Some(rest) = text.strip_prefix(r"\\?\") {
+            if rest
+                .get(..4)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("UNC\\"))
+            {
+                return true;
+            }
+            rest
+        } else {
+            if text.starts_with(r"\\") || text.starts_with("//") {
+                return true;
+            }
+            &text
+        };
+        if text.as_bytes().get(1) == Some(&b':') {
+            let root: Vec<u16> = text[..2].encode_utf16().chain([b'\\' as u16, 0]).collect();
+            unsafe extern "system" {
+                fn GetDriveTypeW(root: *const u16) -> u32;
+            }
+            return unsafe { GetDriveTypeW(root.as_ptr()) } == 4;
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = path;
+    false
+}
+
+impl ProgressReader {
+    fn new(
+        ctx: egui::Context,
+        policy: Arc<RwLock<PrivacySnapshot>>,
+        tx: mpsc::Sender<(u64, Vec<SourceProgress>)>,
+    ) -> Self {
+        let read = Arc::new(move |job: &ProgressJob| {
+            if !progress_allowed(&policy, &job.root) {
+                return None;
+            }
+            let row = if let Some(row) = &job.active {
+                row.clone()
+            } else if let Ok(root) = job.root.canonicalize() {
+                if !progress_allowed(&policy, &root) {
+                    return None;
+                }
+                let total = if root.join(".lumenview.sqlite").exists() {
+                    Catalog::open(&root).ok().map(|db| db.len())
+                } else {
+                    None
+                };
+                SourceProgress::new(
+                    job.root.clone(),
+                    total,
+                    crate::slideshow::load_cursor(&root),
+                )
+            } else {
+                SourceProgress::new(job.root.clone(), None, None)
+            };
+            progress_allowed(&policy, &job.root).then_some(row)
+        });
+        Self::with_reader(ctx, tx, read)
+    }
+    fn with_reader(
+        ctx: egui::Context,
+        tx: mpsc::Sender<(u64, Vec<SourceProgress>)>,
+        read: ProgressRead,
+    ) -> Self {
+        let generation = Arc::new(AtomicU64::new(0));
+        let make_pool = |name: &str| {
+            let queue = Arc::new(ProgressQueue::new());
+            for n in 0..2 {
+                let queue = queue.clone();
+                let tx = tx.clone();
+                let ctx = ctx.clone();
+                let generation = generation.clone();
+                let read = read.clone();
+                std::thread::Builder::new()
+                    .name(format!("progress-{name}-{n}"))
+                    .spawn(move || {
+                        while let Some(job) = queue.next() {
+                            if generation.load(Ordering::Acquire) != job.id {
+                                continue;
+                            }
+                            if let Some(row) = read(&job)
+                                && generation.load(Ordering::Acquire) == job.id
+                            {
+                                if tx.send((job.id, vec![row])).is_err() {
+                                    break;
+                                }
+                                ctx.request_repaint();
+                            }
+                        }
+                    })
+                    .expect("progress worker");
+            }
+            queue
+        };
+        Self {
+            local: make_pool("local"),
+            network: make_pool("network"),
+            generation,
+        }
+    }
+    fn submit(&self, id: u64, roots: &[PathBuf], active: &[SourceProgress]) {
+        self.generation.store(id, Ordering::Release);
+        let mut local = std::collections::VecDeque::new();
+        let mut network = std::collections::VecDeque::new();
+        for root in roots {
+            let active = active
+                .iter()
+                .find(|row| crate::settings::same_folder(&row.root, root))
+                .cloned()
+                .map(|mut row| {
+                    row.root = root.clone();
+                    row
+                });
+            let jobs = if network_path(root) {
+                &mut network
+            } else {
+                &mut local
+            };
+            jobs.push_back(ProgressJob {
+                id,
+                root: root.clone(),
+                active,
+            });
+        }
+        self.local.replace(local);
+        self.network.replace(network);
+    }
+}
+
+enum PreviewSource {
+    Mixed(crate::slideshow::MixedPreviewSnapshot),
+    Index {
+        root: PathBuf,
+        db: PathBuf,
+        pos: u64,
+    },
+}
+struct PreviewJob {
+    source: PreviewSource,
+    id: u64,
+    version: u64,
+    generation: u64,
+    before: usize,
+    after: usize,
+}
+
+type PendingPreview = Arc<(std::sync::Mutex<Option<PreviewJob>>, std::sync::Condvar)>;
+
+fn start_preview_worker(
+    ctx: egui::Context,
+    policy: Arc<RwLock<PrivacySnapshot>>,
+    tx: mpsc::Sender<PreviewReply>,
+    generation: Arc<AtomicU64>,
+) -> PendingPreview {
+    let pending_preview = Arc::new((
+        std::sync::Mutex::new(None::<PreviewJob>),
+        std::sync::Condvar::new(),
+    ));
+    let worker_pending = pending_preview.clone();
+    let preview_policy = policy;
+    let preview_ctx = ctx;
+    let preview_tx = tx;
+    let worker_generation = generation;
+    std::thread::Builder::new()
+        .name("playback-preview".into())
+        .spawn(move || {
+            loop {
+                let (lock, ready) = &*worker_pending;
+                let mut slot = match lock.lock() {
+                    Ok(slot) => slot,
+                    Err(_) => break,
+                };
+                while slot.is_none() {
+                    if Arc::strong_count(&worker_pending) == 1 {
+                        return;
+                    }
+                    slot = match ready.wait_timeout(slot, std::time::Duration::from_secs(1)) {
+                        Ok((slot, _)) => slot,
+                        Err(_) => return,
+                    };
+                }
+                let job = slot.take().unwrap();
+                drop(slot);
+                if worker_generation.load(Ordering::Acquire) != job.generation {
+                    continue;
+                }
+                let session = match job.source {
+                    PreviewSource::Mixed(snapshot) => snapshot.open().map(Session::Mixed),
+                    PreviewSource::Index { root, db, pos } => {
+                        Catalog::open_read_only_at(&root, &db).map(|db| Session::Index {
+                            root,
+                            db,
+                            pos,
+                        })
+                    }
+                };
+                let result = session.map_err(|e| e.to_string());
+                let mut size = 8usize;
+                loop {
+                    if worker_generation.load(Ordering::Acquire) != job.generation {
+                        break;
+                    }
+                    let before = job.before.min(size);
+                    let after = job.after.min(size);
+                    let preview = match &result {
+                        Ok(Session::Mixed(mixed)) => mixed
+                            .preview_on_worker(
+                                before,
+                                after,
+                                &preview_policy,
+                                worker_generation.clone(),
+                                job.generation,
+                            )
+                            .map_err(|e| e.to_string()),
+                        Ok(session) => session
+                            .playback_preview_budget(
+                                before,
+                                after,
+                                &preview_policy,
+                                crate::slideshow::PreviewBudget::worker(
+                                    worker_generation.clone(),
+                                    job.generation,
+                                ),
+                            )
+                            .map_err(|e| e.to_string()),
+                        Err(error) => Err(error.clone()),
+                    };
+                    if worker_generation.load(Ordering::Acquire) != job.generation {
+                        break;
+                    }
+                    let failed = preview.as_ref().map_or(true, |preview| preview.truncated);
+                    if preview_tx
+                        .send(PreviewReply {
+                            id: job.id,
+                            version: job.version,
+                            generation: job.generation,
+                            result: preview,
+                        })
+                        .is_err()
+                    {
+                        return;
+                    }
+                    preview_ctx.request_repaint();
+                    if failed || size >= job.before.max(job.after) {
+                        break;
+                    }
+                    size = size.saturating_mul(2);
+                }
+            }
+        })
+        .expect("preview worker");
+    pending_preview
+}
+
 impl Worker {
     pub fn new(ctx: egui::Context, policy: Arc<RwLock<PrivacySnapshot>>) -> Self {
         let (tx, commands) = mpsc::channel::<(u64, Command)>();
         let (results, rx) = mpsc::channel();
         let (source_progress_tx, source_progress_rx) = mpsc::channel();
         let (playback_preview_tx, playback_preview_rx) = mpsc::channel();
+        let preview_generation = Arc::new(AtomicU64::new(0));
+        let actor_generation = preview_generation.clone();
         let (playback_grid_tx, playback_grid_rx) = mpsc::channel();
         let (gallery_folder_tx, gallery_folder_rx) = mpsc::channel();
         let progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let scan_progress = progress.clone();
+        let mut progress_reader: Option<ProgressReader> = None;
         let cancel = Arc::new(AtomicBool::new(false));
         let cancelled = cancel.clone();
         std::thread::Builder::new()
             .name("photo-library".into())
             .spawn(move || {
+                let mut pending_preview: Option<PendingPreview> = None;
                 let mut session = Session::Empty;
                 let mut session_version = 0u64;
                 let mut grid: Option<crate::slideshow::PlaybackGridPlanner> = None;
@@ -596,6 +936,7 @@ impl Worker {
                                 let _ = playback_preview_tx.send(PreviewReply {
                                     id,
                                     version: session_version,
+                                    generation: actor_generation.load(Ordering::Acquire),
                                     result: Err("Probíhá navigace".into()),
                                 });
                                 ctx.request_repaint();
@@ -710,20 +1051,24 @@ impl Worker {
                         continue;
                     }
                     if let Command::PlaybackPreview { before, after } = &command {
-                        let result = session
-                            .playback_preview(*before, *after, &policy)
-                            .map_err(|e| e.to_string());
-                        if playback_preview_tx
-                            .send(PreviewReply {
-                                id,
-                                version: session_version,
-                                result,
-                            })
-                            .is_err()
-                        {
-                            break;
+                        let source = match &session {
+                            Session::Mixed(mixed) => Some(PreviewSource::Mixed(mixed.preview_snapshot())),
+                            Session::Index { root, db, pos } => Some(PreviewSource::Index { root: root.clone(), db: db.path().to_path_buf(), pos: *pos }),
+                            _ => None,
+                        };
+                        let generation = actor_generation.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+                        if let Some(source) = source {
+                            let pending = pending_preview.get_or_insert_with(|| start_preview_worker(ctx.clone(), policy.clone(), playback_preview_tx.clone(), actor_generation.clone()));
+                            let (lock, ready) = &**pending;
+                            if let Ok(mut slot) = lock.lock() {
+                                *slot = Some(PreviewJob { source, id, version: session_version, generation, before: *before, after: *after });
+                                ready.notify_one();
+                            }
+                        } else {
+                            let result = session.playback_preview(*before, *after, &policy).map_err(|e| e.to_string());
+                            let _ = playback_preview_tx.send(PreviewReply { id, version: session_version, generation, result });
+                            ctx.request_repaint();
                         }
-                        ctx.request_repaint();
                         continue;
                     }
                     if let Command::GalleryFolderSnapshot {
@@ -761,64 +1106,15 @@ impl Worker {
                     }
                     if let Command::ReadSourceProgress(roots) = &command {
                         let active = match &session {
-                            Session::Mixed(mixed) => mixed.source_progress(&policy),
-                            Session::Index { root, db, .. } if allowed(&policy, root) => {
-                                vec![SourceProgress::new(
-                                    root.clone(),
-                                    Some(db.len()),
-                                    crate::slideshow::load_cursor(root),
-                                )]
-                            }
+                            Session::Mixed(mixed) => mixed.source_progress_snapshot(),
                             _ => vec![],
                         };
-                        let rows = roots
-                            .iter()
-                            .filter_map(|requested| {
-                                if !allowed(&policy, requested) {
-                                    return None;
-                                }
-                                if let Some(row) = active
-                                    .iter()
-                                    .find(|p| crate::settings::same_folder(&p.root, requested))
-                                {
-                                    let mut row = row.clone();
-                                    row.root = requested.clone();
-                                    return Some(row);
-                                }
-                                let Ok(root) = requested.canonicalize() else {
-                                    return Some(SourceProgress::new(
-                                        requested.clone(),
-                                        None,
-                                        None,
-                                    ));
-                                };
-                                if !allowed(&policy, &root) {
-                                    return None;
-                                }
-                                if let Some(row) = active
-                                    .iter()
-                                    .find(|p| crate::settings::same_folder(&p.root, &root))
-                                {
-                                    let mut row = row.clone();
-                                    row.root = requested.clone();
-                                    return Some(row);
-                                }
-                                let total = if root.join(".lumenview.sqlite").exists() {
-                                    Catalog::open(&root).ok().map(|db| db.len())
-                                } else {
-                                    None
-                                };
-                                Some(SourceProgress::new(
-                                    requested.clone(),
-                                    total,
-                                    crate::slideshow::load_cursor(&root),
-                                ))
-                            })
-                            .collect();
-                        if source_progress_tx.send((id, rows)).is_err() {
-                            break;
+                        if roots.is_empty() {
+                            if let Some(reader) = &progress_reader { reader.submit(id, roots, &active); }
+                            let _ = source_progress_tx.send((id, vec![]));
+                        } else {
+                            progress_reader.get_or_insert_with(|| ProgressReader::new(ctx.clone(), policy.clone(), source_progress_tx.clone())).submit(id, roots, &active);
                         }
-                        ctx.request_repaint();
                         continue;
                     }
                     if let Command::StepPlaybackGrid {
@@ -861,6 +1157,7 @@ impl Worker {
                         let target = target.clone();
                         cancelled.store(false, Ordering::Relaxed);
                         session_version = session_version.wrapping_add(1);
+                        actor_generation.fetch_add(1, Ordering::AcqRel);
                         grid = None;
                         jump = Some((id, target.offset, target));
                         continue;
@@ -902,6 +1199,7 @@ impl Worker {
                         match valid {
                             Ok(delta) => {
                                 session_version = session_version.wrapping_add(1);
+                                actor_generation.fetch_add(1, Ordering::AcqRel);
                                 grid = None;
                                 let result = session
                                     .advance_preview(delta, &policy)
@@ -926,6 +1224,7 @@ impl Worker {
                         command
                     };
                     session_version = session_version.wrapping_add(1);
+                    actor_generation.fetch_add(1, Ordering::AcqRel);
                     grid = None;
                     let direction = if matches!(&command,Command::Step(d) if *d<0) {
                         -1
@@ -1426,6 +1725,7 @@ impl Worker {
             rx,
             source_progress_rx,
             playback_preview_rx,
+            preview_generation,
             playback_grid_rx,
             gallery_folder_rx,
             progress,
@@ -1488,6 +1788,89 @@ mod preview_tests {
         assert!(preview.truncated);
         assert_eq!(preview.photos.len(), 1);
         assert_eq!(preview.photos[0].offset, 0);
+    }
+    #[cfg(windows)]
+    #[test]
+    fn progress_classifies_extended_windows_paths() {
+        assert!(network_path(Path::new(r"\\server\share")));
+        assert!(network_path(Path::new(r"\\?\UNC\server\share")));
+        assert!(network_path(Path::new(r"\\?\unc\server\share")));
+        // The extended syntax must be classified the same as its drive path.
+        assert_eq!(
+            network_path(Path::new(r"\\?\C:\photos")),
+            network_path(Path::new(r"C:\photos"))
+        );
+    }
+    #[cfg(windows)]
+    #[test]
+    fn blocked_network_workers_do_not_delay_local_or_accumulate_old_jobs() {
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let release_rx = Arc::new(std::sync::Mutex::new(release_rx));
+        let read = Arc::new(move |job: &ProgressJob| {
+            if job.id == 1 && network_path(&job.root) {
+                entered_tx.send(()).unwrap();
+                release_rx.lock().unwrap().recv().unwrap();
+            }
+            Some(SourceProgress::new(job.root.clone(), Some(1), None))
+        });
+        let (tx, rx) = mpsc::channel();
+        let reader = ProgressReader::with_reader(egui::Context::default(), tx, read);
+        let network = [
+            PathBuf::from(r"\\server\one"),
+            PathBuf::from(r"\\server\two"),
+        ];
+        reader.submit(1, &network, &[]);
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let local = PathBuf::from(r"C:\local");
+        let mut roots = network.to_vec();
+        roots.push(local.clone());
+        for id in 2..=20 {
+            reader.submit(id, &roots, &[]);
+        }
+        let mut local_result = false;
+        while !local_result {
+            let (id, rows) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            local_result = id == 20 && rows[0].root == local;
+        }
+        assert_eq!(
+            reader.network.jobs.lock().unwrap().as_ref().unwrap().len(),
+            2
+        );
+        release_tx.send(()).unwrap();
+        release_tx.send(()).unwrap();
+        for _ in 0..2 {
+            let (id, _) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(id, 20);
+        }
+    }
+    #[test]
+    fn progress_reader_returns_individual_rows_and_accepts_new_generation() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots: Vec<_> = ["a", "b"]
+            .iter()
+            .map(|name| {
+                let root = dir.path().join(name);
+                std::fs::create_dir(&root).unwrap();
+                root
+            })
+            .collect();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            folders: vec![],
+            unlocked: false,
+        }));
+        let (tx, rx) = mpsc::channel();
+        let reader = ProgressReader::new(egui::Context::default(), policy, tx);
+        reader.submit(42, &roots, &[]);
+        let a = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let b = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!((a.0, a.1.len(), b.0, b.1.len()), (42, 1, 42, 1));
+        assert_ne!(a.1[0].root, b.1[0].root);
+        reader.submit(43, &[], &[]);
+        reader.submit(44, &roots[..1], &[]);
+        let result = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(result.0, 44);
     }
     #[test]
     fn playback_grid_worker_selects_distant_target_and_rejects_stale_click() {

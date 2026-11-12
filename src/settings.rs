@@ -162,6 +162,9 @@ impl Settings {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e.into()),
         }
+        // The candidate must survive even the first successful write. If the
+        // final replacement fails, it can nevertheless be used for recovery.
+        backup_settings(path, &bytes, std::time::SystemTime::now())?;
         let mut f = tempfile::NamedTempFile::new_in(dir)?;
         f.write_all(&bytes)?;
         f.as_file().sync_all()?;
@@ -420,7 +423,10 @@ mod tests {
         let path = root.path().join("settings.json");
         let mut settings = Settings::default();
         settings.save_to(&path).unwrap();
-        assert!(!backup_dir(&path).exists());
+        assert!(!backup_entries(&path).unwrap().is_empty());
+        std::fs::write(&path, b"broken first save").unwrap();
+        assert_eq!(load_from(&path).0.ui_zoom, 1.0);
+        std::fs::remove_file(&path).unwrap();
         settings.ui_zoom = 1.5;
         settings.save_to(&path).unwrap();
         settings.ui_zoom = 2.0;
@@ -428,7 +434,7 @@ mod tests {
         std::fs::write(&path, b"{broken").unwrap();
         let (recovered, valid) = load_from(&path);
         assert!(!valid);
-        assert_eq!(recovered.ui_zoom, 1.5);
+        assert_eq!(recovered.ui_zoom, 2.0);
         let mut recovered = recovered;
         recovered.ui_zoom = 1.75;
         recovered.save_to(&path).unwrap();
@@ -449,6 +455,20 @@ mod tests {
         let (empty, valid) = load_from(&path);
         assert!(valid);
         assert_eq!(empty.ui_zoom, 1.0);
+    }
+
+    #[test]
+    fn candidate_snapshot_can_be_recovered_even_if_final_replacement_never_occurs() {
+        use super::*;
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("settings.json");
+        std::fs::write(&path, br#"{"ui_zoom":1.0}"#).unwrap();
+        // Model a successful candidate snapshot followed by failed replacement:
+        // recovery may choose a state that was never committed to the main file.
+        backup_settings(&path, br#"{"ui_zoom":2.0}"#, std::time::SystemTime::now()).unwrap();
+        assert_eq!(load_from(&path).0.ui_zoom, 1.0);
+        std::fs::write(&path, b"corrupt").unwrap();
+        assert_eq!(load_from(&path).0.ui_zoom, 2.0);
     }
 
     #[test]

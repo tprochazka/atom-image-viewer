@@ -234,6 +234,30 @@ pub fn run() -> eframe::Result {
 fn planned_grid_requested(collection_active: bool, mixed: bool) -> bool {
     collection_active && mixed
 }
+fn playback_preview_radius(viewport_width: f32) -> usize {
+    // A whole viewport on either side also fills the strip when history is short.
+    // Keep the sum within the planner's 128-item limit. The strip step is 122 points.
+    const STRIP_STEP: f32 = 122.0;
+    const BUFFER: usize = 6;
+    let visible = (viewport_width.max(0.0) / STRIP_STEP).ceil() as usize;
+    visible.saturating_add(BUFFER).clamp(12, 63)
+}
+fn apply_playback_preview(
+    gallery: &mut crate::gallery::State,
+    grid_seed: &mut Option<(Arc<crate::slideshow::PlaybackPreview>, u64)>,
+    snapshot: crate::slideshow::PlaybackPreview,
+    version: u64,
+) {
+    if gallery.is_playback_grid() {
+        return;
+    }
+    let snapshot = Arc::new(snapshot);
+    *grid_seed = Some((snapshot.clone(), version));
+    gallery.replace_playback(snapshot, version);
+    if gallery.expanded && gallery.context == crate::gallery::Context::Playback {
+        gallery.start_playback_grid();
+    }
+}
 fn playback_preview_needed(
     overlay: bool,
     expanded: bool,
@@ -301,7 +325,7 @@ struct Viewer {
     gallery: crate::gallery::State,
     gallery_current: Option<PathBuf>,
     gallery_dirty: bool,
-    playback_request: Option<(u64, PathBuf, PathBuf, u64)>,
+    playback_request: Option<(u64, PathBuf, PathBuf, u64, usize)>,
     playback_request_id: u64,
     grid_request_serial: u64,
     grid_inflight: Option<(u64, u64)>,
@@ -1723,6 +1747,9 @@ impl Viewer {
     }
     fn merge_source_progress(&mut self, progress: Vec<SourceProgress>) {
         for row in progress {
+            if !self.allowed(&row.root) {
+                continue;
+            }
             if let Some(existing) = self
                 .source_progress
                 .iter_mut()
@@ -1921,6 +1948,8 @@ impl Viewer {
         }
     }
     fn lock(&mut self) {
+        self.source_progress_token = self.source_progress_token.wrapping_add(1);
+        self.source_progress.clear();
         self.feedback = None;
         self.delete_capture = None;
         self.restore_feedback_path = None;
@@ -3551,11 +3580,13 @@ impl eframe::App for Viewer {
             && !self.busy
             && let (Some(path), Some(view)) = (&self.path, &self.view)
         {
+            let radius = playback_preview_radius(ctx.content_rect().width());
             let key = (
                 self.generation,
                 path.clone(),
                 view.root.clone(),
                 view.position,
+                radius,
             );
             if self.playback_request.as_ref() != Some(&key) {
                 self.playback_request = Some(key);
@@ -3564,35 +3595,46 @@ impl eframe::App for Viewer {
                 let _ = self.library.tx.send((
                     self.playback_request_id,
                     Command::PlaybackPreview {
-                        before: 12,
-                        after: 36,
+                        before: radius,
+                        after: radius,
                     },
                 ));
             }
         }
         while let Ok(reply) = self.library.playback_preview_rx.try_recv() {
             let current = self.view.as_ref().and_then(|v| {
-                self.path
-                    .as_ref()
-                    .map(|p| (self.generation, p.clone(), v.root.clone(), v.position))
+                self.path.as_ref().map(|p| {
+                    (
+                        self.generation,
+                        p.clone(),
+                        v.root.clone(),
+                        v.position,
+                        playback_preview_radius(ctx.content_rect().width()),
+                    )
+                })
             });
             if playback_active
                 && !self.gallery_dirty
                 && !self.busy
                 && reply.id == self.playback_request_id
+                && reply.generation == self.library.preview_generation.load(Ordering::Acquire)
+                && reply.result.as_ref().map_or(true, |preview| {
+                    self.policy.read().is_ok_and(|policy| {
+                        preview
+                            .photos
+                            .iter()
+                            .all(|photo| policy.allows(&photo.root) && policy.allows(&photo.path))
+                    })
+                })
                 && current.as_ref() == self.playback_request.as_ref()
             {
                 match reply.result {
-                    Ok(snapshot) => {
-                        let snapshot = Arc::new(snapshot);
-                        self.grid_seed = Some((snapshot.clone(), reply.version));
-                        self.gallery.replace_playback(snapshot, reply.version);
-                        if self.gallery.expanded
-                            && self.gallery.context == crate::gallery::Context::Playback
-                        {
-                            self.gallery.start_playback_grid();
-                        }
-                    }
+                    Ok(snapshot) => apply_playback_preview(
+                        &mut self.gallery,
+                        &mut self.grid_seed,
+                        snapshot,
+                        reply.version,
+                    ),
                     Err(error) => self.status = error,
                 }
             } else if self
@@ -3705,6 +3747,9 @@ impl eframe::App for Viewer {
                 probe_frame
             };
         if self.dialog != Dialog::Slideshow {
+            if self.progress_dialog_open {
+                self.source_progress_token = self.source_progress_token.wrapping_add(1);
+            }
             self.progress_dialog_open = false;
         }
         self.resolve_source_orders();
@@ -4363,6 +4408,43 @@ mod tests {
             Context::Folder,
             false
         ));
+    }
+
+    #[test]
+    fn playback_preview_covers_four_k_viewport_with_bounded_buffer() {
+        let radius = playback_preview_radius(3840.0);
+        assert!(radius >= (3840.0_f32 / 122.0).ceil() as usize + 6);
+        assert!(2 * radius < 128);
+        assert!(playback_preview_radius(1920.0) < radius);
+        assert_eq!(playback_preview_radius(100_000.0), 63);
+    }
+    #[test]
+    fn progressive_preview_does_not_restart_open_playback_grid() {
+        use crate::slideshow::{PlaybackPreview, PreviewPhoto};
+        let make = |count| PlaybackPreview {
+            photos: (0..count)
+                .map(|i| PreviewPhoto {
+                    path: PathBuf::from(format!("{i}.jpg")),
+                    root: PathBuf::from("root"),
+                    position: i as u64,
+                    offset: i,
+                })
+                .collect(),
+            current_index: 0,
+            truncated: false,
+        };
+        let mut gallery = crate::gallery::State::default();
+        gallery.expanded = true;
+        gallery.context = crate::gallery::Context::Playback;
+        let mut seed = None;
+        apply_playback_preview(&mut gallery, &mut seed, make(2), 8);
+        assert!(gallery.is_playback_grid());
+        assert_eq!(gallery.take_grid_demand(), Some(0));
+        apply_playback_preview(&mut gallery, &mut seed, make(8), 9);
+        assert!(gallery.is_playback_grid());
+        assert_eq!(gallery.playback_version(), Some(8));
+        assert_eq!(gallery.take_grid_demand(), None);
+        assert_eq!(seed.unwrap().0.photos.len(), 2);
     }
 
     #[test]

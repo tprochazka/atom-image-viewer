@@ -129,10 +129,13 @@ impl Catalog {
         Self::open_at(root, &root.join(".lumenview.sqlite"))
     }
     pub fn open_at(root: &Path, db: &Path) -> Result<Self> {
-        let conn = Connection::open_with_flags(
-            db,
-            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
+        Self::open_at_with_flags(root, db, OpenFlags::SQLITE_OPEN_READ_WRITE)
+    }
+    pub(crate) fn open_read_only_at(root: &Path, db: &Path) -> Result<Self> {
+        Self::open_at_with_flags(root, db, OpenFlags::SQLITE_OPEN_READ_ONLY)
+    }
+    fn open_at_with_flags(root: &Path, db: &Path, flags: OpenFlags) -> Result<Self> {
+        let conn = Connection::open_with_flags(db, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
         conn.execute_batch("PRAGMA busy_timeout=5000; PRAGMA cache_size=-2048;")?;
         let application_id: i64 = conn.query_row("PRAGMA application_id", [], |r| r.get(0))?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;

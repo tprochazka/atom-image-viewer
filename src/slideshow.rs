@@ -173,7 +173,7 @@ pub struct MixedView {
 // the bounded in-memory window. Its lifetime is the slideshow session only.
 struct ReplayQueue {
     db: rusqlite::Connection,
-    _file: tempfile::NamedTempFile,
+    _file: std::sync::Arc<tempfile::NamedTempFile>,
     front: i64,
     back: i64,
 }
@@ -183,7 +183,7 @@ impl ReplayQueue {
         let db = rusqlite::Connection::open(file.path())?;
         db.execute_batch("PRAGMA journal_mode=MEMORY; PRAGMA synchronous=OFF; PRAGMA cache_size=-256; CREATE TABLE replay (id INTEGER PRIMARY KEY, photo BLOB NOT NULL)")?;
         Ok(Self {
-            _file: file,
+            _file: std::sync::Arc::new(file),
             db,
             front: 0,
             back: 0,
@@ -242,6 +242,7 @@ pub(crate) struct PreviewBudget {
     started: std::time::Instant,
     used: usize,
     pub truncated: bool,
+    cancel: Option<(std::sync::Arc<std::sync::atomic::AtomicU64>, u64)>,
 }
 impl PreviewBudget {
     pub fn new() -> Self {
@@ -249,10 +250,21 @@ impl PreviewBudget {
             started: std::time::Instant::now(),
             used: 0,
             truncated: false,
+            cancel: None,
         }
     }
+    pub(crate) fn worker(cancel: std::sync::Arc<std::sync::atomic::AtomicU64>, id: u64) -> Self {
+        let mut budget = Self::new();
+        budget.cancel = Some((cancel, id));
+        budget
+    }
     pub fn take(&mut self) -> bool {
-        if self.used >= 512 || self.started.elapsed() >= std::time::Duration::from_millis(20) {
+        let stop = if let Some((generation, id)) = &self.cancel {
+            self.used >= 4096 || generation.load(Ordering::Acquire) != *id
+        } else {
+            self.used >= 512 || self.started.elapsed() >= std::time::Duration::from_millis(20)
+        };
+        if stop {
             self.truncated = true;
             return false;
         }
@@ -526,7 +538,96 @@ pub struct MixedSlideshow {
     index: usize,
     replay: Option<ReplayQueue>,
 }
+// The snapshot contains only bounded history and connection descriptors. Opening
+// catalogs and replay is deferred to the preview worker, away from the actor.
+type PreviewSourceSnapshot = (
+    PathBuf,
+    PathBuf,
+    u32,
+    i64,
+    i64,
+    Option<u64>,
+    Option<u64>,
+    SlideshowOrder,
+    bool,
+);
+pub(crate) struct MixedPreviewSnapshot {
+    sources: Vec<PreviewSourceSnapshot>,
+    history: VecDeque<Photo>,
+    index: usize,
+    replay: Option<(std::sync::Arc<tempfile::NamedTempFile>, i64, i64)>,
+}
+impl MixedPreviewSnapshot {
+    pub(crate) fn open(self) -> Result<MixedSlideshow> {
+        let mut sources = Vec::with_capacity(self.sources.len());
+        for (root, path, weight, score, reverse_score, reverse_frontier, last, order, descending) in
+            self.sources
+        {
+            let db = Catalog::open_read_only_at(&root, &path)?;
+            sources.push(Source {
+                root,
+                db,
+                weight,
+                score,
+                reverse_score,
+                reverse_frontier,
+                last,
+                order,
+                descending,
+            });
+        }
+        let replay = self
+            .replay
+            .map(|(file, front, back)| -> Result<ReplayQueue> {
+                let db = rusqlite::Connection::open_with_flags(
+                    file.path(),
+                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+                        | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+                )?;
+                Ok(ReplayQueue {
+                    db,
+                    _file: file,
+                    front,
+                    back,
+                })
+            })
+            .transpose()?;
+        Ok(MixedSlideshow {
+            sources,
+            history: self.history,
+            index: self.index,
+            replay,
+        })
+    }
+}
 impl MixedSlideshow {
+    pub(crate) fn preview_snapshot(&self) -> MixedPreviewSnapshot {
+        MixedPreviewSnapshot {
+            sources: self
+                .sources
+                .iter()
+                .map(|s| {
+                    (
+                        s.root.clone(),
+                        s.db.path().to_path_buf(),
+                        s.weight,
+                        s.score,
+                        s.reverse_score,
+                        s.reverse_frontier,
+                        s.last,
+                        s.order,
+                        s.descending,
+                    )
+                })
+                .collect(),
+            history: self.history.clone(),
+            index: self.index,
+            replay: self
+                .replay
+                .as_ref()
+                .map(|r| (r._file.clone(), r.front, r.back)),
+        }
+    }
     pub fn open(
         sources: Vec<(PathBuf, u32)>,
         exif: bool,
@@ -943,6 +1044,25 @@ impl MixedSlideshow {
         after: usize,
         policy: &RwLock<PrivacySnapshot>,
     ) -> Result<PlaybackPreview> {
+        self.preview_with_budget(before, after, policy, PreviewBudget::new())
+    }
+    pub(crate) fn preview_on_worker(
+        &self,
+        before: usize,
+        after: usize,
+        policy: &RwLock<PrivacySnapshot>,
+        cancel: std::sync::Arc<std::sync::atomic::AtomicU64>,
+        id: u64,
+    ) -> Result<PlaybackPreview> {
+        self.preview_with_budget(before, after, policy, PreviewBudget::worker(cancel, id))
+    }
+    fn preview_with_budget(
+        &self,
+        before: usize,
+        after: usize,
+        policy: &RwLock<PrivacySnapshot>,
+        mut budget: PreviewBudget,
+    ) -> Result<PlaybackPreview> {
         const LIMIT: usize = 128;
         let before = before.min(LIMIT - 1);
         let after = after.min(LIMIT - 1 - before);
@@ -954,7 +1074,6 @@ impl MixedSlideshow {
             visible_photo(current, policy),
             "Aktuální fotografie není dostupná"
         );
-        let mut budget = PreviewBudget::new();
         let mut previous = Vec::new();
         for photo in self.history.iter().take(self.index).rev() {
             if previous.len() == before {
@@ -1181,6 +1300,13 @@ impl MixedSlideshow {
             let _ = self.consume(policy);
         }
         Ok(handled)
+    }
+    // Capture live positions without I/O; callers must enforce privacy before exposing them.
+    pub(crate) fn source_progress_snapshot(&self) -> Vec<SourceProgress> {
+        self.sources
+            .iter()
+            .map(|s| SourceProgress::new(s.root.clone(), Some(s.db.len()), s.last))
+            .collect()
     }
     pub fn source_progress(&self, policy: &RwLock<PrivacySnapshot>) -> Vec<SourceProgress> {
         self.sources
@@ -1925,6 +2051,36 @@ mod tests {
         for photo in preview.photos.iter().skip(1) {
             mix.step(1, &policy).unwrap();
             assert_eq!(mix.view(&policy).unwrap().path, Some(photo.path.clone()));
+        }
+        cleanup(&roots);
+    }
+    #[test]
+    fn worker_snapshot_predicts_actual_steps_without_mutating_the_session() {
+        let (_dir, roots) = fixture();
+        let policy = policy();
+        let mut mix = open(&roots, [2, 1], &policy);
+        let cursors: Vec<_> = roots.iter().map(|r| load_cursor(r)).collect();
+        let snapshot = mix.preview_snapshot().open().unwrap();
+        let generation = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(7));
+        let preview = snapshot
+            .preview_on_worker(0, 20, &policy, generation, 7)
+            .unwrap();
+        assert_eq!(preview.photos.len(), 21);
+        assert_eq!(
+            roots.iter().map(|r| load_cursor(r)).collect::<Vec<_>>(),
+            cursors
+        );
+        for expected in preview.photos.iter().skip(1) {
+            mix.step(1, &policy).unwrap();
+            let actual = mix.view(&policy).unwrap();
+            assert_eq!(
+                (actual.root, actual.path.unwrap(), actual.position),
+                (
+                    expected.root.clone(),
+                    expected.path.clone(),
+                    expected.position
+                )
+            );
         }
         cleanup(&roots);
     }
