@@ -1,0 +1,53 @@
+{
+  "date": "2026-11-12",
+  "binary_source_commit": "6c27fc7",
+  "deployment": {
+    "verified_at": "2026-11-12T21:12:37.1821595+01:00",
+    "sha256": "9BE90FC9466F9B874A5F3C9F122E24F3C7C77E21042851D22D1E375BBB79CE77",
+    "bytes": 15146496,
+    "built_package_installed_match": true,
+    "stable_path": "%LOCALAPPDATA%/Programs/ATomSoft/ImageViewer/ATomImageViewer.exe",
+    "start_menu_verified": true,
+    "automatic_start": false
+  },
+  "change": "Undo snackbar anchored at client-area top center with16 logical points inset, independent of overlay visibility. Measured height reserves space for top toolbar/path, H restore button and other top notices. Undo duration and action animations unchanged.",
+  "validation": {
+    "focused_viewer_tests_passed": 1,
+    "checks": [
+      {
+        "status": "passed",
+        "exit": "exit_code=0",
+        "name": "focused viewer test"
+      },
+      {
+        "status": "passed",
+        "exit": "exit_code=0",
+        "name": "default clippy all targets -D warnings"
+      },
+      {
+        "status": "passed",
+        "exit": "exit_code=0",
+        "name": "feature cargo check"
+      },
+      {
+        "status": "passed",
+        "exit": "exit_code=0",
+        "name": "cargo fmt --all -- --check"
+      },
+      {
+        "status": "passed with CRLF warnings",
+        "exit": "exit_code=0",
+        "name": "git diff --check"
+      }
+    ],
+    "diagnostic_feature_compile": true,
+    "viewer_sha256": "293C3BB9DDA2732EF3A48019263C7331CA893F2CD2CAED3A2B847E4F24ED237D",
+    "source_stable": true,
+    "active_profile_unchanged_during_checks": true
+  },
+  "limitations": [
+    "No new full default/feature suites; previous165/167 cases belong to action-feedback release.",
+    "No native GUI visual observation in this layout-only run.",
+    "T60 configuration recovery remains pending user backup choice; this deployment does not restore preferences."
+  ]
+}
