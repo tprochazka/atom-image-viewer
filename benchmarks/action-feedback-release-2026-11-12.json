@@ -1,0 +1,152 @@
+{
+  "date": "2026-11-12",
+  "application": "ATomImageViewer",
+  "binary_source_commit": "d9c4a45",
+  "deployment": {
+    "verified_at": "2026-11-12T17:55:33.2395987+01:00",
+    "sha256": "B9856BB1A930F1A5EAD003E606EBF63A590CF0CA0FD0F9F636D176BFF2A51483",
+    "bytes": 15145984,
+    "stable_path": "%LOCALAPPDATA%/Programs/ATomSoft/ImageViewer/ATomImageViewer.exe",
+    "built_package_installed_match": true,
+    "start_menu_verified": true,
+    "automatically_started": false
+  },
+  "behavior": {
+    "pending_delete": "Successful staging advances browsing and hides path from thumbnail and grid pages including late pages. Independent snackbar keeps10/30s Undo with controls hidden. Actual filesystem/catalog I/O remains asynchronous; no deliberate TTL-wide busy lock.",
+    "discard": "480ms fade-out, scale1 to0.12 and downward displacement0 to0.65 viewport height. GPU snapshot released after short effect.",
+    "undo": "Only successful restore and matching decode can start420ms return over previous-photo backdrop. Newer explicit navigation keeps its selection.",
+    "favorite_add": "Centered vector star fades in and scales up, briefly holds then fades out over680ms.",
+    "favorite_remove": "Centered vector star fades, shrinks and falls over480ms.",
+    "reduced_motion_and_privacy": "Effects finish without motion or release on lock; no image texture retained for full Undo period.",
+    "atomic_writes": "Windows transient access/sharing errors may retry atomic replacement with at most155ms added backoff. Destination is never unlinked as fallback; JPEG source identity revalidated each attempt."
+  },
+  "automated_checks": {
+    "default": {
+      "passed": 165,
+      "failed": 0,
+      "ignored": 5
+    },
+    "benchmark_features": {
+      "passed": 167,
+      "failed": 0,
+      "ignored": 5
+    },
+    "checks": [
+      {
+        "name": "focused_replacement_revalidation",
+        "result": "passed_1",
+        "exit_code": 0
+      },
+      {
+        "name": "focused_photo_ops_rotation",
+        "result": "passed_1",
+        "exit_code": 0
+      },
+      {
+        "name": "cargo_test_default",
+        "result": "passed",
+        "exit_code": 0
+      },
+      {
+        "name": "cargo_test_feature_set",
+        "result": "passed",
+        "exit_code": 0
+      },
+      {
+        "name": "clippy_default_all_targets_d_warnings",
+        "result": "passed",
+        "exit_code": 0
+      },
+      {
+        "name": "clippy_feature_set_all_targets_d_warnings",
+        "result": "passed",
+        "exit_code": 0
+      },
+      {
+        "name": "cargo_fmt_all_check",
+        "result": "passed",
+        "exit_code": 0
+      },
+      {
+        "name": "git_diff_check",
+        "result": "passed_with_crlf_warnings",
+        "exit_code": 0
+      }
+    ],
+    "rust_source_hashes_stable": true,
+    "source_sha256": {
+      "src/animation.rs": "8E2726A650C17060F029F079A076084FCFA507B8301D3E0639581D79F0F6AF17",
+      "src/bin/catalog_bench.rs": "06B59516653488B15F24F56B5BE6272C1146EE6F5388D1DAC39E6B1E78DA79D7",
+      "src/catalog.rs": "F85311C1CF8A99AE080A644E4F9BF2B846CCC3DCB3CA6A4DA36CAA60A25B273F",
+      "src/clipboard.rs": "2DDB30EEE363BB0034530CCBA801420C5CC49133646D4721B42F75D143AD6097",
+      "src/crop_edges.rs": "6132D5C02242EADA1D98EC3E8DA34D49862E2713730B4E82124BDAEB080C730A",
+      "src/crop_edits.rs": "70220DF6D3B0D360F56AADD717C2708F5C73377A530587E829BA4BF642FEF040",
+      "src/crop_metadata.rs": "4ACF41B0C9545F085470AB9BB0D31550C77CF916A57903E8AFAED5BC42FAD88E",
+      "src/crop_ui.rs": "62557683BFD0018BA9A293C993CE89C4B8244E94CF4723CEDD165412B5046144",
+      "src/crop.rs": "69B3502FA43349E354674C7DBB91F4913BE2049E7F6EF4C642E8CF11E6EA4238",
+      "src/deletion_windows.rs": "3FF7632D380021ACE4532673665C9B21AB1D5452649FF361355E32595C5F6824",
+      "src/deletion.rs": "131986BF17D4DED10FDDC42AFFD5103BEDA4AB674AC50A253766F4EB08952911",
+      "src/files.rs": "33E5B2ECDF4BF5C5248E951BD56C55E1FEA5ACE2D1E5D22FFD4459B927CF8DF3",
+      "src/gallery.rs": "F9AAAD5E297C16C1F2C1B68A348FCCBE05EF3E93BDA17973C33326D7B8032F4D",
+      "src/gpu_options.rs": "9E9CB60CBB50BF02BA4675CC233207F20624DD45D50373F836C7095CD0ED4E72",
+      "src/icons.rs": "DFD85B627A1421AC484DC8D2EEAAD2630B8E7E1522B0304ABBC5182D7D0F40B0",
+      "src/identity.rs": "36EE4BB55D3135767CF933AA37C4C7A17B7FCDC72B9426B01441AA17897826EA",
+      "src/lib.rs": "72D2C4434FE9D3F2F7B7CF5FBEB2D954B1CA1AA109624C81D745AD5776CDDA4C",
+      "src/library.rs": "F79362EF3BEF47B675847CDDB66ECBCDC506E0152CDBDC72637E3F42B8D596A4",
+      "src/main.rs": "39D404E3DE83DA36A748C0B26F9ACFDB2A59FE5712AA2CC2E96251FF909E3AA7",
+      "src/media_keys.rs": "F99C2BAEFE52B39F93B2260146BC70AEA2C39A09308CC482B9B257AEBE5FA2B5",
+      "src/media.rs": "62F66E4405EE4D1EBCFDE66BFC1C0567A31CA3343FF0DDE91C3E72BDB5D9AA8B",
+      "src/metadata.rs": "66DD7986B4D7E34260159817694EFE0A5CD9042E0B6FF851A4A0CBF8917DE14D",
+      "src/motion_probe.rs": "3C3C180F13BD3695BA9341AC0E39644E43AE0C90C128B957478B5C1455D0600D",
+      "src/motion.rs": "AE2F23A94C9EC1B3A9BCF51DC47FC278DBD11D0053701EFA917D2E0CA09801FF",
+      "src/native_dialog.rs": "771838F6D43930F5DFE545E89E14AF0D0B777F3B76E68078BD96FC87B3CD502A",
+      "src/open_with.rs": "92BD98A07036B08A4C3DE0C645F9DAF74C8FECAAB5C4E60447B29284A7788DB3",
+      "src/path_display.rs": "A0EB202BB58E0F0F03A4EE13A3DCABA57A1F96B0A88EB05B09FE8C1AF1AABAEB",
+      "src/privacy.rs": "1D7F0CFCBB9B3C74BAE45980335B776962B73C3031860D127546C2D024D1ECD1",
+      "src/settings.rs": "74B139C4E19E03938DC651D4653328A77E21D780A959B2BA0EBFAE7EF8229BE7",
+      "src/slideshow_options.rs": "319EFC0FF1F327334A9B91C16DC09D9576F771DC4E84E285113CF1DD0C626593",
+      "src/slideshow.rs": "94F6545C87DFBFF61B6EE4372AD629BCCEFD1B5F0E1C103D28F3838B3730891D",
+      "src/startup_profile.rs": "D679D185680DABBD325ECDF90432843AF274950043B3944A1C137AECBE36810E",
+      "src/thumbnails.rs": "EFBD5BC492D0F077C3917513AE3C15B76108192B71789F704FBEEDFBCA0C3476",
+      "src/viewer.rs": "3DFC0410C3E994E5DCBAD9B586DB2223D7799DF270BF7E493042FD7371C3FBD4",
+      "src/windows.rs": "6E16561423FEE26CEADFE20E64044762892D5357A3571039AFE7E40A9B874773",
+      "tests/catalog.rs": "9CB372D55E54BD468D26EA98E7D32AD9E9F99E09862B49DE251B96CD4E61713D",
+      "tests/deletion_flow.rs": "C34175039D2A38EBDCD42163C4501ACF149A02833D237070205DB34C1298F2E5",
+      "tests/photo_ops.rs": "EC2C0E1AFDB8482C7C125CD96B76F0977D19BC4730A2A4CBA5FA2A732870AC07",
+      "tests/privacy.rs": "4BD980654DCFA3AFDC6121E16D5BDBF7F8CCE94A0FF70897DFD420CC3FA4CFB8",
+      "tests/thumbnail_shell.rs": "56C4BF1247FB8A0EEF5DCDDB497770F2AEDA417B1BBA236FC2760112D22BE382"
+    },
+    "post_fix_tests_did_not_modify_active_profile": true,
+    "note": "Variants overlap. Five ignored tests per full variant include actual Recycle Bin/Shell checks not executed."
+  },
+  "observations": {
+    "native_gui": [],
+    "headless": [
+      "Actual temporary file staging, subsequent navigation and active notice with overlay hidden",
+      "egui snackbar produces shapes independently of hidden controls",
+      "Reduced motion releases feedback; lock clears retained feedback texture",
+      "Gallery tombstones reject duplicate/late pages and are cleared on restore/commit",
+      "Mixed library actor restores entry while preserving newer selection",
+      "Motion geometry endpoints, monotonic discard, inverse return and star envelope",
+      "Read-only/invalid atomic destinations remain intact; identity guard vetoes retry after external change"
+    ]
+  },
+  "configuration_incident": {
+    "occurred": true,
+    "description": "Initial headless Viewer test incorrectly used global Settings::save during Drop and overwrote active user preferences with defaults.",
+    "code_fixed": true,
+    "fix": "Explicit settings_path injected into Viewer; save and Drop use Settings::save_to. Every later Cargo process additionally used an isolated profile.",
+    "recovery_status": "awaiting_user_backup_choice",
+    "available_backup_date": "2026-11-10",
+    "prepared_favorite_count": 65,
+    "prepared_root_count": 2,
+    "newer_preferences_and_weights_not_fully_recoverable": true,
+    "photographs_and_persistent_user_indexes_not_modified_by_test": true
+  },
+  "prior_failed_checks": "Initial pre-fix and intermediate AccessDenied test logs are retained locally. These are not reported as successful; final3 logs are authoritative.",
+  "limitations": [
+    "No physical4K/GPU smoothness measurement or native GUI animation acceptance in this run.",
+    "No actual NAS deletion or real user media used for action tests.",
+    "Configuration recovery remains separate from binary deployment; application was not automatically launched."
+  ]
+}
