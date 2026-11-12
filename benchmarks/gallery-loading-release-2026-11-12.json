@@ -1,0 +1,20 @@
+{
+  "date": "2026-11-12",
+  "binary_commit": "2393450",
+  "sha256": "83572957DCEB9DCF43FA377B44CA65362AD7827CFF664C556DE1EAE221E281F2",
+  "built_package_installed_match": true,
+  "start_menu_verified": true,
+  "checks": {
+    "gallery_tests_passed": 17,
+    "clippy_all_targets": true,
+    "format": true
+  },
+  "limitations": [
+    "Nativní vizuální ověření a měření plynulosti neproběhlo."
+  ],
+  "changes": [
+    "Odložený indikátor načítání po 500 ms; bez okamžité zástupné ikony.",
+    "220ms prolnutí gridu s fotografií; respektuje omezený pohyb.",
+    "Rámeček sleduje pohyb obsahu pásu při zachování animace změny výběru."
+  ]
+}
