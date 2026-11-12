@@ -1,0 +1,24 @@
+{
+  "date": "2026-11-12",
+  "binary_commit": "34782f4",
+  "sha256": "1367B5F1A0328599C2DD74A6836262B92679FF8DAC5C1E090400AC35ABAE29D2",
+  "built_package_installed_match": true,
+  "start_menu_verified": true,
+  "validation": [
+    "Plná standardní sada automatických testů prošla před formálními opravami Clippy.",
+    "Clippy all-targets s -D warnings a diagnostický feature check prošly.",
+    "Simulace dvou blokovaných síťových workerů potvrdila lokální odpověď před uvolněním.",
+    "Testy pracovaly s izolovaným profilem."
+  ],
+  "changes": [
+    "Poslední a denní zálohy nastavení zahrnují i nový stav před přepsáním.",
+    "Postupná předpověď slideshow dle šířky pásu na samostatném workeru.",
+    "Oddělené lokální a síťové pooly pro čtení stavu indexů, průběžné odpovědi."
+  ],
+  "limitations": [
+    "Skutečný uspávaný NAS, vizuální chování GUI ani měření výkonu nebyly ověřeny.",
+    "Trvale zablokovaný syscall zastaví jediný preview worker; limit kandidátů může zkrátit preview.",
+    "Lokální zálohy nechrání proti selhání disku a obsahují nešifrované cesty a konfiguraci.",
+    "Souběžné instance nemají serializovaný zápis nastavení."
+  ]
+}
