@@ -1,0 +1,85 @@
+{
+  "date": "2026-11-12",
+  "application": "ATomImageViewer",
+  "binary_source_commit": "a21e028",
+  "deployment": {
+    "verified_at": "2026-11-12T02:49:01.7777302+01:00",
+    "sha256": "6A34055DFBFD187C69A26ABB3308590A7FED1A8DADC9886768D62CE894DE4EC8",
+    "bytes": 15099904,
+    "stable_path": "%LOCALAPPDATA%/Programs/ATomSoft/ImageViewer/ATomImageViewer.exe",
+    "built_package_installed_hashes_match": true,
+    "start_menu_target_verified": true,
+    "icon_groups_verified": 2
+  },
+  "behavior": {
+    "default_recycle": "10-second reversible staging, then normal Windows Recycle Bin.",
+    "explicit_permanent": "10-second reversible staging, then unlink.",
+    "unavailable_recycle": "UNC, verbatim UNC and known non-fixed volumes use permanent mode with explicit warning and 30-second Undo.",
+    "late_unavailability": "Only after safe restoration and confirmed unavailable location: verify original fingerprint, create new permanent staging and give a fresh30 seconds. No intermediate index Undo on successful restaging.",
+    "other_errors": "Unknown drive type, privacy denial, changed fingerprint or ordinary Shell error on a fixed drive remain errors/recovery, not blind unlink.",
+    "shutdown_and_crash": "Pending operations roll back on normal close; journal recovery restores interrupted files without overwriting collisions."
+  },
+  "automated_checks": {
+    "default": {
+      "passed": 157,
+      "failed": 0,
+      "ignored": 5
+    },
+    "benchmark_features": {
+      "passed": 159,
+      "failed": 0,
+      "ignored": 5
+    },
+    "other_checks": [
+      {
+        "Check": "test-default",
+        "ExitCode": "0"
+      },
+      {
+        "Check": "test-features",
+        "ExitCode": "0"
+      },
+      {
+        "Check": "clippy-default",
+        "ExitCode": "0"
+      },
+      {
+        "Check": "clippy-features",
+        "ExitCode": "0"
+      },
+      {
+        "Check": "fmt",
+        "ExitCode": "0"
+      },
+      {
+        "Check": "diff-check",
+        "ExitCode": "0"
+      }
+    ],
+    "source_hashes_unchanged": true,
+    "source_sha256": {
+      "src/deletion.rs": "131986BF17D4DED10FDDC42AFFD5103BEDA4AB674AC50A253766F4EB08952911",
+      "src/deletion_windows.rs": "3FF7632D380021ACE4532673665C9B21AB1D5452649FF361355E32595C5F6824",
+      "src/viewer.rs": "C7912736BECD44E04F6C0F4DABFA08B1CE2F5FDF60C88C32CB6AF1BE9A798D52",
+      "tests/deletion_flow.rs": "325CAECCADC1AEB25679F0301829FD0F2712A2EDE3FA1E225C4CC2E1CFCE2FFD"
+    },
+    "note": "Default and feature test variants overlap. Five ignored tests per variant include two actual Recycle Bin fixture tests; they were not run."
+  },
+  "coverage": [
+    "UNC/verbatim UNC classification without remote I/O",
+    "30s staged permanent flag, explicit unavailable reason, Undo bytes and commit",
+    "10s normal and explicit-permanent behavior",
+    "Fresh30s fallback after later confirmed unavailability",
+    "Changed original and privacy lock reject restaging while preserving files",
+    "Crash recovery for unavailable-bin staging",
+    "Repeated StageDelete is idempotent and shutdown rollback repairs active index"
+  ],
+  "native_gui_observations": [],
+  "limitations": [
+    "No actual NAS/user photographs were deleted for verification.",
+    "Native snackbar appearance and timed GUI Undo were not exercised.",
+    "Actual Recycle Bin movement tests remained ignored.",
+    "File fingerprint uses size and modification time, not cryptographic/file-ID identity; filesystem TOCTOU limits remain."
+  ],
+  "release_process": "Build-Release.ps1 -NoStart; documentation-only packaging refresh uses -SkipBuild -NoStart and preserves the verified executable hash."
+}
