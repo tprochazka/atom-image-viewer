@@ -1,0 +1,79 @@
+{
+  "date": "2026-11-12",
+  "binary_source_commit": "a38dbcf9c01eb960ad228c72b77606ab15a3df77",
+  "deployment": {
+    "verified_at": "2026-11-12T21:26:46.9654280+01:00",
+    "sha256": "6B68A36ADB553A6373064AE1EE46C005734558519B5CD09B28AD737FA9480FA5",
+    "bytes": 15165440,
+    "built_package_installed_match": true,
+    "stable_path": "%LOCALAPPDATA%/Programs/ATomSoft/ImageViewer/ATomImageViewer.exe",
+    "start_menu_verified": true,
+    "automatic_start": false
+  },
+  "changes": [
+    "Expanded gallery thumbnail scale 0.9 to 3.0 via Ctrl+wheel inside the grid or plain +/-; selection/pointer anchor retained, separate from image/UI zoom and filmstrip size.",
+    "Expanded gallery selection clears prior displayed texture and invalidates old media request before asynchronous selection; matching photo uses initial opening transition from black.",
+    "Newly arriving thumbnail textures fade in over 200ms; timestamps bounded by the existing texture cache.",
+    "Programmatic filmstrip targeting and selection frame use analytically critically damped spring motion (omega24), preserving velocity when retargeted. Direct wheel/drag remains under egui scrolling.",
+    "Top-center snackbar appears/disappears over180ms with opacity and0.965-to1 scale. Exit survives logical removal with Undo disabled; Undo expiry and filesystem schedule unchanged. Privacy denial drops retained notice immediately.",
+    "All effects honor reduced motion; snackbar remains above expanded gallery."
+  ],
+  "validation": {
+    "targeted_tests": {
+      "gallery": 15,
+      "viewer_integration": 1,
+      "motion": 8,
+      "total": 24
+    },
+    "checks": [
+      {
+        "name": "gallery_tests",
+        "exit": "exit_code=0",
+        "result": "15 passed, 0 failed"
+      },
+      {
+        "name": "viewer_focus",
+        "exit": "exit_code=0",
+        "result": "1 passed, 0 failed"
+      },
+      {
+        "name": "motion_tests",
+        "exit": "exit_code=0",
+        "result": "8 passed, 0 failed"
+      },
+      {
+        "name": "clippy_all_targets_D_warnings",
+        "exit": "exit_code=0",
+        "result": "passed"
+      },
+      {
+        "name": "feature_cargo_check",
+        "exit": "exit_code=0",
+        "result": "passed"
+      },
+      {
+        "name": "cargo_fmt_check",
+        "exit": "exit_code=0",
+        "result": "passed"
+      },
+      {
+        "name": "git_diff_check",
+        "exit": "exit_code=0",
+        "result": "passed with CRLF warnings"
+      }
+    ],
+    "source_hashes": [
+      "src/gallery.rs 1E909F9B763553A0F25F390DA7EE2E35738B1105DAAD391274A4153F17F79C48",
+      "src/viewer.rs 3CFF9FC1AC212AFB59DC08CDB96D4DFDB3DFE60F7C3046DEE7B8F6E783A933AB",
+      "src/motion.rs D7AE34148BF6F0F552BDBAB89FB3B855544A821A4CA949E4F9BE9DE295148791"
+    ],
+    "source_stable": true,
+    "active_profile_unchanged_during_checks": true
+  },
+  "limitations": [
+    "Targeted automated checks only; no new full test suite or native GUI visual observation.",
+    "No new startup, frame-time, GPU smoothness or NAS performance measurement.",
+    "Thumbnail scale persists within the current runtime only; existing thumbnail/page/GPU bounds retained.",
+    "T60 user settings recovery still pending backup choice; deployment does not restore preferences."
+  ]
+}
