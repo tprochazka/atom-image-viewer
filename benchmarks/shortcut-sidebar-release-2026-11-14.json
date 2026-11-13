@@ -1,6 +1,6 @@
 {
   "date": "2026-11-14",
-  "status": "checks_passed_awaiting_build_and_deployment",
+  "status": "deployed",
   "application_code_commit": "1207e25",
   "sidebar_fix_commit": "0abdb3d",
   "changes": [
@@ -34,6 +34,16 @@
     "Nonlinear glow remains in the separate preview worktree"
   ],
   "deployment": {
-    "build_package_installed_match": false
-  }
+    "build_package_installed_match": true,
+    "verified_at": "2026-11-14T00:48:05.4464824+01:00",
+    "sha256": "d36ca1d8bcf3e4e309df3fabaa5f35823badf2a6d60919989f63c77f06c8fc11",
+    "executable_bytes": 17602560,
+    "icon_groups": 2,
+    "start_menu_shortcuts": 1,
+    "package_commit": "dee4736ba61fceed94ce775ebc0b885c7a5572aa",
+    "normal_viewer_closures": 0,
+    "viewer_restarted": false,
+    "settings_reset": false
+  },
+  "sha256": "d36ca1d8bcf3e4e309df3fabaa5f35823badf2a6d60919989f63c77f06c8fc11"
 }
