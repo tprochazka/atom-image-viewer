@@ -828,8 +828,8 @@ impl Viewer {
                         let name = source.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| full_path.clone());
                         let title_width = (ui.available_width() - 32.0 - ui.spacing().item_spacing.x).max(1.0);
                         source_title(ui, &name, &full_path, title_width);
-                        egui::containers::menu::MenuButton::from_button(
-                            egui::Button::new("⋮").min_size(egui::vec2(32.0, 26.0))
+                        let (menu_response, _) = egui::containers::menu::MenuButton::from_button(
+                            egui::Button::new("").min_size(egui::vec2(32.0, 26.0))
                                 .wrap_mode(egui::TextWrapMode::Extend),
                         ).ui(ui, |ui| {
                             if source.order == SlideshowOrder::Random && ui.button("Zamíchat").clicked() {
@@ -849,6 +849,9 @@ impl Viewer {
                                 ui.close();
                             }
                         });
+                        for offset in [-5.0, 0.0, 5.0] {
+                            ui.painter().circle_filled(menu_response.rect.center() + egui::vec2(0.0, offset), 1.5, ui.visuals().text_color());
+                        }
                     });
                     let status = match rows[i].as_ref() {
                         Some(row) if row.total.is_some() => format!("Pozice v indexu: {}/{} · Zbývá: {} fotek", row.position, row.total.unwrap(), row.remaining().unwrap_or(0)),

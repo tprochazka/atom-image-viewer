@@ -660,18 +660,10 @@ impl FolderTree {
                                 if response.changed() {
                                     self.schedule_search();
                                 }
-                                if ui
-                                    .small_button("↑")
-                                    .on_hover_text("Předchozí výsledek")
-                                    .clicked()
-                                {
+                                if Self::search_arrow(ui, false).clicked() {
                                     self.move_search(false);
                                 }
-                                if ui
-                                    .small_button("↓")
-                                    .on_hover_text("Další výsledek")
-                                    .clicked()
-                                {
+                                if Self::search_arrow(ui, true).clicked() {
                                     self.move_search(true);
                                 }
                                 let n = self.search_results.len();
@@ -775,6 +767,31 @@ impl FolderTree {
                         }
                     });
             });
+    }
+    fn search_arrow(ui: &mut egui::Ui, next: bool) -> egui::Response {
+        let label = if next {
+            "Další výsledek"
+        } else {
+            "Předchozí výsledek"
+        };
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(24.0, 28.0), egui::Sense::click());
+        response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
+        if response.hovered() || response.has_focus() {
+            ui.painter()
+                .rect_filled(rect, 6.0, ui.visuals().widgets.hovered.bg_fill);
+        }
+        let c = rect.center();
+        let d = if next { 1.0 } else { -1.0 };
+        ui.painter().add(egui::Shape::line(
+            vec![
+                c + egui::vec2(-5.0, -d * 2.5),
+                c + egui::vec2(0.0, d * 2.5),
+                c + egui::vec2(5.0, -d * 2.5),
+            ],
+            egui::Stroke::new(1.6, ui.visuals().text_color()),
+        ));
+        response.on_hover_text(label)
     }
     fn header_icon(ui: &mut egui::Ui, search: bool, label: &str) -> egui::Response {
         let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 32.0), egui::Sense::click());

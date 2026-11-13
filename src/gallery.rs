@@ -1047,7 +1047,7 @@ impl State {
         std::mem::take(&mut self.toolbar_focus)
     }
     pub fn has_open_folder_tree(&self) -> bool {
-        self.folder_tree.as_ref().is_some_and(|tree| tree.open)
+        self.context == Context::Folder && self.folder_tree.as_ref().is_some_and(|tree| tree.open)
     }
     pub fn close_folder_tree(&mut self) {
         if let Some(tree) = &mut self.folder_tree
@@ -1777,6 +1777,23 @@ fn strip_target(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hidden_folder_drawer_does_not_intercept_other_modes() {
+        let ctx = egui::Context::default();
+        let mut tree = crate::folder_tree::FolderTree::new(ctx, Arc::new(unlocked()));
+        tree.open = true;
+        let mut state = State {
+            folder_tree: Some(tree),
+            ..State::default()
+        };
+        state.context = Context::Folder;
+        assert!(state.has_open_folder_tree());
+        for context in [Context::Favorites, Context::Slideshow, Context::Playback] {
+            state.context = context;
+            assert!(!state.has_open_folder_tree());
+        }
+    }
     use rusqlite::{Connection, params};
 
     #[test]

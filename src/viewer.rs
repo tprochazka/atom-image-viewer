@@ -1721,8 +1721,15 @@ impl Viewer {
         self.collection_active = false;
         self.playing = false;
         self.view = None;
-        self.gallery
-            .set_folder_options(p.parent().map(PathBuf::from), self.config.folder_recursive);
+        let image_path = crate::files::is_image(&p);
+        self.gallery.set_folder_options(
+            if image_path {
+                p.parent().map(PathBuf::from)
+            } else {
+                Some(p.clone())
+            },
+            self.config.folder_recursive,
+        );
         if p.is_file() && crate::files::is_image(&p) {
             self.request(p.clone(), vec![]);
         } else if p.file_name().is_some_and(|n| n == ".lumenview.sqlite") {
@@ -1731,10 +1738,12 @@ impl Viewer {
             }
             return;
         }
-        if self.config.folder_recursive && crate::files::is_image(&p) {
+        if self.config.folder_recursive && image_path {
             if let Some(root) = p.parent().map(PathBuf::from) {
                 self.open_active_folder(root, Some(p));
             }
+        } else if !image_path {
+            self.open_active_folder(p, None);
         } else {
             self.command(Command::Open(p, self.sort, self.descending));
         }
