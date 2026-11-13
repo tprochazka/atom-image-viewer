@@ -291,6 +291,28 @@ struct GridCursor {
     last: Vec<Option<u64>>,
     round: Option<GridRound>,
 }
+#[derive(Clone)]
+struct ReverseRound {
+    source_next: usize,
+    scanned: u64,
+    candidates: Vec<(usize, u64, PathBuf)>,
+}
+#[derive(Clone)]
+struct ReverseCursor {
+    next_index: u64,
+    history_next: usize,
+    scores: Vec<i64>,
+    // Position and whether that position itself is the first candidate.
+    frontier: Vec<Option<(u64, bool)>>,
+    round: Option<ReverseRound>,
+}
+struct ReversePlanner {
+    cursor: ReverseCursor,
+    initial: ReverseCursor,
+    checkpoints: VecDeque<ReverseCursor>,
+    cache: VecDeque<PreviewPhoto>,
+    known_end: u64,
+}
 /// Session-local bounded continuation; dropped on every library mutation.
 pub(crate) struct PlaybackGridPlanner {
     cursor: GridCursor,
@@ -299,6 +321,7 @@ pub(crate) struct PlaybackGridPlanner {
     cache: VecDeque<PreviewPhoto>,
     known_end: u64,
     current: PreviewPhoto,
+    reverse: Option<ReversePlanner>,
 }
 pub(crate) struct PlaybackGridPage {
     pub start: u64,
@@ -309,6 +332,70 @@ pub(crate) struct PlaybackGridPage {
     pub complete: bool,
 }
 impl PlaybackGridPlanner {
+    /// A bounded signed window around the initial photo. Negative offsets use
+    /// the independent reverse cursor; the live session is never advanced.
+    pub(crate) fn window(
+        &mut self,
+        mix: &MixedSlideshow,
+        start: i64,
+        count: usize,
+        policy: &RwLock<PrivacySnapshot>,
+    ) -> Result<PlaybackGridPage> {
+        let count = count.clamp(1, 1024);
+        let end = start + count as i64;
+        anyhow::ensure!(
+            start >= -(i32::MAX as i64) + 1024 && end <= i32::MAX as i64 - 1024,
+            "Příliš vzdálená pozice"
+        );
+        let mut items = Vec::new();
+        let (mut pending, mut truncated, mut complete) = (false, false, false);
+        if start < 0 {
+            let first = (-end.min(0) + 1) as u64;
+            let limit = (-start + 1) as u64;
+            for distance in (first..limit).step_by(128) {
+                let page = self.backward_page(
+                    mix,
+                    distance,
+                    ((limit - distance) as usize).min(128),
+                    policy,
+                )?;
+                pending |= page.pending;
+                truncated |= page.truncated;
+                items.extend(page.items);
+                if pending || truncated {
+                    break;
+                }
+            }
+        }
+        if end > 0 && !truncated {
+            for offset in (start.max(0) as u64..end as u64).step_by(128) {
+                let page = self.page(
+                    mix,
+                    offset,
+                    ((end as u64 - offset) as usize).min(128),
+                    policy,
+                )?;
+                pending |= page.pending;
+                truncated |= page.truncated;
+                complete = page.complete;
+                items.extend(page.items);
+                if pending || truncated {
+                    break;
+                }
+            }
+        }
+        items.sort_by_key(|p| p.offset);
+        items.dedup_by_key(|p| p.offset);
+        pending |= items.len() < count && !complete && !truncated;
+        Ok(PlaybackGridPage {
+            start: start.max(0) as u64,
+            known_end: self.known_after(),
+            items,
+            pending,
+            truncated,
+            complete,
+        })
+    }
     pub fn new(mix: &MixedSlideshow, policy: &RwLock<PrivacySnapshot>) -> Result<Self> {
         let photo = mix
             .history
@@ -334,6 +421,7 @@ impl PlaybackGridPlanner {
             cache: VecDeque::from([current.clone()]),
             known_end: 1,
             current,
+            reverse: None,
         })
     }
     fn next(
@@ -460,6 +548,115 @@ impl PlaybackGridPlanner {
     }
     pub fn contains(&self, target: &PreviewPhoto) -> bool {
         self.cache.iter().any(|photo| photo == target)
+            || self
+                .reverse
+                .as_ref()
+                .is_some_and(|reverse| reverse.cache.iter().any(|photo| photo == target))
+    }
+    pub fn known_after(&self) -> u64 {
+        self.known_end
+    }
+    pub fn backward_page(
+        &mut self,
+        mix: &MixedSlideshow,
+        start: u64,
+        count: usize,
+        policy: &RwLock<PrivacySnapshot>,
+    ) -> Result<PlaybackGridPage> {
+        anyhow::ensure!(
+            start >= 1 && start <= i32::MAX as u64 - 128,
+            "Příliš vzdálená pozice"
+        );
+        let reverse = self.reverse.get_or_insert_with(|| {
+            let cursor = ReverseCursor {
+                next_index: 1,
+                history_next: mix.index,
+                scores: mix.sources.iter().map(|s| s.reverse_score).collect(),
+                frontier: mix
+                    .sources
+                    .iter()
+                    .map(|s| {
+                        mix.history
+                            .iter()
+                            .find(|p| p.root == s.root)
+                            .map(|p| p.position)
+                            .or(s.reverse_frontier)
+                            .map(|p| (p, false))
+                            .or_else(|| s.last.map(|p| (p, true)))
+                            .or_else(|| (!s.db.is_empty()).then(|| (s.db.len() - 1, true)))
+                    })
+                    .collect(),
+                round: None,
+            };
+            ReversePlanner {
+                initial: cursor.clone(),
+                cursor,
+                checkpoints: VecDeque::new(),
+                cache: VecDeque::new(),
+                known_end: 1,
+            }
+        });
+        let count = count.clamp(1, 128);
+        let requested_end = start + count as u64;
+        let cache_start = reverse
+            .cache
+            .front()
+            .map_or(reverse.cursor.next_index, |p| (-p.offset) as u64);
+        if start < cache_start {
+            reverse.cursor = reverse
+                .checkpoints
+                .iter()
+                .rev()
+                .find(|c| c.next_index <= start)
+                .cloned()
+                .unwrap_or_else(|| reverse.initial.clone());
+            reverse.cache.clear();
+        }
+        let mut budget = PreviewBudget::new();
+        let mut made = 0;
+        let mut complete = false;
+        while reverse.cursor.next_index < requested_end && made < 128 {
+            let Some(photo) = reverse.next(mix, policy, &mut budget)? else {
+                complete = !budget.truncated;
+                break;
+            };
+            reverse.cache.push_back(photo);
+            while reverse.cache.len() > 1024 {
+                reverse.cache.pop_front();
+            }
+            reverse.cursor.next_index += 1;
+            reverse.known_end = reverse.known_end.max(reverse.cursor.next_index);
+            made += 1;
+            if reverse.cursor.next_index.is_multiple_of(128)
+                && reverse
+                    .checkpoints
+                    .back()
+                    .is_none_or(|c| c.next_index < reverse.cursor.next_index)
+            {
+                reverse.checkpoints.push_back(reverse.cursor.clone());
+                while reverse.checkpoints.len() > 16 {
+                    reverse.checkpoints.pop_front();
+                }
+            }
+        }
+        let items = reverse
+            .cache
+            .iter()
+            .filter(|p| {
+                let distance = (-p.offset) as u64;
+                distance >= start && distance < requested_end
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        let pending = !complete && items.len() < count && (made > 0 || budget.used > 0);
+        Ok(PlaybackGridPage {
+            start,
+            known_end: reverse.known_end,
+            items,
+            pending,
+            truncated: budget.truncated && budget.used == 0,
+            complete,
+        })
     }
     pub fn page(
         &mut self,
@@ -530,6 +727,102 @@ impl PlaybackGridPlanner {
             truncated: budget.truncated && budget.used == 0,
             complete,
         })
+    }
+}
+impl ReversePlanner {
+    fn next(
+        &mut self,
+        mix: &MixedSlideshow,
+        policy: &RwLock<PrivacySnapshot>,
+        budget: &mut PreviewBudget,
+    ) -> Result<Option<PreviewPhoto>> {
+        while self.cursor.history_next > 0 {
+            if !budget.take() {
+                return Ok(None);
+            }
+            self.cursor.history_next -= 1;
+            let photo = &mix.history[self.cursor.history_next];
+            if visible_photo(photo, policy) {
+                return Ok(Some(PreviewPhoto::from_photo(
+                    photo,
+                    -(self.cursor.next_index as i32),
+                )));
+            }
+        }
+        let round = self.cursor.round.get_or_insert_with(|| ReverseRound {
+            source_next: 0,
+            scanned: 0,
+            candidates: Vec::new(),
+        });
+        while round.source_next < mix.sources.len() {
+            let i = round.source_next;
+            let source = &mix.sources[i];
+            let len = source.db.len();
+            if len == 0 || source.weight == 0 || self.cursor.frontier[i].is_none() {
+                round.source_next += 1;
+                continue;
+            }
+            if !budget.take() {
+                return Ok(None);
+            }
+            if !allowed(policy, &source.root) {
+                round.source_next += 1;
+                continue;
+            }
+            let (frontier, include) = self.cursor.frontier[i].unwrap();
+            let start = if include {
+                frontier % len
+            } else {
+                (frontier % len + len - 1) % len
+            };
+            while round.scanned < len {
+                if !budget.take() {
+                    return Ok(None);
+                }
+                let pos = (start + len - round.scanned) % len;
+                round.scanned += 1;
+                if let Some(path) = source.db.get(pos)?
+                    && allowed(policy, &path)
+                    && path.is_file()
+                {
+                    round.candidates.push((i, pos, path));
+                    break;
+                }
+            }
+            round.source_next += 1;
+            round.scanned = 0;
+        }
+        let Some(winner) = round
+            .candidates
+            .iter()
+            .enumerate()
+            .max_by(|(_, a), (_, b)| {
+                (self.cursor.scores[a.0] + mix.sources[a.0].weight as i64)
+                    .cmp(&(self.cursor.scores[b.0] + mix.sources[b.0].weight as i64))
+                    .then_with(|| b.0.cmp(&a.0))
+            })
+            .map(|(i, _)| i)
+        else {
+            return Ok(None);
+        };
+        let sum: i64 = round
+            .candidates
+            .iter()
+            .map(|c| mix.sources[c.0].weight as i64)
+            .sum();
+        for (i, _, _) in &round.candidates {
+            self.cursor.scores[*i] += mix.sources[*i].weight as i64;
+        }
+        let (i, position, path) = round.candidates.swap_remove(winner);
+        self.cursor.scores[i] -= sum;
+        self.cursor.frontier[i] = Some((position, false));
+        self.cursor.round = None;
+        Ok(Some(PreviewPhoto {
+            path,
+            root: mix.sources[i].root.clone(),
+            position,
+            offset: -(self.cursor.next_index as i32),
+        }))
     }
 }
 pub struct MixedSlideshow {
@@ -989,7 +1282,7 @@ impl MixedSlideshow {
             } else if let Some(pos) = source.last {
                 pos % len
             } else {
-                continue;
+                len - 1
             };
             for n in 0..len {
                 let pos = (start + len - n) % len;
@@ -1974,6 +2267,151 @@ mod tests {
         assert_eq!(std::fs::read(cursor_path(&root)).unwrap(), cursor_before);
 
         cleanup(&[root]);
+    }
+    #[test]
+    fn backward_grid_matches_steps_preserves_state_and_revisits() {
+        let (_dir, roots) = fixture();
+        let policy = policy();
+        let mut mix = open(&roots, [60, 40], &policy);
+        for _ in 0..24 {
+            mix.step(1, &policy).unwrap();
+        }
+        let cursors: Vec<_> = roots
+            .iter()
+            .map(|r| std::fs::read(cursor_path(r)).ok())
+            .collect();
+        let sources: Vec<_> = mix
+            .sources
+            .iter()
+            .map(|s| (s.score, s.last, s.reverse_score, s.reverse_frontier))
+            .collect();
+        let history = serde_json::to_vec(&mix.history).unwrap();
+        let index = mix.index;
+        let mut planner = PlaybackGridPlanner::new(&mix, &policy).unwrap();
+        let mut all = Vec::new();
+        for start in [1, 129] {
+            let page = loop {
+                let page = planner.backward_page(&mix, start, 128, &policy).unwrap();
+                if !page.pending {
+                    break page;
+                }
+            };
+            assert_eq!(page.items.len(), 128);
+            all.extend(page.items);
+        }
+        let revisit = planner.backward_page(&mix, 1, 128, &policy).unwrap();
+        assert_eq!(revisit.items, all[..128]);
+        assert!(planner.contains(&all[0]));
+        assert_eq!(
+            roots
+                .iter()
+                .map(|r| std::fs::read(cursor_path(r)).ok())
+                .collect::<Vec<_>>(),
+            cursors
+        );
+        assert_eq!(
+            mix.sources
+                .iter()
+                .map(|s| (s.score, s.last, s.reverse_score, s.reverse_frontier))
+                .collect::<Vec<_>>(),
+            sources
+        );
+        assert_eq!(serde_json::to_vec(&mix.history).unwrap(), history);
+        assert_eq!(mix.index, index);
+        for expected in &all {
+            mix.step(-1, &policy).unwrap();
+            let actual = mix.view(&policy).unwrap();
+            assert_eq!(
+                (actual.root, actual.path.unwrap(), actual.position),
+                (
+                    expected.root.clone(),
+                    expected.path.clone(),
+                    expected.position
+                )
+            );
+        }
+        cleanup(&roots);
+    }
+    #[test]
+    fn backward_grid_fresh_sources_include_unvisited_roots() {
+        let (_dir, roots) = fixture();
+        let policy = policy();
+        let mut mix = open(&roots, [60, 40], &policy);
+        assert!(mix.sources.iter().any(|s| s.last.is_none()));
+        let cursors: Vec<_> = roots
+            .iter()
+            .map(|r| std::fs::read(cursor_path(r)).ok())
+            .collect();
+        let mut planner = PlaybackGridPlanner::new(&mix, &policy).unwrap();
+        let page = loop {
+            let page = planner.backward_page(&mix, 1, 20, &policy).unwrap();
+            if !page.pending {
+                break page;
+            }
+        };
+        assert_eq!(page.items.len(), 20);
+        assert!(
+            roots
+                .iter()
+                .all(|root| page.items.iter().any(|p| &p.root == root))
+        );
+        assert_eq!(
+            roots
+                .iter()
+                .map(|r| std::fs::read(cursor_path(r)).ok())
+                .collect::<Vec<_>>(),
+            cursors
+        );
+        for expected in &page.items {
+            mix.step(-1, &policy).unwrap();
+            let actual = mix.view(&policy).unwrap();
+            assert_eq!(
+                (actual.root, actual.path.unwrap(), actual.position),
+                (
+                    expected.root.clone(),
+                    expected.path.clone(),
+                    expected.position
+                )
+            );
+        }
+        cleanup(&roots);
+    }
+    #[test]
+    fn backward_grid_filters_forbidden_source() {
+        let (_dir, roots) = fixture();
+        let policy = policy();
+        let mut mix = open(&roots, [60, 40], &policy);
+        for _ in 0..12 {
+            mix.step(1, &policy).unwrap();
+        }
+        let current = mix.view(&policy).unwrap().root;
+        let forbidden = roots.iter().find(|r| **r != current).unwrap().clone();
+        *policy.write().unwrap() = PrivacySnapshot {
+            folders: vec![forbidden.clone()],
+            unlocked: false,
+        };
+        let mut planner = PlaybackGridPlanner::new(&mix, &policy).unwrap();
+        let page = loop {
+            let page = planner.backward_page(&mix, 1, 64, &policy).unwrap();
+            if !page.pending {
+                break page;
+            }
+        };
+        assert_eq!(page.items.len(), 64);
+        assert!(page.items.iter().all(|p| p.root != forbidden));
+        for expected in &page.items {
+            mix.step(-1, &policy).unwrap();
+            let actual = mix.view(&policy).unwrap();
+            assert_eq!(
+                (actual.root, actual.path.unwrap(), actual.position),
+                (
+                    expected.root.clone(),
+                    expected.path.clone(),
+                    expected.position
+                )
+            );
+        }
+        cleanup(&roots);
     }
     #[test]
     fn playback_grid_continuation_matches_real_steps_and_revisits() {

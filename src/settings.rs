@@ -66,6 +66,7 @@ pub struct Settings {
     pub glass_panels: bool,
     pub auto_reveal_panels: bool,
     pub move_folders: Vec<PathBuf>,
+    pub open_with_recent: Vec<String>,
     pub slideshow_roots: Vec<PathBuf>,
     pub slideshow_seconds: f32,
     pub slideshow_sources: Vec<SlideshowSource>,
@@ -74,6 +75,7 @@ pub struct Settings {
     pub descending: bool,
     pub favorites: Vec<PathBuf>,
     pub favorite_folders: Vec<PathBuf>,
+    pub folder_recursive: bool,
     pub delete_permanently: bool,
     pub privacy: crate::privacy::PrivacyConfig,
 }
@@ -91,6 +93,7 @@ impl Default for Settings {
             glass_panels: true,
             auto_reveal_panels: false,
             move_folders: vec![],
+            open_with_recent: vec![],
             slideshow_roots: vec![],
             slideshow_seconds: 4.0,
             slideshow_sources: vec![],
@@ -99,6 +102,7 @@ impl Default for Settings {
             descending: false,
             favorites: vec![],
             favorite_folders: vec![],
+            folder_recursive: false,
             delete_permanently: false,
             privacy: Default::default(),
         }
@@ -177,6 +181,12 @@ impl Settings {
         f.write_all(&bytes)?;
         f.as_file().sync_all()?;
         crate::files::persist_replacing(f, path, || Ok(()))
+    }
+    pub fn remember_open_with(&mut self, id: String) {
+        self.open_with_recent
+            .retain(|existing| !existing.eq_ignore_ascii_case(&id));
+        self.open_with_recent.insert(0, id);
+        self.open_with_recent.truncate(8);
     }
     pub fn remember(list: &mut Vec<PathBuf>, path: PathBuf) {
         list.retain(|p| *p != path);
@@ -424,6 +434,28 @@ fn copy_noclobber(destination: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn open_with_recent_defaults_round_trips_and_is_bounded_mru() {
+        let mut settings: super::Settings = serde_json::from_str(r#"{"ui_zoom":1.2}"#).unwrap();
+        assert!(settings.open_with_recent.is_empty());
+        for i in 0..10 {
+            settings.remember_open_with(format!("App{i}"));
+        }
+        assert_eq!(settings.open_with_recent.len(), 8);
+        settings.remember_open_with("aPP5".into());
+        assert_eq!(settings.open_with_recent[0], "aPP5");
+        assert_eq!(
+            settings
+                .open_with_recent
+                .iter()
+                .filter(|id| id.eq_ignore_ascii_case("app5"))
+                .count(),
+            1
+        );
+        let restored: super::Settings =
+            serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert_eq!(restored.open_with_recent, settings.open_with_recent);
+    }
     #[test]
     fn favorite_folders_preserve_legacy_and_round_trip() {
         let mut settings: super::Settings = serde_json::from_str("{}").unwrap();

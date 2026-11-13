@@ -12,6 +12,21 @@ pub(super) enum Icon {
     Sliders,
     Folder,
     Slideshow,
+    Previous,
+    Next,
+    Fit,
+    ZoomOut,
+    ZoomIn,
+    Rename,
+    Move,
+    Delete,
+    Rotate,
+    Crop,
+    Copy,
+    OpenWith,
+    Sort,
+    Ascending,
+    Descending,
 }
 pub(super) fn icon_button(
     ui: &mut egui::Ui,
@@ -50,10 +65,17 @@ pub(super) fn icon_button(
             egui::StrokeKind::Inside,
         );
     }
-    let color = if selected {
+    let color = if selected && matches!(icon, Icon::Star) {
+        Color32::from_rgb(255, 208, 64)
+    } else if selected {
         ACCENT
     } else {
         ui.visuals().text_color()
+    };
+    let color = if ui.is_enabled() {
+        color
+    } else {
+        color.gamma_multiply(0.4)
     };
     let stroke = egui::Stroke::new(1.6, color);
     let c = egui::pos2(rect.left() + 17.0, rect.center().y);
@@ -101,13 +123,22 @@ pub(super) fn icon_button(
             }
         }
         Icon::Star => {
-            let points = (0..10)
+            let points: Vec<_> = (0..10)
                 .map(|i| {
                     let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
                     let r = if i % 2 == 0 { 8.0 } else { 3.5 };
                     c + egui::vec2(a.cos() * r, a.sin() * r)
                 })
                 .collect();
+            if selected {
+                for i in 0..points.len() {
+                    p.add(egui::Shape::convex_polygon(
+                        vec![c, points[i], points[(i + 1) % points.len()]],
+                        color,
+                        egui::Stroke::NONE,
+                    ));
+                }
+            }
             p.add(egui::Shape::closed_line(points, stroke));
         }
         Icon::Folder => {
@@ -137,6 +168,182 @@ pub(super) fn icon_button(
                 color,
                 egui::Stroke::NONE,
             ));
+        }
+        Icon::Previous | Icon::Next => {
+            let d = if matches!(icon, Icon::Previous) {
+                -1.0
+            } else {
+                1.0
+            };
+            p.line_segment(
+                [c + egui::vec2(-d * 4.0, -7.0), c + egui::vec2(d * 3.0, 0.0)],
+                stroke,
+            );
+            p.line_segment(
+                [c + egui::vec2(d * 3.0, 0.0), c + egui::vec2(-d * 4.0, 7.0)],
+                stroke,
+            );
+        }
+        Icon::Fit => {
+            p.rect_stroke(
+                egui::Rect::from_center_size(c, egui::vec2(17.0, 13.0)),
+                1.0,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            for d in [-1.0, 1.0] {
+                p.line_segment(
+                    [c + egui::vec2(d * 3.0, 0.0), c + egui::vec2(d * 7.0, 0.0)],
+                    stroke,
+                );
+                p.line_segment(
+                    [c + egui::vec2(d * 7.0, 0.0), c + egui::vec2(d * 5.0, -2.0)],
+                    stroke,
+                );
+                p.line_segment(
+                    [c + egui::vec2(d * 7.0, 0.0), c + egui::vec2(d * 5.0, 2.0)],
+                    stroke,
+                );
+            }
+        }
+        Icon::ZoomOut | Icon::ZoomIn => {
+            p.circle_stroke(c + egui::vec2(-2.0, -2.0), 5.5, stroke);
+            p.line_segment([c + egui::vec2(2.0, 2.0), c + egui::vec2(7.0, 7.0)], stroke);
+            p.line_segment(
+                [c + egui::vec2(-5.0, -2.0), c + egui::vec2(1.0, -2.0)],
+                stroke,
+            );
+            if matches!(icon, Icon::ZoomIn) {
+                p.line_segment(
+                    [c + egui::vec2(-2.0, -5.0), c + egui::vec2(-2.0, 1.0)],
+                    stroke,
+                );
+            }
+        }
+        Icon::Rename => {
+            p.line_segment(
+                [c + egui::vec2(-6.0, 6.0), c + egui::vec2(5.0, -5.0)],
+                egui::Stroke::new(3.0, color),
+            );
+            p.line_segment(
+                [c + egui::vec2(-7.0, 8.0), c + egui::vec2(-5.0, 4.0)],
+                stroke,
+            );
+        }
+        Icon::Move | Icon::OpenWith => {
+            p.rect_stroke(
+                egui::Rect::from_min_size(c + egui::vec2(-8.0, -4.0), egui::vec2(12.0, 11.0)),
+                1.0,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            p.line_segment(
+                [c + egui::vec2(-2.0, -2.0), c + egui::vec2(7.0, -2.0)],
+                stroke,
+            );
+            p.line_segment(
+                [c + egui::vec2(7.0, -2.0), c + egui::vec2(4.0, -5.0)],
+                stroke,
+            );
+            p.line_segment(
+                [c + egui::vec2(7.0, -2.0), c + egui::vec2(4.0, 1.0)],
+                stroke,
+            );
+        }
+        Icon::Delete => {
+            p.rect_stroke(
+                egui::Rect::from_min_size(c + egui::vec2(-5.0, -4.0), egui::vec2(10.0, 11.0)),
+                1.0,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            p.line_segment(
+                [c + egui::vec2(-7.0, -6.0), c + egui::vec2(7.0, -6.0)],
+                stroke,
+            );
+            p.line_segment(
+                [c + egui::vec2(-3.0, -8.0), c + egui::vec2(3.0, -8.0)],
+                stroke,
+            );
+        }
+        Icon::Rotate => {
+            let points: Vec<_> = (0..=12)
+                .map(|i| {
+                    let a = -2.5 + i as f32 * 4.7 / 12.0;
+                    c + egui::vec2(a.cos() * 7.0, a.sin() * 7.0)
+                })
+                .collect();
+            p.add(egui::Shape::line(points, stroke));
+            p.line_segment(
+                [c + egui::vec2(-7.0, -8.0), c + egui::vec2(-7.0, -3.0)],
+                stroke,
+            );
+            p.line_segment(
+                [c + egui::vec2(-7.0, -3.0), c + egui::vec2(-2.0, -3.0)],
+                stroke,
+            );
+        }
+        Icon::Crop => {
+            p.line_segment(
+                [c + egui::vec2(-5.0, -8.0), c + egui::vec2(-5.0, 5.0)],
+                stroke,
+            );
+            p.line_segment(
+                [c + egui::vec2(-8.0, 5.0), c + egui::vec2(5.0, 5.0)],
+                stroke,
+            );
+            p.line_segment(
+                [c + egui::vec2(-5.0, -5.0), c + egui::vec2(5.0, -5.0)],
+                stroke,
+            );
+            p.line_segment(
+                [c + egui::vec2(5.0, -5.0), c + egui::vec2(5.0, 8.0)],
+                stroke,
+            );
+            p.line_segment([c + egui::vec2(5.0, 5.0), c + egui::vec2(8.0, 5.0)], stroke);
+        }
+        Icon::Copy => {
+            p.rect_stroke(
+                egui::Rect::from_min_size(c + egui::vec2(-6.0, -7.0), egui::vec2(10.0, 12.0)),
+                1.0,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            p.line_segment(
+                [c + egui::vec2(-3.0, 7.0), c + egui::vec2(7.0, 7.0)],
+                stroke,
+            );
+            p.line_segment(
+                [c + egui::vec2(7.0, 7.0), c + egui::vec2(7.0, -4.0)],
+                stroke,
+            );
+        }
+        Icon::Sort => {
+            for (y, width) in [(-5.0, 14.0), (0.0, 10.0), (5.0, 6.0)] {
+                p.line_segment(
+                    [c + egui::vec2(-7.0, y), c + egui::vec2(-7.0 + width, y)],
+                    stroke,
+                );
+            }
+        }
+        Icon::Ascending | Icon::Descending => {
+            let d = if matches!(icon, Icon::Ascending) {
+                -1.0
+            } else {
+                1.0
+            };
+            p.line_segment(
+                [c + egui::vec2(0.0, -7.0), c + egui::vec2(0.0, 7.0)],
+                stroke,
+            );
+            p.line_segment(
+                [c + egui::vec2(0.0, d * 7.0), c + egui::vec2(-4.0, d * 3.0)],
+                stroke,
+            );
+            p.line_segment(
+                [c + egui::vec2(0.0, d * 7.0), c + egui::vec2(4.0, d * 3.0)],
+                stroke,
+            );
         }
         Icon::Sliders => {
             for (y, x) in [(-6.0, -3.0), (0.0, 4.0), (6.0, -1.0)] {
@@ -274,7 +481,7 @@ impl Viewer {
                     .and_then(|p| p.parent())
                     .map(PathBuf::from)
                 {
-                    self.command(Command::Open(folder, self.sort, self.descending));
+                    self.open_active_folder(folder, self.path.clone());
                 }
                 self.gallery_reset(crate::gallery::Context::Folder);
                 self.gallery.expanded = grid;
@@ -330,7 +537,14 @@ impl Viewer {
                 } else {
                     Vec2::ZERO
                 },
-            egui::vec2(rect.width() - if full { 24.0 } else { 0.0 }, HEADER),
+            egui::vec2(
+                if full {
+                    (rect.width() - 24.0).min(620.0)
+                } else {
+                    rect.width()
+                },
+                HEADER,
+            ),
         );
         egui::Area::new(egui::Id::unique("native-header"))
             .order(egui::Order::Foreground)
@@ -393,21 +607,80 @@ impl Viewer {
                                     self.choose_collection(kind);
                                 }
                             }
-                            if icon_button(
+                            let gallery_button = icon_button(
                                 ui,
                                 Icon::Grid,
                                 if compact { "" } else { "Galerie" },
                                 "Galerie · G",
                                 self.gallery.expanded,
-                            )
-                            .clicked()
-                            {
+                            );
+                            if self.gallery.take_toolbar_focus() {
+                                gallery_button.request_focus();
+                            }
+                            if gallery_button.clicked() {
                                 if self.gallery.expanded {
                                     self.gallery.expanded = false;
                                     self.cancel_grid_selection();
                                 } else {
                                     self.gallery_expand();
                                 }
+                            }
+                        }
+                        if controls {
+                            ui.add_space(12.0);
+                            if icon_button(
+                                ui,
+                                Icon::Sliders,
+                                "",
+                                "Nastavení",
+                                self.dialog == Dialog::Settings,
+                            )
+                            .clicked()
+                            {
+                                self.dialog = Dialog::Settings;
+                            }
+                            ui.menu_button("•••", |ui| {
+                                if ui.button("Otevřít obrázek… · Ctrl+O").clicked() {
+                                    self.pick(false, false);
+                                    ui.close();
+                                }
+                                if ui.button("Otevřít složku… · Ctrl+Shift+O").clicked() {
+                                    self.pick(true, false);
+                                    ui.close();
+                                }
+                                ui.separator();
+                                if ui.button("Nastavení").clicked() {
+                                    self.dialog = Dialog::Settings;
+                                    ui.close();
+                                }
+                                if ui.button("Ovládání · F1").clicked() {
+                                    self.dialog = Dialog::Help;
+                                    ui.close();
+                                }
+                                if ui
+                                    .button(if self.unlocked {
+                                        "Zamknout · Ctrl+L"
+                                    } else {
+                                        "Odemknout…"
+                                    })
+                                    .clicked()
+                                {
+                                    if self.unlocked {
+                                        self.lock();
+                                    } else {
+                                        self.dialog = Dialog::Unlock;
+                                    }
+                                    ui.close();
+                                }
+                                if ui.button("Skrýt ovládání · H").clicked() {
+                                    self.overlay = false;
+                                    ui.close();
+                                }
+                            });
+                            if icon_button(ui, Icon::Fullscreen, "", "Celá obrazovka · F11", full)
+                                .clicked()
+                            {
+                                self.set_fullscreen(ctx, !full);
                             }
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -436,71 +709,6 @@ impl Viewer {
                                     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                                 }
                             }
-                            if controls {
-                                if icon_button(
-                                    ui,
-                                    Icon::Fullscreen,
-                                    "",
-                                    "Celá obrazovka · F11",
-                                    full,
-                                )
-                                .clicked()
-                                {
-                                    self.set_fullscreen(ctx, !full);
-                                }
-                                ui.add_space(12.0);
-                            }
-                            if controls {
-                                ui.menu_button("•••", |ui| {
-                                    if ui.button("Otevřít obrázek… · Ctrl+O").clicked() {
-                                        self.pick(false, false);
-                                        ui.close();
-                                    }
-                                    if ui.button("Otevřít složku… · Ctrl+Shift+O").clicked() {
-                                        self.pick(true, false);
-                                        ui.close();
-                                    }
-                                    ui.separator();
-                                    if ui.button("Nastavení").clicked() {
-                                        self.dialog = Dialog::Settings;
-                                        ui.close();
-                                    }
-                                    if ui.button("Ovládání · F1").clicked() {
-                                        self.dialog = Dialog::Help;
-                                        ui.close();
-                                    }
-                                    if ui
-                                        .button(if self.unlocked {
-                                            "Zamknout · Ctrl+L"
-                                        } else {
-                                            "Odemknout…"
-                                        })
-                                        .clicked()
-                                    {
-                                        if self.unlocked {
-                                            self.lock();
-                                        } else {
-                                            self.dialog = Dialog::Unlock;
-                                        }
-                                        ui.close();
-                                    }
-                                    if ui.button("Skrýt ovládání · H").clicked() {
-                                        self.overlay = false;
-                                        ui.close();
-                                    }
-                                });
-                                if icon_button(
-                                    ui,
-                                    Icon::Sliders,
-                                    "",
-                                    "Nastavení",
-                                    self.dialog == Dialog::Settings,
-                                )
-                                .clicked()
-                                {
-                                    self.dialog = Dialog::Settings;
-                                }
-                            }
                         });
                     });
                 });
@@ -515,9 +723,8 @@ impl Viewer {
         self.native_header(ctx, rect, true);
         if !self.gallery.expanded {
             if let Some(path) = self.displayed_path.clone().filter(|p| self.allowed(p)) {
-                let y = snackbar.map_or(rect.top() + 76.0, |n| {
-                    (n.bottom() + 10.0).max(rect.top() + 76.0)
-                });
+                let base_y = rect.top() + if self.config.fullscreen { 12.0 } else { 76.0 };
+                let y = snackbar.map_or(base_y, |n| (n.bottom() + 10.0).max(base_y));
                 egui::Area::new(egui::Id::unique("photo-full-path"))
                     .order(egui::Order::Middle)
                     .interactable(false)
@@ -534,20 +741,24 @@ impl Viewer {
                             .corner_radius(12)
                             .inner_margin(10)
                             .show(ui, |ui| {
-                                ui.add(
-                                    egui::Label::new(RichText::new(display_path(&path)).size(15.0))
+                                ui.with_layout(egui::Layout::top_down(egui::Align::RIGHT), |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(display_path(&path)).size(15.0),
+                                        )
                                         .wrap(),
-                                );
-                                if let Some(photo) = &self.photo {
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "{} × {} px",
-                                            photo.original[0], photo.original[1]
-                                        ))
-                                        .size(12.0)
-                                        .color(Color32::LIGHT_GRAY),
                                     );
-                                }
+                                    if let Some(photo) = &self.photo {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{} × {} px",
+                                                photo.original[0], photo.original[1]
+                                            ))
+                                            .size(12.0)
+                                            .color(Color32::LIGHT_GRAY),
+                                        );
+                                    }
+                                });
                             });
                     });
             }
@@ -558,172 +769,187 @@ impl Viewer {
         let dock = egui::Area::new(egui::Id::unique("photo-dock"))
             .order(egui::Order::Foreground)
             .pivot(egui::Align2::CENTER_BOTTOM)
-            .fixed_pos(egui::pos2(rect.center().x, rect.bottom() - 145.0))
+            .fixed_pos(egui::pos2(
+                rect.center().x,
+                rect.bottom() - crate::gallery::STRIP_HEIGHT - 5.0,
+            ))
             .show(ctx, |ui| {
-                let width = (rect.width() - 28.0).clamp(200.0, 1120.0);
-                ui.set_max_width(width);
-                self.glass_background(
-                    ui,
-                    egui::Rect::from_min_size(ui.min_rect().min, egui::vec2(width, 100.0)),
-                );
                 egui::Frame::new()
-                    .corner_radius(16)
-                    .inner_margin(9)
+                    .fill(Color32::from_black_alpha(if self.config.glass_panels {
+                        160
+                    } else {
+                        240
+                    }))
+                    .corner_radius(12)
+                    .inner_margin(6)
                     .show(ui, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.vertical(|ui| {
-                                ui.small("Přehrávání");
-                                ui.horizontal(|ui| {
-                                    if ui.button("‹").on_hover_text("Předchozí").clicked() {
-                                        self.navigate(-1);
-                                    }
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        ui.horizontal_centered(|ui| {
+                            if icon_button(ui, Icon::Previous, "", "Předchozí", false).clicked() {
+                                self.navigate(-1);
+                            }
+                            if icon_button(
+                                ui,
+                                if self.playing {
+                                    Icon::Pause
+                                } else {
+                                    Icon::Play
+                                },
+                                "",
+                                "Přehrát / pozastavit",
+                                self.playing,
+                            )
+                            .clicked()
+                            {
+                                if self.ui_collection == crate::gallery::Context::Slideshow
+                                    && !self.playing
+                                {
+                                    self.start_selected_slideshow();
+                                } else {
+                                    self.set_playing(!self.playing);
+                                }
+                            }
+                            if icon_button(ui, Icon::Next, "", "Další", false).clicked() {
+                                self.navigate(1);
+                            }
+                            ui.separator();
+                            if icon_button(
+                                ui,
+                                Icon::Fit,
+                                "",
+                                if self.fit {
+                                    "Skutečná velikost 1:1"
+                                } else {
+                                    "Přizpůsobit oknu"
+                                },
+                                self.fit,
+                            )
+                            .clicked()
+                            {
+                                self.finish_transition();
+                                self.fit = !self.fit;
+                                self.zoom = 1.0;
+                                self.pan = Vec2::ZERO;
+                            }
+                            if icon_button(ui, Icon::ZoomOut, "", "Oddálit · −", false).clicked()
+                            {
+                                self.fit = false;
+                                self.zoom = (self.zoom / 1.18).max(0.01);
+                            }
+                            if icon_button(ui, Icon::ZoomIn, "", "Přiblížit · +", false).clicked()
+                            {
+                                self.fit = false;
+                                self.zoom = (self.zoom * 1.18).min(64.0);
+                            }
+                            ui.separator();
+                            let star = self
+                                .path
+                                .as_ref()
+                                .is_some_and(|p| self.config.favorites.contains(p));
+                            if icon_button(ui, Icon::Star, "", "Oblíbená · F", star).clicked() {
+                                self.star();
+                            }
+                            if icon_button(ui, Icon::Rename, "", "Přejmenovat · F2", false)
+                                .clicked()
+                            {
+                                self.rename_dialog();
+                            }
+                            if icon_button(ui, Icon::Move, "", "Přesunout · M", false).clicked() {
+                                self.dialog = Dialog::Move;
+                            }
+                            ui.add_enabled_ui(
+                                !self.busy
+                                    && !self.delete_pending
+                                    && self.transition.is_none()
+                                    && self.path == self.displayed_path,
+                                |ui| {
                                     if icon_button(
                                         ui,
-                                        if self.playing {
-                                            Icon::Pause
-                                        } else {
-                                            Icon::Play
-                                        },
+                                        Icon::Delete,
                                         "",
-                                        "Přehrát / pozastavit",
-                                        self.playing,
+                                        "Smazat · Delete · vrácení přes Zpět",
+                                        false,
                                     )
-                                    .on_hover_text("Přehrát / pozastavit")
                                     .clicked()
-                                    {
-                                        if self.ui_collection == crate::gallery::Context::Slideshow
-                                            && !self.playing
-                                        {
-                                            self.start_selected_slideshow();
-                                        } else {
-                                            self.set_playing(!self.playing);
-                                        }
-                                    }
-                                    if ui.button("›").on_hover_text("Další").clicked() {
-                                        self.navigate(1);
-                                    }
-                                });
-                            });
-                            ui.add_space(8.0);
-                            ui.vertical(|ui| {
-                                ui.small("Zobrazení");
-                                ui.horizontal(|ui| {
-                                    if ui.button(if self.fit { "Fit" } else { "1:1" }).clicked() {
-                                        self.finish_transition();
-                                        self.fit = !self.fit;
-                                        self.zoom = 1.0;
-                                        self.pan = Vec2::ZERO;
-                                    }
-                                    if ui.button("−").on_hover_text("Oddálit · −").clicked() {
-                                        self.fit = false;
-                                        self.zoom = (self.zoom / 1.18).max(0.01);
-                                    }
-                                    if ui.button("+").on_hover_text("Přiblížit · +").clicked() {
-                                        self.fit = false;
-                                        self.zoom = (self.zoom * 1.18).min(64.0);
-                                    }
-                                });
-                            });
-                            ui.add_space(8.0);
-                            ui.vertical(|ui| {
-                                ui.small("Soubor");
-                                ui.horizontal(|ui| {
-                                    let star = self
-                                        .path
-                                        .as_ref()
-                                        .is_some_and(|p| self.config.favorites.contains(p));
-                                    if icon_button(ui, Icon::Star, "", "Oblíbená · F", star)
-                                        .clicked()
-                                    {
-                                        self.star();
-                                    }
-                                    if ui.button("Název").on_hover_text("F2").clicked() {
-                                        self.rename_dialog();
-                                    }
-                                    if ui.button("Přesun").on_hover_text("M").clicked() {
-                                        self.dialog = Dialog::Move;
-                                    }
-                                    if ui
-                                        .add_enabled(
-                                            !self.busy
-                                                && !self.delete_pending
-                                                && self.transition.is_none()
-                                                && self.path == self.displayed_path,
-                                            egui::Button::new("Smazat"),
-                                        )
-                                        .on_hover_text("Delete · vrácení přes Zpět")
-                                        .clicked()
                                     {
                                         self.delete_photo();
                                     }
-                                });
-                            });
-                            ui.add_space(8.0);
-                            ui.vertical(|ui| {
-                                ui.small("Obraz");
-                                ui.horizontal(|ui| {
-                                    if ui.button("Otočit").on_hover_text("JPEG EXIF · R").clicked()
-                                    {
-                                        self.rotate(true);
-                                    }
-                                    if ui
-                                        .add_enabled(
-                                            !self.busy
-                                                && !self.delete_pending
-                                                && self.path == self.displayed_path
-                                                && self.photo.is_some(),
-                                            egui::Button::new("Ořez"),
-                                        )
-                                        .on_hover_text("C")
-                                        .clicked()
+                                },
+                            );
+                            ui.separator();
+                            if icon_button(ui, Icon::Rotate, "", "Otočit · JPEG EXIF · R", false)
+                                .clicked()
+                            {
+                                self.rotate(true);
+                            }
+                            ui.add_enabled_ui(
+                                !self.busy
+                                    && !self.delete_pending
+                                    && self.path == self.displayed_path
+                                    && self.photo.is_some(),
+                                |ui| {
+                                    if icon_button(ui, Icon::Crop, "", "Ořez · C", false).clicked()
                                     {
                                         self.begin_crop();
                                     }
-                                });
-                            });
-                            ui.add_space(8.0);
-                            ui.vertical(|ui| {
-                                ui.small("Sdílení");
-                                ui.horizontal(|ui| {
-                                    if ui
-                                        .add_enabled(
-                                            !self.copy_pending
-                                                && self.displayed_pixels.is_some()
-                                                && self.path == self.displayed_path,
-                                            egui::Button::new("Kopírovat"),
-                                        )
-                                        .on_hover_text("Ctrl+C")
+                                },
+                            );
+                            ui.separator();
+                            ui.add_enabled_ui(
+                                !self.copy_pending
+                                    && self.displayed_pixels.is_some()
+                                    && self.path == self.displayed_path,
+                                |ui| {
+                                    if icon_button(ui, Icon::Copy, "", "Kopírovat · Ctrl+C", false)
                                         .clicked()
                                     {
                                         self.copy_photo();
                                     }
-                                    self.open_with_menu(ui);
-                                });
-                            });
-                        });
-                        ui.separator();
-                        ui.horizontal(|ui| {
+                                },
+                            );
+                            self.open_with_menu(ui);
+                            ui.separator();
                             if self.collection_active {
-                                if ui.small_button("Řazení zdrojů…").clicked() {
+                                if icon_button(ui, Icon::Sort, "", "Řazení zdrojů…", false)
+                                    .clicked()
+                                {
                                     self.dialog = Dialog::Slideshow;
                                 }
                             } else {
                                 let old = self.sort;
-                                egui::ComboBox::from_id_salt("dock-sort")
-                                    .selected_text(self.sort.label())
-                                    .width(130.0)
-                                    .show_ui(ui, |ui| {
-                                        for s in Sort::ALL {
-                                            ui.selectable_value(&mut self.sort, s, s.label());
+                                let sort_response = icon_button(
+                                    ui,
+                                    Icon::Sort,
+                                    "",
+                                    &format!("Řazení: {}", self.sort.label()),
+                                    false,
+                                );
+                                egui::Popup::menu(&sort_response).show(|ui| {
+                                    for sort in Sort::ALL {
+                                        if ui
+                                            .selectable_value(&mut self.sort, sort, sort.label())
+                                            .clicked()
+                                        {
+                                            ui.close();
                                         }
-                                    });
-                                let flipped = ui
-                                    .small_button(if self.descending {
+                                    }
+                                });
+                                let flipped = icon_button(
+                                    ui,
+                                    if self.descending {
+                                        Icon::Descending
+                                    } else {
+                                        Icon::Ascending
+                                    },
+                                    "",
+                                    if self.descending {
                                         "Sestupně"
                                     } else {
                                         "Vzestupně"
-                                    })
-                                    .clicked();
+                                    },
+                                    false,
+                                )
+                                .clicked();
                                 if flipped {
                                     self.descending = !self.descending;
                                 }
@@ -755,7 +981,8 @@ impl Viewer {
             } else {
                 "Otevřít v…"
             };
-            ui.menu_button(open_with_label, |ui| {
+            let response = icon_button(ui, Icon::OpenWith, "", open_with_label, false);
+            egui::Popup::menu(&response).show(|ui| {
                 ui.set_min_width(260.0);
                 ui.set_min_height(320.0);
                 let Some(path) = open_path.clone() else {
@@ -843,33 +1070,42 @@ impl Viewer {
                                     selected = Some(entry.handler.id.clone());
                                 }
                             };
-                            let recommended = self
-                                .open_with_entries
-                                .iter()
-                                .filter(|entry| entry.handler.recommended);
+                            let recent = &self.config.open_with_recent;
+                            let is_recent = |entry: &&OpenWithEntry| {
+                                crate::open_with::recent_rank(&entry.handler.id, recent).is_some()
+                            };
+                            if self.open_with_entries.iter().any(|entry| is_recent(&entry)) {
+                                ui.strong("Naposledy použité");
+                                for entry in self.open_with_entries.iter().filter(is_recent) {
+                                    row(ui, entry);
+                                }
+                                ui.separator();
+                            }
                             if self
                                 .open_with_entries
                                 .iter()
-                                .any(|entry| entry.handler.recommended)
+                                .any(|entry| entry.handler.recommended && !is_recent(&entry))
                             {
                                 ui.strong("Pro tento formát");
-                                for entry in recommended {
+                                for entry in self
+                                    .open_with_entries
+                                    .iter()
+                                    .filter(|entry| entry.handler.recommended && !is_recent(entry))
+                                {
                                     row(ui, entry);
                                 }
                             }
                             if self
                                 .open_with_entries
                                 .iter()
-                                .any(|entry| !entry.handler.recommended)
+                                .any(|entry| !entry.handler.recommended && !is_recent(&entry))
                             {
                                 egui::CollapsingHeader::new("Další registrované aplikace")
                                     .id_salt("open-with-other-apps")
                                     .show_unindented(ui, |ui| {
-                                        for entry in self
-                                            .open_with_entries
-                                            .iter()
-                                            .filter(|entry| !entry.handler.recommended)
-                                        {
+                                        for entry in self.open_with_entries.iter().filter(|entry| {
+                                            !entry.handler.recommended && !is_recent(entry)
+                                        }) {
                                             row(ui, entry);
                                         }
                                     });
@@ -891,7 +1127,7 @@ impl Viewer {
                                 } else {
                                     Err("Soubor je zamčený".into())
                                 };
-                                let _ = send.send(Event::OpenWithInvoked(result));
+                                let _ = send.send(Event::OpenWithInvoked(id, result));
                                 ctx.request_repaint();
                             });
                         }

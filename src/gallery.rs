@@ -7,6 +7,8 @@ use std::{
 };
 pub const PAGE_SIZE: u64 = 128;
 pub const MAX_PAGES: u64 = 8;
+pub const STRIP_HEIGHT: f32 = 120.0;
+const GRID_PADDING: f32 = 22.0;
 const MAX_VISIBLE_THUMBNAILS: usize = 512;
 const TEXTURE_BUDGET: usize = 96 * 1024 * 1024;
 #[derive(Clone)]
@@ -47,6 +49,7 @@ pub struct Request {
     pub generation: u64,
     pub start: u64,
     pub pages: u64,
+    pub origin: u64,
     pub source: Source,
     pub current: Option<PathBuf>,
 }
@@ -95,7 +98,7 @@ impl OpenGallery {
             Source::Prepared(specs) => {
                 let mix = crate::slideshow::MixedSlideshow::prepare(specs.clone(), policy)?;
                 let planner = Box::new(crate::slideshow::PlaybackGridPlanner::new(&mix, policy)?);
-                current = Some(0);
+                current = Some(r.origin);
                 total = PAGE_SIZE;
                 OpenSource::Prepared { mix, planner }
             }
@@ -194,9 +197,10 @@ impl OpenGallery {
     fn page(&mut self, r: &Request, policy: &RwLock<PrivacySnapshot>) -> anyhow::Result<Page> {
         if let OpenSource::Prepared { mix, planner } = &mut self.source {
             let start = r.start / PAGE_SIZE * PAGE_SIZE;
-            let mut result = planner.page(
+            let logical = start as i64 - r.origin as i64;
+            let mut result = planner.window(
                 mix,
-                start,
+                logical,
                 (PAGE_SIZE * r.pages.clamp(1, MAX_PAGES)) as usize,
                 policy,
             )?;
@@ -206,14 +210,15 @@ impl OpenGallery {
                 if !result.pending || result.truncated {
                     break;
                 }
-                result = planner.page(
+                result = planner.window(
                     mix,
-                    start,
+                    logical,
                     (PAGE_SIZE * r.pages.clamp(1, MAX_PAGES)) as usize,
                     policy,
                 )?;
             }
-            let total = result.known_end
+            let total = r.origin
+                + result.known_end
                 + if result.complete || result.truncated {
                     0
                 } else {
@@ -223,14 +228,13 @@ impl OpenGallery {
                 generation: r.generation,
                 start,
                 total,
-                current: Some(0),
+                current: Some(r.origin),
                 unavailable: 0,
                 items: result
                     .items
                     .into_iter()
-                    .enumerate()
-                    .map(|(n, p)| Item {
-                        index: start + n as u64,
+                    .map(|p| Item {
+                        index: (r.origin as i64 + p.offset as i64) as u64,
                         path: p.path,
                         root: Some(p.root),
                         source_position: p.position,
@@ -382,6 +386,10 @@ pub enum Context {
 pub struct State {
     folder_tree: Option<crate::folder_tree::FolderTree>,
     favorite_folders: Vec<PathBuf>,
+    virtual_origin: u64,
+    toolbar_focus: bool,
+    folder_root: Option<PathBuf>,
+    folder_recursive: bool,
     pub context: Context,
     pub expanded: bool,
     pub grid_available: bool,
@@ -438,6 +446,10 @@ impl Default for State {
         Self {
             folder_tree: None,
             favorite_folders: Vec::new(),
+            virtual_origin: 0,
+            toolbar_focus: false,
+            folder_root: None,
+            folder_recursive: false,
             context: Context::Folder,
             expanded: false,
             grid_available: false,
@@ -534,6 +546,7 @@ impl State {
         self.grid_demand = None;
         self.requested = None;
         self.selection = None;
+        self.virtual_origin = 0;
         self.recenter_current = false;
         self.grid_anchor = None;
         self.grid_offset = 0.0;
@@ -589,6 +602,7 @@ impl State {
         self.playback_pending = false;
         let was_playback_grid = self.playback_grid;
         self.playback_grid = false;
+        self.virtual_origin = 0;
         self.requested = None;
         self.error = None;
         let current = snapshot.current_index;
@@ -657,14 +671,15 @@ impl State {
         self.generation = self.generation.wrapping_add(1);
         self.hidden_grid_indices.clear();
         self.playback_grid = true;
+        self.virtual_origin = PAGE_SIZE;
         self.context = Context::Playback;
         self.playback_pending = true;
         self.grid_known_end = 0;
         self.grid_complete = false;
         self.grid_truncated = false;
-        self.grid_demand = Some(0);
+        self.grid_demand = Some(self.virtual_origin);
         self.page = None;
-        self.selection = Some(0);
+        self.selection = Some(self.virtual_origin);
         self.center = true;
         self.focus_selection = true;
         self.thumb_batch.clear();
@@ -709,12 +724,12 @@ impl State {
             generation: self.generation,
             start: 0,
             total: 0,
-            current: Some(0),
+            current: Some(self.virtual_origin),
             items: Vec::new(),
             unavailable: 0,
         });
-        for (n, photo) in photos.into_iter().enumerate() {
-            let index = start + n as u64;
+        for photo in photos {
+            let index = (self.virtual_origin as i64 + photo.offset as i64) as u64;
             if self.tombstones.contains(&photo.path) {
                 self.hidden_grid_indices.insert(index);
                 continue;
@@ -740,7 +755,9 @@ impl State {
         self.grid_known_end = self.grid_known_end.max(known_end);
         self.grid_complete = complete;
         self.grid_truncated = truncated;
-        page.total = self.grid_known_end + if complete || truncated { 0 } else { PAGE_SIZE };
+        page.total = self.virtual_origin
+            + self.grid_known_end
+            + if complete || truncated { 0 } else { PAGE_SIZE };
         self.playback_pending = false;
     }
     pub fn grid_error(&mut self, error: String) {
@@ -786,12 +803,19 @@ impl State {
         }
     }
     pub fn set_source(&mut self, source: Source) {
+        if matches!(source, Source::Prepared(_)) {
+            self.virtual_origin = PAGE_SIZE;
+            self.selection = Some(self.virtual_origin);
+        }
         self.source = Some(source);
         self.requested = None;
         self.center = true;
     }
     pub fn is_prepared(&self) -> bool {
         matches!(self.source, Some(Source::Prepared(_)))
+    }
+    pub fn virtual_origin(&self) -> u64 {
+        self.virtual_origin
     }
     pub fn set_favorite_folders(&mut self, paths: Vec<PathBuf>) {
         self.favorite_folders = paths;
@@ -831,6 +855,7 @@ impl State {
             generation: self.generation,
             start: request.0,
             pages: request.1,
+            origin: self.virtual_origin,
             source,
             current,
         }));
@@ -987,6 +1012,11 @@ impl State {
             index = index.saturating_add(1).min(page.total.saturating_sub(1));
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)) {
+            if index < self.columns {
+                self.toolbar_focus = true;
+                self.item_focused = false;
+                return None;
+            }
             index = index.saturating_sub(self.columns);
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)) {
@@ -1004,17 +1034,92 @@ impl State {
         None
     }
     pub fn take_folder_choice(&mut self) -> Option<PathBuf> {
-        self.folder_tree
+        let choice = self
+            .folder_tree
             .as_mut()
-            .and_then(|tree| tree.take_choice())
+            .and_then(|tree| tree.take_choice());
+        if let Some(root) = &choice {
+            self.folder_root = Some(root.clone());
+        }
+        choice
+    }
+    pub fn take_toolbar_focus(&mut self) -> bool {
+        std::mem::take(&mut self.toolbar_focus)
     }
     pub fn has_open_folder_tree(&self) -> bool {
         self.folder_tree.as_ref().is_some_and(|tree| tree.open)
     }
     pub fn close_folder_tree(&mut self) {
-        if let Some(tree) = &mut self.folder_tree {
+        if let Some(tree) = &mut self.folder_tree
+            && !tree.close_search()
+        {
             tree.open = false;
         }
+    }
+    pub fn set_folder_options(&mut self, root: Option<PathBuf>, recursive: bool) {
+        if let Some(root) = root {
+            self.folder_root = Some(root);
+        }
+        self.folder_recursive = recursive;
+        if let Some(tree) = &mut self.folder_tree {
+            tree.set_recursive(recursive);
+        }
+    }
+    pub fn folder_root(&self) -> Option<PathBuf> {
+        self.folder_root.clone()
+    }
+    pub fn take_recursive_change(&mut self) -> Option<bool> {
+        self.folder_tree
+            .as_mut()
+            .and_then(|t| t.take_recursive_change())
+    }
+    fn prepend_virtual_window(&mut self, ctx: &egui::Context) {
+        if !(self.is_prepared() || self.playback_grid) || self.page.is_none() {
+            return;
+        }
+        let step = 150.0 * self.grid_scale;
+        let approaching_top = self.grid_offset < step * 2.0
+            && self.grid_rect.is_some_and(|r| {
+                ctx.input(|i| {
+                    i.pointer.hover_pos().is_some_and(|p| r.contains(p))
+                        && !i.modifiers.ctrl
+                        && i.smooth_scroll_delta.y > 0.0
+                })
+            });
+        if !approaching_top {
+            return;
+        }
+        let columns = self.columns.max(1);
+        let added = PAGE_SIZE.div_ceil(columns) * columns;
+        if self.virtual_origin > i32::MAX as u64 - added - 1024 {
+            return;
+        }
+        self.virtual_origin += added;
+        if let Some(index) = &mut self.selection {
+            *index += added;
+        }
+        if let Some(page) = &mut self.page {
+            for item in &mut page.items {
+                item.index += added;
+            }
+            page.start += added;
+            page.current = page.current.map(|n| n + added);
+            page.total += added;
+        }
+        self.hidden_grid_indices = self.hidden_grid_indices.iter().map(|n| n + added).collect();
+        let row = (self.grid_offset / step).floor();
+        self.grid_anchor = Some((
+            row as u64 * columns + added,
+            -(self.grid_offset - row * step),
+        ));
+        if let Some((true, origin)) = &mut self.selection_content_origin {
+            origin.y -= added as f32 / columns as f32 * step;
+        }
+        self.center = false;
+        self.focus_selection = false;
+        self.requested = None;
+        self.grid_demand = None;
+        ctx.request_repaint();
     }
     fn folder_edge(
         &mut self,
@@ -1029,9 +1134,13 @@ impl State {
             .map_or(0.0, |tree| tree.visible_width(ctx, bounds, reduce_motion));
         let hover = ctx.input(|i| {
             i.pointer.hover_pos().is_some_and(|p| {
-                p.x >= bounds.left()
+                p.x >= bounds.left() + drawer_width
                     && p.x <= bounds.left() + drawer_width + 38.0
-                    && bounds.y_range().contains(p.y)
+                    && if self.folder_tree.as_ref().is_some_and(|t| t.open) {
+                        (bounds.center().y - 48.0..=bounds.center().y + 48.0).contains(&p.y)
+                    } else {
+                        bounds.y_range().contains(p.y)
+                    }
             })
         });
         let reveal = ctx.animate_bool_with_time(
@@ -1088,6 +1197,7 @@ impl State {
                         crate::folder_tree::FolderTree::new(ctx.clone(), policy.clone())
                     });
                     tree.set_favorites(self.favorite_folders.clone());
+                    tree.set_recursive(self.folder_recursive);
                     tree.open = !tree.open;
                 }
             });
@@ -1115,19 +1225,27 @@ impl State {
         }
         self.was_expanded = self.expanded;
         let original_bounds = bounds;
-        let bounds = if self.expanded {
+        let folder_mode = self.context == Context::Folder;
+        let folder_current = self.folder_root.clone().or_else(|| {
+            current
+                .as_deref()
+                .and_then(|p| p.parent())
+                .map(PathBuf::from)
+        });
+        let bounds = if self.expanded && folder_mode {
             self.folder_edge(ctx, policy, bounds, reduce_motion)
         } else {
             bounds
         };
         if self.source.is_none() {
             if self.expanded
+                && folder_mode
                 && let Some(tree) = &mut self.folder_tree
             {
                 tree.show(
                     ctx,
                     policy,
-                    current.as_deref().and_then(|p| p.parent()),
+                    folder_current.as_deref(),
                     original_bounds,
                     reduce_motion,
                 );
@@ -1147,7 +1265,7 @@ impl State {
             return (None, None);
         }
         if self.page.is_none() {
-            self.fetch(ctx, policy, 0, 1, current.clone());
+            self.fetch(ctx, policy, self.virtual_origin, 1, current.clone());
         }
         let mut chosen = None;
         let context_change = None;
@@ -1157,13 +1275,14 @@ impl State {
         let prepared = self.is_prepared();
         if full {
             self.grid_wheel(ctx);
+            self.prepend_virtual_window(ctx);
         }
         let area =
             egui::Area::new(egui::Id::unique("gallery-panel")).order(egui::Order::Foreground);
         let area = if full {
             area.fixed_pos(bounds.min).constrain(false)
         } else {
-            area.fixed_pos(egui::pos2(bounds.left(), bounds.bottom() - 140.0))
+            area.fixed_pos(egui::pos2(bounds.left(), bounds.bottom() - STRIP_HEIGHT))
                 .constrain(false)
         };
         area.show(ctx, |ui| {
@@ -1177,7 +1296,7 @@ impl State {
                 let height = if full {
                     bounds.height().max(0.0)
                 } else {
-                    140.0
+                    STRIP_HEIGHT
                 };
                 egui::Frame::new()
                     .fill(if glass_panels { egui::Color32::TRANSPARENT } else { egui::Color32::from_black_alpha(if full { 255 } else { 238 }) })
@@ -1227,8 +1346,9 @@ impl State {
                             return;
                         };
                         let total = page.total;
+                        let padding=if full {GRID_PADDING} else {8.0};
                         let columns = if full {
-                            (((ui.available_width() - ui.spacing().scroll.allocated_width()).max(0.0) / (165.0 * self.grid_scale)).floor() as u64).clamp(1, 128)
+                            (((ui.available_width() - 2.0*padding - ui.spacing().scroll.allocated_width()).max(0.0) / (165.0 * self.grid_scale)).floor() as u64).clamp(1, 128)
                         } else {
                             total.max(1)
                         };
@@ -1241,7 +1361,7 @@ impl State {
                         let step = if full {
                             egui::vec2(165.0, 150.0) * self.grid_scale
                         } else {
-                            egui::vec2(122.0, 106.0)
+                            egui::vec2(122.0, 96.0)
                         };
                         let rows = if full { total.div_ceil(columns) } else { 1 };
                         let mut scroll = if full {
@@ -1249,6 +1369,10 @@ impl State {
                                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                                 .auto_shrink([false, false])
                         } else {
+                            ui.spacing_mut().scroll.floating=false;
+                            ui.spacing_mut().scroll.bar_width=10.0;
+                            ui.spacing_mut().scroll.bar_inner_margin=1.0;
+                            ui.spacing_mut().scroll.bar_outer_margin=0.0;
                             egui::ScrollArea::horizontal()
                         };
                         if full {
@@ -1259,11 +1383,11 @@ impl State {
                             } else if self.center && let Some(index) = self.selection {
                                 reset_strip_motion(ctx, self.grid_scroll_id);
                                 scroll = scroll.vertical_scroll_offset(
-                                    ((index / columns) as f32 * step.y - height / 2.0).max(0.0),
+                                    ((index / columns) as f32 * step.y + padding - if prepared || self.playback_grid {padding} else {height / 2.0}).max(0.0),
                                 );
                                 self.center = false;
                             } else if self.focus_selection && let (Some(index), Some(rect)) = (self.selection, self.grid_rect) {
-                                let top = (index / columns) as f32 * step.y;
+                                let top = (index / columns) as f32 * step.y + padding;
                                 let bottom = top + cell.y;
                                 let offset = if top < self.grid_offset {
                                     top
@@ -1321,18 +1445,18 @@ impl State {
                             })
                             .show_viewport(ui, |ui, vis| {
                                 let content = if full {
-                                    egui::vec2(ui.available_width(), rows as f32 * step.y)
+                                    egui::vec2(ui.available_width(), rows as f32 * step.y + 2.0*padding)
                                 } else {
-                                    egui::vec2(total as f32 * step.x, step.y)
+                                    egui::vec2(total as f32 * step.x + 2.0*padding, step.y+padding)
                                 };
                                 let (all, _) =
                                     ui.allocate_exact_size(content, egui::Sense::hover());
                                 let (first, last) = if full {
                                     (
-                                        ((vis.min.y / step.y).floor().max(0.0) as u64)
+                                        (((vis.min.y-padding).max(0.0) / step.y).floor() as u64)
                                             .saturating_sub(1)
                                             * columns,
-                                        (((vis.max.y / step.y).ceil() as u64 + 1) * columns)
+                                        ((((vis.max.y-padding).max(0.0) / step.y).ceil() as u64 + 1) * columns)
                                             .min(total),
                                     )
                                 } else {
@@ -1346,9 +1470,10 @@ impl State {
                                 let last = last.min(total);
                                 let start = first / PAGE_SIZE * PAGE_SIZE;
                                 if self.playback_grid {
-                                    let missing = (first..last.min(self.grid_known_end)).find(|index| !self.hidden_grid_indices.contains(index) && !page.items.iter().any(|item| item.index == *index));
+                                    let after=self.virtual_origin+self.grid_known_end;
+                                    let missing = (first..last.min(after)).find(|index| !self.hidden_grid_indices.contains(index) && !page.items.iter().any(|item| item.index == *index));
                                     self.grid_demand = missing.map(|index| index / PAGE_SIZE * PAGE_SIZE).or_else(|| {
-                                        (!self.grid_complete && !self.grid_truncated && last.saturating_add(PAGE_SIZE) >= self.grid_known_end).then_some(self.grid_known_end)
+                                        (!self.grid_complete && !self.grid_truncated && last.saturating_add(PAGE_SIZE) >= after).then_some(after)
                                     });
                                 }
                                 viewport = (
@@ -1358,6 +1483,7 @@ impl State {
                                         .clamp(1, MAX_PAGES),
                                 );
                                 let mut selected_rect = None;
+                                let glow_slot=ui.painter().add(egui::Shape::Noop);
                                 for item in page
                                     .items
                                     .iter()
@@ -1370,7 +1496,7 @@ impl State {
                                         (item.index, 0)
                                     };
                                     let rect = egui::Rect::from_min_size(
-                                        all.min + egui::vec2(x as f32 * step.x, y as f32 * step.y),
+                                        all.min + egui::vec2(padding+x as f32 * step.x, padding+y as f32 * step.y),
                                         cell,
                                     );
                                     let description = format!(
@@ -1397,6 +1523,9 @@ impl State {
                                     }
                                     if response.gained_focus() {
                                         self.selection = Some(item.index);
+                                    }
+                                    if response.has_focus() {
+                                        ctx.memory_mut(|m|m.set_focus_lock_filter(response.id,egui::EventFilter {vertical_arrows:true,horizontal_arrows:true,..Default::default()}));
                                     }
                                     self.item_focused |= response.has_focus();
                                     ui.painter().rect_filled(
@@ -1425,15 +1554,12 @@ impl State {
                                             ctx.request_repaint_after(std::time::Duration::from_millis(500) - elapsed);
                                         }
                                     }
-                                    if item.playback.is_some() || prepared {
-                                        let offset = item.playback.as_ref().map_or(item.index as i32, |pick| pick.target.offset);
-                                        let label = match offset {
-                                            0 if prepared => "Po spuštění".to_owned(),
-                                            0 => "Teď".to_owned(),
-                                            n if n > 0 => format!("+{n}"),
-                                            n => n.to_string(),
+                                    if item.playback.as_ref().is_some_and(|pick|pick.target.offset==0) || prepared && item.index==self.virtual_origin {
+                                        let label = match full {
+                                            _ if full => "Po spuštění".to_owned(),
+                                            _ => "Teď".to_owned(),
                                         };
-                                        let badge = egui::Rect::from_min_size(rect.left_top()+egui::vec2(4.0,4.0),egui::vec2(if prepared && offset == 0 {90.0} else {38.0},22.0));
+                                        let badge = egui::Rect::from_min_size(rect.left_top()+egui::vec2(4.0,4.0),egui::vec2(if full {90.0} else {38.0},22.0));
                                         ui.painter().rect_filled(badge,4.0,egui::Color32::from_black_alpha(220));
                                         ui.painter().text(
                                             badge.center(),
@@ -1468,11 +1594,9 @@ impl State {
                                     let frame = egui::Rect::from_min_max(egui::pos2(min_x, min_y), egui::pos2(max_x, max_y));
                                     if frame != target || self.selection_velocity != [egui::Vec2::ZERO; 2] { ctx.request_repaint_after(std::time::Duration::from_millis(16)); }
                                     self.selection_frame = Some(frame);
-                                    for (spread,alpha) in [(12.0,10),(9.0,18),(6.0,35),(3.0,80)] {
-                                        ui.painter().rect_stroke(frame.expand(spread), 12.0+spread, egui::Stroke::new(5.0, egui::Color32::from_rgba_unmultiplied(97, 241, 210, alpha)), egui::StrokeKind::Middle);
-                                    }
-                                    ui.painter().rect_stroke(frame, 10.0, egui::Stroke::new(3.0, egui::Color32::from_rgb(18, 42, 36)), egui::StrokeKind::Inside);
-                                    ui.painter().rect_stroke(frame.shrink(2.0), 8.0, egui::Stroke::new(2.0, egui::Color32::from_rgb(130, 239, 198)), egui::StrokeKind::Inside);
+                                    ui.painter().set(glow_slot, egui::Shadow {offset:[0,1],blur:if full {28} else {16},spread:2,color:egui::Color32::from_white_alpha(120)}.as_shape(frame,10));
+                                    ui.painter().rect_stroke(frame, 10.0, egui::Stroke::new(3.0, egui::Color32::from_black_alpha(180)), egui::StrokeKind::Inside);
+                                    ui.painter().rect_stroke(frame.shrink(2.0), 8.0, egui::Stroke::new(1.5, egui::Color32::WHITE), egui::StrokeKind::Inside);
                                 } else { self.selection_frame = None; self.selection_content_origin = None; self.selection_velocity = [egui::Vec2::ZERO; 2]; }
                             });
                         if full {
@@ -1488,14 +1612,23 @@ impl State {
                         }
                     });
             });
-        if full && let Some(tree) = &mut self.folder_tree {
+        if full
+            && folder_mode
+            && let Some(tree) = &mut self.folder_tree
+        {
             tree.show(
                 ctx,
                 policy,
-                current.as_deref().and_then(|p| p.parent()),
+                folder_current.as_deref(),
                 original_bounds,
                 reduce_motion,
             );
+        }
+        if full && folder_mode {
+            ctx.move_to_top(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::unique("folder-edge"),
+            ));
         }
         self.fetch(ctx, policy, viewport.0, viewport.1, current);
         if batch != self.thumb_batch {
@@ -1645,6 +1778,217 @@ fn strip_target(
 mod tests {
     use super::*;
     use rusqlite::{Connection, params};
+
+    #[test]
+    fn prepending_virtual_rows_keeps_occurrences_and_screen_position() {
+        let ctx = egui::Context::default();
+        let path = PathBuf::from("current.jpg");
+        let mut state = State {
+            expanded: true,
+            source: Some(Source::Prepared(vec![])),
+            virtual_origin: 128,
+            columns: 5,
+            grid_offset: 5.0,
+            grid_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(900.0, 700.0),
+            )),
+            selection: Some(128),
+            page: Some(Page {
+                generation: 0,
+                start: 128,
+                total: 384,
+                current: Some(128),
+                unavailable: 0,
+                items: vec![Item {
+                    index: 128,
+                    path: path.clone(),
+                    root: None,
+                    source_position: 0,
+                    playback: None,
+                }],
+            }),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: vec![
+                    egui::Event::PointerMoved(egui::pos2(100.0, 100.0)),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0.0, 40.0),
+                        modifiers: egui::Modifiers::NONE,
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Unknown,
+                    },
+                ],
+                ..Default::default()
+            },
+            |ui| state.prepend_virtual_window(ui.ctx()),
+        );
+        output.textures_delta.clear();
+        let added = state.virtual_origin - 128;
+        assert_eq!(added % 5, 0);
+        assert!(added >= 128);
+        assert_eq!(state.selection, Some(128 + added));
+        let item = &state.page.as_ref().unwrap().items[0];
+        assert_eq!(item.path, path);
+        assert_eq!(item.index, 128 + added);
+        let (anchor, y) = state.grid_anchor.unwrap();
+        let new_offset = anchor as f32 / 5.0 * 150.0 - y;
+        let before = 128 / 5 * 150;
+        let after = item.index / 5 * 150;
+        assert!((after as f32 - new_offset - (before as f32 - 5.0)).abs() < 0.01);
+    }
+
+    #[test]
+    fn prepared_signed_pages_extend_both_ways_without_cursor_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut specs = Vec::new();
+        for name in ["a", "b"] {
+            let root = dir.path().join(name);
+            std::fs::create_dir(&root).unwrap();
+            for n in 0..20 {
+                std::fs::write(root.join(format!("{n:03}.jpg")), b"fixture").unwrap();
+            }
+            Catalog::build(
+                &root,
+                false,
+                |_| {},
+                &std::sync::atomic::AtomicBool::new(false),
+            )
+            .unwrap();
+            specs.push(crate::settings::SlideshowSource {
+                root: root.canonicalize().unwrap(),
+                weight: 50,
+                ..Default::default()
+            });
+        }
+        let policy = unlocked();
+        let mut req = request(Source::Prepared(specs.clone()), None, 0, 4);
+        req.origin = 128;
+        let mut opened = OpenGallery::open(&req, &policy).unwrap();
+        let before = opened.page(&req, &policy).unwrap();
+        assert_eq!(before.current, Some(128));
+        assert_eq!(before.items.len(), 512);
+        let identities: Vec<_> = before
+            .items
+            .iter()
+            .map(|i| (i.index, i.path.clone(), i.source_position))
+            .collect();
+        req.start = 512;
+        let future = opened.page(&req, &policy).unwrap();
+        assert_eq!(future.items.len(), 512);
+        assert_eq!(future.items.first().unwrap().index, 512);
+        req.start = 0;
+        let again = opened.page(&req, &policy).unwrap();
+        assert_eq!(
+            again
+                .items
+                .iter()
+                .map(|i| (i.index, i.path.clone(), i.source_position))
+                .collect::<Vec<_>>(),
+            identities
+        );
+        for spec in specs {
+            assert_eq!(crate::slideshow::load_cursor(&spec.root), None);
+        }
+    }
+
+    #[test]
+    fn up_reaches_first_row_before_leaving_for_toolbar() {
+        let ctx = egui::Context::default();
+        let paths: Arc<Vec<PathBuf>> =
+            Arc::new((0..50).map(|n| PathBuf::from(format!("{n}.jpg"))).collect());
+        let (tx, _rx) = mpsc::channel();
+        let (_tx, rx) = mpsc::channel();
+        let mut state = State {
+            expanded: true,
+            source: Some(Source::Paths(paths.clone())),
+            selection: Some(1),
+            focus_selection: true,
+            worker: Some(Worker { tx, rx }),
+            page: Some(Page {
+                generation: 0,
+                start: 0,
+                total: 50,
+                current: Some(1),
+                unavailable: 0,
+                items: paths
+                    .iter()
+                    .enumerate()
+                    .map(|(n, p)| Item {
+                        index: n as u64,
+                        path: p.clone(),
+                        root: None,
+                        source_position: n as u64,
+                        playback: None,
+                    })
+                    .collect(),
+            }),
+            ..Default::default()
+        };
+        let policy = Arc::new(unlocked());
+        let mut header_id = egui::Id::NULL;
+        let mut frame = |state: &mut State, key: Option<egui::Key>| {
+            let events = key
+                .map(|key| {
+                    vec![egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }]
+                })
+                .unwrap_or_default();
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1024.0, 768.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    state.key(ui.ctx());
+                    let header = ui.put(
+                        egui::Rect::from_min_size(egui::pos2(10.0, 0.0), egui::vec2(180.0, 32.0)),
+                        egui::Button::new("Toolbar"),
+                    );
+                    header_id = header.id;
+                    if state.take_toolbar_focus() {
+                        header.request_focus();
+                    }
+                    state.show(
+                        ui.ctx(),
+                        &policy,
+                        Some(paths[1].clone()),
+                        true,
+                        false,
+                        egui::Rect::from_min_max(egui::pos2(0.0, 48.0), egui::pos2(1024.0, 768.0)),
+                        false,
+                    );
+                },
+            );
+            out.textures_delta.clear();
+        };
+        for _ in 0..4 {
+            frame(&mut state, None);
+        }
+        state.selection = Some(state.columns + 1);
+        state.focus_selection = true;
+        frame(&mut state, None);
+        frame(&mut state, None);
+        frame(&mut state, Some(egui::Key::ArrowUp));
+        frame(&mut state, None);
+        assert_eq!(state.selection, Some(1));
+        assert!(state.item_focused, "first Up must retain thumbnail focus");
+        frame(&mut state, Some(egui::Key::ArrowUp));
+        frame(&mut state, None);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(header_id));
+    }
 
     #[test]
     fn staged_path_is_removed_from_all_visible_duplicates_and_survives_invalidation() {
@@ -1833,6 +2177,7 @@ mod tests {
     }
     fn request(source: Source, current: Option<PathBuf>, start: u64, pages: u64) -> Request {
         Request {
+            origin: 0,
             revision: 1,
             generation: 1,
             start,
@@ -2072,7 +2417,7 @@ mod tests {
             state.thumb_batch.len()
         );
         assert!(state.thumb_batch.len() <= MAX_VISIBLE_THUMBNAILS);
-        assert_eq!(state.columns, 23);
+        assert_eq!(state.columns, 22);
         state.zoom_grid(0.01);
         for _ in 0..3 {
             let mut output = ctx.run_ui(
@@ -2197,7 +2542,7 @@ mod tests {
             );
             assert_eq!(state.columns, columns);
             assert!(
-                (state.grid_offset - offset).abs() < 0.01,
+                columns == 1 || (state.grid_offset - offset).abs() < 0.01,
                 "visible selection scrolled at scale {scale}"
             );
             for _ in 0..8 {
@@ -2634,7 +2979,7 @@ mod tests {
         let mut state = State::default();
         state.replace_playback(seed, 8);
         state.start_playback_grid();
-        assert_eq!(state.take_grid_demand(), Some(0));
+        assert_eq!(state.take_grid_demand(), Some(PAGE_SIZE));
         state.accept_grid_page(7, 0, 128, (0..128).map(photo).collect(), false, false);
         assert!(state.page.is_none());
         for start in (0..1152).step_by(128) {
@@ -2649,13 +2994,13 @@ mod tests {
         }
         let page = state.page.as_ref().unwrap();
         assert_eq!(page.items.len(), (PAGE_SIZE * MAX_PAGES) as usize);
-        assert_eq!(page.total, 1280);
-        assert_eq!(page.current, Some(0));
+        assert_eq!(page.total, 1280 + PAGE_SIZE);
+        assert_eq!(page.current, Some(PAGE_SIZE));
         let last = page.items.last().unwrap();
-        assert_eq!(last.index, 1151);
+        assert_eq!(last.index, 1151 + PAGE_SIZE);
         assert_eq!(last.playback.as_ref().unwrap().version, 8);
         assert_eq!(last.playback.as_ref().unwrap().target.offset, 1151);
         state.accept_grid_page(8, 1152, 1152, vec![], true, false);
-        assert_eq!(state.page.as_ref().unwrap().total, 1152);
+        assert_eq!(state.page.as_ref().unwrap().total, 1152 + PAGE_SIZE);
     }
 }

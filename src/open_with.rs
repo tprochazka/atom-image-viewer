@@ -14,6 +14,19 @@ fn sort_handlers(handlers: &mut [Handler]) {
     handlers.sort_by_key(|handler| !handler.recommended);
 }
 
+/// Position in the stored MRU list, ignoring Windows handler ID casing.
+pub(crate) fn recent_rank(id: &str, recent: &[String]) -> Option<usize> {
+    recent
+        .iter()
+        .position(|candidate| candidate.eq_ignore_ascii_case(id))
+}
+
+/// Move available recent handlers first in MRU order; keep all others in their
+/// original (normally Shell recommended-first) order.
+pub(crate) fn sort_recent_handlers(handlers: &mut [Handler], recent: &[String]) {
+    handlers.sort_by_key(|handler| recent_rank(&handler.id, recent).unwrap_or(usize::MAX));
+}
+
 fn is_own_handler(id: &str) -> bool {
     let identity = crate::identity::app();
     let candidate = id.trim().trim_matches('"');
@@ -518,6 +531,36 @@ mod tests {
             handlers.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(),
             ["photo1", "photo2", "other1", "other2"]
         );
+    }
+    #[test]
+    fn recent_ranking_only_moves_available_handlers_and_preserves_remaining_order() {
+        let make = |id: &str, recommended| Handler {
+            id: id.into(),
+            name: id.into(),
+            recommended,
+            icon: None,
+        };
+        let mut handlers = vec![
+            make("recommended1", true),
+            make("recent2", true),
+            make("recommended2", true),
+            make("recent1", false),
+            make("other", false),
+        ];
+        let recent = vec!["missing".into(), "RECENT1".into(), "recent2".into()];
+        sort_recent_handlers(&mut handlers, &recent);
+        assert_eq!(
+            handlers.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(),
+            [
+                "recent1",
+                "recent2",
+                "recommended1",
+                "recommended2",
+                "other"
+            ]
+        );
+        assert_eq!(recent_rank("RECENT2", &recent), Some(2));
+        assert_eq!(recent_rank("other", &recent), None);
     }
     #[test]
     fn identifies_only_own_registered_names_and_executable() {

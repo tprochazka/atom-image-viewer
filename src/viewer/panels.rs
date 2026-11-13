@@ -288,10 +288,11 @@ impl Viewer {
     }
     pub(super) fn side_panel(&mut self, ctx: &egui::Context) -> egui::Rect {
         let bounds = ctx.content_rect();
-        let width = 470.0_f32.min((bounds.width() - 16.0).max(1.0));
+        let settings = self.dialog == Dialog::Settings;
+        let width =
+            (if settings { 700.0_f32 } else { 550.0_f32 }).min((bounds.width() - 16.0).max(1.0));
         let top = (bounds.top() + 72.0).min(bounds.bottom());
         let height = (bounds.bottom() - top - 8.0).max(1.0);
-        let settings = self.dialog == Dialog::Settings;
         let mut close = false;
         let panel = egui::Area::new(egui::Id::unique("viewer-side-panel"))
             .order(egui::Order::Foreground)
@@ -319,24 +320,77 @@ impl Viewer {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    close = ui.button("×").on_hover_text("Zavřít panel").clicked();
+                                    close =
+                                        crate::folder_tree::FolderTree::close_button(ui).clicked();
                                 },
                             );
                         });
                         ui.separator();
-                        egui::ScrollArea::vertical()
-                            .id_salt("side-panel-body")
-                            .max_height((height - 170.0).max(1.0))
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                ui.set_width((width - 48.0).max(1.0));
-                                ui.set_max_width((width - 48.0).max(1.0));
-                                if settings {
-                                    self.settings_panel_body(ui);
-                                } else {
+                        if settings {
+                            let category_id = egui::Id::unique("settings-category");
+                            let mut category =
+                                ctx.data(|d| d.get_temp::<usize>(category_id).unwrap_or(0));
+                            let nav_width = 150.0_f32.min((width * 0.3).max(1.0));
+                            let body_height = (height - 170.0).max(1.0);
+                            let body_width = (width - 28.0 - nav_width - 28.0).max(1.0);
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(width - 28.0, body_height),
+                                egui::Layout::left_to_right(egui::Align::Min),
+                                |ui| {
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(nav_width, body_height),
+                                        egui::Layout::top_down(egui::Align::Min),
+                                        |ui| {
+                                            ui.set_width(nav_width);
+                                            for (index, title) in [
+                                                "Vzhled",
+                                                "Zobrazení",
+                                                "Pohyb",
+                                                "Soubory",
+                                                "Soukromí",
+                                            ]
+                                            .iter()
+                                            .enumerate()
+                                            {
+                                                if ui
+                                                    .selectable_label(category == index, *title)
+                                                    .clicked()
+                                                {
+                                                    category = index;
+                                                }
+                                            }
+                                        },
+                                    );
+                                    ui.separator();
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(body_width, body_height),
+                                        egui::Layout::top_down(egui::Align::Min),
+                                        |ui| {
+                                            ui.set_width(body_width);
+                                            ui.set_max_width(body_width);
+                                            egui::ScrollArea::vertical()
+                                                .id_salt(("settings-body", category))
+                                                .max_height((height - 170.0).max(1.0))
+                                                .auto_shrink([false, false])
+                                                .show(ui, |ui| {
+                                                    self.settings_panel_body(ui, category)
+                                                });
+                                        },
+                                    );
+                                },
+                            );
+                            ctx.data_mut(|d| d.insert_temp(category_id, category));
+                        } else {
+                            egui::ScrollArea::vertical()
+                                .id_salt("side-panel-body")
+                                .max_height((height - 170.0).max(1.0))
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    ui.set_width((width - 48.0).max(1.0));
+                                    ui.set_max_width((width - 48.0).max(1.0));
                                     self.slideshow_panel_body(ui);
-                                }
-                            });
+                                });
+                        }
                         ui.separator();
                         ui.horizontal(|ui| {
                             let playing = self.playing && self.collection_active;
@@ -378,7 +432,7 @@ impl Viewer {
 
     fn panel_card(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
         egui::Frame::new()
-            .fill(egui::Color32::from_white_alpha(12))
+            .fill(egui::Color32::from_rgb(30, 34, 38))
             .stroke(egui::Stroke::new(1.0, egui::Color32::from_white_alpha(24)))
             .corner_radius(8)
             .inner_margin(10)
@@ -391,220 +445,231 @@ impl Viewer {
         ui.add_space(8.0);
     }
 
-    fn settings_panel_body(&mut self, ui: &mut egui::Ui) {
-        Self::panel_card(ui, |ui| {
-            ui.heading("Vzhled a ovládání");
-            let mut glass_changed = ui
-                .checkbox(&mut self.config.glass_panels, "Skleněné panely")
-                .on_hover_text("Průsvitné pozadí panelů")
-                .changed();
-            glass_changed |= ui
-                .checkbox(
-                    &mut self.config.auto_reveal_panels,
-                    "Automaticky zobrazovat panely",
-                )
-                .on_hover_text("Zobrazit ovládání při přiblížení ukazatele")
-                .changed();
-            if glass_changed {
-                self.save();
-            }
-            if ui
-                .add(
-                    egui::Slider::new(&mut self.config.ui_zoom, 0.65..=2.5)
-                        .text("Velikost celého UI"),
-                )
-                .changed()
-            {
-                self.save();
-            }
-            ui.label("Měřítko UI doplňuje systémové DPI Windows.");
-            self.interval_control(ui);
-            ui.separator();
-            ui.heading("Vykreslování");
-            let old_renderer = self.config.renderer;
-            egui::ComboBox::from_id_salt("renderer-preference")
-                .selected_text(old_renderer.label())
-                .show_ui(ui, |ui| {
-                    for value in [
-                        crate::settings::RendererPreference::Auto,
-                        crate::settings::RendererPreference::OpenGL,
-                        crate::settings::RendererPreference::DirectX12,
-                    ] {
-                        ui.selectable_value(&mut self.config.renderer, value, value.label());
-                    }
-                });
-            if self.config.renderer != old_renderer {
-                self.save();
-            }
-            ui.label("Změna se projeví po restartování aplikace.");
-            ui.label(format!("Aktuální adaptér: {}", self.renderer_info));
-            ui.separator();
-            ui.heading("Náhledy");
-            if ui
-                .checkbox(&mut self.config.thumbnail_fill, "Vyplnit náhledy ořezem")
-                .changed()
-            {
-                self.save();
-            }
-            ui.label("Platí pro mřížku i pás náhledů. Ořez mění pouze zobrazení, původní fotografie zůstávají beze změny.");
-        });
-        Self::panel_card(ui, |ui| {
-            ui.heading("Pohyb a animace");
-            let mut motion_changed = ui
-                .checkbox(
-                    &mut self.config.animate_opening,
-                    "Úvodní zobrazení z černé s jemným přiblížením",
-                )
-                .changed();
-            motion_changed |= ui
-                .checkbox(
-                    &mut self.config.reduce_motion,
-                    "Omezit pohyb — vypnout animace",
-                )
-                .changed();
-            ui.add_enabled_ui(!self.config.reduce_motion, |ui| {
-                ui.label("Při přepínání fotografií:");
-                let old = self.config.transition_style;
-                egui::ComboBox::from_id_salt("transition-style")
-                    .selected_text(old.label())
-                    .show_ui(ui, |ui| {
-                        for style in TransitionStyle::ALL {
-                            ui.selectable_value(
-                                &mut self.config.transition_style,
-                                style,
-                                style.label(),
-                            );
-                        }
-                    });
-                motion_changed |= old != self.config.transition_style;
-                self.config.transition_ms = self.config.transition_ms.clamp(100, 1000);
-                motion_changed |= ui
-                    .add(
-                        egui::Slider::new(&mut self.config.transition_ms, 100..=1000)
-                            .text("Délka přechodu (ms)"),
-                    )
+    fn settings_panel_body(&mut self, ui: &mut egui::Ui, category: usize) {
+        if category == 0 {
+            Self::panel_card(ui, |ui| {
+                ui.heading("Vzhled a ovládání");
+                let mut glass_changed = ui
+                    .checkbox(&mut self.config.glass_panels, "Skleněné panely")
+                    .on_hover_text("Průsvitné pozadí panelů")
                     .changed();
-            });
-            if motion_changed {
-                self.finish_transition();
-                self.feedback = None;
-                self.delete_capture = None;
-                self.restore_feedback_path = None;
-                self.save();
-            }
-        });
-        Self::panel_card(ui, |ui| {
-            ui.heading("Soubory a mazání");
-            if ui
-                .checkbox(
-                    &mut self.config.delete_permanently,
-                    "Mazat trvale (bez koše)",
-                )
-                .changed()
-            {
-                self.save();
-            }
-            ui.add(egui::Label::new("Delete odstraní fotku bez dotazu. Po dobu 10 sekund ji lze vrátit tlačítkem Zpět; pak se přesune do koše, nebo smaže trvale podle této volby. Pokud koš není dostupný, trvalé smazání čeká 30 sekund.").wrap());
-            if ui
-                .button("Zaregistrovat podporované formáty ve Windows")
-                .clicked()
-            {
-                self.status = match crate::windows::register() {
-                    Ok(()) => {
-                        "Registrace hotová. Výchozí aplikaci zvolte v Nastavení Windows.".into()
-                    }
-                    Err(e) => e.to_string(),
-                };
-            }
-            if ui.button("Otevřít výchozí aplikace Windows").clicked()
-                && let Err(e) = crate::windows::open_default_apps()
-            {
-                self.status = e.to_string();
-            }
-        });
-        Self::panel_card(ui, |ui| {
-            ui.heading("Soukromí");
-            if self.config.privacy.pin_hash.is_none() {
-                ui.label("Nejprve nastavte záložní PIN (alespoň 6 číslic).");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.pin)
-                        .password(true)
-                        .hint_text("Nový PIN"),
-                );
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.pin_confirm)
-                        .password(true)
-                        .hint_text("PIN znovu"),
-                );
-                if ui.button("Nastavit PIN").clicked() {
-                    if self.pin == self.pin_confirm {
-                        match privacy::set_pin(&mut self.config.privacy, &self.pin) {
-                            Ok(()) => {
-                                self.unlocked = true;
-                                self.pin.clear();
-                                self.pin_confirm.clear();
-                                *self.policy.write().unwrap() =
-                                    privacy::snapshot(&self.config.privacy, true);
-                                self.save();
-                            }
-                            Err(e) => self.status = e.to_string(),
-                        }
-                    } else {
-                        self.status = "PINy se neshodují".into();
-                    }
-                }
-            } else if self.unlocked {
-                if ui
+                glass_changed |= ui
                     .checkbox(
-                        &mut self.config.privacy.use_windows_hello,
-                        "Nabízet Windows Hello",
+                        &mut self.config.auto_reveal_panels,
+                        "Automaticky zobrazovat panely",
+                    )
+                    .on_hover_text("Zobrazit ovládání při přiblížení ukazatele")
+                    .changed();
+                if glass_changed {
+                    self.save();
+                }
+                if ui
+                    .add(
+                        egui::Slider::new(&mut self.config.ui_zoom, 0.65..=2.5)
+                            .text("Velikost celého UI"),
                     )
                     .changed()
                 {
                     self.save();
                 }
-                ui.label("Chráněné složky včetně všech podsložek:");
-                let mut remove = None;
-                for (i, p) in self.config.privacy.protected_folders.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.label(display_path(p));
-                        if ui.small_button("Odebrat").clicked() {
-                            remove = Some(i);
+                ui.label("Měřítko UI doplňuje systémové DPI Windows.");
+                self.interval_control(ui);
+            });
+        }
+        if category == 1 {
+            Self::panel_card(ui, |ui| {
+                ui.heading("Vykreslování");
+                let old_renderer = self.config.renderer;
+                egui::ComboBox::from_id_salt("renderer-preference")
+                    .selected_text(old_renderer.label())
+                    .show_ui(ui, |ui| {
+                        for value in [
+                            crate::settings::RendererPreference::Auto,
+                            crate::settings::RendererPreference::OpenGL,
+                            crate::settings::RendererPreference::DirectX12,
+                        ] {
+                            ui.selectable_value(&mut self.config.renderer, value, value.label());
                         }
                     });
-                }
-                if let Some(i) = remove {
-                    self.config.privacy.protected_folders.remove(i);
+                if self.config.renderer != old_renderer {
                     self.save();
                 }
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.new_private)
-                        .hint_text("Úplná cesta ke složce"),
-                );
-                if ui.button("Přidat chráněnou složku").clicked() {
-                    match privacy::validate_directory(std::path::Path::new(&self.new_private)) {
-                        Ok(p) => {
-                            if !self.config.privacy.protected_folders.contains(&p) {
-                                self.config.privacy.protected_folders.push(p);
+                ui.label("Změna se projeví po restartování aplikace.");
+                ui.label(format!("Aktuální adaptér: {}", self.renderer_info));
+                ui.separator();
+                ui.heading("Náhledy");
+                if ui
+                    .checkbox(&mut self.config.thumbnail_fill, "Vyplnit náhledy ořezem")
+                    .changed()
+                {
+                    self.save();
+                }
+                ui.label("Platí pro mřížku i pás náhledů. Ořez mění pouze zobrazení, původní fotografie zůstávají beze změny.");
+            });
+        }
+        if category == 2 {
+            Self::panel_card(ui, |ui| {
+                ui.heading("Pohyb a animace");
+                let mut motion_changed = ui
+                    .checkbox(
+                        &mut self.config.animate_opening,
+                        "Úvodní zobrazení z černé s jemným přiblížením",
+                    )
+                    .changed();
+                motion_changed |= ui
+                    .checkbox(
+                        &mut self.config.reduce_motion,
+                        "Omezit pohyb — vypnout animace",
+                    )
+                    .changed();
+                ui.add_enabled_ui(!self.config.reduce_motion, |ui| {
+                    ui.label("Při přepínání fotografií:");
+                    let old = self.config.transition_style;
+                    egui::ComboBox::from_id_salt("transition-style")
+                        .selected_text(old.label())
+                        .show_ui(ui, |ui| {
+                            for style in TransitionStyle::ALL {
+                                ui.selectable_value(
+                                    &mut self.config.transition_style,
+                                    style,
+                                    style.label(),
+                                );
                             }
-                            self.new_private.clear();
-                            self.save();
+                        });
+                    motion_changed |= old != self.config.transition_style;
+                    self.config.transition_ms = self.config.transition_ms.clamp(100, 1000);
+                    motion_changed |= ui
+                        .add(
+                            egui::Slider::new(&mut self.config.transition_ms, 100..=1000)
+                                .text("Délka přechodu (ms)"),
+                        )
+                        .changed();
+                });
+                if motion_changed {
+                    self.finish_transition();
+                    self.feedback = None;
+                    self.delete_capture = None;
+                    self.restore_feedback_path = None;
+                    self.save();
+                }
+            });
+        }
+        if category == 3 {
+            Self::panel_card(ui, |ui| {
+                ui.heading("Soubory a mazání");
+                if ui
+                    .checkbox(
+                        &mut self.config.delete_permanently,
+                        "Mazat trvale (bez koše)",
+                    )
+                    .changed()
+                {
+                    self.save();
+                }
+                ui.add(egui::Label::new("Delete odstraní fotku bez dotazu. Po dobu 10 sekund ji lze vrátit tlačítkem Zpět; pak se přesune do koše, nebo smaže trvale podle této volby. Pokud koš není dostupný, trvalé smazání čeká 30 sekund.").wrap());
+                if ui
+                    .button("Zaregistrovat podporované formáty ve Windows")
+                    .clicked()
+                {
+                    self.status = match crate::windows::register() {
+                        Ok(()) => {
+                            "Registrace hotová. Výchozí aplikaci zvolte v Nastavení Windows.".into()
                         }
-                        Err(e) => self.status = e.to_string(),
+                        Err(e) => e.to_string(),
                     };
                 }
-                *self.policy.write().unwrap() = privacy::snapshot(&self.config.privacy, true);
-                if ui.button("Zamknout nyní · Ctrl+L").clicked() {
-                    self.lock();
+                if ui.button("Otevřít výchozí aplikace Windows").clicked()
+                    && let Err(e) = crate::windows::open_default_apps()
+                {
+                    self.status = e.to_string();
                 }
-            } else {
-                ui.label("Seznam chráněných složek je skrytý.");
-                if ui.button("Odemknout pro úpravy").clicked() {
-                    self.dialog = Dialog::Unlock;
+            });
+        }
+        if category == 4 {
+            Self::panel_card(ui, |ui| {
+                ui.heading("Soukromí");
+                if self.config.privacy.pin_hash.is_none() {
+                    ui.label("Nejprve nastavte záložní PIN (alespoň 6 číslic).");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.pin)
+                            .password(true)
+                            .hint_text("Nový PIN"),
+                    );
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.pin_confirm)
+                            .password(true)
+                            .hint_text("PIN znovu"),
+                    );
+                    if ui.button("Nastavit PIN").clicked() {
+                        if self.pin == self.pin_confirm {
+                            match privacy::set_pin(&mut self.config.privacy, &self.pin) {
+                                Ok(()) => {
+                                    self.unlocked = true;
+                                    self.pin.clear();
+                                    self.pin_confirm.clear();
+                                    *self.policy.write().unwrap() =
+                                        privacy::snapshot(&self.config.privacy, true);
+                                    self.save();
+                                }
+                                Err(e) => self.status = e.to_string(),
+                            }
+                        } else {
+                            self.status = "PINy se neshodují".into();
+                        }
+                    }
+                } else if self.unlocked {
+                    if ui
+                        .checkbox(
+                            &mut self.config.privacy.use_windows_hello,
+                            "Nabízet Windows Hello",
+                        )
+                        .changed()
+                    {
+                        self.save();
+                    }
+                    ui.label("Chráněné složky včetně všech podsložek:");
+                    let mut remove = None;
+                    for (i, p) in self.config.privacy.protected_folders.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.label(display_path(p));
+                            if ui.small_button("Odebrat").clicked() {
+                                remove = Some(i);
+                            }
+                        });
+                    }
+                    if let Some(i) = remove {
+                        self.config.privacy.protected_folders.remove(i);
+                        self.save();
+                    }
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.new_private)
+                            .hint_text("Úplná cesta ke složce"),
+                    );
+                    if ui.button("Přidat chráněnou složku").clicked() {
+                        match privacy::validate_directory(std::path::Path::new(&self.new_private)) {
+                            Ok(p) => {
+                                if !self.config.privacy.protected_folders.contains(&p) {
+                                    self.config.privacy.protected_folders.push(p);
+                                }
+                                self.new_private.clear();
+                                self.save();
+                            }
+                            Err(e) => self.status = e.to_string(),
+                        };
+                    }
+                    *self.policy.write().unwrap() = privacy::snapshot(&self.config.privacy, true);
+                    if ui.button("Zamknout nyní · Ctrl+L").clicked() {
+                        self.lock();
+                    }
+                } else {
+                    ui.label("Seznam chráněných složek je skrytý.");
+                    if ui.button("Odemknout pro úpravy").clicked() {
+                        self.dialog = Dialog::Unlock;
+                    }
                 }
-            }
-            ui.small("Ochrana platí uvnitř ATomImageViewer. Nešifruje soubory ani nenahrazuje oprávnění Windows.");
-        });
+                ui.small("Ochrana platí uvnitř ATomImageViewer. Nešifruje soubory ani nenahrazuje oprávnění Windows.");
+            });
+        }
     }
 
     fn slideshow_panel_body(&mut self, ui: &mut egui::Ui) {
@@ -612,30 +677,43 @@ impl Viewer {
             self.progress_dialog_open = true;
             self.refresh_source_progress();
         }
-        ui.heading("Přehrávání");
-        ui.horizontal(|ui| {
-            let old = self.config.slideshow_mode;
-            ui.selectable_value(
-                &mut self.config.slideshow_mode,
-                SlideshowMode::Manual,
-                "Ručně",
-            );
-            ui.selectable_value(
-                &mut self.config.slideshow_mode,
-                SlideshowMode::Automatic,
-                "Automaticky",
-            );
-            if old != self.config.slideshow_mode {
-                if self.config.slideshow_mode == SlideshowMode::Automatic {
-                    self.save();
-                } else {
-                    self.playing = false;
-                    self.slideshow_at = Instant::now();
-                    self.save();
+        Self::panel_card(ui, |ui| {
+            ui.heading("Přehrávání");
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let old = self.config.slideshow_mode;
+                for (mode, label) in [
+                    (SlideshowMode::Manual, "Ručně"),
+                    (SlideshowMode::Automatic, "Automaticky"),
+                ] {
+                    let selected = self.config.slideshow_mode == mode;
+                    let fill = if selected {
+                        egui::Color32::from_rgb(35, 102, 99)
+                    } else {
+                        egui::Color32::from_rgb(48, 52, 56)
+                    };
+                    if ui
+                        .add_sized(
+                            [110.0, 30.0],
+                            egui::Button::new(label).fill(fill).corner_radius(0),
+                        )
+                        .clicked()
+                    {
+                        self.config.slideshow_mode = mode;
+                    }
                 }
-            }
+                if old != self.config.slideshow_mode {
+                    if self.config.slideshow_mode == SlideshowMode::Automatic {
+                        self.save();
+                    } else {
+                        self.playing = false;
+                        self.slideshow_at = Instant::now();
+                        self.save();
+                    }
+                }
+            });
+            self.interval_control(ui);
         });
-        self.interval_control(ui);
         let rows: Vec<_> = self
             .config
             .slideshow_sources
@@ -739,47 +817,58 @@ impl Viewer {
                 .inner_margin(egui::Margin { left: 13, right: 10, top: 10, bottom: 10 })
                 .show(ui, |ui| {
                     ui.set_width((ui.available_width() - 1.0).max(1.0));
+                    ui.set_min_height(154.0);
                     ui.horizontal(|ui| {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.menu_button("•••", |ui| {
-                                if source.order == SlideshowOrder::Random && ui.button("Zamíchat").clicked() {
-                                    orders.push((source.clone(), true));
-                                    ui.close();
-                                }
-                                if ui.button("Od začátku").on_hover_text("Vynuluje uloženou pozici této složky bez změny pořadí. Příští výběr začne první položkou; právě otevřený samostatný index zobrazí první fotku hned.").clicked() {
-                                    reset = Some(source.root.clone());
-                                    ui.close();
-                                }
-                                if ui.button("Přeskenovat složku").on_hover_text("Pozastaví současnou prezentaci a otevře tuto složku").clicked() {
-                                    rescan = Some(source.root.clone());
-                                    ui.close();
-                                }
-                                if ui.button("Odebrat").clicked() {
-                                    remove = Some(i);
-                                    ui.close();
-                                }
-                            });
-                            ui.add(egui::Label::new(RichText::new(display_path(&source.root)).strong()).halign(egui::Align::Min).wrap());
+                        ui.spacing_mut().interact_size.y = 26.0;
+                        ui.spacing_mut().icon_width=24.0;
+                        ui.spacing_mut().icon_width_inner=18.0;
+                        changed |= ui.add_sized([26.0, 26.0], egui::Checkbox::new(&mut source.enabled, ""))
+                            .on_hover_text("Zapnout nebo vypnout zdroj").changed();
+                        let full_path = display_path(&source.root);
+                        let name = source.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| full_path.clone());
+                        let title_width = (ui.available_width() - 42.0).max(1.0);
+                        ui.add_sized([title_width, 26.0], egui::Label::new(RichText::new(name).strong()).halign(egui::Align::Min).truncate())
+                            .on_hover_text(full_path);
+                        ui.menu_button("•••", |ui| {
+                            if source.order == SlideshowOrder::Random && ui.button("Zamíchat").clicked() {
+                                orders.push((source.clone(), true));
+                                ui.close();
+                            }
+                            if ui.button("Od začátku").on_hover_text("Vynuluje uloženou pozici této složky bez změny pořadí. Příští výběr začne první položkou; právě otevřený samostatný index zobrazí první fotku hned.").clicked() {
+                                reset = Some(source.root.clone());
+                                ui.close();
+                            }
+                            if ui.button("Přeskenovat složku").on_hover_text("Pozastaví současnou prezentaci a otevře tuto složku").clicked() {
+                                rescan = Some(source.root.clone());
+                                ui.close();
+                            }
+                            if ui.button("Odebrat").clicked() {
+                                remove = Some(i);
+                                ui.close();
+                            }
                         });
                     });
-                    if current { ui.label(RichText::new("Zdroj aktuální fotografie").color(GOLD)); }
-                    ui.label(match rows[i].as_ref() {
+                    let status = match rows[i].as_ref() {
                         Some(row) if row.total.is_some() => format!("Pozice v indexu: {}/{} · Zbývá: {} fotek", row.position, row.total.unwrap(), row.remaining().unwrap_or(0)),
                         Some(_) => "Index není připravený nebo dostupný".into(),
                         None => "Zjišťování počtu fotografií…".into(),
-                    });
-                    if let Some(row) = rows[i].as_ref() && let Some(count) = row.total {
-                        let fraction = if count == 0 { 0.0 } else { row.position as f32 / count as f32 };
-                        ui.add(egui::ProgressBar::new(fraction).desired_width(ui.available_width()).desired_height(5.0));
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        ui.style_mut().spacing.item_spacing.y = 6.0;
-                        changed |= ui.checkbox(&mut source.enabled, "Zapnuto").changed();
+                    };
+                    ui.add(egui::Label::new(status).truncate());
+                    let fraction = rows[i].as_ref().and_then(|row| row.total.map(|count| {
+                        if count == 0 { 0.0 } else { row.position as f32 / count as f32 }
+                    })).unwrap_or(0.0);
+                    ui.add(egui::ProgressBar::new(fraction).desired_width(ui.available_width()).desired_height(5.0));
+                    ui.add(egui::Label::new(if current { RichText::new("Zdroj aktuální fotografie").color(GOLD) } else { RichText::new(" ") }).truncate());
+                    ui.horizontal(|ui| {
                         ui.label("Váha:");
                         changed |= ui.add(egui::DragValue::new(&mut source.weight).range(0..=1000)).changed();
                         let percent = if source.enabled && total > 0 { 100.0 * source.weight as f64 / total as f64 } else { 0.0 };
                         ui.label(format!("{percent:.1} %"));
+                    });
+                    ui.horizontal(|ui| {
                         let previous = (source.order, source.descending);
+                        ui.set_min_height(32.0);
+                        ui.spacing_mut().interact_size.y=32.0;
                         ui.label("Řazení:");
                         egui::ComboBox::from_id_salt(("source_order", i)).selected_text(source.order.label()).show_ui(ui, |ui| {
                             for order in SlideshowOrder::ALL { ui.selectable_value(&mut source.order, order, order.label()); }
@@ -896,7 +985,7 @@ fn slideshow_play_button(ui: &mut egui::Ui, playing: bool) -> egui::Response {
 
 fn source_direction_button(ui: &mut egui::Ui, descending: bool) -> egui::Response {
     let response = ui
-        .add_sized([25.0, 22.0], egui::Button::new(""))
+        .add_sized([32.0, 32.0], egui::Button::new(""))
         .on_hover_text(if descending {
             "Sestupně — změnit na vzestupně"
         } else {

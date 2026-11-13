@@ -3,7 +3,12 @@ use eframe::egui;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, RwLock, mpsc},
+    sync::{
+        Arc, Condvar, Mutex, RwLock,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +35,63 @@ struct Reply {
     failed: bool,
 }
 
+struct SearchReply {
+    generation: u64,
+    paths: Vec<PathBuf>,
+    truncated: bool,
+}
+fn search_folders(
+    root: &Path,
+    query: &str,
+    policy: &PrivacySnapshot,
+    generation: &AtomicU64,
+    id: u64,
+) -> (Vec<PathBuf>, bool) {
+    let mut queue = VecDeque::from([root.to_path_buf()]);
+    let mut matches = Vec::new();
+    let mut visited = 0usize;
+    let query = query.to_lowercase();
+    while let Some(path) = queue.pop_front() {
+        if generation.load(Ordering::Acquire) != id {
+            return (Vec::new(), false);
+        }
+        if visited >= 100_000 || matches.len() >= 1_000 {
+            return (matches, true);
+        }
+        visited += 1;
+        if !policy.allows(&path) {
+            continue;
+        }
+        if path
+            .file_name()
+            .unwrap_or(path.as_os_str())
+            .to_string_lossy()
+            .to_lowercase()
+            .contains(&query)
+        {
+            matches.push(path.clone());
+        }
+        if let Ok(entries) = std::fs::read_dir(&path) {
+            for entry in entries.flatten() {
+                if generation.load(Ordering::Acquire) != id {
+                    return (Vec::new(), false);
+                }
+                if queue.len() + visited >= 100_000 {
+                    return (matches, true);
+                }
+                let child = entry.path();
+                if entry
+                    .file_type()
+                    .is_ok_and(|t| t.is_dir() && !t.is_symlink())
+                    && policy.allows(&child)
+                {
+                    queue.push_back(child);
+                }
+            }
+        }
+    }
+    (matches, false)
+}
 pub struct FolderTree {
     pub open: bool,
     root: Option<PathBuf>,
@@ -55,6 +117,20 @@ pub struct FolderTree {
     pending_choice: Option<PathBuf>,
     pending_parent: Option<PathBuf>,
     pending_add_favorite: Option<PathBuf>,
+    recursive: bool,
+    recursive_change: Option<bool>,
+    search_open: bool,
+    search_focus: bool,
+    search_query: String,
+    search_deadline: Option<Instant>,
+    search_generation: Arc<AtomicU64>,
+    search_rx: mpsc::Receiver<SearchReply>,
+    search_tx: mpsc::Sender<SearchReply>,
+    search_policy: Arc<RwLock<PrivacySnapshot>>,
+    search_results: Vec<PathBuf>,
+    search_index: usize,
+    search_truncated: bool,
+    search_scroll: Option<PathBuf>,
 }
 impl FolderTree {
     pub fn new(ctx: egui::Context, policy: Arc<RwLock<PrivacySnapshot>>) -> Self {
@@ -62,6 +138,8 @@ impl FolderTree {
         let slot: Arc<(Mutex<Queue>, Condvar)> =
             Arc::new((Mutex::new(Queue::default()), Condvar::new()));
         let work = slot.clone();
+        let search_policy = policy.clone();
+        let (search_tx, search_rx) = mpsc::channel();
         let (tx, rx) = mpsc::sync_channel(8);
         std::thread::spawn(move || {
             loop {
@@ -157,6 +235,20 @@ impl FolderTree {
             pending_choice: None,
             pending_parent: None,
             pending_add_favorite: None,
+            recursive: false,
+            recursive_change: None,
+            search_open: false,
+            search_focus: false,
+            search_query: String::new(),
+            search_deadline: None,
+            search_generation: Arc::new(AtomicU64::new(0)),
+            search_rx,
+            search_tx,
+            search_policy,
+            search_results: Vec::new(),
+            search_index: 0,
+            search_truncated: false,
+            search_scroll: None,
         }
     }
     fn request(&mut self, path: PathBuf) {
@@ -229,6 +321,7 @@ impl FolderTree {
                     if reply.allowed {
                         self.root = Some(reply.path.clone());
                         self.expanded.insert(reply.path);
+                        self.invalidate_search();
                     }
                 }
             }
@@ -245,6 +338,7 @@ impl FolderTree {
         }
     }
     fn reset(&mut self) {
+        self.invalidate_search();
         self.generation = self.generation.wrapping_add(1);
         self.children.clear();
         self.pending.clear();
@@ -261,6 +355,131 @@ impl FolderTree {
         if let Ok(mut queue) = self.slot.0.lock() {
             queue.jobs.clear();
         }
+    }
+    pub fn set_recursive(&mut self, recursive: bool) {
+        self.recursive = recursive;
+    }
+    pub fn take_recursive_change(&mut self) -> Option<bool> {
+        self.recursive_change.take()
+    }
+    pub fn close_search(&mut self) -> bool {
+        if !self.search_open {
+            return false;
+        }
+        self.search_open = false;
+        self.search_query.clear();
+        self.invalidate_search();
+        true
+    }
+    fn invalidate_search(&mut self) {
+        self.search_generation.fetch_add(1, Ordering::AcqRel);
+        self.search_results.clear();
+        self.search_index = 0;
+        self.search_truncated = false;
+        self.search_scroll = None;
+        self.search_deadline = if self.search_open && !self.search_query.trim().is_empty() {
+            Some(Instant::now() + Duration::from_millis(180))
+        } else {
+            None
+        };
+    }
+    fn schedule_search(&mut self) {
+        self.invalidate_search();
+    }
+    fn update_search(&mut self, ctx: &egui::Context) {
+        while let Ok(reply) = self.search_rx.try_recv() {
+            if reply.generation == self.search_generation.load(Ordering::Acquire)
+                && self.search_open
+                && !self.show_favorites
+            {
+                self.search_results = reply.paths;
+                self.search_truncated = reply.truncated;
+                self.search_index = 0;
+                self.reveal_search_result();
+            }
+        }
+        if !self.search_open || self.search_query.trim().is_empty() {
+            return;
+        }
+        if self.show_favorites {
+            let q = self.search_query.to_lowercase();
+            let results: Vec<_> = self
+                .favorites
+                .iter()
+                .filter(|p| {
+                    self.valid_favorites.contains(*p)
+                        && p.file_name()
+                            .unwrap_or(p.as_os_str())
+                            .to_string_lossy()
+                            .to_lowercase()
+                            .contains(&q)
+                })
+                .cloned()
+                .collect();
+            if results != self.search_results {
+                self.search_results = results;
+                self.search_index = 0;
+                self.reveal_search_result();
+            }
+            self.search_deadline = None;
+        } else if let Some(deadline) = self.search_deadline {
+            if Instant::now() < deadline {
+                ctx.request_repaint_after(deadline.saturating_duration_since(Instant::now()));
+                return;
+            }
+            self.search_deadline = None;
+            let Some(root) = self.root.clone() else {
+                return;
+            };
+            let policy = self.search_policy.clone();
+            let query = self.search_query.trim().to_owned();
+            let generation = self.search_generation.clone();
+            let id = generation.load(Ordering::Acquire);
+            let tx = self.search_tx.clone();
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                let Some(snapshot) = policy.read().ok().map(|p| p.clone()) else {
+                    return;
+                };
+                let (paths, truncated) = search_folders(&root, &query, &snapshot, &generation, id);
+                if generation.load(Ordering::Acquire) == id {
+                    let _ = tx.send(SearchReply {
+                        generation: id,
+                        paths,
+                        truncated,
+                    });
+                    ctx.request_repaint();
+                }
+            });
+        }
+    }
+    fn reveal_search_result(&mut self) {
+        let Some(path) = self.search_results.get(self.search_index).cloned() else {
+            return;
+        };
+        if !self.show_favorites
+            && let Some(root) = &self.root
+        {
+            for ancestor in path.ancestors().skip(1) {
+                if !ancestor.starts_with(root) {
+                    break;
+                }
+                self.expanded.insert(ancestor.to_path_buf());
+            }
+        }
+        self.search_scroll = Some(path);
+    }
+    fn move_search(&mut self, next: bool) {
+        let n = self.search_results.len();
+        if n == 0 {
+            return;
+        }
+        self.search_index = if next {
+            (self.search_index + 1) % n
+        } else {
+            (self.search_index + n - 1) % n
+        };
+        self.reveal_search_result();
     }
     pub fn take_choice(&mut self) -> Option<PathBuf> {
         self.choice.take()
@@ -347,6 +566,11 @@ impl FolderTree {
                 }
             }
         }
+        if self.open && ctx.input(|i| i.key_pressed(egui::Key::Slash)) && !ctx.text_edit_focused() {
+            self.search_open = true;
+            self.search_focus = true;
+        }
+        self.update_search(ctx);
         let root = self.root.clone();
         if !self.show_favorites
             && let Some(root) = &root
@@ -373,60 +597,123 @@ impl FolderTree {
                             (bounds.height() - 20.0).max(0.0),
                         ));
                         ui.horizontal(|ui| {
-                            ui.strong(if self.show_favorites {
-                                "Oblíbené složky"
-                            } else {
-                                "Složky"
-                            });
-                            if Self::star_button(ui, self.show_favorites, "Strom / oblíbené složky")
-                                .on_hover_text("Strom / oblíbené složky")
-                                .clicked()
-                            {
-                                self.show_favorites = !self.show_favorites;
-                            }
-                            if ui.button("Obnovit").on_hover_text("Obnovit").clicked() {
-                                self.reset();
-                            }
-                            if ui.button("x").on_hover_text("Zavřít").clicked() {
+                            let tabs_width = (ui.available_width() - 40.0).max(0.0);
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(tabs_width, 32.0),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    if ui
+                                        .selectable_label(!self.show_favorites, "Složky")
+                                        .clicked()
+                                        && self.show_favorites
+                                    {
+                                        self.show_favorites = false;
+                                        self.schedule_search();
+                                    }
+                                    if ui
+                                        .selectable_label(self.show_favorites, "Oblíbené")
+                                        .clicked()
+                                        && !self.show_favorites
+                                    {
+                                        self.show_favorites = true;
+                                        self.schedule_search();
+                                    }
+                                    if ui.small_button("Obnovit").clicked() {
+                                        self.reset();
+                                    }
+                                },
+                            );
+                            if Self::close_button(ui).clicked() {
                                 self.open = false;
                             }
                         });
-                        ui.add_space(5.0);
-                        ui.horizontal(|ui| {
-                            let input_width = (ui.available_width() - 34.0).max(20.0);
-                            let response = ui.add_sized(
-                                [input_width, 28.0],
-                                egui::TextEdit::singleline(&mut self.path_input)
-                                    .id(egui::Id::unique("folder-path-input"))
-                                    .hint_text("Cesta ke složce"),
-                            );
-                            if response.lost_focus()
-                                && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                            {
-                                let path = PathBuf::from(self.path_input.trim());
-                                self.validate_choice(path);
-                            }
-                            let favorite =
-                                current.is_some_and(|p| self.favorites.iter().any(|f| f == p));
-                            if Self::star_button(
-                                ui,
-                                favorite,
-                                "Přidat / odebrat aktuální složku z oblíbených",
-                            )
-                            .on_hover_text("Přidat / odebrat aktuální složku z oblíbených")
-                            .clicked()
-                                && let Some(path) = current
-                            {
-                                if favorite {
-                                    self.favorites.retain(|f| f != path);
-                                    self.valid_favorites.remove(path);
-                                    self.pending_add_favorite = None;
-                                    self.favorites_change = Some(self.favorites.clone());
-                                } else if self.enqueue(path.to_path_buf(), JobKind::AddFavorite) {
-                                    self.pending_add_favorite = Some(path.to_path_buf());
+                        if self.search_open {
+                            ui.horizontal(|ui| {
+                                let width = (ui.available_width() - 110.0).max(20.0);
+                                let response = ui.add_sized(
+                                    [width, 28.0],
+                                    egui::TextEdit::singleline(&mut self.search_query)
+                                        .id(egui::Id::unique("folder-search-input"))
+                                        .hint_text("Hledat složku"),
+                                );
+                                if self.search_focus {
+                                    response.request_focus();
+                                    self.search_focus = false;
                                 }
+                                if response.changed() {
+                                    self.schedule_search();
+                                }
+                                if ui
+                                    .small_button("↑")
+                                    .on_hover_text("Předchozí výsledek")
+                                    .clicked()
+                                {
+                                    self.move_search(false);
+                                }
+                                if ui
+                                    .small_button("↓")
+                                    .on_hover_text("Další výsledek")
+                                    .clicked()
+                                {
+                                    self.move_search(true);
+                                }
+                                let n = self.search_results.len();
+                                ui.label(if n == 0 {
+                                    "0/0".to_owned()
+                                } else {
+                                    format!(
+                                        "{}/{}{}",
+                                        self.search_index + 1,
+                                        n,
+                                        if self.search_truncated { "+" } else { "" }
+                                    )
+                                });
+                            });
+                        }
+                        if !self.show_favorites {
+                            ui.horizontal(|ui| {
+                                let input_width = (ui.available_width() - 34.0).max(20.0);
+                                let response = ui.add_sized(
+                                    [input_width, 28.0],
+                                    egui::TextEdit::singleline(&mut self.path_input)
+                                        .id(egui::Id::unique("folder-path-input"))
+                                        .hint_text("Cesta ke složce"),
+                                );
+                                if response.lost_focus()
+                                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                                {
+                                    let path = PathBuf::from(self.path_input.trim());
+                                    self.validate_choice(path);
+                                }
+                                let favorite =
+                                    current.is_some_and(|p| self.favorites.iter().any(|f| f == p));
+                                if Self::star_button(
+                                    ui,
+                                    favorite,
+                                    "Přidat / odebrat aktuální složku z oblíbených",
+                                )
+                                .on_hover_text("Přidat / odebrat aktuální složku z oblíbených")
+                                .clicked()
+                                    && let Some(path) = current
+                                {
+                                    if favorite {
+                                        self.favorites.retain(|f| f != path);
+                                        self.valid_favorites.remove(path);
+                                        self.pending_add_favorite = None;
+                                        self.favorites_change = Some(self.favorites.clone());
+                                    } else if self.enqueue(path.to_path_buf(), JobKind::AddFavorite)
+                                    {
+                                        self.pending_add_favorite = Some(path.to_path_buf());
+                                    }
+                                }
+                            });
+                            if ui
+                                .checkbox(&mut self.recursive, "Včetně podsložek")
+                                .changed()
+                            {
+                                self.recursive_change = Some(self.recursive);
                             }
-                        });
+                        }
                         ui.add_space(6.0);
                         ui.separator();
                         if self.show_favorites {
@@ -472,6 +759,27 @@ impl FolderTree {
                     });
             });
     }
+    pub(crate) fn close_button(ui: &mut egui::Ui) -> egui::Response {
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::click());
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Zavřít")
+        });
+        if response.hovered() || response.has_focus() {
+            ui.painter()
+                .rect_filled(rect, 8.0, ui.visuals().widgets.hovered.bg_fill);
+        }
+        let c = rect.center();
+        let stroke = egui::Stroke::new(1.6, ui.visuals().text_color());
+        ui.painter().line_segment(
+            [c + egui::vec2(-5.0, -5.0), c + egui::vec2(5.0, 5.0)],
+            stroke,
+        );
+        ui.painter().line_segment(
+            [c + egui::vec2(5.0, -5.0), c + egui::vec2(-5.0, 5.0)],
+            stroke,
+        );
+        response.on_hover_text("Zavřít")
+    }
     fn star_button(ui: &mut egui::Ui, active: bool, label: &str) -> egui::Response {
         let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::click());
         response
@@ -509,75 +817,103 @@ impl FolderTree {
     }
     fn folder_row(&mut self, ui: &mut egui::Ui, path: &Path, depth: usize, tree: bool) {
         let expanded = self.expanded.contains(path);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 3.0;
-            let indent = depth.min(12) as f32 * 14.0;
-            if indent > 0.0 {
-                let (rect, _) =
-                    ui.allocate_exact_size(egui::vec2(indent, 26.0), egui::Sense::hover());
-                let stroke = egui::Stroke::new(1.0, egui::Color32::from_gray(75));
-                for level in 0..depth.min(12) {
-                    let x = rect.left() + level as f32 * 14.0 + 7.0;
-                    ui.painter().line_segment(
-                        [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-                        stroke,
-                    );
-                }
-            }
-            if tree {
-                let (arrow, response) =
-                    ui.allocate_exact_size(egui::vec2(20.0, 26.0), egui::Sense::click());
-                let c = arrow.center();
-                let points = if expanded {
-                    [
-                        c + egui::vec2(-4.0, -2.0),
-                        c + egui::vec2(0.0, 2.0),
-                        c + egui::vec2(4.0, -2.0),
-                    ]
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::click());
+        let selected = self.current.as_deref() == Some(path);
+        let search_hit = self.search_results.contains(&path.to_path_buf());
+        let active_hit = self
+            .search_results
+            .get(self.search_index)
+            .is_some_and(|p| p == path);
+        if selected || active_hit || response.hovered() {
+            let fill = if selected {
+                egui::Color32::from_rgb(38, 91, 94)
+            } else if active_hit {
+                egui::Color32::from_rgb(77, 72, 40)
+            } else {
+                ui.visuals().widgets.hovered.weak_bg_fill
+            };
+            ui.painter().rect_filled(rect, 5.0, fill);
+        }
+        let indent = depth.min(12) as f32 * 14.0;
+        let line_stroke = egui::Stroke::new(1.0, egui::Color32::from_gray(95));
+        for level in 0..depth.min(12) {
+            let x = rect.left() + level as f32 * 14.0 + 7.0;
+            ui.painter().line_segment(
+                [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+                line_stroke,
+            );
+        }
+        let arrow =
+            egui::Rect::from_min_size(rect.min + egui::vec2(indent, 0.0), egui::vec2(20.0, 28.0));
+        let mut arrow_clicked = false;
+        if tree {
+            let ar = ui.interact(
+                arrow,
+                ui.scope_id().with(("tree-arrow", path)),
+                egui::Sense::click(),
+            );
+            let c = arrow.center();
+            let points = if expanded {
+                vec![
+                    c + egui::vec2(-4.0, -2.0),
+                    c + egui::vec2(0.0, 2.0),
+                    c + egui::vec2(4.0, -2.0),
+                ]
+            } else {
+                vec![
+                    c + egui::vec2(-2.0, -4.0),
+                    c + egui::vec2(2.0, 0.0),
+                    c + egui::vec2(-2.0, 4.0),
+                ]
+            };
+            ui.painter().add(egui::Shape::line(
+                points,
+                egui::Stroke::new(1.6, ui.visuals().text_color()),
+            ));
+            arrow_clicked = ar.on_hover_text("Rozbalit / sbalit složku").clicked();
+            if arrow_clicked {
+                if expanded {
+                    self.expanded.remove(path);
                 } else {
-                    [
-                        c + egui::vec2(-2.0, -4.0),
-                        c + egui::vec2(2.0, 0.0),
-                        c + egui::vec2(-2.0, 4.0),
-                    ]
-                };
-                ui.painter().add(egui::Shape::line(
-                    points.to_vec(),
-                    egui::Stroke::new(1.5, ui.visuals().text_color()),
-                ));
-                if response.on_hover_text("Rozbalit / sbalit složku").clicked() {
-                    if expanded {
-                        self.expanded.remove(path);
-                    } else {
-                        self.expanded.insert(path.to_path_buf());
-                    }
+                    self.expanded.insert(path.to_path_buf());
                 }
             }
-            let (icon, _) = ui.allocate_exact_size(egui::vec2(19.0, 26.0), egui::Sense::hover());
-            let c = icon.center();
-            let color = egui::Color32::from_rgb(225, 177, 91);
-            ui.painter().rect_filled(
-                egui::Rect::from_min_max(c + egui::vec2(-8.0, -4.0), c + egui::vec2(8.0, 6.0)),
-                2.0,
-                color,
-            );
-            ui.painter().rect_filled(
-                egui::Rect::from_min_max(c + egui::vec2(-8.0, -6.0), c + egui::vec2(-1.0, -2.0)),
-                1.0,
-                color,
-            );
-            let name = path
-                .file_name()
-                .unwrap_or(path.as_os_str())
-                .to_string_lossy();
-            if ui
-                .selectable_label(self.current.as_deref() == Some(path), name)
-                .on_hover_text(path.display().to_string())
-                .clicked()
-            {
-                self.choice = Some(path.to_path_buf());
-            }
-        });
+        }
+        let c = egui::pos2(arrow.right() + 10.0, rect.center().y);
+        let color = egui::Color32::from_rgb(225, 177, 91);
+        ui.painter().rect_filled(
+            egui::Rect::from_min_max(c + egui::vec2(-8.0, -4.0), c + egui::vec2(8.0, 6.0)),
+            2.0,
+            color,
+        );
+        ui.painter().rect_filled(
+            egui::Rect::from_min_max(c + egui::vec2(-8.0, -6.0), c + egui::vec2(-1.0, -2.0)),
+            1.0,
+            color,
+        );
+        let name = path
+            .file_name()
+            .unwrap_or(path.as_os_str())
+            .to_string_lossy();
+        ui.painter().with_clip_rect(rect).text(
+            egui::pos2(c.x + 13.0, c.y),
+            egui::Align2::LEFT_CENTER,
+            name,
+            egui::TextStyle::Body.resolve(ui.style()),
+            if search_hit {
+                egui::Color32::from_rgb(255, 220, 115)
+            } else {
+                ui.visuals().text_color()
+            },
+        );
+        if self.search_scroll.as_deref() == Some(path) {
+            response.scroll_to_me(Some(egui::Align::Center));
+            self.search_scroll = None;
+        }
+        if response.on_hover_text(path.display().to_string()).clicked() && !arrow_clicked {
+            self.choice = Some(path.to_path_buf());
+        }
     }
     fn node(&mut self, ui: &mut egui::Ui, path: PathBuf, depth: usize) {
         self.folder_row(ui, &path, depth, true);
@@ -599,6 +935,7 @@ impl FolderTree {
 
 impl Drop for FolderTree {
     fn drop(&mut self) {
+        self.search_generation.fetch_add(1, Ordering::AcqRel);
         let (lock, cv) = &*self.slot;
         if let Ok(mut queue) = lock.lock() {
             queue.shutdown = true;
@@ -612,6 +949,105 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    #[test]
+    fn search_is_bounded_filters_privacy_and_cancels() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..1002 {
+            std::fs::create_dir(dir.path().join(format!("match-{i:04}"))).unwrap();
+        }
+        let hidden = dir.path().join("match-hidden");
+        std::fs::create_dir(&hidden).unwrap();
+        let policy = PrivacySnapshot {
+            unlocked: false,
+            folders: vec![hidden.clone()],
+        };
+        let generation = AtomicU64::new(4);
+        let (paths, truncated) = search_folders(dir.path(), "match", &policy, &generation, 4);
+        assert!(truncated);
+        assert_eq!(paths.len(), 1000);
+        assert!(!paths.contains(&hidden));
+        generation.store(5, Ordering::Release);
+        assert!(
+            search_folders(dir.path(), "match", &policy, &generation, 4)
+                .0
+                .is_empty()
+        );
+    }
+    #[test]
+    fn stale_search_reply_is_ignored() {
+        let ctx = egui::Context::default();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            unlocked: true,
+            folders: vec![],
+        }));
+        let mut tree = FolderTree::new(ctx.clone(), policy);
+        tree.search_open = true;
+        tree.search_query = "one".into();
+        let id = tree.search_generation.load(Ordering::Acquire);
+        tree.schedule_search();
+        tree.search_tx
+            .send(SearchReply {
+                generation: id,
+                paths: vec![PathBuf::from("stale")],
+                truncated: false,
+            })
+            .unwrap();
+        tree.update_search(&ctx);
+        assert!(tree.search_results.is_empty());
+        assert!(tree.close_search());
+        assert!(!tree.close_search());
+    }
+    #[test]
+    fn tabs_and_search_controls_remain_inside_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            unlocked: true,
+            folders: vec![],
+        }));
+        let mut tree = FolderTree::new(ctx.clone(), policy.clone());
+        tree.open = true;
+        tree.search_open = true;
+        let bounds = egui::Rect::from_min_max(egui::pos2(0.0, 48.0), egui::pos2(760.0, 700.0));
+        for favorites in [false, true] {
+            tree.show_favorites = favorites;
+            for _ in 0..2 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(760.0, 700.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| tree.show(ui.ctx(), &policy, Some(dir.path()), bounds, true),
+                );
+                output.textures_delta.clear();
+            }
+            let search = ctx
+                .read_response(egui::Id::unique("folder-search-input"))
+                .unwrap()
+                .rect;
+            assert!(
+                search.top() >= bounds.top()
+                    && search.bottom() < bounds.top() + 85.0
+                    && search.right() <= 300.0,
+                "{search:?}"
+            );
+            if !favorites {
+                let path = ctx
+                    .read_response(egui::Id::unique("folder-path-input"))
+                    .unwrap()
+                    .rect;
+                assert!(
+                    path.top() >= search.bottom()
+                        && path.bottom() < bounds.top() + 125.0
+                        && path.right() <= 300.0,
+                    "{path:?}"
+                );
+            }
+        }
+    }
     #[test]
     fn address_row_stays_at_top_of_drawer_and_inside_bounds() {
         let dir = tempfile::tempdir().unwrap();

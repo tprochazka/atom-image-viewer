@@ -1,6 +1,28 @@
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
+/// Quintic easing with zero velocity and acceleration at both ends.
+pub(crate) fn rotation_fraction(progress: f32) -> f32 {
+    let t = progress.clamp(0.0, 1.0);
+    t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+}
+
+#[cfg(test)]
+mod rotation_tests {
+    #[test]
+    fn rotation_eases_in_and_out_without_overshoot() {
+        let f = super::rotation_fraction;
+        assert_eq!(f(-1.0), 0.0);
+        assert_eq!(f(2.0), 1.0);
+        assert!((f(0.5) - 0.5).abs() < 1e-6);
+        for n in 0..100 {
+            assert!(f(n as f32 / 100.0) <= f((n + 1) as f32 / 100.0));
+        }
+        assert!(f(0.01) < 0.0001);
+        assert!(1.0 - f(0.99) < 0.0001);
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TransitionStyle {
     None,

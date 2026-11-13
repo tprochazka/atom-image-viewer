@@ -95,6 +95,12 @@ struct ImageTransition {
     direction: i32,
     previous: Option<PreviousFrame>,
 }
+struct RotationAnimation {
+    frame: PreviousFrame,
+    clockwise: bool,
+    started: Instant,
+    reload_started: bool,
+}
 enum BrowseResult {
     Directory(PathBuf, Vec<BrowseEntry>),
     Image(PathBuf),
@@ -127,13 +133,13 @@ enum Event {
     CropHints(u64, crate::crop_edges::Hints),
     CropFinished(u64, Result<CropCompletion, String>),
     OpenWithListed(PathBuf, Result<Vec<crate::open_with::Handler>, String>),
-    OpenWithInvoked(Result<(), String>),
+    OpenWithInvoked(String, Result<(), String>),
     Copied(Result<(), String>),
     SourceOrders(Vec<(PathBuf, SlideshowOrder, bool)>),
     Listing(u64, BrowseResult),
     FolderPicked(u64, u64, bool, Result<Option<PathBuf>, String>),
     Moved(u64, PathBuf, Result<PathBuf, String>),
-    Rotated(Result<(), String>),
+    Rotated(PathBuf, Result<(), String>),
     Unlocked(u64, bool),
     Error(u64, String),
 }
@@ -296,6 +302,7 @@ fn needs_photo_request(
     current != Some(requested) || (!has_photo && !in_flight)
 }
 struct Viewer {
+    rotation: Option<RotationAnimation>,
     config: Settings,
     glass_cache: glass::GlassCache,
     photo_viewport: egui::Rect,
@@ -502,6 +509,7 @@ impl Viewer {
         };
         let (send, events) = mpsc::channel();
         let mut app = Self {
+            rotation: None,
             glass_cache: glass::GlassCache::default(),
             photo_viewport: egui::Rect::NOTHING,
             ui_collection: crate::gallery::Context::Folder,
@@ -871,8 +879,80 @@ impl Viewer {
             Color32::from_white_alpha(alpha)
         }
     }
+    fn paint_rotation(&self, ui: &egui::Ui, viewport: egui::Rect) -> Option<bool> {
+        let rotation = self.rotation.as_ref()?;
+        let frame = &rotation.frame;
+        if self.path.as_ref() != Some(&frame.path) || !self.allowed(&frame.path) {
+            return None;
+        }
+        let t = if self.config.reduce_motion {
+            1.0
+        } else {
+            (rotation.started.elapsed().as_secs_f32() / 0.56).min(1.0)
+        };
+        let angle = motion::rotation_fraction(t)
+            * std::f32::consts::FRAC_PI_2
+            * if rotation.clockwise { 1.0 } else { -1.0 };
+        let rect = Self::photo_rect(
+            viewport,
+            frame.original,
+            ui.ctx().pixels_per_point(),
+            frame.fit,
+            frame.zoom,
+            frame.pan,
+        );
+        let (sin, cos) = angle.sin_cos();
+        let size = if frame.fit {
+            let original = egui::vec2(frame.original[0] as f32, frame.original[1] as f32);
+            let bounds = egui::vec2(
+                original.x * cos.abs() + original.y * sin.abs(),
+                original.x * sin.abs() + original.y * cos.abs(),
+            );
+            original * (viewport.width() / bounds.x).min(viewport.height() / bounds.y)
+        } else {
+            rect.size()
+        };
+        let mut mesh = egui::Mesh::with_texture(frame.texture.id());
+        for (corner, uv) in [
+            (egui::vec2(-0.5, -0.5), egui::pos2(0.0, 0.0)),
+            (egui::vec2(0.5, -0.5), egui::pos2(1.0, 0.0)),
+            (egui::vec2(0.5, 0.5), egui::pos2(1.0, 1.0)),
+            (egui::vec2(-0.5, 0.5), egui::pos2(0.0, 1.0)),
+        ] {
+            let v = corner * size;
+            mesh.vertices.push(egui::epaint::Vertex {
+                pos: rect.center() + egui::vec2(v.x * cos - v.y * sin, v.x * sin + v.y * cos),
+                uv,
+                color: Color32::WHITE,
+            });
+        }
+        mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
+        ui.painter().with_clip_rect(viewport).add(mesh);
+        Some(true)
+    }
+    fn tick_rotation(&mut self) {
+        let Some(rotation) = &self.rotation else {
+            return;
+        };
+        let stale = self.path.as_ref() != Some(&rotation.frame.path);
+        let finished =
+            self.config.reduce_motion || rotation.started.elapsed() >= Duration::from_millis(560);
+        let ready = rotation.reload_started
+            && !self.photo_in_flight
+            && self.texture.is_some()
+            && self.displayed_path.as_ref() == Some(&rotation.frame.path);
+        if stale || finished && ready {
+            self.rotation = None;
+            self.finish_transition();
+        } else if !finished {
+            self.ctx.request_repaint_after(Duration::from_millis(16));
+        }
+    }
     #[cfg(feature = "motion-benchmark")]
     fn paint_photo(&self, ui: &egui::Ui, viewport: egui::Rect) -> bool {
+        if let Some(painted) = self.paint_rotation(ui, viewport) {
+            return painted;
+        }
         if !self
             .displayed_path
             .as_ref()
@@ -1002,6 +1082,9 @@ impl Viewer {
     }
     #[cfg(not(feature = "motion-benchmark"))]
     fn paint_photo(&self, ui: &egui::Ui, viewport: egui::Rect) -> bool {
+        if let Some(painted) = self.paint_rotation(ui, viewport) {
+            return painted;
+        }
         if !self
             .displayed_path
             .as_ref()
@@ -1106,6 +1189,7 @@ impl Viewer {
                     self.gallery.generation,
                     Command::GalleryFolderSnapshot {
                         path: self.path.clone(),
+                        root: self.gallery.folder_root(),
                         sort: self.sort,
                         descending: self.descending,
                     },
@@ -1270,6 +1354,7 @@ impl Viewer {
             &c,
             Command::Open(..)
                 | Command::Catalog { .. }
+                | Command::OpenFolder { .. }
                 | Command::Mix { .. }
                 | Command::GalleryMix { .. }
                 | Command::SourceOrder { .. }
@@ -1603,6 +1688,7 @@ impl Viewer {
             .is_ok();
     }
     fn clear(&mut self) {
+        self.rotation = None;
         self.cancel_crop(false);
         self.finish_transition();
         self.animation = None;
@@ -1635,6 +1721,8 @@ impl Viewer {
         self.collection_active = false;
         self.playing = false;
         self.view = None;
+        self.gallery
+            .set_folder_options(p.parent().map(PathBuf::from), self.config.folder_recursive);
         if p.is_file() && crate::files::is_image(&p) {
             self.request(p.clone(), vec![]);
         } else if p.file_name().is_some_and(|n| n == ".lumenview.sqlite") {
@@ -1643,7 +1731,32 @@ impl Viewer {
             }
             return;
         }
-        self.command(Command::Open(p, self.sort, self.descending));
+        if self.config.folder_recursive && crate::files::is_image(&p) {
+            if let Some(root) = p.parent().map(PathBuf::from) {
+                self.open_active_folder(root, Some(p));
+            }
+        } else {
+            self.command(Command::Open(p, self.sort, self.descending));
+        }
+    }
+    fn open_active_folder(&mut self, root: PathBuf, current: Option<PathBuf>) {
+        self.library.cancel.store(true, Ordering::Relaxed);
+        self.ui_collection = crate::gallery::Context::Folder;
+        self.collection_active = false;
+        self.playing = false;
+        self.gallery.context = crate::gallery::Context::Folder;
+        self.gallery
+            .set_folder_options(Some(root.clone()), self.config.folder_recursive);
+        self.gallery_current = None;
+        self.grid_seed = None;
+        self.playback_request = None;
+        self.command(Command::OpenFolder {
+            root,
+            current,
+            recursive: self.config.folder_recursive,
+            sort: self.sort,
+            descending: self.descending,
+        });
     }
     fn open_catalog(&mut self, root: PathBuf, scan: bool) {
         self.ui_collection = crate::gallery::Context::Slideshow;
@@ -2081,12 +2194,29 @@ impl Viewer {
             self.status = "Trvalé otočení bez přepočtu je zatím dostupné pro JPEG".into();
             return;
         }
-        if self.busy || self.photo_in_flight || self.delete_pending {
+        if self.busy || self.photo_in_flight || self.delete_pending || self.rotation.is_some() {
             return;
         }
         let Some(photo) = self.photo.clone() else {
             return;
         };
+        if let Some(texture) = self.texture.clone() {
+            self.finish_transition();
+            self.playing = false;
+            self.rotation = Some(RotationAnimation {
+                frame: PreviousFrame {
+                    texture,
+                    original: photo.original,
+                    path: p.clone(),
+                    fit: self.fit,
+                    zoom: self.zoom,
+                    pan: self.pan,
+                },
+                clockwise: cw,
+                started: Instant::now(),
+                reload_started: false,
+            });
+        }
         self.busy = true;
         let policy = self.policy.clone();
         let send = self.send.clone();
@@ -2102,7 +2232,7 @@ impl Viewer {
                 &policy,
             )
             .map_err(|error| error.to_string());
-            let _ = send.send(Event::Rotated(result));
+            let _ = send.send(Event::Rotated(p, result));
             ctx.request_repaint();
         });
     }
@@ -2286,7 +2416,11 @@ impl Viewer {
                     if self.open_with_path.as_ref() == Some(&path) && self.allowed(&path) {
                         self.open_with_loading = false;
                         match result {
-                            Ok(handlers) => {
+                            Ok(mut handlers) => {
+                                crate::open_with::sort_recent_handlers(
+                                    &mut handlers,
+                                    &self.config.open_with_recent,
+                                );
                                 self.open_with_entries = handlers
                                     .into_iter()
                                     .enumerate()
@@ -2306,10 +2440,14 @@ impl Viewer {
                         }
                     }
                 }
-                Event::OpenWithInvoked(Err(error)) => {
+                Event::OpenWithInvoked(_, Err(error)) => {
                     self.status = format!("Otevření v aplikaci selhalo: {error}")
                 }
-                Event::OpenWithInvoked(Ok(())) => {}
+                Event::OpenWithInvoked(id, Ok(())) => {
+                    self.config.remember_open_with(id);
+                    self.open_with_path = None;
+                    self.save();
+                }
                 Event::Copied(result) => {
                     self.copy_pending = false;
                     self.status = match result {
@@ -2410,14 +2548,17 @@ impl Viewer {
                         Err(e) => self.status = e,
                     }
                 }
-                Event::Rotated(r) => {
+                Event::Rotated(path, r) => {
                     self.busy = false;
                     if let Err(error) = r {
+                        self.rotation = None;
                         self.status = error.clone();
                         self.crop_notice = Some(format!("Otočení: {error}"));
-                    }
-                    if let Some(p) = self.path.clone().filter(|p| self.allowed(p)) {
-                        self.reload_cropped_photo(p);
+                    } else if self.path.as_ref() == Some(&path) && self.allowed(&path) {
+                        if let Some(rotation) = &mut self.rotation {
+                            rotation.reload_started = true;
+                        }
+                        self.reload_cropped_photo(path);
                     }
                 }
                 Event::Unlocked(token, ok) if token == self.operation_generation => {
@@ -3109,6 +3250,7 @@ impl eframe::App for Viewer {
         self.ui_frames = self.ui_frames.saturating_add(1);
         let ctx = ui.ctx().clone();
         self.drain();
+        self.tick_rotation();
         if self.gallery_open_pending && !self.busy && !self.gallery_dirty {
             self.gallery_expand();
         }
@@ -3233,6 +3375,12 @@ impl eframe::App for Viewer {
             self.gallery_reset(self.gallery.context);
         }
         while let Ok(reply) = self.library.playback_grid_rx.try_recv() {
+            if reply.origin != self.gallery.virtual_origin() {
+                if self.grid_inflight == Some((reply.id, reply.start)) {
+                    self.grid_inflight = None;
+                }
+                continue;
+            }
             if self.gallery.is_playback_grid()
                 && self.gallery.expanded
                 && !self.busy
@@ -3580,11 +3728,21 @@ impl eframe::App for Viewer {
                 self.dialog,
                 Dialog::None | Dialog::Slideshow | Dialog::Settings
             )
-            && !self.gallery_dirty
+            && (!self.gallery_dirty || self.gallery.context == crate::gallery::Context::Folder)
         {
             self.gallery.grid_available =
                 self.grid_seed.is_some() && self.view.as_ref().is_some_and(|v| v.mixed);
             let was_expanded = self.gallery.expanded;
+            if self.gallery.context == crate::gallery::Context::Folder && !self.gallery_dirty {
+                self.gallery.set_folder_options(
+                    self.view
+                        .as_ref()
+                        .map(|v| v.root.clone())
+                        .filter(|r| !r.as_os_str().is_empty()),
+                    self.config.folder_recursive,
+                );
+            }
+            let previous_grid_origin = self.gallery.virtual_origin();
             self.gallery
                 .set_favorite_folders(self.config.favorite_folders.clone());
             let (item, context) = self.gallery.show(
@@ -3611,9 +3769,19 @@ impl eframe::App for Viewer {
                 self.config.favorite_folders = folders;
                 self.save();
             }
+            if self.gallery.virtual_origin() != previous_grid_origin {
+                self.cancel_grid_selection();
+            }
+            if let Some(recursive) = self.gallery.take_recursive_change() {
+                self.config.folder_recursive = recursive;
+                self.save();
+                if let Some(root) = self.gallery.folder_root() {
+                    self.open_active_folder(root, self.path.clone());
+                }
+            }
             if let Some(folder) = self.gallery.take_folder_choice() {
                 self.ui_collection = crate::gallery::Context::Folder;
-                self.open(folder);
+                self.open_active_folder(folder, None);
                 self.gallery.context = crate::gallery::Context::Folder;
                 self.gallery.expanded = true;
                 self.overlay = true;
@@ -3655,6 +3823,7 @@ impl eframe::App for Viewer {
                     id,
                     Command::PlaybackGrid {
                         start,
+                        origin: self.gallery.virtual_origin(),
                         count: crate::gallery::PAGE_SIZE as usize,
                     },
                 ));
@@ -3843,8 +4012,12 @@ mod tests {
                 media,
                 temp.path().join("profile/settings.json"),
             );
-            for dialog in [Dialog::Settings, Dialog::Slideshow] {
+            for (dialog, category) in (0usize..5)
+                .map(|c| (Dialog::Settings, c))
+                .chain(std::iter::once((Dialog::Slideshow, 0)))
+            {
                 app.dialog = dialog;
+                ctx.data_mut(|d| d.insert_temp(egui::Id::unique("settings-category"), category));
                 for frame in 0..3 {
                     let mut footer = egui::Pos2::ZERO;
                     let mut output = ctx.run_ui(
@@ -3871,7 +4044,13 @@ mod tests {
                                 "panel overflows bottom: {panel:?}"
                             );
                             assert!(
-                                panel.right() <= width + 1.0 && panel.width() <= 473.0,
+                                panel.right() <= width + 1.0
+                                    && panel.width()
+                                        <= (if dialog == Dialog::Settings {
+                                            703.0
+                                        } else {
+                                            553.0
+                                        }),
                                 "panel overflows width: {panel:?}"
                             );
                         },
@@ -4188,7 +4367,7 @@ mod tests {
         let mut seed = None;
         apply_playback_preview(&mut gallery, &mut seed, make(2), 8);
         assert!(gallery.is_playback_grid());
-        assert_eq!(gallery.take_grid_demand(), Some(0));
+        assert_eq!(gallery.take_grid_demand(), Some(crate::gallery::PAGE_SIZE));
         apply_playback_preview(&mut gallery, &mut seed, make(8), 9);
         assert!(gallery.is_playback_grid());
         assert_eq!(gallery.playback_version(), Some(8));

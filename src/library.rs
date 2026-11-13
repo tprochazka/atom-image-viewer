@@ -76,6 +76,13 @@ struct Entry {
 pub enum Command {
     GalleryGuarded(Box<Command>, std::sync::Mutex<mpsc::Receiver<()>>),
     Open(PathBuf, Sort, bool),
+    OpenFolder {
+        root: PathBuf,
+        current: Option<PathBuf>,
+        recursive: bool,
+        sort: Sort,
+        descending: bool,
+    },
     Catalog {
         root: PathBuf,
         scan: bool,
@@ -114,10 +121,12 @@ pub enum Command {
     },
     PlaybackGrid {
         start: u64,
+        origin: u64,
         count: usize,
     },
     GalleryFolderSnapshot {
         path: Option<PathBuf>,
+        root: Option<PathBuf>,
         sort: Sort,
         descending: bool,
     },
@@ -153,6 +162,7 @@ pub struct PlaybackGridReply {
     pub id: u64,
     pub version: u64,
     pub start: u64,
+    pub origin: u64,
     pub known_end: u64,
     pub items: Vec<PreviewPhoto>,
     pub pending: bool,
@@ -243,6 +253,62 @@ fn scan_folder(
             path,
         });
     }
+    sort_entries(&mut entries, sort, false);
+    Ok(entries)
+}
+fn scan_folder_recursive(
+    root: &Path,
+    sort: Sort,
+    policy: &RwLock<PrivacySnapshot>,
+    cancel: &AtomicBool,
+    progress: impl Fn(u64),
+) -> anyhow::Result<Vec<Entry>> {
+    if cancel.load(Ordering::Relaxed) {
+        anyhow::bail!("Zrušeno");
+    }
+    anyhow::ensure!(
+        allowed(policy, root) && root.is_dir(),
+        "Složka je zamčená nebo nedostupná"
+    );
+    let mut entries = Vec::new();
+    for entry in walkdir::WalkDir::new(root)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|e| !cancel.load(Ordering::Relaxed) && allowed(policy, e.path()))
+    {
+        if cancel.load(Ordering::Relaxed) {
+            anyhow::bail!("Zrušeno");
+        }
+        let Ok(entry) = entry else {
+            continue;
+        };
+        if !entry.file_type().is_file() || !files::is_image(entry.path()) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let path = entry.path().to_path_buf();
+        entries.push(Entry {
+            name: entry.file_name().to_string_lossy().to_lowercase(),
+            modified: seconds(meta.modified()),
+            created: seconds(meta.created()),
+            size: meta.len(),
+            exif: if sort == Sort::Exif {
+                crate::metadata::read(&path).taken
+            } else {
+                None
+            },
+            path,
+        });
+        if entries.len().is_multiple_of(256) {
+            progress(entries.len() as u64);
+        }
+    }
+    if cancel.load(Ordering::Relaxed) {
+        anyhow::bail!("Zrušeno");
+    }
+    progress(entries.len() as u64);
     sort_entries(&mut entries, sort, false);
     Ok(entries)
 }
@@ -885,12 +951,12 @@ impl Worker {
                                 continue;
                             }
                             let step_result = match &mut session {
-                                Session::Mixed(mix) => mix.step(1, &policy),
+                                Session::Mixed(mix) => mix.step(remaining.signum() as i64, &policy),
                                 _ => Err(anyhow::anyhow!("Prezentace již není aktivní")),
                             };
                             match step_result {
-                                Ok(()) if remaining > 1 => {
-                                    jump = Some((jump_id, remaining - 1, target));
+                                Ok(()) if remaining.unsigned_abs() > 1 => {
+                                    jump = Some((jump_id, remaining - remaining.signum(), target));
                                 }
                                 Ok(()) => {
                                     let result=session.view(&policy).map(|mut view|{
@@ -946,11 +1012,12 @@ impl Worker {
                                 ctx.request_repaint();
                                 continue;
                             }
-                            Command::PlaybackGrid { start, .. } => {
+                            Command::PlaybackGrid { start, origin, .. } => {
                                 let _ = playback_grid_tx.send(PlaybackGridReply {
                                     id,
                                     version: session_version,
                                     start: *start,
+                                    origin: *origin,
                                     known_end: 0,
                                     items: vec![],
                                     pending: false,
@@ -1006,8 +1073,9 @@ impl Worker {
                         }
                         command => command,
                     };
-                    if let Command::PlaybackGrid { start, count } = &command {
+                    if let Command::PlaybackGrid { start, origin, count } = &command {
                         let start = *start;
+                        let origin = *origin;
                         let count = *count;
                         let identity = policy.read().ok().map(|p| (p.unlocked, p.folders.clone()));
                         if identity != grid_policy {
@@ -1022,13 +1090,14 @@ impl Worker {
                                 grid =
                                     Some(crate::slideshow::PlaybackGridPlanner::new(mix, &policy)?);
                             }
-                            grid.as_mut().unwrap().page(mix, start, count, &policy)
+                            grid.as_mut().unwrap().window(mix, start as i64-origin as i64, count, &policy)
                         })();
                         let reply = match result {
                             Ok(page) => PlaybackGridReply {
                                 id,
                                 version: session_version,
-                                start: page.start,
+                                start: if start >= origin {page.start+origin} else {start},
+                                origin,
                                 known_end: page.known_end,
                                 items: page.items,
                                 pending: page.pending,
@@ -1040,6 +1109,7 @@ impl Worker {
                                 id,
                                 version: session_version,
                                 start,
+                                origin,
                                 known_end: 0,
                                 items: vec![],
                                 pending: false,
@@ -1077,11 +1147,12 @@ impl Worker {
                     }
                     if let Command::GalleryFolderSnapshot {
                         path,
+                        root: requested_root,
                         sort,
                         descending,
                     } = &command
                     {
-                        let folder = path.as_ref().and_then(|p| p.parent()).map(Path::to_owned);
+                        let folder = requested_root.clone().or_else(||path.as_ref().and_then(|p| p.parent()).map(Path::to_owned));
                         let entries = match (&session, &folder) {
                             (Session::Folder { root, entries, .. }, Some(folder))
                                 if root == folder =>
@@ -1129,7 +1200,7 @@ impl Worker {
                     {
                         let valid = (|| -> anyhow::Result<()> {
                             anyhow::ensure!(*version == session_version, "Náhled již není aktuální");
-                            anyhow::ensure!(target.offset > 0, "Neplatná cílová pozice");
+                            anyhow::ensure!(target.offset != 0, "Neplatná cílová pozice");
                             let check = session.playback_preview(0, 0, &policy)?;
                             let actual = &check.photos[check.current_index];
                             anyhow::ensure!(
@@ -1387,6 +1458,15 @@ impl Worker {
                                 }
                             }
                             Command::Clear => session = Session::Empty,
+                            Command::OpenFolder {root,current,recursive,sort,descending} => {
+                                cancelled.store(false,Ordering::Relaxed);
+                                scan_progress.store(0,Ordering::Relaxed);
+                                let progress=|n|{scan_progress.store(n,Ordering::Relaxed);ctx.request_repaint();};
+                                let mut entries=if recursive {scan_folder_recursive(&root,sort,&policy,&cancelled,progress)?} else {scan_folder(&root,sort,&policy,&cancelled)?};
+                                if descending {entries.reverse();}
+                                let pos=current.as_ref().and_then(|p|entries.iter().position(|e|e.path==*p)).unwrap_or(0);
+                                session=Session::Folder{root,entries,pos};
+                            }
                             Command::Open(path, sort, desc) => {
                                 anyhow::ensure!(
                                     allowed(&policy, &path),
@@ -1850,6 +1930,104 @@ mod preview_tests {
         }
     }
     #[test]
+    fn recursive_folder_and_snapshot_keep_root_and_respect_privacy() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let sub = root.join("sub");
+        let secret = root.join("secret");
+        std::fs::create_dir(&sub).unwrap();
+        std::fs::create_dir(&secret).unwrap();
+        let top = root.join("a.jpg");
+        let nested = sub.join("b.jpg");
+        let hidden = secret.join("c.jpg");
+        for path in [&top, &nested, &hidden] {
+            std::fs::write(path, b"x").unwrap();
+        }
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            folders: vec![secret],
+            unlocked: false,
+        }));
+        let worker = Worker::new(egui::Context::default(), policy);
+        let open = |id, recursive| {
+            worker
+                .tx
+                .send((
+                    id,
+                    Command::OpenFolder {
+                        root: root.clone(),
+                        current: Some(top.clone()),
+                        recursive,
+                        sort: Sort::Name,
+                        descending: false,
+                    },
+                ))
+                .unwrap();
+            worker
+                .rx
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap()
+                .result
+                .unwrap()
+        };
+        let flat = open(1, false);
+        assert_eq!(flat.total, 1);
+        assert_eq!(flat.path.as_ref(), Some(&top));
+        let recursive = open(2, true);
+        assert_eq!(recursive.total, 2);
+        assert_eq!(recursive.root, root);
+        worker
+            .tx
+            .send((
+                3,
+                Command::GalleryFolderSnapshot {
+                    path: Some(nested.clone()),
+                    root: Some(root.clone()),
+                    sort: Sort::Name,
+                    descending: false,
+                },
+            ))
+            .unwrap();
+        let (_, source) = worker
+            .gallery_folder_rx
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap();
+        let crate::gallery::Source::Paths(paths) = source else {
+            panic!("expected folder paths")
+        };
+        assert_eq!(paths.as_ref(), &vec![top.clone(), nested.clone()]);
+        worker.tx.send((4, Command::Step(1))).unwrap();
+        let after = worker
+            .rx
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap()
+            .result
+            .unwrap();
+        assert_eq!(after.root, root);
+        assert_eq!(after.path, Some(nested));
+        assert_eq!(after.total, 2);
+    }
+    #[test]
+    fn recursive_folder_reports_cancellation_even_when_filter_stops_walk() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = RwLock::new(PrivacySnapshot {
+            folders: vec![],
+            unlocked: true,
+        });
+        let cancel = AtomicBool::new(true);
+        assert!(scan_folder_recursive(dir.path(), Sort::Name, &policy, &cancel, |_| {}).is_err());
+        cancel.store(false, Ordering::Relaxed);
+        for i in 0..256 {
+            std::fs::write(dir.path().join(format!("{i:04}.jpg")), b"x").unwrap();
+        }
+        let result = scan_folder_recursive(dir.path(), Sort::Name, &policy, &cancel, |_| {
+            cancel.store(true, Ordering::Relaxed);
+        });
+        assert!(
+            result.is_err(),
+            "cancellation during walk must not produce a partial success"
+        );
+    }
+    #[test]
     fn progress_reader_returns_individual_rows_and_accepts_new_generation() {
         let dir = tempfile::tempdir().unwrap();
         let roots: Vec<_> = ["a", "b"]
@@ -1925,7 +2103,14 @@ mod preview_tests {
             loop {
                 worker
                     .tx
-                    .send((id, Command::PlaybackGrid { start, count: 128 }))
+                    .send((
+                        id,
+                        Command::PlaybackGrid {
+                            start,
+                            origin: 0,
+                            count: 128,
+                        },
+                    ))
                     .unwrap();
                 let reply = worker
                     .playback_grid_rx
@@ -2070,6 +2255,60 @@ mod preview_tests {
         assert_eq!(
             (result.path, result.position, result.playback_warning),
             (Some(target.path), target.position, None)
+        );
+        let current = page(11, 0).items[0].clone();
+        let previous = loop {
+            worker
+                .tx
+                .send((
+                    12,
+                    Command::PlaybackGrid {
+                        start: 0,
+                        origin: 128,
+                        count: 128,
+                    },
+                ))
+                .unwrap();
+            let reply = worker
+                .playback_grid_rx
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap();
+            assert!(reply.error.is_none(), "{:?}", reply.error);
+            if !reply.pending {
+                break reply;
+            }
+        };
+        let target = previous
+            .items
+            .iter()
+            .find(|p| p.offset == -100)
+            .unwrap()
+            .clone();
+        worker
+            .tx
+            .send((
+                13,
+                Command::StepPlaybackGrid {
+                    version: previous.version,
+                    current,
+                    target: target.clone(),
+                },
+            ))
+            .unwrap();
+        let result = worker
+            .rx
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap()
+            .result
+            .unwrap();
+        assert_eq!(
+            (
+                result.root,
+                result.path,
+                result.position,
+                result.playback_warning
+            ),
+            (target.root, Some(target.path), target.position, None)
         );
     }
     #[test]
