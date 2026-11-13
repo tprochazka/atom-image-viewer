@@ -462,7 +462,55 @@ fn glow_candidate(
 }
 
 fn glow_ring_alpha(alpha: f32, distance: f32) -> u8 {
-    (alpha * 150.0 * (-distance * distance / 18.0).exp()).round() as u8
+    let t = (distance / 22.0).clamp(0.0, 1.0);
+    (alpha * 155.0 * (1.0 - t * t).powi(3)).round() as u8
+}
+
+/// Adjacent bands share vertices: no gaps between strokes, no abrupt outer edge.
+fn card_glow(rect: egui::Rect, alpha: f32) -> egui::Shape {
+    const SEGMENTS: usize = 16;
+    const POINTS: usize = 4 * (SEGMENTS + 1);
+    let mut mesh = egui::Mesh::default();
+    for band in 0..=22 {
+        let distance = band as f32;
+        let outer = rect.expand(distance);
+        let radius = 10.0 + distance;
+        let color = egui::Color32::from_white_alpha(glow_ring_alpha(alpha, distance));
+        let corners = [
+            (
+                outer.left_top() + egui::vec2(radius, radius),
+                std::f32::consts::PI,
+            ),
+            (
+                outer.right_top() + egui::vec2(-radius, radius),
+                1.5 * std::f32::consts::PI,
+            ),
+            (outer.right_bottom() - egui::vec2(radius, radius), 0.0),
+            (
+                outer.left_bottom() + egui::vec2(radius, -radius),
+                0.5 * std::f32::consts::PI,
+            ),
+        ];
+        for (center, start) in corners {
+            for step in 0..=SEGMENTS {
+                let angle = start + step as f32 / SEGMENTS as f32 * std::f32::consts::FRAC_PI_2;
+                mesh.colored_vertex(
+                    center + egui::vec2(angle.cos(), angle.sin()) * radius,
+                    color,
+                );
+            }
+        }
+        if band > 0 {
+            let current = band as u32 * POINTS as u32;
+            let previous = current - POINTS as u32;
+            for i in 0..POINTS as u32 {
+                let next = (i + 1) % POINTS as u32;
+                mesh.add_triangle(previous + i, current + i, current + next);
+                mesh.add_triangle(previous + i, current + next, previous + next);
+            }
+        }
+    }
+    egui::Shape::mesh(mesh)
 }
 
 pub struct State {
@@ -524,6 +572,86 @@ pub struct State {
     strip_id: Option<egui::Id>,
     strip_hovered: bool,
     strip_shift: i64,
+}
+#[cfg(test)]
+impl State {
+    pub(crate) fn visual_fixture(
+        ctx: &egui::Context,
+        policy: Arc<RwLock<PrivacySnapshot>>,
+        root: PathBuf,
+    ) -> Self {
+        let paths: Arc<Vec<PathBuf>> = Arc::new(
+            (0..24)
+                .map(|n| root.join(format!("photo-{n}.jpg")))
+                .collect(),
+        );
+        let items = paths
+            .iter()
+            .enumerate()
+            .map(|(n, path)| Item {
+                index: n as u64,
+                path: path.clone(),
+                root: Some(root.clone()),
+                source_position: n as u64,
+                playback: None,
+            })
+            .collect();
+        let (tx, _commands) = mpsc::channel();
+        let (_send, rx) = mpsc::channel();
+        let mut tree = crate::folder_tree::FolderTree::new(ctx.clone(), policy);
+        tree.open = true;
+        let mut textures = std::collections::HashMap::new();
+        for (n, path) in paths.iter().enumerate() {
+            let mut image = egui::ColorImage::filled([96, 80], egui::Color32::BLACK);
+            for y in 0..80 {
+                for x in 0..96 {
+                    image.pixels[y * 96 + x] = egui::Color32::from_rgb(
+                        ((x * 2 + n * 37) % 256) as u8,
+                        ((y * 3 + n * 53) % 256) as u8,
+                        (((x + y) * 2 + n * 23) % 256) as u8,
+                    );
+                }
+            }
+            textures.insert(
+                path.clone(),
+                ctx.load_texture(
+                    format!("visual-thumb-{n}"),
+                    image,
+                    egui::TextureOptions::LINEAR,
+                ),
+            );
+        }
+        Self {
+            folder_tree: Some(tree),
+            folder_root: Some(root),
+            expanded: true,
+            source: Some(Source::Paths(paths)),
+            worker: Some(Worker { tx, rx }),
+            page: Some(Page {
+                generation: 0,
+                start: 0,
+                total: 24,
+                current: Some(0),
+                items,
+                unavailable: 0,
+            }),
+            textures,
+            selection: Some(0),
+            focus_selection: true,
+            glow: GlowState {
+                keyboard: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+    pub(crate) fn visual_geometry(&self) -> (Option<egui::Rect>, Option<egui::Rect>, bool) {
+        (
+            self.selection_frame,
+            self.grid_rect,
+            self.glow.slots.iter().any(|slot| slot.alpha > 0.99),
+        )
+    }
 }
 impl Default for State {
     fn default() -> Self {
@@ -1409,6 +1537,7 @@ impl State {
         }
         self.was_expanded = self.expanded;
         let original_bounds = bounds;
+        let mut drawer_top = bounds.top();
         let folder_mode = self.context == Context::Folder;
         let folder_current = self.folder_root.clone().or_else(|| {
             current
@@ -1520,9 +1649,8 @@ impl State {
                             }
                             if prepared { ui.label("Pořadí po spuštění · náhled bez změny pozic"); }
                             if let Some(page) = &self.page {
-                                if !playback && !prepared {
-                                    ui.label(format!("{} položek", page.total));
-                                }
+                                // Keep the status row's height; its count is painted closer to the cards.
+                                ui.set_min_height(ui.text_style_height(&egui::TextStyle::Body));
                                 if page.unavailable > 0 {
                                     ui.label(format!("{} nedostupných indexů", page.unavailable));
                                 }
@@ -1636,6 +1764,21 @@ impl State {
                             self.center = false;
                         }
                         self.item_focused = false;
+                        if full {
+                            drawer_top = ui.cursor().top() + padding;
+                            if !self.playback_grid && !prepared {
+                                let label = format!("{} položek", total);
+                                let font = egui::TextStyle::Body.resolve(ui.style());
+                                let galley = ui.painter().layout_no_wrap(label.clone(), font, ui.visuals().text_color());
+                                let right = ui.max_rect().right() - padding - ui.spacing().scroll.allocated_width();
+                                let count_rect = egui::Rect::from_min_size(egui::pos2(right - galley.size().x, drawer_top - 6.0 - galley.size().y), galley.size());
+                                ui.painter().galley(count_rect.min, galley, ui.visuals().text_color());
+                                ui.interact(count_rect, egui::Id::unique("gallery-item-count"), egui::Sense::hover())
+                                    .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &label));
+                                #[cfg(test)]
+                                ctx.data_mut(|d| d.insert_temp(egui::Id::unique("gallery-count-test-rect"), count_rect));
+                            }
+                        }
                         let output = scroll
                             .id_salt(if full {
                                 "gallery-grid"
@@ -1792,11 +1935,7 @@ impl State {
                                 if self.glow.advance(candidate, moving_pointer, now, dt, reduce_motion) { ctx.request_repaint_after(std::time::Duration::from_millis(16)); }
                                 let mut shapes = Vec::new();
                                 for slot in &self.glow.slots {
-                                    for ring in (1..=10).rev() {
-                                        let distance = ring as f32;
-                                        let alpha = glow_ring_alpha(slot.alpha, distance);
-                                        if alpha > 0 { shapes.push(egui::Shape::rect_stroke(slot.rect.expand(distance), 10.0 + distance, egui::Stroke::new(1.0, egui::Color32::from_white_alpha(alpha)), egui::StrokeKind::Middle)); }
-                                    }
+                                    shapes.push(card_glow(slot.rect, slot.alpha));
                                 }
                                 ui.painter().set(glow_slot, egui::Shape::Vec(shapes));
                                 if let Some(target) = selected_rect {
@@ -1815,8 +1954,7 @@ impl State {
                                     let frame = egui::Rect::from_min_max(egui::pos2(min_x, min_y), egui::pos2(max_x, max_y));
                                     if frame != target || self.selection_velocity != [egui::Vec2::ZERO; 2] { ctx.request_repaint_after(std::time::Duration::from_millis(16)); }
                                     self.selection_frame = Some(frame);
-                                    ui.painter().rect_stroke(frame, 10.0, egui::Stroke::new(3.0, egui::Color32::from_black_alpha(180)), egui::StrokeKind::Inside);
-                                    ui.painter().rect_stroke(frame.shrink(2.0), 8.0, egui::Stroke::new(1.5, egui::Color32::WHITE), egui::StrokeKind::Inside);
+                                    ui.painter().rect_stroke(frame, 10.0, egui::Stroke::new(1.5, egui::Color32::WHITE), egui::StrokeKind::Inside);
                                 } else { self.selection_frame = None; self.selection_content_origin = None; self.selection_velocity = [egui::Vec2::ZERO; 2]; }
                             });
                         if full {
@@ -1840,7 +1978,10 @@ impl State {
                 ctx,
                 policy,
                 folder_current.as_deref(),
-                original_bounds,
+                egui::Rect::from_min_max(
+                    egui::pos2(original_bounds.left(), drawer_top),
+                    original_bounds.max,
+                ),
                 reduce_motion,
             );
         }
@@ -3107,7 +3248,8 @@ mod tests {
         assert!(glow_ring_alpha(1.0, 1.0) > glow_ring_alpha(1.0, 8.0));
         assert_eq!(glow_ring_alpha(0.0, 1.0), 0);
         assert!(glow_ring_alpha(1.0, 1.0) >= 130);
-        assert!(glow_ring_alpha(1.0, 10.0) <= 1);
+        assert!(glow_ring_alpha(1.0, 10.0) > 40);
+        assert_eq!(glow_ring_alpha(1.0, 22.0), 0);
         let mut reduced = GlowState::default();
         reduced.advance(Some((a.clone(), ra)), p, 1.0, 0.01, true);
         reduced.advance(Some((a, ra)), p, 1.13, 0.01, true);

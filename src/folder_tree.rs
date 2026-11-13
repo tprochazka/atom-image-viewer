@@ -868,12 +868,6 @@ impl FolderTree {
                                 }
                             });
                             ui.horizontal(|ui| {
-                                let checkbox_width = (ui.available_width() - 36.0).max(0.0);
-                                if Self::recursive_checkbox(ui, &mut self.recursive, checkbox_width)
-                                    .changed()
-                                {
-                                    self.recursive_change = Some(self.recursive);
-                                }
                                 let enabled = parent.is_some() && self.pending_parent.is_none();
                                 let response =
                                     ui.add_enabled_ui(enabled, Self::parent_button).inner;
@@ -882,6 +876,12 @@ impl FolderTree {
                                     && self.enqueue(parent.clone(), JobKind::Parent)
                                 {
                                     self.pending_parent = Some(parent);
+                                }
+                                let checkbox_width = (ui.available_width() - 4.0).max(0.0);
+                                if Self::recursive_checkbox(ui, &mut self.recursive, checkbox_width)
+                                    .changed()
+                                {
+                                    self.recursive_change = Some(self.recursive);
                                 }
                             });
                         }
@@ -977,11 +977,11 @@ impl FolderTree {
         let height = galley.size().y.max(ui.spacing().icon_width).max(28.0);
         ui.allocate_ui_with_layout(
             egui::vec2(width, height),
-            egui::Layout::left_to_right(egui::Align::Center),
+            egui::Layout::right_to_left(egui::Align::Center),
             |ui| {
                 ui.set_min_height(height);
-                let checkbox = ui.add(egui::Checkbox::without_text(value));
                 let (text_rect, text) = ui.allocate_exact_size(galley.size(), egui::Sense::click());
+                let checkbox = ui.add(egui::Checkbox::without_text(value));
                 // Align the actual glyph ink with the checkbox, not the font's line box.
                 let text_pos = egui::pos2(
                     text_rect.left(),
@@ -1425,8 +1425,10 @@ mod tests {
                 .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("folder-parent-test-rect")))
                 .unwrap();
             assert!(
-                label.right() <= parent.left() && parent.right() <= 290.0,
-                "font {size}: label {label:?} parent {parent:?}"
+                parent.right() <= checkbox.left()
+                    && checkbox.right() <= label.left()
+                    && label.right() <= 290.0,
+                "font {size}: parent {parent:?} checkbox {checkbox:?} label {label:?}"
             );
             assert!(
                 (parent.center().y - checkbox.center().y).abs() <= 1.0,

@@ -575,7 +575,7 @@ fn render_visual_frame(
         view_formats: &[],
     });
     let view = target.create_view(&Default::default());
-    for _ in 0..5 {
+    for frame in 0..5 {
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -585,6 +585,7 @@ fn render_visual_frame(
                         height as f32 / ctx.zoom_factor(),
                     ),
                 )),
+                time: Some(frame as f64 * 0.1),
                 ..Default::default()
             },
             |ui| {
@@ -684,4 +685,113 @@ fn render_visual_frame(
     image::save_buffer(path, &pixels, width, height, image::ColorType::Rgba8).unwrap();
     drop(bytes);
     buffer.unmap();
+}
+
+#[test]
+#[ignore = "offscreen GPU render writes gallery artifacts"]
+fn render_gallery_with_drawer_offscreen() {
+    let out = std::env::var_os("ATOMIMAGEVIEWER_VISUAL_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(".local/gallery-visual"));
+    std::fs::create_dir_all(&out).unwrap();
+    let mut config = WgpuConfiguration::default();
+    let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup else {
+        panic!("new device required")
+    };
+    setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    let WgpuSetup::CreateNew(copy) = config.wgpu_setup.clone() else {
+        unreachable!()
+    };
+    let instance = wgpu::Instance::new(copy.instance_descriptor);
+    let renderer = pollster::block_on(RenderState::create(
+        &config,
+        &instance,
+        None,
+        RendererOptions::default(),
+    ))
+    .unwrap();
+    for (font, dark) in [
+        (14.0, false),
+        (14.0, true),
+        (18.0, false),
+        (18.0, true),
+        (24.0, false),
+        (24.0, true),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Ukázkové složky");
+        std::fs::create_dir(&root).unwrap();
+        for name in ["Dovolená", "Krajina", "Rodina"] {
+            std::fs::create_dir(root.join(name)).unwrap();
+        }
+        let ctx = egui::Context::default();
+        let settings = Settings {
+            fullscreen: true,
+            font_size: font,
+            ui_zoom: 1.25,
+            theme_mode: if dark {
+                crate::settings::ThemeMode::Dark
+            } else {
+                crate::settings::ThemeMode::Light
+            },
+            ..Default::default()
+        };
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
+        let media = media::Worker::start(policy.clone());
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            "Offscreen test".into(),
+            None,
+            false,
+            settings,
+            policy.clone(),
+            media,
+            temp.path().join("settings.json"),
+        );
+        ctx.all_styles_mut(|style| style.animation_time = 0.0);
+        app.gallery = crate::gallery::State::visual_fixture(&ctx, policy.clone(), root.clone());
+        let name = format!(
+            "gallery-{}-{}-zoom1.25.png",
+            font as u32,
+            if dark { "dark" } else { "light" }
+        );
+        render_visual_frame(&ctx, &renderer, 1280, 700, &out.join(name), |ctx, _ui| {
+            let rect = ctx.content_rect();
+            app.photo_viewport = rect;
+            app.native_header(ctx, rect, true);
+            let bounds = egui::Rect::from_min_max(rect.min + egui::vec2(0.0, 68.0), rect.max);
+            app.gallery.show(
+                ctx,
+                &policy,
+                Some(root.join("photo-0.jpg")),
+                true,
+                false,
+                bounds,
+                false,
+            );
+        });
+        let (card, grid, glow) = app.gallery.visual_geometry();
+        let card = card.unwrap();
+        let grid = grid.unwrap();
+        let drawer = ctx
+            .memory(|m| m.area_rect(egui::Id::unique("folder-drawer")))
+            .unwrap();
+        let count = ctx
+            .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("gallery-count-test-rect")))
+            .unwrap();
+        assert!(
+            (drawer.top() - card.top()).abs() <= 1.0 / ctx.pixels_per_point(),
+            "drawer {drawer:?} card {card:?}"
+        );
+        assert!(
+            (card.top() - count.bottom() - 6.0).abs() <= 1.0 / ctx.pixels_per_point(),
+            "count {count:?} card {card:?}"
+        );
+        assert!(
+            (grid.right() - 22.0 - count.right()).abs() < 1.0,
+            "count {count:?} grid {grid:?}"
+        );
+        assert!(glow, "focused card glow missing");
+    }
 }
