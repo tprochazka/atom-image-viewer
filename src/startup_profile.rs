@@ -59,6 +59,8 @@ struct Event {
     thread: String,
     scope_id: u64,
     request_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    value: Option<f64>,
 }
 #[derive(Default)]
 struct Buffer {
@@ -93,6 +95,17 @@ impl Recorder {
         scope_id: u64,
         request_id: Option<u64>,
     ) {
+        self.record_value(name, target, phase, scope_id, request_id, None);
+    }
+    fn record_value(
+        &self,
+        name: &str,
+        target: &str,
+        phase: char,
+        scope_id: u64,
+        request_id: Option<u64>,
+        value: Option<f64>,
+    ) {
         if !self.active.load(Ordering::Acquire) {
             return;
         }
@@ -115,6 +128,7 @@ impl Recorder {
             thread: format!("{:?}", std::thread::current().id()),
             scope_id,
             request_id,
+            value,
         });
     }
 }
@@ -155,6 +169,12 @@ pub fn mark(name: &'static str) {
 pub fn mark_request(name: &'static str, request_id: u64) {
     if let Some(r) = recorder() {
         r.record(name, "application", 'i', 0, Some(request_id));
+    }
+}
+/// Optional numeric frame evidence; no user paths or image pixels are recorded.
+pub fn value(name: &'static str, value: f64) {
+    if let Some(r) = recorder() {
+        r.record_value(name, "application", 'i', 0, None, Some(value));
     }
 }
 pub struct SpanGuard {

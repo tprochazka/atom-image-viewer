@@ -92,8 +92,10 @@ struct Feedback {
 struct ImageTransition {
     // Register/upload the texture in a black frame before starting the reveal.
     // Otherwise first-frame renderer work can consume the entire animation.
-    started: Option<Instant>,
+    elapsed: Duration,
     queued_frame: u64,
+    last_frame: Option<u64>,
+    last_visible_at: Option<Instant>,
     style: TransitionStyle,
     opening: bool,
     direction: i32,
@@ -101,8 +103,23 @@ struct ImageTransition {
 }
 impl ImageTransition {
     fn elapsed(&self) -> Duration {
-        self.started
-            .map_or(Duration::ZERO, |started| started.elapsed())
+        self.elapsed
+    }
+
+    fn advance(&mut self, frame: u64, now: Instant, visible: bool) {
+        if !visible {
+            self.last_visible_at = None;
+            return;
+        }
+        if frame <= self.queued_frame || self.last_frame == Some(frame) {
+            return;
+        }
+        self.last_frame = Some(frame);
+        if let Some(previous) = self.last_visible_at.replace(now) {
+            self.elapsed += now
+                .saturating_duration_since(previous)
+                .min(Duration::from_millis(32));
+        }
     }
 }
 struct RotationAnimation {
@@ -328,6 +345,7 @@ fn needs_photo_request(
     current != Some(requested) || (!has_photo && !in_flight)
 }
 struct Viewer {
+    startup_window: Option<crate::startup_window::StartupWindow>,
     rotation: Option<RotationAnimation>,
     config: Settings,
     theme: crate::theme::ThemeState,
@@ -481,6 +499,7 @@ impl Viewer {
                 _ => None,
             })
             .unwrap_or(0);
+        let startup_window = crate::startup_window::StartupWindow::new(hwnd);
         let mut viewer = Self::new_in_context(
             cc.egui_ctx.clone(),
             hwnd,
@@ -492,6 +511,7 @@ impl Viewer {
             media,
             Settings::path(),
         );
+        viewer.startup_window = startup_window;
         viewer.backdrop.set_state(cc.wgpu_render_state.clone());
         viewer
     }
@@ -535,6 +555,7 @@ impl Viewer {
         };
         let (send, events) = mpsc::channel();
         let mut app = Self {
+            startup_window: None,
             rotation: None,
             glass_cache: glass::GlassCache::default(),
             backdrop: backdrop::Backdrop::default(),
@@ -688,14 +709,17 @@ impl Viewer {
         true
     }
     fn finish_transition(&mut self) {
+        if let Some(transition) = &self.transition {
+            crate::startup_profile::value(
+                "photo_reveal_finish_elapsed_ms",
+                transition.elapsed().as_secs_f64() * 1000.0,
+            );
+        }
         self.transition = None;
     }
-    fn tick_transition(&mut self) {
-        if let Some(transition) = &mut self.transition
-            && transition.started.is_none()
-            && self.ctx.cumulative_frame_nr() > transition.queued_frame
-        {
-            transition.started = Some(Instant::now());
+    fn tick_transition(&mut self, frame: u64, now: Instant, visible: bool) {
+        if let Some(transition) = &mut self.transition {
+            transition.advance(frame, now, visible);
         }
         if let Some(transition) = &self.transition {
             if self.config.reduce_motion
@@ -708,6 +732,19 @@ impl Viewer {
             } else {
                 self.ctx.request_repaint_after(Duration::from_millis(16));
             }
+        }
+    }
+    fn trace_photo_sample(&self, sample: &motion::MotionSample) {
+        if self.transition.is_some()
+            || self
+                .first_photo_at
+                .is_none_or(|at| at.elapsed() < Duration::from_secs(2))
+        {
+            crate::startup_profile::value("photo_reveal_alpha", f64::from(sample.new_alpha));
+            crate::startup_profile::value(
+                "photo_reveal_frame",
+                self.ctx.cumulative_frame_nr() as f64,
+            );
         }
     }
     fn paint_feedback(&mut self, ui: &egui::Ui, viewport: egui::Rect) {
@@ -1096,6 +1133,7 @@ impl Viewer {
                             )
                     }),
         );
+        self.trace_photo_sample(&sample);
         sample.new_alpha > 0.0
     }
     #[cfg(not(feature = "motion-benchmark"))]
@@ -1180,6 +1218,7 @@ impl Viewer {
                     )
             }),
         );
+        self.trace_photo_sample(&sample);
         sample.new_alpha > 0.0
     }
     fn gallery_reset(&mut self, context: crate::gallery::Context) {
@@ -2835,14 +2874,18 @@ impl Viewer {
                         } else {
                             self.config.transition_style != TransitionStyle::None
                         };
-                    self.transition = animate.then(|| ImageTransition {
-                        started: None,
-                        queued_frame: self.ctx.cumulative_frame_nr(),
-                        style: self.config.transition_style,
-                        opening,
-                        direction: self.navigation_direction,
-                        previous,
-                    });
+                    if !(quality_upgrade && !changed) {
+                        self.transition = animate.then(|| ImageTransition {
+                            elapsed: Duration::ZERO,
+                            queued_frame: self.ctx.cumulative_frame_nr(),
+                            last_frame: None,
+                            last_visible_at: None,
+                            style: self.config.transition_style,
+                            opening,
+                            direction: self.navigation_direction,
+                            previous,
+                        });
+                    }
                     self.displayed_path = Some(r.path.clone());
                     self.texture = Some({
                         let _s = crate::startup_profile::span_request("texture_register_cpu", r.id);
@@ -3413,6 +3456,23 @@ impl eframe::App for Viewer {
             .then(|| crate::startup_profile::span_request("ui_frame", self.ui_frames));
         self.ui_frames = self.ui_frames.saturating_add(1);
         let ctx = ui.ctx().clone();
+        let native_visible = _frame
+            .winit_window()
+            .and_then(|window| window.is_visible())
+            .unwrap_or(true);
+        if self.startup_window.as_mut().is_some_and(|guard| {
+            guard.black_frame(
+                ctx.cumulative_frame_nr(),
+                native_visible,
+                _frame.wgpu_render_state().map(|state| &state.device),
+            )
+        }) {
+            ui.painter()
+                .rect_filled(ctx.content_rect(), 0.0, Color32::BLACK);
+            ctx.request_repaint_after(Duration::from_millis(16));
+            return;
+        }
+        self.startup_window = None;
         self.drain();
         self.tick_rotation();
         if self.gallery_open_pending && !self.busy && !self.gallery_dirty {
@@ -3598,7 +3658,14 @@ impl eframe::App for Viewer {
                 }
             }
         }
-        self.tick_transition();
+        let visible = _frame
+            .winit_window()
+            .and_then(|window| window.is_visible())
+            .unwrap_or(true);
+        if self.ui_frames < 32 {
+            crate::startup_profile::value("native_window_visible", f64::from(visible));
+        }
+        self.tick_transition(ctx.cumulative_frame_nr(), Instant::now(), visible);
         #[cfg(feature = "motion-benchmark")]
         let probe_frame =
             {
@@ -4253,7 +4320,7 @@ mod tests {
     }
 
     #[test]
-    fn opening_clock_waits_for_texture_registration_frame() {
+    fn opening_clock_waits_for_visible_frames_and_caps_stalls() {
         let (temp, mut viewer, commands, ready) = quality_fixture();
         viewer.config.animate_opening = true;
         viewer.config.reduce_motion = false;
@@ -4270,30 +4337,65 @@ mod tests {
             })
             .unwrap();
         viewer.drain();
-        // Model renderer/first-frame preparation taking longer than the effect.
-        // The opening must still be pending when no frame has been submitted.
-        std::thread::sleep(Duration::from_millis(150));
-        viewer.tick_transition();
+        let frame = viewer.ctx.cumulative_frame_nr();
+        let now = Instant::now();
+        viewer.tick_transition(frame, now + Duration::from_secs(2), true);
         let transition = viewer.transition.as_ref().expect("opening animation");
-        assert!(transition.started.is_none());
         assert_eq!(transition.elapsed(), Duration::ZERO);
         let sample = motion::sample(transition.style, 0.0, 1, true, false);
-        assert_eq!(sample.new_alpha, 0.0, "upload frame must be black");
+        assert_eq!(sample.new_alpha, 0.0);
         assert!(sample.new_scale < 1.0);
-        let mut output = viewer.ctx.run_ui(egui::RawInput::default(), |_| {});
-        output.textures_delta.clear();
-        viewer.tick_transition();
-        let transition = viewer.transition.as_mut().unwrap();
-        assert!(
-            transition.started.is_some(),
-            "start after registration frame"
+        viewer.tick_transition(frame + 1, now + Duration::from_secs(3), false);
+        viewer.tick_transition(frame + 2, now + Duration::from_secs(5), true);
+        assert_eq!(
+            viewer.transition.as_ref().unwrap().elapsed(),
+            Duration::ZERO
         );
-        transition.started = Some(Instant::now() - Duration::from_millis(125));
-        let progress = motion::elapsed_progress(transition.elapsed(), 250);
-        let sample = motion::sample(transition.style, progress, 1, true, false);
-        assert!(sample.new_alpha > 0.4 && sample.new_alpha < 0.7);
-        transition.started = Some(Instant::now() - Duration::from_secs(1));
-        viewer.tick_transition();
+        viewer.tick_transition(frame + 3, now + Duration::from_secs(7), true);
+        assert_eq!(
+            viewer.transition.as_ref().unwrap().elapsed(),
+            Duration::from_millis(32)
+        );
+        viewer.tick_transition(frame + 3, now + Duration::from_secs(8), true);
+        assert_eq!(
+            viewer.transition.as_ref().unwrap().elapsed(),
+            Duration::from_millis(32)
+        );
+        viewer.tick_transition(frame + 4, now + Duration::from_secs(9), false);
+        viewer.tick_transition(frame + 5, now + Duration::from_secs(10), true);
+        assert_eq!(
+            viewer.transition.as_ref().unwrap().elapsed(),
+            Duration::from_millis(32)
+        );
+        viewer.tick_transition(frame + 6, now + Duration::from_secs(11), true);
+        assert_eq!(
+            viewer.transition.as_ref().unwrap().elapsed(),
+            Duration::from_millis(64)
+        );
+        viewer.tick_transition(frame + 7, now + Duration::from_secs(12), true);
+        assert_eq!(
+            viewer.transition.as_ref().unwrap().elapsed(),
+            Duration::from_millis(96)
+        );
+        viewer.tick_transition(frame + 8, now + Duration::from_secs(13), true);
+        assert!(viewer.transition.is_none());
+    }
+
+    #[test]
+    fn reduced_motion_finishes_pending_opening_immediately() {
+        let (_, mut viewer, _, _) = quality_fixture();
+        viewer.transition = Some(ImageTransition {
+            elapsed: Duration::ZERO,
+            queued_frame: 0,
+            last_frame: None,
+            last_visible_at: None,
+            style: TransitionStyle::None,
+            opening: true,
+            direction: 1,
+            previous: None,
+        });
+        viewer.config.reduce_motion = true;
+        viewer.tick_transition(0, Instant::now(), false);
         assert!(viewer.transition.is_none());
     }
 
@@ -4366,6 +4468,16 @@ mod tests {
             _ => panic!("expected high quality"),
         };
         assert!(viewer.texture.is_some() && viewer.photo.is_some());
+        viewer.transition = Some(ImageTransition {
+            elapsed: Duration::from_millis(32),
+            queued_frame: 0,
+            last_frame: Some(1),
+            last_visible_at: Some(Instant::now()),
+            style: TransitionStyle::None,
+            opening: true,
+            direction: 1,
+            previous: None,
+        });
         ready
             .send(media::Ready {
                 id: request.id,
@@ -4376,7 +4488,11 @@ mod tests {
         viewer.drain();
         assert_eq!(viewer.pan, egui::vec2(12.0, 18.0));
         assert_eq!(viewer.zoom, 1.0);
-        assert!(!viewer.fit && viewer.transition.is_none());
+        assert!(!viewer.fit);
+        assert_eq!(
+            viewer.transition.as_ref().unwrap().elapsed(),
+            Duration::from_millis(32)
+        );
         assert!(!viewer.photo.as_ref().unwrap().reduced_preview);
         viewer.photo = Some(fixture_photo(true));
         viewer.quality_attempted = false;

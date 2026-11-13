@@ -881,7 +881,9 @@ fn render_opening_fade_stages_offscreen() {
         let path = out.join(format!("opening-{label}.png"));
         render_visual_frame(&ctx, &renderer, 400, 300, &path, |ctx, ui| {
             app.transition = Some(ImageTransition {
-                started: elapsed.map(|ms| Instant::now() - Duration::from_millis(ms)),
+                elapsed: Duration::from_millis(elapsed.unwrap_or(0)),
+                last_frame: None,
+                last_visible_at: None,
                 queued_frame: ctx.cumulative_frame_nr(),
                 style: TransitionStyle::FadeZoom,
                 opening: true,
