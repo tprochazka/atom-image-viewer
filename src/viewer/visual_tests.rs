@@ -419,6 +419,8 @@ fn render_header_and_folder_tree_offscreen() {
         (1280, 18.0, true, 1.0),
         (760, 18.0, false, 1.0),
         (760, 18.0, true, 1.25),
+        (760, 24.0, true, 1.0),
+        (1280, 24.0, false, 1.25),
     ] {
         let height = 700u32;
         let temp = tempfile::tempdir().unwrap();

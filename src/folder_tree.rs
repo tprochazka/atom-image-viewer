@@ -780,8 +780,8 @@ impl FolderTree {
                         );
                         ui.painter().line_segment(
                             [
-                                egui::pos2(header_rect.left(), header_rect.bottom()),
-                                egui::pos2(header_rect.right(), header_rect.bottom()),
+                                egui::pos2(header_rect.left() - 10.0, header_rect.bottom()),
+                                egui::pos2(header_rect.right() + 10.0, header_rect.bottom()),
                             ],
                             egui::Stroke::new(2.0, crate::theme::accent(ui.ctx())),
                         );
@@ -858,9 +858,32 @@ impl FolderTree {
                                     }
                                 }
                             });
-                            if Self::recursive_checkbox(ui, &mut self.recursive).changed() {
-                                self.recursive_change = Some(self.recursive);
-                            }
+                            let parent = root.as_ref().and_then(|root| {
+                                if self.denied.contains(root) || self.failed.contains(root) {
+                                    None
+                                } else {
+                                    root.parent()
+                                        .filter(|p| !p.as_os_str().is_empty())
+                                        .map(Path::to_path_buf)
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                let checkbox_width = (ui.available_width() - 36.0).max(0.0);
+                                if Self::recursive_checkbox(ui, &mut self.recursive, checkbox_width)
+                                    .changed()
+                                {
+                                    self.recursive_change = Some(self.recursive);
+                                }
+                                let enabled = parent.is_some() && self.pending_parent.is_none();
+                                let response =
+                                    ui.add_enabled_ui(enabled, Self::parent_button).inner;
+                                if response.clicked()
+                                    && let Some(parent) = parent
+                                    && self.enqueue(parent.clone(), JobKind::Parent)
+                                {
+                                    self.pending_parent = Some(parent);
+                                }
+                            });
                         }
                         ui.add_space(6.0);
                         ui.separator();
@@ -891,13 +914,6 @@ impl FolderTree {
                                     ui.label("Složku se nepodařilo načíst. Zkuste ji obnovit.");
                                 }
                                 Some(root) => {
-                                    if let Some(parent) =
-                                        root.parent().filter(|p| !p.as_os_str().is_empty())
-                                        && ui.button("Nadřazená složka").clicked()
-                                        && self.enqueue(parent.to_path_buf(), JobKind::Parent)
-                                    {
-                                        self.pending_parent = Some(parent.to_path_buf());
-                                    }
                                     egui::ScrollArea::vertical().show(ui, |ui| {
                                         self.node(ui, root.clone(), 0);
                                     });
@@ -940,36 +956,47 @@ impl FolderTree {
         };
         let mut button = egui::Button::new(text)
             .selected(selected)
+            .corner_radius(egui::CornerRadius {
+                nw: 6,
+                ne: 6,
+                sw: 0,
+                se: 0,
+            })
             .wrap_mode(egui::TextWrapMode::Extend);
         if selected {
             button = button.fill(crate::theme::accent(ui.ctx()));
         }
         ui.add(button)
     }
-    fn recursive_checkbox(ui: &mut egui::Ui, value: &mut bool) -> egui::Response {
-        let font = egui::TextStyle::Body.resolve(ui.style());
-        let text_height = ui
-            .painter()
-            .layout_no_wrap(
-                "Včetně podsložek".to_owned(),
-                font,
-                ui.visuals().text_color(),
-            )
-            .size()
-            .y;
-        let height = text_height.max(ui.spacing().icon_width).max(28.0);
+    fn recursive_checkbox(ui: &mut egui::Ui, value: &mut bool, width: f32) -> egui::Response {
+        let galley = ui.painter().layout_no_wrap(
+            "Včetně podsložek".to_owned(),
+            egui::TextStyle::Body.resolve(ui.style()),
+            ui.visuals().text_color(),
+        );
+        let height = galley.size().y.max(ui.spacing().icon_width).max(28.0);
         ui.allocate_ui_with_layout(
-            egui::vec2(ui.available_width(), height),
+            egui::vec2(width, height),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.set_min_height(height);
-                let checkbox = ui.add(egui::Checkbox::new(value, ""));
-                let text = ui.add(egui::Label::new("Včetně podsložek").sense(egui::Sense::click()));
+                let checkbox = ui.add(egui::Checkbox::without_text(value));
+                let (text_rect, text) = ui.allocate_exact_size(galley.size(), egui::Sense::click());
+                // Align the actual glyph ink with the checkbox, not the font's line box.
+                let text_pos = egui::pos2(
+                    text_rect.left(),
+                    checkbox.rect.center().y - galley.mesh_bounds.center().y,
+                );
+                ui.painter()
+                    .galley(text_pos, galley.clone(), ui.visuals().text_color());
                 #[cfg(test)]
                 ui.ctx().data_mut(|d| {
                     d.insert_temp(
                         egui::Id::unique("recursive-checkbox-test-rects"),
-                        (checkbox.rect, text.rect),
+                        (
+                            checkbox.rect,
+                            galley.mesh_bounds.translate(text_pos.to_vec2()),
+                        ),
                     )
                 });
                 checkbox.widget_info(|| {
@@ -980,13 +1007,44 @@ impl FolderTree {
                         "Včetně podsložek",
                     )
                 });
+                let mut response = checkbox.union(text.clone());
                 if text.clicked() {
                     *value = !*value;
+                    response.mark_changed();
                 }
-                checkbox.union(text)
+                response
             },
         )
         .inner
+    }
+
+    fn parent_button(ui: &mut egui::Ui) -> egui::Response {
+        let label = "Nadřazená složka";
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(32.0, 28.0), egui::Sense::click());
+        response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
+        #[cfg(test)]
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::unique("folder-parent-test-rect"), rect));
+        if response.hovered() || response.has_focus() {
+            ui.painter()
+                .rect_filled(rect, 6.0, ui.visuals().widgets.hovered.bg_fill);
+        }
+        let c = rect.center();
+        let stroke = egui::Stroke::new(1.6, ui.visuals().text_color());
+        ui.painter().line_segment(
+            [c + egui::vec2(0.0, 6.0), c + egui::vec2(0.0, -6.0)],
+            stroke,
+        );
+        ui.painter().add(egui::Shape::line(
+            vec![
+                c + egui::vec2(-5.0, -1.0),
+                c + egui::vec2(0.0, -6.0),
+                c + egui::vec2(5.0, -1.0),
+            ],
+            stroke,
+        ));
+        response.on_hover_text(label)
     }
 
     fn header_icon(ui: &mut egui::Ui, search: bool, label: &str) -> egui::Response {
@@ -1362,6 +1420,17 @@ mod tests {
             assert!(
                 (checkbox.center().y - label.center().y).abs() <= 1.0,
                 "font {size}: checkbox {checkbox:?} label {label:?}"
+            );
+            let parent = ctx
+                .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("folder-parent-test-rect")))
+                .unwrap();
+            assert!(
+                label.right() <= parent.left() && parent.right() <= 290.0,
+                "font {size}: label {label:?} parent {parent:?}"
+            );
+            assert!(
+                (parent.center().y - checkbox.center().y).abs() <= 1.0,
+                "font {size}: checkbox {checkbox:?} parent {parent:?}"
             );
         }
     }
