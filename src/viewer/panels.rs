@@ -369,6 +369,9 @@ impl Viewer {
                         }
                     });
             });
+        // The gallery and transport dock are also foreground Areas. Their
+        // creation/click order must never cover this panel or intercept its footer.
+        ctx.move_to_top(panel.response.layer_id);
         if close {
             self.dialog = Dialog::None;
             self.pin.clear();

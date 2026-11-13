@@ -251,7 +251,7 @@ impl FolderTree {
                             Some(root) => {
                                 if let Some(parent) =
                                     root.parent().filter(|p| !p.as_os_str().is_empty())
-                                    && ui.button("↑ Nadřazená složka").clicked()
+                                    && ui.button("Nadřazená složka").clicked()
                                 {
                                     self.root = Some(parent.to_path_buf());
                                     self.expanded.insert(parent.to_path_buf());

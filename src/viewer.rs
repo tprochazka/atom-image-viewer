@@ -3842,7 +3842,8 @@ mod tests {
             );
             for dialog in [Dialog::Settings, Dialog::Slideshow] {
                 app.dialog = dialog;
-                for _ in 0..3 {
+                for frame in 0..3 {
+                    let mut footer = egui::Pos2::ZERO;
                     let mut output = ctx.run_ui(
                         egui::RawInput {
                             screen_rect: Some(egui::Rect::from_min_size(
@@ -3852,7 +3853,15 @@ mod tests {
                             ..Default::default()
                         },
                         |ui| {
+                            let strip = egui::Area::new(egui::Id::unique("test-overlapping-strip"))
+                                .order(egui::Order::Foreground)
+                                .fixed_pos(egui::pos2(0.0, height - 150.0))
+                                .show(ui.ctx(), |ui| {
+                                    ui.set_min_size(egui::vec2(width, 150.0));
+                                });
+                            ui.ctx().move_to_top(strip.response.layer_id);
                             let panel = app.side_panel(ui.ctx());
+                            footer = egui::pos2(panel.center().x, panel.bottom() - 45.0);
                             assert!(panel.top() >= 71.0, "panel overlaps header: {panel:?}");
                             assert!(
                                 panel.bottom() <= height + 1.0,
@@ -3865,6 +3874,16 @@ mod tests {
                         },
                     );
                     output.textures_delta.clear();
+                    if frame > 0 {
+                        assert_eq!(
+                            ctx.layer_id_at(footer),
+                            Some(egui::LayerId::new(
+                                egui::Order::Foreground,
+                                egui::Id::unique("viewer-side-panel"),
+                            )),
+                            "filmstrip must not intercept the side-panel footer",
+                        );
+                    }
                 }
             }
         }
