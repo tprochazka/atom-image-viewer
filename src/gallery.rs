@@ -383,8 +383,91 @@ pub enum Context {
     Favorites,
     Slideshow,
 }
+#[derive(Clone, PartialEq, Eq)]
+struct GlowKey {
+    path: PathBuf,
+    occurrence: i64,
+    full: bool,
+}
+#[derive(Clone)]
+struct GlowSlot {
+    key: GlowKey,
+    rect: egui::Rect,
+    alpha: f32,
+}
+#[derive(Default)]
+struct GlowState {
+    candidate: Option<GlowKey>,
+    pointer: Option<egui::Pos2>,
+    since: f64,
+    keyboard: bool,
+    slots: Vec<GlowSlot>,
+}
+impl GlowState {
+    fn advance(
+        &mut self,
+        candidate: Option<(GlowKey, egui::Rect)>,
+        pointer: Option<egui::Pos2>,
+        now: f64,
+        dt: f32,
+        reduce_motion: bool,
+    ) -> bool {
+        let key = candidate.as_ref().map(|c| c.0.clone());
+        let moved = match (self.pointer, pointer) {
+            (Some(a), Some(b)) => a.distance_sq(b) > 0.01,
+            (None, None) => false,
+            _ => true,
+        };
+        if self.candidate != key || moved {
+            self.candidate = key.clone();
+            self.since = now;
+        }
+        self.pointer = pointer;
+        let ready = key.is_some() && now - self.since >= 0.12;
+        if ready
+            && let Some((key, rect)) = candidate.as_ref()
+            && !self.slots.iter().any(|s| &s.key == key)
+        {
+            if self.slots.len() == 2 {
+                self.slots.remove(0);
+            }
+            self.slots.push(GlowSlot {
+                key: key.clone(),
+                rect: *rect,
+                alpha: 0.0,
+            });
+        }
+        for slot in &mut self.slots {
+            let active = ready && key.as_ref() == Some(&slot.key);
+            slot.alpha = if reduce_motion {
+                if active { 1.0 } else { 0.0 }
+            } else if active {
+                (slot.alpha + dt / 0.16).min(1.0)
+            } else {
+                (slot.alpha - dt / 0.18).max(0.0)
+            };
+        }
+        self.slots
+            .retain(|s| s.alpha > 0.0 || (ready && key.as_ref() == Some(&s.key)));
+        (key.is_some() && !ready) || self.slots.iter().any(|s| s.alpha > 0.0 && s.alpha < 1.0)
+    }
+}
+
+fn glow_candidate(
+    keyboard: bool,
+    hover: Option<(GlowKey, egui::Rect)>,
+    focus: Option<(GlowKey, egui::Rect)>,
+) -> Option<(GlowKey, egui::Rect)> {
+    if keyboard { focus } else { hover }
+}
+
+fn glow_ring_alpha(alpha: f32, distance: f32) -> u8 {
+    (alpha * 150.0 * (-distance * distance / 18.0).exp()).round() as u8
+}
+
 pub struct State {
     folder_tree: Option<crate::folder_tree::FolderTree>,
+    folder_drag_start: Option<f32>,
     favorite_folders: Vec<PathBuf>,
     virtual_origin: u64,
     toolbar_focus: bool,
@@ -416,6 +499,7 @@ pub struct State {
     grid_opened: Option<std::time::Instant>,
     texture_sizes: std::collections::HashMap<PathBuf, u32>,
     texture_arrivals: std::collections::HashMap<PathBuf, std::time::Instant>,
+    glow: GlowState,
     selection_frame: Option<egui::Rect>,
     selection_content_origin: Option<(bool, egui::Pos2)>,
     selection_velocity: [egui::Vec2; 2],
@@ -445,6 +529,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             folder_tree: None,
+            folder_drag_start: None,
             favorite_folders: Vec::new(),
             virtual_origin: 0,
             toolbar_focus: false,
@@ -476,6 +561,7 @@ impl Default for State {
             grid_opened: None,
             texture_sizes: Default::default(),
             texture_arrivals: Default::default(),
+            glow: GlowState::default(),
             selection_frame: None,
             selection_content_origin: None,
             selection_velocity: [egui::Vec2::ZERO; 2],
@@ -557,6 +643,7 @@ impl State {
         self.texture_arrivals.clear();
         self.loading_since.clear();
         self.failed_thumbnails.clear();
+        self.glow = GlowState::default();
         self.selection_frame = None;
         self.selection_content_origin = None;
         self.selection_velocity = [egui::Vec2::ZERO; 2];
@@ -688,6 +775,7 @@ impl State {
         self.texture_arrivals.clear();
         self.loading_since.clear();
         self.failed_thumbnails.clear();
+        self.glow = GlowState::default();
         self.selection_frame = None;
         self.selection_content_origin = None;
         self.selection_velocity = [egui::Vec2::ZERO; 2];
@@ -770,6 +858,7 @@ impl State {
         self.texture_arrivals.clear();
         self.loading_since.clear();
         self.failed_thumbnails.clear();
+        self.glow = GlowState::default();
         self.selection_frame = None;
         self.selection_content_origin = None;
         self.selection_velocity = [egui::Vec2::ZERO; 2];
@@ -1025,6 +1114,7 @@ impl State {
                 .min(page.total.saturating_sub(1));
         }
         if self.selection != Some(index) {
+            self.glow.keyboard = true;
             self.selection = Some(index);
             self.focus_selection = true;
         }
@@ -1047,7 +1137,9 @@ impl State {
         std::mem::take(&mut self.toolbar_focus)
     }
     pub fn has_open_folder_tree(&self) -> bool {
-        self.context == Context::Folder && self.folder_tree.as_ref().is_some_and(|tree| tree.open)
+        self.expanded
+            && self.context == Context::Folder
+            && self.folder_tree.as_ref().is_some_and(|tree| tree.open)
     }
     pub fn close_folder_tree(&mut self) {
         if let Some(tree) = &mut self.folder_tree
@@ -1055,6 +1147,26 @@ impl State {
         {
             tree.open = false;
         }
+    }
+    pub fn toggle_folder_tree(
+        &mut self,
+        ctx: &egui::Context,
+        policy: &Arc<RwLock<PrivacySnapshot>>,
+    ) {
+        if self.context != Context::Folder {
+            return;
+        }
+        let tree = self.folder_tree.get_or_insert_with(|| {
+            crate::folder_tree::FolderTree::new(ctx.clone(), policy.clone())
+        });
+        tree.set_favorites(self.favorite_folders.clone());
+        tree.set_recursive(self.folder_recursive);
+        let opening = !self.expanded || !tree.open;
+        if opening {
+            tree.reset_width();
+        }
+        tree.open = opening;
+        self.expanded = true;
     }
     pub fn set_folder_options(&mut self, root: Option<PathBuf>, recursive: bool) {
         if let Some(root) = root {
@@ -1128,15 +1240,18 @@ impl State {
         bounds: egui::Rect,
         reduce_motion: bool,
     ) -> egui::Rect {
-        let drawer_width = self
-            .folder_tree
-            .as_ref()
-            .map_or(0.0, |tree| tree.visible_width(ctx, bounds, reduce_motion));
+        let drawer_width = if self.expanded {
+            self.folder_tree
+                .as_ref()
+                .map_or(0.0, |tree| tree.visible_width(ctx, bounds, reduce_motion))
+        } else {
+            0.0
+        };
         let hover = ctx.input(|i| {
             i.pointer.hover_pos().is_some_and(|p| {
                 p.x >= bounds.left() + drawer_width
                     && p.x <= bounds.left() + drawer_width + 38.0
-                    && if self.folder_tree.as_ref().is_some_and(|t| t.open) {
+                    && if self.expanded && self.folder_tree.as_ref().is_some_and(|t| t.open) {
                         (bounds.center().y - 48.0..=bounds.center().y + 48.0).contains(&p.y)
                     } else {
                         bounds.y_range().contains(p.y)
@@ -1149,6 +1264,7 @@ impl State {
             if reduce_motion { 0.0 } else { 0.14 },
         );
         let width = 10.0 + reveal * 24.0;
+        let tree_open = self.expanded && self.folder_tree.as_ref().is_some_and(|tree| tree.open);
         egui::Area::new(egui::Id::unique("folder-edge"))
             .order(egui::Order::Foreground)
             .constrain(false)
@@ -1158,9 +1274,9 @@ impl State {
             ))
             .show(ctx, |ui| {
                 let (rect, response) =
-                    ui.allocate_exact_size(egui::vec2(width, 96.0), egui::Sense::click());
+                    ui.allocate_exact_size(egui::vec2(width, 96.0), egui::Sense::click_and_drag());
                 response.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::Role::Button, true, "Strom složek")
+                    egui::WidgetInfo::labeled(egui::Role::Button, true, "Strom složek · Ctrl+B")
                 });
                 ui.painter().rect_filled(
                     rect,
@@ -1170,35 +1286,53 @@ impl State {
                         sw: 0,
                         se: 8,
                     },
-                    egui::Color32::from_rgb(30, 57, 61),
+                    crate::theme::card(ctx),
                 );
                 ui.painter().line_segment(
                     [
                         rect.center_top() + egui::vec2(0.0, 34.0),
                         rect.center_bottom() - egui::vec2(0.0, 34.0),
                     ],
-                    egui::Stroke::new(2.0, egui::Color32::from_rgb(103, 182, 179)),
+                    egui::Stroke::new(2.0, crate::theme::accent_text(ctx)),
                 );
                 if reveal > 0.3 {
                     let icon = egui::Rect::from_center_size(rect.center(), egui::vec2(18.0, 13.0));
                     ui.painter()
-                        .rect_filled(icon, 2, egui::Color32::from_rgb(132, 230, 214));
+                        .rect_filled(icon, 2, crate::theme::accent_text(ctx));
                     ui.painter().rect_filled(
                         egui::Rect::from_min_size(
                             icon.min - egui::vec2(0.0, 3.0),
                             egui::vec2(8.0, 5.0),
                         ),
                         2,
-                        egui::Color32::from_rgb(132, 230, 214),
+                        crate::theme::accent_text(ctx),
                     );
                 }
-                if response.on_hover_text("Složky a oblíbené složky").clicked() {
-                    let tree = self.folder_tree.get_or_insert_with(|| {
-                        crate::folder_tree::FolderTree::new(ctx.clone(), policy.clone())
-                    });
-                    tree.set_favorites(self.favorite_folders.clone());
-                    tree.set_recursive(self.folder_recursive);
-                    tree.open = !tree.open;
+                let response = response.on_hover_text(if tree_open {
+                    "Tažením změnit šířku · Ctrl+B"
+                } else {
+                    "Složky a oblíbené složky · Ctrl+B"
+                });
+                if tree_open {
+                    if response.hovered() || response.dragged() {
+                        ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                    }
+                    if response.drag_started() {
+                        self.folder_drag_start =
+                            self.folder_tree.as_ref().map(|tree| tree.width(bounds));
+                    }
+                    if response.dragged()
+                        && let Some(start) = self.folder_drag_start
+                        && let Some(tree) = &mut self.folder_tree
+                    {
+                        tree.resize_width(start + response.drag_delta().x, bounds);
+                    }
+                    if response.drag_stopped() {
+                        self.folder_drag_start = None;
+                    }
+                } else if response.clicked() {
+                    self.folder_drag_start = None;
+                    self.toggle_folder_tree(ctx, policy);
                 }
             });
         egui::Rect::from_min_max(
@@ -1232,8 +1366,9 @@ impl State {
                 .and_then(|p| p.parent())
                 .map(PathBuf::from)
         });
-        let bounds = if self.expanded && folder_mode {
-            self.folder_edge(ctx, policy, bounds, reduce_motion)
+        let bounds = if folder_mode {
+            let grid_bounds = self.folder_edge(ctx, policy, bounds, reduce_motion);
+            if self.expanded { grid_bounds } else { bounds }
         } else {
             bounds
         };
@@ -1303,6 +1438,9 @@ impl State {
                     .show(ui, |ui| {
                         ui.set_min_size(egui::vec2(width, height));
                         ui.set_max_size(egui::vec2(width, height));
+                        // The photo canvas stays black in either application
+                        // theme; its status text must stay readable on it.
+                        ui.visuals_mut().override_text_color=Some(egui::Color32::LIGHT_GRAY);
                         ui.interact(
                             egui::Rect::from_min_size(ui.min_rect().min, egui::vec2(width, height)),
                             egui::Id::unique("gallery-background"),
@@ -1310,6 +1448,7 @@ impl State {
                         );
                         if full {
                         ui.horizontal(|ui| {
+                            ui.add_space(GRID_PADDING);
                             let playback = self.is_playback() && (!full || self.playback_grid);
                             if playback {
                                 ui.label(if self.playback_grid { "Pořadí přehrávání · od aktuální fotografie" } else { "Pořadí přehrávání · minulost / další" });
@@ -1484,6 +1623,12 @@ impl State {
                                 );
                                 let mut selected_rect = None;
                                 let glow_slot=ui.painter().add(egui::Shape::Noop);
+                                let pointer = ctx.input(|i| i.pointer.hover_pos());
+                                let pointer_inside = pointer.is_some_and(|p| ui.clip_rect().contains(p));
+                                if ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO || i.pointer.any_pressed()) { self.glow.keyboard = false; }
+                                let mut hover_candidate = None;
+                                let mut focus_candidate = None;
+                                let mut visible_glow = Vec::new();
                                 for item in page
                                     .items
                                     .iter()
@@ -1559,17 +1704,25 @@ impl State {
                                             _ if full => "Po spuštění".to_owned(),
                                             _ => "Teď".to_owned(),
                                         };
-                                        let badge = egui::Rect::from_min_size(rect.left_top()+egui::vec2(4.0,4.0),egui::vec2(if full {90.0} else {38.0},22.0));
+                                        let badge_font=egui::FontId::proportional(crate::theme::font_size(ctx,13.0));
+                                        let label_size=ui.painter().layout_no_wrap(label.clone(),badge_font.clone(),egui::Color32::WHITE).size();
+                                        let badge = egui::Rect::from_min_size(rect.left_top()+egui::vec2(4.0,4.0),label_size+egui::vec2(12.0,8.0));
                                         ui.painter().rect_filled(badge,4.0,egui::Color32::from_black_alpha(220));
                                         ui.painter().text(
                                             badge.center(),
                                             egui::Align2::CENTER_CENTER,
                                             label,
-                                            egui::FontId::proportional(13.0),
+                                            badge_font,
                                             egui::Color32::WHITE,
                                         );
                                     }
-                                    if self.selection == Some(item.index) { selected_rect = Some(rect); }
+                                    let key = GlowKey { path: item.path.clone(), occurrence: if self.playback_grid || prepared { item.index as i64 - self.virtual_origin as i64 } else { item.index as i64 }, full };
+                                    if response.hovered() && ui.clip_rect().intersects(rect) { hover_candidate = Some((key.clone(), rect)); }
+                                    if self.selection == Some(item.index) {
+                                        selected_rect = Some(rect);
+                                        if response.has_focus() { focus_candidate = Some((key.clone(), rect)); }
+                                    }
+                                    visible_glow.push((key, rect));
                                     if response.clicked() && !self.playback_pending {
                                         self.selection = Some(item.index);
                                         chosen = Some(item.clone());
@@ -1578,6 +1731,24 @@ impl State {
                                         (cell.max_elem() * ctx.pixels_per_point()).ceil() as u32;
                                     batch.push((item.path.clone(), pixels.clamp(1, 512)));
                                 }
+                                for slot in &mut self.glow.slots {
+                                    if let Some((_, rect)) = visible_glow.iter().find(|(key, _)| *key == slot.key) { slot.rect = *rect; }
+                                }
+                                self.glow.slots.retain(|slot| visible_glow.iter().any(|(key, _)| *key == slot.key));
+                                let candidate = glow_candidate(self.glow.keyboard, hover_candidate, focus_candidate);
+                                let moving_pointer = if self.glow.keyboard { None } else if pointer_inside { pointer } else { None };
+                                let now = ctx.input(|i| i.time);
+                                let dt = ctx.input(|i| i.stable_dt).clamp(0.0, 0.05);
+                                if self.glow.advance(candidate, moving_pointer, now, dt, reduce_motion) { ctx.request_repaint_after(std::time::Duration::from_millis(16)); }
+                                let mut shapes = Vec::new();
+                                for slot in &self.glow.slots {
+                                    for ring in (1..=10).rev() {
+                                        let distance = ring as f32;
+                                        let alpha = glow_ring_alpha(slot.alpha, distance);
+                                        if alpha > 0 { shapes.push(egui::Shape::rect_stroke(slot.rect.expand(distance), 10.0 + distance, egui::Stroke::new(1.0, egui::Color32::from_white_alpha(alpha)), egui::StrokeKind::Middle)); }
+                                    }
+                                }
+                                ui.painter().set(glow_slot, egui::Shape::Vec(shapes));
                                 if let Some(target) = selected_rect {
                                     let dt = ctx.input(|i| i.stable_dt).clamp(0.0, 0.05);
                                     let old = match (self.selection_frame, self.selection_content_origin) {
@@ -1594,7 +1765,6 @@ impl State {
                                     let frame = egui::Rect::from_min_max(egui::pos2(min_x, min_y), egui::pos2(max_x, max_y));
                                     if frame != target || self.selection_velocity != [egui::Vec2::ZERO; 2] { ctx.request_repaint_after(std::time::Duration::from_millis(16)); }
                                     self.selection_frame = Some(frame);
-                                    ui.painter().set(glow_slot, egui::Shadow {offset:[0,1],blur:if full {28} else {16},spread:2,color:egui::Color32::from_white_alpha(120)}.as_shape(frame,10));
                                     ui.painter().rect_stroke(frame, 10.0, egui::Stroke::new(3.0, egui::Color32::from_black_alpha(180)), egui::StrokeKind::Inside);
                                     ui.painter().rect_stroke(frame.shrink(2.0), 8.0, egui::Stroke::new(1.5, egui::Color32::WHITE), egui::StrokeKind::Inside);
                                 } else { self.selection_frame = None; self.selection_content_origin = None; self.selection_velocity = [egui::Vec2::ZERO; 2]; }
@@ -1624,7 +1794,7 @@ impl State {
                 reduce_motion,
             );
         }
-        if full && folder_mode {
+        if folder_mode {
             ctx.move_to_top(egui::LayerId::new(
                 egui::Order::Foreground,
                 egui::Id::unique("folder-edge"),
@@ -1785,6 +1955,7 @@ mod tests {
         tree.open = true;
         let mut state = State {
             folder_tree: Some(tree),
+            expanded: true,
             ..State::default()
         };
         state.context = Context::Folder;
@@ -1793,6 +1964,101 @@ mod tests {
             state.context = context;
             assert!(!state.has_open_folder_tree());
         }
+        state.context = Context::Folder;
+        state.expanded = false;
+        assert!(!state.has_open_folder_tree());
+    }
+
+    #[test]
+    fn folder_edge_is_available_from_photo_and_opens_gallery_with_tree() {
+        let ctx = egui::Context::default();
+        let policy = Arc::new(unlocked());
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0));
+        let mut state = State::default();
+        let frame = |state: &mut State, events: Vec<egui::Event>| {
+            let mut painted = false;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    state.show(ui.ctx(), &policy, None, true, false, bounds, false);
+                    painted = ui.ctx().graphics_mut(|g| {
+                        g.get(egui::LayerId::new(
+                            egui::Order::Foreground,
+                            egui::Id::unique("folder-edge"),
+                        ))
+                        .is_some_and(|p| !p.is_empty())
+                    });
+                },
+            );
+            out.textures_delta.clear();
+            painted
+        };
+        assert!(frame(&mut state, vec![]));
+        assert!(!state.expanded);
+        frame(&mut state, vec![]);
+        let pos = egui::pos2(5.0, 350.0);
+        frame(
+            &mut state,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        frame(
+            &mut state,
+            vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(state.expanded);
+        assert!(state.has_open_folder_tree());
+        let at = egui::pos2(305.0, 350.0);
+        let press = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut state, vec![egui::Event::PointerMoved(at)]);
+        frame(&mut state, vec![press(at, true)]);
+        frame(&mut state, vec![press(at, false)]);
+        assert!(
+            state.has_open_folder_tree(),
+            "clicking an open handle must not close it"
+        );
+        frame(&mut state, vec![press(at, true)]);
+        let end = egui::pos2(385.0, 350.0);
+        frame(&mut state, vec![egui::Event::PointerMoved(end)]);
+        frame(&mut state, vec![press(end, false)]);
+        assert!((state.folder_tree.as_ref().unwrap().width(bounds) - 380.0).abs() < 1.0);
+        let at = egui::pos2(385.0, 350.0);
+        frame(
+            &mut state,
+            vec![egui::Event::PointerMoved(at), press(at, true)],
+        );
+        let end = egui::pos2(5.0, 350.0);
+        frame(&mut state, vec![egui::Event::PointerMoved(end)]);
+        frame(&mut state, vec![press(end, false)]);
+        assert!(
+            !state.has_open_folder_tree(),
+            "dragging to the edge closes the drawer"
+        );
+        state.toggle_folder_tree(&ctx, &policy);
+        assert!((state.folder_tree.as_ref().unwrap().width(bounds) - 300.0).abs() < 0.1);
+        state.context = Context::Favorites;
+        assert!(!frame(&mut state, vec![]));
     }
     use rusqlite::{Connection, params};
 
@@ -2588,6 +2854,110 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn glow_waits_for_stillness_and_fades_at_each_original_card() {
+        let mut glow = GlowState::default();
+        let a = GlowKey {
+            path: "a".into(),
+            occurrence: 0,
+            full: true,
+        };
+        let b = GlowKey {
+            path: "b".into(),
+            occurrence: 1,
+            full: true,
+        };
+        let ra = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(80.0, 80.0));
+        let rb = ra.translate(egui::vec2(100.0, 0.0));
+        let p = Some(egui::pos2(20.0, 20.0));
+        assert!(glow.advance(Some((a.clone(), ra)), p, 0.0, 0.016, false));
+        glow.advance(
+            Some((a.clone(), ra)),
+            Some(egui::pos2(21.0, 20.0)),
+            0.1,
+            0.016,
+            false,
+        );
+        glow.advance(
+            Some((a.clone(), ra)),
+            Some(egui::pos2(21.0, 20.0)),
+            0.19,
+            0.05,
+            false,
+        );
+        assert!(glow.slots.is_empty());
+        glow.advance(
+            Some((a.clone(), ra)),
+            Some(egui::pos2(21.0, 20.0)),
+            0.23,
+            0.05,
+            false,
+        );
+        assert_eq!(glow.slots[0].rect, ra);
+        glow.advance(
+            Some((b.clone(), rb)),
+            Some(egui::pos2(120.0, 20.0)),
+            0.24,
+            0.01,
+            false,
+        );
+        assert_eq!(glow.slots[0].rect, ra);
+        glow.advance(
+            Some((b, rb)),
+            Some(egui::pos2(120.0, 20.0)),
+            0.37,
+            0.05,
+            false,
+        );
+        assert_eq!(glow.slots.last().unwrap().rect, rb);
+        assert!(glow.slots.len() <= 2);
+        assert!(glow_ring_alpha(1.0, 1.0) > glow_ring_alpha(1.0, 8.0));
+        assert_eq!(glow_ring_alpha(0.0, 1.0), 0);
+        assert!(glow_ring_alpha(1.0, 1.0) >= 130);
+        assert!(glow_ring_alpha(1.0, 10.0) <= 1);
+        let mut reduced = GlowState::default();
+        reduced.advance(Some((a.clone(), ra)), p, 1.0, 0.01, true);
+        reduced.advance(Some((a, ra)), p, 1.13, 0.01, true);
+        assert_eq!(reduced.slots[0].alpha, 1.0);
+        reduced.advance(None, None, 1.14, 0.01, true);
+        assert!(reduced.slots.is_empty());
+    }
+
+    #[test]
+    fn glow_uses_focus_only_after_keyboard_navigation() {
+        let key = GlowKey {
+            path: "focus".into(),
+            occurrence: 0,
+            full: true,
+        };
+        let hovered = GlowKey {
+            path: "hover".into(),
+            occurrence: 1,
+            full: true,
+        };
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(50.0, 50.0));
+        assert!(glow_candidate(false, None, Some((key.clone(), rect))).is_none());
+        assert_eq!(
+            glow_candidate(true, Some((hovered, rect)), Some((key.clone(), rect)))
+                .unwrap()
+                .0
+                .path,
+            key.path
+        );
+        let mut state = GlowState::default();
+        let pointer = Some(egui::pos2(1.0, 1.0));
+        state.advance(Some((key.clone(), rect)), pointer, 0.0, 0.05, false);
+        state.advance(Some((key.clone(), rect)), pointer, 0.13, 0.05, false);
+        state.advance(
+            glow_candidate(false, None, Some((key, rect))),
+            None,
+            0.14,
+            0.18,
+            false,
+        );
+        assert!(state.slots.is_empty());
+    }
+
     #[test]
     fn selection_frame_tracks_content_scroll_and_still_animates_selection() {
         let old_origin = egui::pos2(-100.0, 10.0);

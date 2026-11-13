@@ -248,6 +248,19 @@ fn image_uv(image_rect: egui::Rect, clip: egui::Rect) -> egui::Rect {
 }
 
 impl Viewer {
+    pub(super) fn panel_glass_background(&self, ui: &egui::Ui, rect: egui::Rect) {
+        if self.config.glass_panels
+            && let Some(texture) = self.backdrop.texture()
+        {
+            egui::Image::new((texture, rect.size()))
+                .uv(image_uv(ui.ctx().content_rect(), rect))
+                .corner_radius(14)
+                .paint_at(ui, rect);
+        } else {
+            ui.painter()
+                .rect_filled(rect, 14, crate::theme::surface(ui.ctx()));
+        }
+    }
     pub(super) fn glass_background(&self, ui: &egui::Ui, rect: egui::Rect) {
         let painter = ui.painter().with_clip_rect(rect);
         if self.config.glass_panels {
@@ -274,9 +287,9 @@ impl Viewer {
                         .paint_at(ui, clip);
                 }
             }
-            painter.rect_filled(rect, 14, egui::Color32::from_black_alpha(175));
+            painter.rect_filled(rect, 14, crate::theme::glass_tint(ui.ctx()));
         } else {
-            painter.rect_filled(rect, 14, egui::Color32::from_rgb(24, 24, 26));
+            painter.rect_filled(rect, 14, crate::theme::surface(ui.ctx()));
         }
     }
 }

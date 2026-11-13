@@ -94,6 +94,7 @@ fn search_folders(
 }
 pub struct FolderTree {
     pub open: bool,
+    width: f32,
     root: Option<PathBuf>,
     current: Option<PathBuf>,
     denied: HashSet<PathBuf>,
@@ -212,6 +213,7 @@ impl FolderTree {
         });
         Self {
             open: false,
+            width: 300.0,
             root: None,
             current: None,
             denied: HashSet::new(),
@@ -494,6 +496,19 @@ impl FolderTree {
     pub fn take_favorites_change(&mut self) -> Option<Vec<PathBuf>> {
         self.favorites_change.take()
     }
+    pub fn reset_width(&mut self) {
+        self.width = 300.0;
+    }
+    pub fn width(&self, bounds: egui::Rect) -> f32 {
+        self.width.min((bounds.width() - 160.0).max(0.0))
+    }
+    pub fn resize_width(&mut self, requested: f32, bounds: egui::Rect) {
+        if requested <= 8.0 {
+            self.open = false;
+        } else {
+            self.width = requested.min((bounds.width() - 160.0).max(0.0));
+        }
+    }
     pub fn visible_width(
         &self,
         ctx: &egui::Context,
@@ -508,7 +523,7 @@ impl FolderTree {
         if animation > 0.0 && animation < 1.0 {
             ctx.request_repaint();
         }
-        300.0_f32.min(bounds.width().max(0.0)) * animation
+        self.width(bounds) * animation
     }
     pub fn show(
         &mut self,
@@ -589,15 +604,20 @@ impl FolderTree {
         {
             self.request(root.clone());
         }
-        let width = 300.0_f32.min(bounds.width().max(0.0));
+        let width = self.width(bounds);
         egui::Area::new(egui::Id::unique("folder-drawer"))
             .order(egui::Order::Foreground)
             .fixed_pos(bounds.left_top() + egui::vec2(visible - width, 0.0))
             .constrain(false)
             .show(ctx, |ui| {
-                ui.set_clip_rect(ui.clip_rect().intersect(bounds));
+                ui.set_clip_rect(ui.clip_rect().intersect(bounds).intersect(
+                    egui::Rect::from_min_max(
+                        bounds.min,
+                        egui::pos2(bounds.left() + visible, bounds.bottom()),
+                    ),
+                ));
                 egui::Frame::new()
-                    .fill(egui::Color32::from_rgb(29, 35, 38))
+                    .fill(crate::theme::surface(ui.ctx()))
                     .inner_margin(10)
                     .show(ui, |ui| {
                         ui.set_min_size(egui::vec2(
@@ -608,42 +628,81 @@ impl FolderTree {
                             (width - 20.0).max(0.0),
                             (bounds.height() - 20.0).max(0.0),
                         ));
-                        ui.horizontal(|ui| {
-                            let tabs_width = (ui.available_width() - 40.0).max(0.0);
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(tabs_width, 32.0),
-                                egui::Layout::left_to_right(egui::Align::Center),
-                                |ui| {
-                                    if ui
-                                        .selectable_label(!self.show_favorites, "Složky")
-                                        .clicked()
-                                        && self.show_favorites
-                                    {
-                                        self.show_favorites = false;
-                                        self.schedule_search();
-                                    }
-                                    if ui
-                                        .selectable_label(self.show_favorites, "Oblíbené")
-                                        .clicked()
-                                        && !self.show_favorites
-                                    {
-                                        self.show_favorites = true;
-                                        self.schedule_search();
-                                    }
-                                    if Self::header_icon(ui, true, "Hledat složku · /").clicked()
-                                    {
-                                        self.search_open = true;
-                                        self.search_focus = true;
-                                    }
-                                    if Self::header_icon(ui, false, "Obnovit").clicked() {
-                                        self.reset();
-                                    }
-                                },
-                            );
-                            if Self::close_button(ui).clicked() {
-                                self.open = false;
-                            }
-                        });
+                        let header_height =
+                            (egui::TextStyle::Button.resolve(ui.style()).size + 8.0).max(32.0);
+                        let (header_rect, _) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), header_height),
+                            egui::Sense::hover(),
+                        );
+                        let close_rect = egui::Rect::from_min_size(
+                            egui::pos2(header_rect.right() - 32.0, header_rect.center().y - 16.0),
+                            egui::vec2(32.0, 32.0),
+                        );
+                        let tabs_rect = egui::Rect::from_min_max(
+                            header_rect.min,
+                            egui::pos2(
+                                (close_rect.left() - 4.0).max(header_rect.left()),
+                                header_rect.bottom(),
+                            ),
+                        );
+                        ui.scope_builder(
+                            egui::UiBuilder::new()
+                                .max_rect(tabs_rect)
+                                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                            |ui| {
+                                ui.set_clip_rect(ui.clip_rect().intersect(tabs_rect));
+                                egui::ScrollArea::horizontal()
+                                    .id_salt("folder-header-scroll")
+                                    .auto_shrink([false, true])
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            if ui
+                                                .selectable_label(!self.show_favorites, "Složky")
+                                                .clicked()
+                                                && self.show_favorites
+                                            {
+                                                self.show_favorites = false;
+                                                self.schedule_search();
+                                            }
+                                            if ui
+                                                .selectable_label(self.show_favorites, "Oblíbené")
+                                                .clicked()
+                                                && !self.show_favorites
+                                            {
+                                                self.show_favorites = true;
+                                                self.schedule_search();
+                                            }
+                                            if Self::header_icon(ui, true, "Hledat složku · /")
+                                                .clicked()
+                                            {
+                                                self.search_open = true;
+                                                self.search_focus = true;
+                                            }
+                                            if Self::header_icon(ui, false, "Obnovit").clicked() {
+                                                self.reset();
+                                            }
+                                        });
+                                    });
+                            },
+                        );
+                        ui.scope_builder(
+                            egui::UiBuilder::new()
+                                .max_rect(close_rect)
+                                .layout(egui::Layout::top_down(egui::Align::Min)),
+                            |ui| {
+                                let close = Self::close_button(ui);
+                                #[cfg(test)]
+                                ui.ctx().data_mut(|d| {
+                                    d.insert_temp(
+                                        egui::Id::unique("folder-close-test-rect"),
+                                        close.rect,
+                                    )
+                                });
+                                if close.clicked() {
+                                    self.open = false;
+                                }
+                            },
+                        );
                         if self.search_open {
                             ui.horizontal(|ui| {
                                 let width = (ui.available_width() - 110.0).max(20.0);
@@ -885,8 +944,11 @@ impl FolderTree {
     }
     fn folder_row(&mut self, ui: &mut egui::Ui, path: &Path, depth: usize, tree: bool) {
         let expanded = self.expanded.contains(path);
-        let (rect, response) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::click());
+        let row_height = (egui::TextStyle::Body.resolve(ui.style()).size + 6.0).max(28.0);
+        let (rect, response) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), row_height),
+            egui::Sense::click(),
+        );
         let selected = self.current.as_deref() == Some(path);
         let search_hit = self.search_results.contains(&path.to_path_buf());
         let active_hit = self
@@ -895,25 +957,19 @@ impl FolderTree {
             .is_some_and(|p| p == path);
         if selected || active_hit || response.hovered() {
             let fill = if selected {
-                egui::Color32::from_rgb(38, 91, 94)
+                crate::theme::accent(ui.ctx())
             } else if active_hit {
-                egui::Color32::from_rgb(77, 72, 40)
+                ui.visuals().widgets.hovered.bg_fill
             } else {
                 ui.visuals().widgets.hovered.weak_bg_fill
             };
             ui.painter().rect_filled(rect, 5.0, fill);
         }
         let indent = depth.min(12) as f32 * 14.0;
-        let line_stroke = egui::Stroke::new(1.0, egui::Color32::from_gray(95));
-        for level in 0..depth.min(12) {
-            let x = rect.left() + level as f32 * 14.0 + 7.0;
-            ui.painter().line_segment(
-                [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-                line_stroke,
-            );
-        }
-        let arrow =
-            egui::Rect::from_min_size(rect.min + egui::vec2(indent, 0.0), egui::vec2(20.0, 28.0));
+        let arrow = egui::Rect::from_min_size(
+            rect.min + egui::vec2(indent, 0.0),
+            egui::vec2(20.0, row_height),
+        );
         let mut arrow_clicked = false;
         if tree {
             let ar = ui.interact(
@@ -969,8 +1025,10 @@ impl FolderTree {
             egui::Align2::LEFT_CENTER,
             name,
             egui::TextStyle::Body.resolve(ui.style()),
-            if search_hit {
-                egui::Color32::from_rgb(255, 220, 115)
+            if selected {
+                crate::theme::on_accent(ui.ctx())
+            } else if search_hit {
+                crate::theme::accent_text(ui.ctx())
             } else {
                 ui.visuals().text_color()
             },
@@ -1100,6 +1158,50 @@ mod tests {
         output.textures_delta.clear();
         assert_eq!(tree.search_query, "/");
     }
+    #[test]
+    fn close_button_stays_at_drawer_right_edge_for_large_fonts() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            unlocked: true,
+            folders: vec![],
+        }));
+        let mut tree = FolderTree::new(ctx.clone(), policy.clone());
+        tree.open = true;
+        let bounds = egui::Rect::from_min_max(egui::pos2(0.0, 48.0), egui::pos2(760.0, 700.0));
+        for size in [14.0, 24.0] {
+            ctx.all_styles_mut(|style| {
+                for font in style.text_styles.values_mut() {
+                    font.size = size;
+                }
+            });
+            for _ in 0..2 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(760.0, 700.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| tree.show(ui.ctx(), &policy, Some(dir.path()), bounds, true),
+                );
+                output.textures_delta.clear();
+            }
+            let close = ctx
+                .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("folder-close-test-rect")))
+                .unwrap();
+            assert!(
+                (close.right() - 290.0).abs() < 0.1,
+                "font {size}: {close:?}"
+            );
+            assert!(
+                (close.center().x - 274.0).abs() < 0.1,
+                "font {size}: {close:?}"
+            );
+        }
+    }
+
     #[test]
     fn tabs_and_search_controls_remain_inside_header() {
         let dir = tempfile::tempdir().unwrap();

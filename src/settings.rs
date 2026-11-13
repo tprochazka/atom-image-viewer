@@ -52,12 +52,41 @@ impl RendererPreference {
     }
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThemeMode {
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PaletteSource {
+    #[default]
+    System,
+    Custom,
+}
+fn deserialize_font_size<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<f32, D::Error> {
+    let value = f32::deserialize(deserializer)?;
+    Ok(if value.is_finite() {
+        value.clamp(11.0, 24.0)
+    } else {
+        14.0
+    })
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(default)]
 pub struct Settings {
     pub renderer: RendererPreference,
     pub fullscreen: bool,
     pub ui_zoom: f32,
+    pub theme_mode: ThemeMode,
+    pub palette_source: PaletteSource,
+    pub base_color: [u8; 3],
+    #[serde(deserialize_with = "deserialize_font_size")]
+    pub font_size: f32,
     pub animate_opening: bool,
     pub transition_style: crate::motion::TransitionStyle,
     pub transition_ms: u32,
@@ -85,6 +114,10 @@ impl Default for Settings {
             renderer: RendererPreference::Auto,
             fullscreen: true,
             ui_zoom: 1.0,
+            theme_mode: ThemeMode::System,
+            palette_source: PaletteSource::System,
+            base_color: [40, 170, 180],
+            font_size: 14.0,
             animate_opening: true,
             transition_style: Default::default(),
             transition_ms: 250,
@@ -434,6 +467,27 @@ fn copy_noclobber(destination: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn theme_defaults_migrate_and_custom_settings_round_trip() {
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.theme_mode, ThemeMode::System);
+        assert_eq!(old.palette_source, PaletteSource::System);
+        assert_eq!(old.base_color, [40, 170, 180]);
+        assert_eq!(old.font_size, 14.0);
+        let mut settings = old;
+        settings.theme_mode = ThemeMode::Dark;
+        settings.palette_source = PaletteSource::Custom;
+        settings.base_color = [5, 17, 254];
+        settings.font_size = 21.0;
+        let restored: Settings =
+            serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert_eq!(restored.theme_mode, ThemeMode::Dark);
+        assert_eq!(restored.palette_source, PaletteSource::Custom);
+        assert_eq!(restored.base_color, [5, 17, 254]);
+        assert_eq!(restored.font_size, 21.0);
+        let clamped: Settings = serde_json::from_str(r#"{"font_size":100}"#).unwrap();
+        assert_eq!(clamped.font_size, 24.0);
+    }
     #[test]
     fn open_with_recent_defaults_round_trips_and_is_bounded_mru() {
         let mut settings: super::Settings = serde_json::from_str(r#"{"ui_zoom":1.2}"#).unwrap();

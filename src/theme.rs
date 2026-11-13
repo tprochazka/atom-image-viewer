@@ -1,0 +1,301 @@
+use crate::settings::{PaletteSource, Settings, ThemeMode};
+use eframe::egui::{self, Color32};
+use std::{sync::mpsc, time::Duration};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SystemColors {
+    dark: bool,
+    accent: [u8; 3],
+}
+impl Default for SystemColors {
+    fn default() -> Self {
+        Self {
+            dark: true,
+            accent: [40, 170, 180],
+        }
+    }
+}
+#[derive(Clone, Copy, Debug)]
+struct Palette {
+    surface: Color32,
+    card: Color32,
+    tint: Color32,
+    accent: Color32,
+    accent_text: Color32,
+    on_accent: Color32,
+    font_size: f32,
+}
+impl Default for Palette {
+    fn default() -> Self {
+        palette(true, [40, 170, 180], 14.0)
+    }
+}
+fn luminance(c: Color32) -> f32 {
+    fn channel(x: u8) -> f32 {
+        let x = x as f32 / 255.0;
+        if x <= 0.04045 {
+            x / 12.92
+        } else {
+            ((x + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    0.2126 * channel(c.r()) + 0.7152 * channel(c.g()) + 0.0722 * channel(c.b())
+}
+fn contrast(a: Color32, b: Color32) -> f32 {
+    let a = luminance(a);
+    let b = luminance(b);
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+fn foreground(bg: Color32) -> Color32 {
+    if contrast(bg, Color32::BLACK) >= contrast(bg, Color32::WHITE) {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    }
+}
+fn blend(a: Color32, b: Color32, t: f32) -> Color32 {
+    let mix = |x: u8, y: u8| (x as f32 * (1.0 - t) + y as f32 * t).round() as u8;
+    Color32::from_rgb(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
+}
+fn palette(dark: bool, base: [u8; 3], size: f32) -> Palette {
+    let accent = Color32::from_rgb(base[0], base[1], base[2]);
+    let (surface, card) = if dark {
+        (
+            blend(Color32::from_gray(25), accent, 0.025),
+            blend(Color32::from_gray(40), accent, 0.04),
+        )
+    } else {
+        (
+            blend(Color32::from_gray(248), accent, 0.02),
+            blend(Color32::from_gray(235), accent, 0.035),
+        )
+    };
+    let readable = foreground(surface);
+    let accent_text = (0..=40)
+        .map(|i| blend(accent, readable, i as f32 / 40.0))
+        .find(|c| contrast(*c, surface) >= 4.5 && contrast(*c, card) >= 4.5)
+        .unwrap_or(readable);
+    Palette {
+        surface,
+        card,
+        tint: Color32::from_rgba_unmultiplied(
+            surface.r(),
+            surface.g(),
+            surface.b(),
+            if dark { 175 } else { 220 },
+        ),
+        accent,
+        accent_text,
+        on_accent: foreground(accent),
+        font_size: if size.is_finite() {
+            size.clamp(11.0, 24.0)
+        } else {
+            14.0
+        },
+    }
+}
+fn palette_id() -> egui::Id {
+    egui::Id::unique("atom-theme-palette")
+}
+fn current(ctx: &egui::Context) -> Palette {
+    ctx.data_mut(|data| data.get_temp::<Palette>(palette_id()))
+        .unwrap_or_default()
+}
+pub fn font_size(ctx: &egui::Context, base: f32) -> f32 {
+    base * current(ctx).font_size / 14.0
+}
+pub fn surface(ctx: &egui::Context) -> Color32 {
+    current(ctx).surface
+}
+pub fn card(ctx: &egui::Context) -> Color32 {
+    current(ctx).card
+}
+pub fn glass_tint(ctx: &egui::Context) -> Color32 {
+    current(ctx).tint
+}
+pub fn accent(ctx: &egui::Context) -> Color32 {
+    current(ctx).accent
+}
+pub fn accent_text(ctx: &egui::Context) -> Color32 {
+    current(ctx).accent_text
+}
+pub fn on_accent(ctx: &egui::Context) -> Color32 {
+    current(ctx).on_accent
+}
+
+#[derive(Default)]
+pub struct ThemeState {
+    system: SystemColors,
+    last: Option<(bool, [u8; 3], u32)>,
+    worker: Option<(mpsc::Sender<()>, mpsc::Receiver<SystemColors>)>,
+}
+impl ThemeState {
+    pub fn update(&mut self, ctx: &egui::Context, settings: &Settings, allow_system_read: bool) {
+        if allow_system_read && self.worker.is_none() {
+            let (stop_tx, stop_rx) = mpsc::channel();
+            let (tx, rx) = mpsc::channel();
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                loop {
+                    if let Some(colors) = read_system() {
+                        if tx.send(colors).is_err() {
+                            break;
+                        }
+                        ctx.request_repaint();
+                    }
+                    match stop_rx.recv_timeout(Duration::from_secs(4)) {
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                        _ => break,
+                    }
+                }
+            });
+            self.worker = Some((stop_tx, rx));
+        }
+        if let Some((_, rx)) = &self.worker {
+            while let Ok(colors) = rx.try_recv() {
+                self.system = colors;
+            }
+        }
+        let dark = match settings.theme_mode {
+            ThemeMode::System => self.system.dark,
+            ThemeMode::Dark => true,
+            ThemeMode::Light => false,
+        };
+        let base = match settings.palette_source {
+            PaletteSource::System => self.system.accent,
+            PaletteSource::Custom => settings.base_color,
+        };
+        let size = if settings.font_size.is_finite() {
+            settings.font_size.clamp(11.0, 24.0)
+        } else {
+            14.0
+        };
+        let key = (dark, base, size.to_bits());
+        if self.last == Some(key) {
+            return;
+        }
+        self.last = Some(key);
+        let palette = palette(dark, base, size);
+        let text = foreground(palette.surface);
+        let mut visuals = if dark {
+            egui::Visuals::dark()
+        } else {
+            egui::Visuals::light()
+        };
+        visuals.override_text_color = Some(text);
+        visuals.panel_fill = palette.surface;
+        visuals.window_fill = palette.surface;
+        visuals.extreme_bg_color = palette.surface;
+        visuals.faint_bg_color = palette.card;
+        visuals.widgets.noninteractive.bg_fill = palette.card;
+        visuals.widgets.inactive.bg_fill = palette.card;
+        visuals.widgets.hovered.bg_fill = blend(palette.card, palette.accent, 0.12);
+        visuals.widgets.active.bg_fill = blend(palette.card, palette.accent, 0.2);
+        visuals.selection.bg_fill = palette.accent;
+        visuals.selection.stroke.color = palette.on_accent;
+        ctx.set_theme(if dark {
+            egui::ThemePreference::Dark
+        } else {
+            egui::ThemePreference::Light
+        });
+        ctx.set_visuals(visuals);
+        ctx.all_styles_mut(|style| {
+            style.text_styles = egui::Style::default().text_styles;
+            for font in style.text_styles.values_mut() {
+                font.size *= size / 14.0;
+            }
+        });
+        ctx.data_mut(|data| data.insert_temp(palette_id(), palette));
+        ctx.request_repaint();
+    }
+}
+
+#[cfg(windows)]
+fn read_system() -> Option<SystemColors> {
+    use windows::{
+        UI::ViewManagement::{UIColorType, UISettings},
+        Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize},
+    };
+    unsafe {
+        RoInitialize(RO_INIT_MULTITHREADED).ok()?;
+    }
+    struct Apartment;
+    impl Drop for Apartment {
+        fn drop(&mut self) {
+            unsafe {
+                RoUninitialize();
+            }
+        }
+    }
+    let _apartment = Apartment;
+    let ui = UISettings::new().ok()?;
+    let bg = ui.GetColorValue(UIColorType::Background).ok()?;
+    let fg = ui.GetColorValue(UIColorType::Foreground).ok()?;
+    let accent = ui.GetColorValue(UIColorType::Accent).ok()?;
+    Some(SystemColors {
+        dark: luminance(Color32::from_rgb(bg.R, bg.G, bg.B))
+            < luminance(Color32::from_rgb(fg.R, fg.G, fg.B)),
+        accent: [accent.R, accent.G, accent.B],
+    })
+}
+#[cfg(not(windows))]
+fn read_system() -> Option<SystemColors> {
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn palette_text_contrast_covers_extreme_colors() {
+        for dark in [false, true] {
+            for base in [
+                [0, 0, 0],
+                [255, 255, 255],
+                [255, 0, 0],
+                [0, 255, 0],
+                [0, 0, 255],
+                [40, 170, 180],
+            ] {
+                let p = palette(dark, base, 14.0);
+                assert!(contrast(p.accent, p.on_accent) >= 4.5);
+                let text = foreground(p.surface);
+                assert!(contrast(text, p.surface) >= 4.5 && contrast(text, p.card) >= 4.5);
+                assert!(
+                    contrast(p.accent_text, p.surface) >= 4.5
+                        && contrast(p.accent_text, p.card) >= 4.5
+                );
+            }
+        }
+    }
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires Windows UISettings runtime"]
+    fn reads_windows_system_colors() {
+        assert!(std::thread::spawn(read_system).join().unwrap().is_some());
+    }
+    #[test]
+    fn theme_update_is_idempotent_and_font_size_is_independent() {
+        let ctx = egui::Context::default();
+        let mut state = ThemeState::default();
+        let mut settings = Settings {
+            theme_mode: ThemeMode::Light,
+            palette_source: PaletteSource::Custom,
+            base_color: [255, 0, 0],
+            font_size: 20.0,
+            ui_zoom: 1.7,
+            ..Settings::default()
+        };
+        state.update(&ctx, &settings, false);
+        assert_eq!(ctx.theme(), egui::Theme::Light);
+        assert_eq!(font_size(&ctx, 14.0), 20.0);
+        assert_eq!(accent(&ctx), Color32::RED);
+        let before = ctx.style_of(egui::Theme::Light).text_styles.clone();
+        state.update(&ctx, &settings, false);
+        assert_eq!(ctx.style_of(egui::Theme::Light).text_styles, before);
+        settings.font_size = 99.0;
+        state.update(&ctx, &settings, false);
+        assert_eq!(font_size(&ctx, 14.0), 24.0);
+        assert!(state.worker.is_none());
+    }
+}

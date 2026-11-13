@@ -1,6 +1,5 @@
 use super::*;
 
-const ACCENT: Color32 = Color32::from_rgb(139, 239, 229);
 pub(super) const HEADER: f32 = 48.0;
 
 pub(super) enum Icon {
@@ -35,7 +34,7 @@ pub(super) fn icon_button(
     help: &str,
     selected: bool,
 ) -> egui::Response {
-    let font = egui::FontId::proportional(13.0);
+    let font = egui::FontId::proportional(crate::theme::font_size(ui.ctx(), 13.0));
     let text =
         ui.painter()
             .layout_no_wrap(label.to_owned(), font.clone(), ui.visuals().text_color());
@@ -45,14 +44,19 @@ pub(super) fn icon_button(
         } else {
             text.size().x + 5.0
         };
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 32.0), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(width, (font.size + 8.0).max(32.0)),
+        egui::Sense::click(),
+    );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), help));
     let visuals = ui.style().interact(&response);
     ui.painter().rect_filled(
         rect,
         8.0,
-        if selected {
-            Color32::from_rgb(28, 78, 81)
+        if selected && matches!(icon, Icon::Star) {
+            Color32::from_rgb(54, 46, 24)
+        } else if selected {
+            crate::theme::accent(ui.ctx())
         } else {
             visuals.weak_bg_fill
         },
@@ -61,14 +65,14 @@ pub(super) fn icon_button(
         ui.painter().rect_stroke(
             rect.shrink(1.0),
             8.0,
-            egui::Stroke::new(1.5, ACCENT),
+            egui::Stroke::new(1.5, crate::theme::accent_text(ui.ctx())),
             egui::StrokeKind::Inside,
         );
     }
     let color = if selected && matches!(icon, Icon::Star) {
         Color32::from_rgb(255, 208, 64)
     } else if selected {
-        ACCENT
+        crate::theme::on_accent(ui.ctx())
     } else {
         ui.visuals().text_color()
     };
@@ -450,6 +454,13 @@ fn caption_button(ui: &mut egui::Ui, icon: CaptionIcon, help: &str) -> egui::Res
     response.on_hover_text(help)
 }
 
+fn fullscreen_header_width(ctx: &egui::Context, rect: egui::Rect) -> f32 {
+    let measured = ctx
+        .data_mut(|data| data.get_temp::<f32>(egui::Id::unique("fullscreen-header-content-width")))
+        .unwrap_or(760.0);
+    measured.min((rect.width() - 24.0).max(0.0))
+}
+
 impl Viewer {
     pub(super) fn choose_collection(&mut self, context: crate::gallery::Context) {
         self.ui_collection = context;
@@ -539,7 +550,7 @@ impl Viewer {
                 },
             egui::vec2(
                 if full {
-                    (rect.width() - 24.0).min(620.0)
+                    fullscreen_header_width(ctx, rect)
                 } else {
                     rect.width()
                 },
@@ -568,121 +579,152 @@ impl Viewer {
                 egui::Frame::new().inner_margin(6).show(ui, |ui| {
                     ui.set_min_width(header.width() - 12.0);
                     ui.horizontal_centered(|ui| {
-                        if !full {
-                            app_icon(ui);
-                            ui.label(RichText::new("ATomImageViewer").size(12.0));
-                            ui.add_space(8.0);
-                        }
-                        if controls {
-                            let compact = header.width() < 820.0;
-                            for (kind, icon, label, short) in [
-                                (
-                                    crate::gallery::Context::Folder,
-                                    Icon::Folder,
-                                    "Aktivní složka",
-                                    "Složka",
-                                ),
-                                (
-                                    crate::gallery::Context::Favorites,
-                                    Icon::Star,
-                                    "Oblíbené",
-                                    "Oblíbené",
-                                ),
-                                (
-                                    crate::gallery::Context::Slideshow,
-                                    Icon::Slideshow,
-                                    "Slideshow",
-                                    "Slidy",
-                                ),
-                            ] {
-                                if icon_button(
-                                    ui,
-                                    icon,
-                                    if compact { short } else { label },
-                                    label,
-                                    self.ui_collection == kind,
-                                )
-                                .clicked()
-                                {
-                                    self.choose_collection(kind);
-                                }
-                            }
-                            let gallery_button = icon_button(
-                                ui,
-                                Icon::Grid,
-                                if compact { "" } else { "Galerie" },
-                                "Galerie · G",
-                                self.gallery.expanded,
-                            );
-                            if self.gallery.take_toolbar_focus() {
-                                gallery_button.request_focus();
-                            }
-                            if gallery_button.clicked() {
-                                if self.gallery.expanded {
-                                    self.gallery.expanded = false;
-                                    self.cancel_grid_selection();
-                                } else {
-                                    self.gallery_expand();
-                                }
-                            }
-                        }
-                        if controls {
-                            ui.add_space(12.0);
-                            if icon_button(
-                                ui,
-                                Icon::Sliders,
-                                "",
-                                "Nastavení",
-                                self.dialog == Dialog::Settings,
-                            )
-                            .clicked()
-                            {
-                                self.dialog = Dialog::Settings;
-                            }
-                            ui.menu_button("•••", |ui| {
-                                if ui.button("Otevřít obrázek… · Ctrl+O").clicked() {
-                                    self.pick(false, false);
-                                    ui.close();
-                                }
-                                if ui.button("Otevřít složku… · Ctrl+Shift+O").clicked() {
-                                    self.pick(true, false);
-                                    ui.close();
-                                }
-                                ui.separator();
-                                if ui.button("Nastavení").clicked() {
-                                    self.dialog = Dialog::Settings;
-                                    ui.close();
-                                }
-                                if ui.button("Ovládání · F1").clicked() {
-                                    self.dialog = Dialog::Help;
-                                    ui.close();
-                                }
-                                if ui
-                                    .button(if self.unlocked {
-                                        "Zamknout · Ctrl+L"
-                                    } else {
-                                        "Odemknout…"
-                                    })
-                                    .clicked()
-                                {
-                                    if self.unlocked {
-                                        self.lock();
-                                    } else {
-                                        self.dialog = Dialog::Unlock;
+                        let controls_width =
+                            (header.width() - 12.0 - if full { 0.0 } else { 150.0 }).max(0.0);
+                        egui::ScrollArea::horizontal()
+                            .id_salt("header-controls-scroll")
+                            .max_width(controls_width)
+                            .max_height(36.0)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                let content = ui.horizontal_centered(|ui| {
+                                    if !full {
+                                        app_icon(ui);
+                                        ui.label(
+                                            RichText::new("ATomImageViewer")
+                                                .size(crate::theme::font_size(ui.ctx(), 12.0)),
+                                        );
+                                        ui.add_space(8.0);
                                     }
-                                    ui.close();
-                                }
-                                if ui.button("Skrýt ovládání · H").clicked() {
-                                    self.overlay = false;
-                                    ui.close();
+                                    if controls {
+                                        let compact = header.width() < 820.0;
+                                        for (kind, icon, label, short) in [
+                                            (
+                                                crate::gallery::Context::Folder,
+                                                Icon::Folder,
+                                                "Aktivní složka",
+                                                "Složka",
+                                            ),
+                                            (
+                                                crate::gallery::Context::Favorites,
+                                                Icon::Star,
+                                                "Oblíbené",
+                                                "Oblíbené",
+                                            ),
+                                            (
+                                                crate::gallery::Context::Slideshow,
+                                                Icon::Slideshow,
+                                                "Slideshow",
+                                                "Slidy",
+                                            ),
+                                        ] {
+                                            if icon_button(
+                                                ui,
+                                                icon,
+                                                if compact { short } else { label },
+                                                label,
+                                                self.ui_collection == kind,
+                                            )
+                                            .clicked()
+                                            {
+                                                self.choose_collection(kind);
+                                            }
+                                        }
+                                        let gallery_button = icon_button(
+                                            ui,
+                                            Icon::Grid,
+                                            "Galerie",
+                                            "Galerie · G",
+                                            self.gallery.expanded,
+                                        );
+                                        if self.gallery.take_toolbar_focus() {
+                                            gallery_button.request_focus();
+                                        }
+                                        if gallery_button.clicked() {
+                                            if self.gallery.expanded {
+                                                self.gallery.expanded = false;
+                                                self.cancel_grid_selection();
+                                            } else {
+                                                self.gallery_expand();
+                                            }
+                                        }
+                                    }
+                                    if controls {
+                                        ui.add_space(12.0);
+                                        if icon_button(
+                                            ui,
+                                            Icon::Fullscreen,
+                                            "Celá obrazovka",
+                                            "Celá obrazovka · F11",
+                                            full,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.set_fullscreen(ctx, !full);
+                                        }
+                                        if icon_button(
+                                            ui,
+                                            Icon::Sliders,
+                                            "Nastavení",
+                                            "Nastavení",
+                                            self.dialog == Dialog::Settings,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.dialog = Dialog::Settings;
+                                        }
+                                        ui.menu_button("•••", |ui| {
+                                            if ui.button("Otevřít obrázek… · Ctrl+O").clicked()
+                                            {
+                                                self.pick(false, false);
+                                                ui.close();
+                                            }
+                                            if ui.button("Otevřít složku… · Ctrl+Shift+O").clicked()
+                                            {
+                                                self.pick(true, false);
+                                                ui.close();
+                                            }
+                                            ui.separator();
+                                            if ui.button("Nastavení").clicked() {
+                                                self.dialog = Dialog::Settings;
+                                                ui.close();
+                                            }
+                                            if ui.button("Ovládání · F1").clicked() {
+                                                self.dialog = Dialog::Help;
+                                                ui.close();
+                                            }
+                                            if ui
+                                                .button(if self.unlocked {
+                                                    "Zamknout · Ctrl+L"
+                                                } else {
+                                                    "Odemknout…"
+                                                })
+                                                .clicked()
+                                            {
+                                                if self.unlocked {
+                                                    self.lock();
+                                                } else {
+                                                    self.dialog = Dialog::Unlock;
+                                                }
+                                                ui.close();
+                                            }
+                                            if ui.button("Skrýt ovládání · H").clicked() {
+                                                self.overlay = false;
+                                                ui.close();
+                                            }
+                                        });
+                                    }
+                                });
+                                if full {
+                                    let width = content.response.rect.width() + 12.0;
+                                    let id = egui::Id::unique("fullscreen-header-content-width");
+                                    let old = ctx.data_mut(|data| data.get_temp::<f32>(id));
+                                    if old.is_none_or(|old| (old - width).abs() > 0.5) {
+                                        ctx.data_mut(|data| data.insert_temp(id, width));
+                                        ctx.request_repaint();
+                                    }
                                 }
                             });
-                            if icon_button(ui, Icon::Fullscreen, "", "Celá obrazovka · F11", full)
-                                .clicked()
-                            {
-                                self.set_fullscreen(ctx, !full);
-                            }
-                        }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if !full {
                                 if caption_button(ui, CaptionIcon::Close, "Zavřít · Esc").clicked()
@@ -723,7 +765,45 @@ impl Viewer {
         self.native_header(ctx, rect, true);
         if !self.gallery.expanded {
             if let Some(path) = self.displayed_path.clone().filter(|p| self.allowed(p)) {
-                let base_y = rect.top() + if self.config.fullscreen { 12.0 } else { 76.0 };
+                let max_text_width = ((rect.width() * 0.55).max(160.0) - 20.0).max(1.0);
+                let painter = ctx.debug_painter();
+                let path_text = display_path(&path);
+                let path_width = painter
+                    .layout(
+                        path_text.clone(),
+                        egui::FontId::proportional(crate::theme::font_size(ctx, 15.0)),
+                        Color32::WHITE,
+                        max_text_width,
+                    )
+                    .size()
+                    .x;
+                let resolution = self
+                    .photo
+                    .as_ref()
+                    .map(|photo| format!("{} × {} px", photo.original[0], photo.original[1]));
+                let resolution_width = resolution.as_ref().map_or(0.0, |text| {
+                    painter
+                        .layout_no_wrap(
+                            text.clone(),
+                            egui::FontId::proportional(crate::theme::font_size(ctx, 12.0)),
+                            Color32::WHITE,
+                        )
+                        .size()
+                        .x
+                });
+                let content_width = path_width
+                    .max(resolution_width)
+                    .min(max_text_width)
+                    .max(1.0);
+                let metadata_width = content_width + 20.0;
+                let metadata_clear =
+                    fullscreen_header_width(ctx, rect) + metadata_width + 30.0 <= rect.width();
+                let base_y = rect.top()
+                    + if self.config.fullscreen && metadata_clear {
+                        12.0
+                    } else {
+                        76.0
+                    };
                 let y = snackbar.map_or(base_y, |n| (n.bottom() + 10.0).max(base_y));
                 egui::Area::new(egui::Id::unique("photo-full-path"))
                     .order(egui::Order::Middle)
@@ -731,20 +811,22 @@ impl Viewer {
                     .pivot(egui::Align2::RIGHT_TOP)
                     .fixed_pos(egui::pos2(rect.right() - 18.0, y))
                     .show(ctx, |ui| {
-                        ui.set_max_width((rect.width() * 0.55).max(160.0));
+                        ui.set_max_width(metadata_width);
                         egui::Frame::new()
-                            .fill(Color32::from_black_alpha(if self.config.glass_panels {
-                                130
+                            .fill(if self.config.glass_panels {
+                                crate::theme::glass_tint(ui.ctx())
                             } else {
-                                235
-                            }))
+                                crate::theme::surface(ui.ctx())
+                            })
                             .corner_radius(12)
                             .inner_margin(10)
                             .show(ui, |ui| {
+                                ui.set_width(content_width);
                                 ui.with_layout(egui::Layout::top_down(egui::Align::RIGHT), |ui| {
                                     ui.add(
                                         egui::Label::new(
-                                            RichText::new(display_path(&path)).size(15.0),
+                                            RichText::new(&path_text)
+                                                .size(crate::theme::font_size(ui.ctx(), 15.0)),
                                         )
                                         .wrap(),
                                     );
@@ -754,8 +836,8 @@ impl Viewer {
                                                 "{} × {} px",
                                                 photo.original[0], photo.original[1]
                                             ))
-                                            .size(12.0)
-                                            .color(Color32::LIGHT_GRAY),
+                                            .size(crate::theme::font_size(ui.ctx(), 12.0))
+                                            .color(ui.visuals().weak_text_color()),
                                         );
                                     }
                                 });
@@ -775,11 +857,11 @@ impl Viewer {
             ))
             .show(ctx, |ui| {
                 egui::Frame::new()
-                    .fill(Color32::from_black_alpha(if self.config.glass_panels {
-                        160
+                    .fill(if self.config.glass_panels {
+                        crate::theme::glass_tint(ui.ctx())
                     } else {
-                        240
-                    }))
+                        crate::theme::surface(ui.ctx())
+                    })
                     .corner_radius(12)
                     .inner_margin(6)
                     .show(ui, |ui| {
@@ -1055,7 +1137,10 @@ impl Viewer {
                                         icon_rect.center(),
                                         egui::Align2::CENTER_CENTER,
                                         "▣",
-                                        egui::FontId::proportional(18.0),
+                                        egui::FontId::proportional(crate::theme::font_size(
+                                            ui.ctx(),
+                                            18.0,
+                                        )),
                                         ui.visuals().text_color(),
                                     );
                                 }

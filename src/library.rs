@@ -1924,9 +1924,22 @@ mod preview_tests {
         );
         release_tx.send(()).unwrap();
         release_tx.send(()).unwrap();
-        for _ in 0..2 {
-            let (id, _) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-            assert_eq!(id, 20);
+        // A reply already sent by another worker before submit(20) cannot be
+        // retracted. The UI filters its token; model that consumer here rather
+        // than assuming unrelated workers preserve delivery order.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let mut completed = std::collections::HashSet::new();
+        while completed.len() < network.len() {
+            let (id, rows) = rx
+                .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                .unwrap();
+            if id == 20
+                && let Some(row) = rows.first()
+                && network.contains(&row.root)
+            {
+                assert_eq!(rows.len(), 1);
+                completed.insert(row.root.clone());
+            }
         }
     }
     #[test]

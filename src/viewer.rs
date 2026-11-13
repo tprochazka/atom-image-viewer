@@ -1,3 +1,4 @@
+mod backdrop;
 mod chrome;
 mod glass;
 mod panels;
@@ -304,7 +305,9 @@ fn needs_photo_request(
 struct Viewer {
     rotation: Option<RotationAnimation>,
     config: Settings,
+    theme: crate::theme::ThemeState,
     glass_cache: glass::GlassCache,
+    backdrop: backdrop::Backdrop,
     photo_viewport: egui::Rect,
     ui_collection: crate::gallery::Context,
     hover_until: Instant,
@@ -448,7 +451,7 @@ impl Viewer {
                 _ => None,
             })
             .unwrap_or(0);
-        Self::new_in_context(
+        let mut viewer = Self::new_in_context(
             cc.egui_ctx.clone(),
             hwnd,
             renderer_info,
@@ -458,7 +461,9 @@ impl Viewer {
             policy,
             media,
             Settings::path(),
-        )
+        );
+        viewer.backdrop.set_state(cc.wgpu_render_state.clone());
+        viewer
     }
     #[allow(clippy::too_many_arguments)]
     fn new_in_context(
@@ -473,18 +478,9 @@ impl Viewer {
         settings_path: PathBuf,
     ) -> Self {
         let _styles = crate::startup_profile::span("styles_config");
-        let mut v = egui::Visuals::dark();
-        v.panel_fill = Color32::from_rgb(13, 28, 38);
-        v.window_fill = Color32::from_rgb(19, 36, 46);
-        v.override_text_color = Some(Color32::from_rgb(226, 240, 244));
-        v.widgets.inactive.weak_bg_fill = Color32::from_rgb(26, 44, 54);
-        v.widgets.hovered.weak_bg_fill = Color32::from_rgb(35, 69, 77);
-        v.widgets.active.weak_bg_fill = Color32::from_rgb(31, 81, 85);
-        v.selection.bg_fill = Color32::from_rgb(29, 71, 78);
-        v.selection.stroke.color = Color32::from_rgb(139, 239, 229);
-        v.widgets.active.fg_stroke.color = GOLD;
-        ctx.set_visuals(v);
-        ctx.style_mut_of(egui::Theme::Dark, |s| {
+        let mut theme = crate::theme::ThemeState::default();
+        theme.update(&ctx, &config, false);
+        ctx.all_styles_mut(|s| {
             s.spacing.item_spacing = Vec2::new(10.0, 9.0);
             s.spacing.button_padding = Vec2::new(12.0, 8.0);
         });
@@ -511,6 +507,7 @@ impl Viewer {
         let mut app = Self {
             rotation: None,
             glass_cache: glass::GlassCache::default(),
+            backdrop: backdrop::Backdrop::default(),
             photo_viewport: egui::Rect::NOTHING,
             ui_collection: crate::gallery::Context::Folder,
             hover_until: Instant::now(),
@@ -518,6 +515,7 @@ impl Viewer {
             dock_rect: None,
             settings_warning: false,
             config,
+            theme,
             settings_path,
             renderer_info,
             unlocked: false,
@@ -2120,6 +2118,7 @@ impl Viewer {
     }
     fn lock(&mut self) {
         self.glass_cache.clear();
+        self.backdrop.clear();
         self.source_progress_token = self.source_progress_token.wrapping_add(1);
         self.source_progress.clear();
         self.feedback = None;
@@ -3009,6 +3008,19 @@ impl Viewer {
             self.lock();
             return;
         }
+        if self.dialog == Dialog::None
+            && self.crop_session.is_none()
+            && self.ui_collection == crate::gallery::Context::Folder
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::B))
+        {
+            let was_expanded = self.gallery.expanded;
+            self.overlay = true;
+            self.gallery.toggle_folder_tree(ctx, &self.policy);
+            if !was_expanded && self.gallery.expanded {
+                self.gallery_expand();
+            }
+            return;
+        }
         if self.crop_session.is_some() {
             if ctx.input(|i| i.key_pressed(egui::Key::F11)) {
                 self.set_fullscreen(ctx, !self.config.fullscreen);
@@ -3507,6 +3519,11 @@ impl eframe::App for Viewer {
             }
         }
         self.tick_animation();
+        self.theme.update(
+            &ctx,
+            &self.config,
+            self.first_drawn || self.path.is_none() || self.dialog == Dialog::Settings,
+        );
         let delta = (self.config.ui_zoom - self.ui_zoom) * 0.22;
         if delta.abs() > 0.001 {
             self.ui_zoom += delta;
@@ -3643,14 +3660,14 @@ impl eframe::App for Viewer {
                 c + Vec2::new(0.0, 36.0),
                 egui::Align2::CENTER_CENTER,
                 "Otevřete obrázek nebo jej přetáhněte sem.  Ctrl+O",
-                egui::FontId::proportional(16.0),
+                egui::FontId::proportional(crate::theme::font_size(&ctx, 16.0)),
                 Color32::from_gray(150),
             );
             p.text(
                 c + Vec2::new(0.0, 78.0),
                 egui::Align2::CENTER_CENTER,
                 "Rychlé prohlížení  ·  Uložené slideshow  ·  Vaše soukromí",
-                egui::FontId::proportional(13.0),
+                egui::FontId::proportional(crate::theme::font_size(&ctx, 13.0)),
                 Color32::from_gray(100),
             );
         }
@@ -3877,6 +3894,10 @@ impl eframe::App for Viewer {
                     });
                 });
         }
+        self.backdrop.update(
+            &ctx,
+            self.config.glass_panels && matches!(self.dialog, Dialog::Settings | Dialog::Slideshow),
+        );
         self.dialogs(&ctx);
         if self.settings_warning {
             egui::Window::new("Obnova nastavení")
