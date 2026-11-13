@@ -873,6 +873,29 @@ impl State {
     pub fn is_playback(&self) -> bool {
         matches!(self.source, Some(Source::Playback { .. }))
     }
+    fn restore_collapsed_selection(&mut self, current: Option<&PathBuf>) {
+        let selected = self.page.as_ref().and_then(|page| {
+            if self.is_playback() {
+                // Playback may contain the same path multiple times; current is an occurrence.
+                page.current
+            } else {
+                page.items
+                    .iter()
+                    .find(|item| Some(&item.path) == current)
+                    .map(|item| item.index)
+                    .or(page.current)
+            }
+        });
+        if let Some(index) = selected {
+            self.selection = Some(index);
+            self.center = true;
+            self.focus_selection = false;
+        } else if !self.is_prepared() {
+            self.selection = None;
+            self.recenter_current = true;
+            self.requested = None;
+        }
+    }
     pub fn set_current(&mut self, path: Option<&PathBuf>) {
         if self.is_prepared() {
             return;
@@ -1376,6 +1399,9 @@ impl State {
         glass_panels: bool,
     ) -> (Option<Item>, Option<Context>) {
         self.poll(ctx, policy);
+        if self.was_expanded && !self.expanded {
+            self.restore_collapsed_selection(current.as_ref());
+        }
         if self.expanded && !self.was_expanded {
             self.grid_opened = Some(std::time::Instant::now());
         } else if !self.expanded {
@@ -2512,6 +2538,68 @@ mod tests {
         assert_eq!(thumbnail_alpha(std::time::Duration::ZERO, true), 1.0);
     }
 
+    #[test]
+    fn collapsing_grid_restores_current_photo_selection() {
+        let current = PathBuf::from("01.jpg");
+        let other = PathBuf::from("02.jpg");
+        let mut state = State {
+            page: Some(Page {
+                generation: 0,
+                start: 0,
+                total: 2,
+                current: Some(0),
+                items: vec![
+                    Item {
+                        index: 0,
+                        path: current.clone(),
+                        root: None,
+                        source_position: 0,
+                        playback: None,
+                    },
+                    Item {
+                        index: 1,
+                        path: other,
+                        root: None,
+                        source_position: 1,
+                        playback: None,
+                    },
+                ],
+                unavailable: 0,
+            }),
+            selection: Some(1),
+            source: Some(Source::Paths(Arc::new(vec![
+                current.clone(),
+                PathBuf::from("02.jpg"),
+            ]))),
+            was_expanded: true,
+            expanded: false,
+            ..State::default()
+        };
+        let ctx = egui::Context::default();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            unlocked: true,
+            folders: vec![],
+        }));
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            state.show(
+                ui.ctx(),
+                &policy,
+                Some(current.clone()),
+                true,
+                false,
+                egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(760.0, 600.0)),
+                false,
+            );
+        });
+        output.textures_delta.clear();
+        assert_eq!(state.selection, Some(0));
+        // If the current item is outside the cached page, its stored absolute index is retained.
+        state.page.as_mut().unwrap().items.clear();
+        state.page.as_mut().unwrap().current = Some(192);
+        state.selection = Some(300);
+        state.restore_collapsed_selection(Some(&current));
+        assert_eq!(state.selection, Some(192));
+    }
     #[test]
     fn selection_spring_accelerates_decelerates_and_keeps_velocity_on_retarget() {
         let (mut position, mut velocity) = (0.0, 0.0);

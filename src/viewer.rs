@@ -2988,6 +2988,11 @@ impl Viewer {
         if panels::capture_shortcut_input(ctx, &self.config) {
             return;
         }
+        // Text entry (including shortcut search) owns keys while focused. A user
+        // may have rebound even a global action to an ordinary typing key.
+        if ctx.text_edit_focused() {
+            return;
+        }
         macro_rules! key {
             ($action:ident) => {
                 shortcuts::consume(ctx, &self.config.shortcuts, Action::$action, false)
@@ -3873,6 +3878,7 @@ impl eframe::App for Viewer {
             self.config.glass_panels && matches!(self.dialog, Dialog::Settings | Dialog::Slideshow),
         );
         self.dialogs(&ctx);
+        raise_open_popups(&ctx);
         if self.settings_warning {
             egui::Window::new("Obnova nastavení")
                 .collapsible(false)
@@ -3922,6 +3928,24 @@ impl eframe::App for Viewer {
             if probe.finished() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
+        }
+    }
+}
+// Side panel and egui menus both use foreground Areas. The panel must sit above
+// the gallery, but a popup anchored to the panel must remain above the panel.
+fn raise_open_popups(ctx: &egui::Context) {
+    if !egui::Popup::is_any_open(ctx) {
+        return;
+    }
+    let layers = ctx.memory(|memory| {
+        memory
+            .layer_ids()
+            .filter(|layer| layer.order == egui::Order::Foreground)
+            .collect::<Vec<_>>()
+    });
+    for layer in layers {
+        if egui::Popup::is_id_open(ctx, layer.id) {
+            ctx.move_to_top(layer);
         }
     }
 }
@@ -3981,6 +4005,35 @@ impl Drop for Viewer {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn panel_popup_is_raised_above_panel_and_gallery() {
+        let ctx = egui::Context::default();
+        let gallery = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("test-gallery"));
+        let panel = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("test-panel"));
+        let popup = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("test-popup"));
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let ctx = ui.ctx();
+                for layer in [gallery, panel, popup] {
+                    egui::Area::new(layer.id)
+                        .order(layer.order)
+                        .show(ctx, |ui| {
+                            ui.label("layer");
+                        });
+                }
+                egui::Popup::open_id(ctx, popup.id);
+                ctx.move_to_top(gallery);
+                ctx.move_to_top(panel);
+                super::raise_open_popups(ctx);
+            });
+            output.textures_delta.clear();
+        }
+        let layers = ctx.memory(|memory| memory.layer_ids().collect::<Vec<_>>());
+        let position = |layer| layers.iter().position(|id| *id == layer).unwrap();
+        assert!(position(gallery) < position(panel));
+        assert!(position(panel) < position(popup));
+    }
+
     use super::*;
     #[test]
     fn configured_shortcuts_dispatch_and_folder_panel_has_both_defaults() {
@@ -4054,6 +4107,37 @@ mod tests {
         press(&mut app, egui::Key::F10, egui::Modifiers::NONE);
         assert!(app.config.fullscreen);
         assert!(temp.path().join("settings.json").exists());
+        app.config.shortcuts.insert(
+            Action::Fullscreen,
+            vec![Binding {
+                key: "T".into(),
+                ..Binding::default()
+            }],
+        );
+        let mut search = String::new();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::T,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            },
+            |ui| {
+                ui.text_edit_singleline(&mut search).request_focus();
+                assert!(ui.ctx().text_edit_focused());
+                app.keyboard(ui.ctx());
+                assert!(ui.ctx().input(|i| i.key_pressed(egui::Key::T)));
+            },
+        );
+        output.textures_delta.clear();
+        assert!(
+            app.config.fullscreen,
+            "typing must not invoke a remapped global action"
+        );
     }
 
     #[test]
