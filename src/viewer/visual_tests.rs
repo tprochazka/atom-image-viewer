@@ -12,6 +12,10 @@ fn render_settings_and_slideshow_offscreen() {
         .unwrap_or_else(|| PathBuf::from(".local/settings-visual"));
     std::fs::create_dir_all(&dir).unwrap();
     let anchored = std::env::var("ATOMIMAGEVIEWER_VISUAL_ANCHORS").is_ok_and(|value| value == "1");
+    let fullscreen =
+        std::env::var("ATOMIMAGEVIEWER_VISUAL_FULLSCREEN").is_ok_and(|value| value == "1");
+    let focus = std::env::var("ATOMIMAGEVIEWER_VISUAL_FOCUS").is_ok_and(|v| v == "1");
+    let glass = std::env::var("ATOMIMAGEVIEWER_VISUAL_GLASS").is_ok_and(|v| v == "1");
     let mut config = WgpuConfiguration::default();
     let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup else {
         panic!("new device required")
@@ -30,10 +34,15 @@ fn render_settings_and_slideshow_offscreen() {
     .expect("offscreen GPU");
     eprintln!("Offscreen adapter: {:?}", state.adapter.get_info());
     let mut report = Vec::new();
-    for (width, height) in [(1280u32, 820u32), (760, 520)] {
+    let sizes = if focus {
+        vec![(1280u32, 1200u32)]
+    } else {
+        vec![(1280u32, 820u32), (760, 520)]
+    };
+    for (width, height) in sizes {
         for dark in [false, true] {
             for font in [14u32, 18, 24] {
-                let variants = if width == 1280 && font == 18 {
+                let variants = if !focus && width == 1280 && font == 18 {
                     vec![(1.0_f32, 1.0_f32), (1.5, 1.0), (2.0, 1.0), (1.0, 1.25)]
                 } else {
                     vec![(1.0, 1.0)]
@@ -44,8 +53,8 @@ fn render_settings_and_slideshow_offscreen() {
                     let temp = tempfile::tempdir().unwrap();
                     let ctx = egui::Context::default();
                     let settings = Settings {
-                        fullscreen: false,
-                        glass_panels: false,
+                        fullscreen,
+                        glass_panels: glass,
                         theme_mode: if dark {
                             crate::settings::ThemeMode::Dark
                         } else {
@@ -103,6 +112,9 @@ fn render_settings_and_slideshow_offscreen() {
                     });
                     let view = target.create_view(&Default::default());
                     for category in 0..7usize {
+                        if focus && category != 0 && category != 6 {
+                            continue;
+                        }
                         app.dialog = if category == 6 {
                             Dialog::Slideshow
                         } else {
@@ -226,10 +238,10 @@ fn render_settings_and_slideshow_offscreen() {
                             && panel.right() <= content.right() + 1.0
                             && panel.left() >= content.left();
                         let minimum = crate::theme::font_size(&ctx, 320.0);
-                        let placement_ok = if anchored && category != 6 {
+                        let placement_ok = if anchored {
                             let top = metadata_rect.bottom() + 12.0;
                             let bottom = strip_rect.top() - 12.0;
-                            if bottom - top >= minimum {
+                            if fullscreen || bottom - top >= minimum {
                                 (panel.top() - top).abs() <= 1.0
                                     && (panel.bottom() - bottom).abs() <= 1.0
                             } else {
@@ -302,8 +314,8 @@ fn render_settings_and_slideshow_offscreen() {
                         // Check the actual raster between the panel and anchors, independently of Area rectangles.
                         // Sample away from antialiased edges and to the right of the synthetic circle.
                         let equal_band = anchored
-                            && category != 6
-                            && strip_rect.top() - metadata_rect.bottom() - 24.0 >= minimum;
+                            && (fullscreen
+                                || strip_rect.top() - metadata_rect.bottom() - 24.0 >= minimum);
                         let raster_gap_ok = if equal_band {
                             let scale = ctx.pixels_per_point();
                             let x = ((panel.right() - 25.0) * scale).round() as usize;

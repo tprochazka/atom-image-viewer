@@ -291,40 +291,44 @@ fn settings_segments<T: Copy + PartialEq>(
         .fold(0.0_f32, f32::max)
         + ui.spacing().button_padding.x * 2.0;
     let height = (font.size + ui.spacing().button_padding.y * 2.0).max(32.0);
-    let width = if width * options.len() as f32 > ui.available_width() {
-        ui.available_width().max(1.0)
-    } else {
-        width
-    };
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        for (option, label) in options {
-            let selected = *value == *option;
-            let color = if selected {
-                crate::theme::on_accent(ui.ctx())
-            } else {
-                ui.visuals().text_color()
-            };
-            let fill = if selected {
-                crate::theme::accent(ui.ctx())
-            } else {
-                ui.visuals().widgets.inactive.bg_fill
-            };
-            if ui
-                .add_sized(
-                    [width, height],
-                    egui::Button::new(RichText::new(*label).color(color))
-                        .fill(fill)
-                        .corner_radius(0)
-                        .wrap_mode(egui::TextWrapMode::Extend),
-                )
-                .clicked()
-            {
-                *value = *option;
-                changed = true;
-            }
-        }
-    });
+    let width = width.min(((ui.available_width() - 8.0) / options.len() as f32).max(1.0));
+    let track = ui.visuals().widgets.inactive.bg_fill;
+    let selected_fill = ui.visuals().widgets.active.bg_fill;
+    egui::Frame::new()
+        .fill(track)
+        .corner_radius(9)
+        .inner_margin(3)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                for (option, label) in options {
+                    let selected = *value == *option;
+                    if ui
+                        .add_sized(
+                            [width, height],
+                            egui::Button::new(*label)
+                                .fill(if selected {
+                                    selected_fill
+                                } else {
+                                    egui::Color32::TRANSPARENT
+                                })
+                                .stroke(if selected {
+                                    ui.visuals().widgets.active.bg_stroke
+                                } else {
+                                    egui::Stroke::NONE
+                                })
+                                .corner_radius(7)
+                                .wrap_mode(egui::TextWrapMode::Extend),
+                        )
+                        .clicked()
+                        && !selected
+                    {
+                        *value = *option;
+                        changed = true;
+                    }
+                }
+            });
+        });
     changed
 }
 
@@ -349,18 +353,20 @@ fn settings_vertical_band(
 }
 fn panel_vertical_band(
     bounds: egui::Rect,
-    settings: bool,
+    _settings: bool,
     fullscreen: bool,
     metadata: Option<egui::Rect>,
     strip: Option<egui::Rect>,
     minimum: f32,
 ) -> (f32, f32) {
-    if settings && !fullscreen {
-        settings_vertical_band(bounds, metadata, strip, minimum)
-    } else {
-        let top = (bounds.top() + 72.0).min(bounds.bottom());
-        (top, (bounds.bottom() - 8.0).max(top))
-    }
+    // Both panel types use the current HUD/strip anchors. Only a small window
+    // may expand beyond that preferred band; fullscreen keeps the equal gaps.
+    settings_vertical_band(
+        bounds,
+        metadata,
+        strip,
+        if fullscreen { 0.0 } else { minimum },
+    )
 }
 fn current_panel_anchor(ctx: &egui::Context, key: &str) -> Option<egui::Rect> {
     ctx.data(|d| d.get_temp::<(u64, egui::Rect)>(egui::Id::unique(key)))
@@ -642,7 +648,7 @@ impl Viewer {
         let bounds = ctx.content_rect();
         let settings = self.dialog == Dialog::Settings;
         let width =
-            (if settings { 700.0_f32 } else { 550.0_f32 }).min((bounds.width() - 16.0).max(1.0));
+            (if settings { 700.0_f32 } else { 650.0_f32 }).min((bounds.width() - 16.0).max(1.0));
         let (top, bottom) = panel_vertical_band(
             bounds,
             settings,
@@ -662,7 +668,7 @@ impl Viewer {
                     ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
                 self.panel_glass_background(ui, rect);
                 let fill = if self.config.glass_panels {
-                    crate::theme::glass_tint(ui.ctx())
+                    panel_surface(ui.ctx())
                 } else {
                     crate::theme::surface(ui.ctx())
                 };
@@ -741,31 +747,40 @@ impl Viewer {
                                         .max_height(body_height)
                                         .auto_shrink([false, false])
                                         .show(ui, |ui| {
-                                            for (index, title) in [
-                                                "Vzhled",
-                                                "Zobrazení",
-                                                "Pohyb",
-                                                "Soubory",
-                                                "Soukromí",
-                                                "Zkratky",
-                                            ]
-                                            .iter()
-                                            .enumerate()
-                                            {
-                                                if ui
-                                                    .selectable_label(category == index, *title)
-                                                    .clicked()
-                                                {
-                                                    if category != index {
-                                                        ctx.data_mut(|d| {
-                                                            d.remove::<ShortcutCapture>(
-                                                                shortcut_capture_id(),
-                                                            )
-                                                        });
+                                            egui::Frame::new()
+                                                .inner_margin(egui::Margin::symmetric(8, 0))
+                                                .show(ui, |ui| {
+                                                    ui.set_max_width((nav_width - 16.0).max(1.0));
+                                                    ui.set_width((nav_width - 16.0).max(1.0));
+                                                    for (index, title) in [
+                                                        "Vzhled",
+                                                        "Zobrazení",
+                                                        "Pohyb",
+                                                        "Soubory",
+                                                        "Soukromí",
+                                                        "Zkratky",
+                                                    ]
+                                                    .iter()
+                                                    .enumerate()
+                                                    {
+                                                        if navigation_button(
+                                                            ui,
+                                                            category == index,
+                                                            title,
+                                                        )
+                                                        .clicked()
+                                                        {
+                                                            if category != index {
+                                                                ctx.data_mut(|d| {
+                                                                    d.remove::<ShortcutCapture>(
+                                                                        shortcut_capture_id(),
+                                                                    )
+                                                                });
+                                                            }
+                                                            category = index;
+                                                        }
                                                     }
-                                                    category = index;
-                                                }
-                                            }
+                                                });
                                         });
                                 },
                             );
@@ -780,7 +795,12 @@ impl Viewer {
                                         .id_salt(("settings-body", category))
                                         .max_height(body_height)
                                         .auto_shrink([false, false])
-                                        .show(ui, |ui| self.settings_panel_body(ui, category));
+                                        .show(ui, |ui| {
+                                            let width = (ui.available_width() - 20.0).max(1.0);
+                                            ui.set_width(width);
+                                            ui.set_max_width(width);
+                                            self.settings_panel_body(ui, category);
+                                        });
                                 },
                             );
                         },
@@ -813,7 +833,7 @@ impl Viewer {
 
     fn panel_card(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
         egui::Frame::new()
-            .fill(crate::theme::card(ui.ctx()))
+            .fill(panel_card_fill(ui.ctx()))
             .stroke(egui::Stroke::new(
                 1.0,
                 ui.visuals().widgets.noninteractive.bg_stroke.color,
@@ -831,7 +851,7 @@ impl Viewer {
 
     fn settings_card(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
         egui::Frame::new()
-            .fill(crate::theme::card(ui.ctx()))
+            .fill(panel_card_fill(ui.ctx()))
             .stroke(egui::Stroke::new(
                 1.0,
                 ui.visuals().widgets.noninteractive.bg_stroke.color,
@@ -1224,7 +1244,7 @@ impl Viewer {
                                     egui::Button::new(RichText::new(&name).strong())
                                         .min_size(egui::vec2(0.0, 28.0))
                                         .wrap_mode(egui::TextWrapMode::Extend)
-                                        .fill(crate::theme::card(ui.ctx())),
+                                        .fill(panel_card_fill(ui.ctx())),
                                 );
                                 response.widget_info(|| {
                                     egui::WidgetInfo::labeled(
@@ -1354,7 +1374,7 @@ impl Viewer {
                     .data(|d| d.get_temp::<ShortcutCapture>(shortcut_capture_id()));
                 if let Some(capture) = capture.filter(|c| c.action == action) {
                     egui::Frame::new()
-                        .fill(crate::theme::card(ui.ctx()))
+                        .fill(panel_card_fill(ui.ctx()))
                         .corner_radius(6)
                         .inner_margin(7)
                         .show(ui, |ui| {
@@ -1429,61 +1449,30 @@ impl Viewer {
         }
         Self::panel_card(ui, |ui| {
             ui.heading("Přehrávání");
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                let font = egui::TextStyle::Button.resolve(ui.style());
-                let text_width = ui
-                    .painter()
-                    .layout_no_wrap(
-                        "Automaticky".to_owned(),
-                        font.clone(),
-                        ui.visuals().text_color(),
-                    )
-                    .size()
-                    .x;
-                let segment_width = (text_width + 2.0 * ui.spacing().button_padding.x)
-                    .max(110.0)
-                    .min(ui.available_width() / 2.0);
-                let segment_height = (font.size + 2.0 * ui.spacing().button_padding.y).max(30.0);
-                let old = self.config.slideshow_mode;
-                for (mode, label) in [
+            let old = self.config.slideshow_mode;
+            if settings_segments(
+                ui,
+                &mut self.config.slideshow_mode,
+                &[
                     (SlideshowMode::Manual, "Ručně"),
                     (SlideshowMode::Automatic, "Automaticky"),
-                ] {
-                    let selected = self.config.slideshow_mode == mode;
-                    let fill = if selected {
-                        crate::theme::accent(ui.ctx())
-                    } else {
-                        ui.visuals().widgets.inactive.bg_fill
-                    };
-                    if ui
-                        .add_sized(
-                            [segment_width, segment_height],
-                            egui::Button::new(RichText::new(label).color(if selected {
-                                crate::theme::on_accent(ui.ctx())
-                            } else {
-                                ui.visuals().text_color()
-                            }))
-                            .fill(fill)
-                            .wrap_mode(egui::TextWrapMode::Extend)
-                            .corner_radius(0),
-                        )
-                        .clicked()
-                    {
-                        self.config.slideshow_mode = mode;
-                    }
+                ],
+            ) {
+                if old != self.config.slideshow_mode
+                    && self.config.slideshow_mode == SlideshowMode::Manual
+                {
+                    self.playing = false;
+                    self.slideshow_at = Instant::now();
                 }
-                if old != self.config.slideshow_mode {
-                    if self.config.slideshow_mode == SlideshowMode::Automatic {
-                        self.save();
-                    } else {
-                        self.playing = false;
-                        self.slideshow_at = Instant::now();
-                        self.save();
-                    }
-                }
-            });
-            self.interval_control(ui);
+                self.save();
+            }
+            ui.add_space(10.0);
+            ui.add_enabled_ui(
+                self.config.slideshow_mode == SlideshowMode::Automatic,
+                |ui| {
+                    self.interval_control(ui);
+                },
+            );
         });
         let rows: Vec<_> = self
             .config
@@ -1582,20 +1571,25 @@ impl Viewer {
                 ui.visuals().widgets.noninteractive.bg_stroke.color
             };
             let card = egui::Frame::new()
-                .fill(crate::theme::card(ui.ctx()))
+                .fill(panel_card_fill(ui.ctx()))
                 .stroke(egui::Stroke::new(1.0, border))
                 .corner_radius(8)
-                .inner_margin(egui::Margin { left: 13, right: 10, top: 10, bottom: 10 })
+                .inner_margin(egui::Margin { left: 24, right: 18, top: 16, bottom: 16 })
                 .show(ui, |ui| {
                     ui.set_width((ui.available_width() - 1.0).max(1.0));
                     ui.set_min_height(154.0);
+                    ui.spacing_mut().item_spacing = egui::vec2(12.0, 10.0);
                     ui.horizontal(|ui| {
                         let header_height = source_header_height(ui);
                         ui.spacing_mut().interact_size.y = header_height;
                         ui.spacing_mut().icon_width=24.0;
                         ui.spacing_mut().icon_width_inner=18.0;
-                        changed |= ui.add_sized([26.0, header_height], egui::Checkbox::new(&mut source.enabled, ""))
-                            .on_hover_text("Zapnout nebo vypnout zdroj").changed();
+                        changed |= ui.scope(|ui| {
+                            let contrast = ui.visuals().text_color();
+                            ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::new(1.5, contrast);
+                            ui.visuals_mut().selection.bg_fill = crate::theme::accent(ui.ctx());
+                            ui.add_sized([26.0, header_height], egui::Checkbox::new(&mut source.enabled, ""))
+                        }).inner.on_hover_text("Zapnout nebo vypnout zdroj").changed();
                         let full_path = display_path(&source.root);
                         let name = source.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| full_path.clone());
                         let title_width = (ui.available_width() - 32.0 - ui.spacing().item_spacing.x).max(1.0);
@@ -1636,15 +1630,17 @@ impl Viewer {
                     })).unwrap_or(0.0);
                     ui.add(egui::ProgressBar::new(fraction).desired_width(ui.available_width()).desired_height(5.0));
                     ui.add(egui::Label::new(if current { RichText::new("Zdroj aktuální fotografie").color(ui.visuals().text_color()) } else { RichText::new(" ") }).truncate());
-                    ui.horizontal(|ui| {
+                    let scale = (egui::TextStyle::Button.resolve(ui.style()).size / 14.0).max(1.0);
+                    let row_height = (32.0 * scale).max(32.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.allocate_ui_with_layout(egui::vec2(170.0 * scale, row_height), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.label("Váha:");
                         changed |= ui.add(egui::DragValue::new(&mut source.weight).range(0..=1000)).changed();
                         let percent = if source.enabled && total > 0 { 100.0 * source.weight as f64 / total as f64 } else { 0.0 };
                         ui.label(format!("{percent:.1} %"));
-                    });
-                    ui.horizontal(|ui| {
+                        });
+                        ui.allocate_ui_with_layout(egui::vec2(270.0 * scale, row_height), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         let previous = (source.order, source.descending);
-                        ui.set_min_height(32.0);
                         ui.spacing_mut().interact_size.y=32.0;
                         ui.label("Řazení:");
                         egui::ComboBox::from_id_salt(("source_order", i)).selected_text(source.order.label()).show_ui(ui, |ui| {
@@ -1656,6 +1652,7 @@ impl Viewer {
                             source.descending = !source.descending;
                         }
                         if previous != (source.order, source.descending) { orders.push((source.clone(), false)); }
+                        });
                     });
                 });
             // Follow the rounded left edge without painting outside the card.
@@ -1723,6 +1720,34 @@ impl Viewer {
     }
 }
 
+fn navigation_button(ui: &mut egui::Ui, selected: bool, title: &str) -> egui::Response {
+    let response = ui.add_sized(
+        [ui.available_width(), 34.0],
+        egui::Button::selectable(selected, ""),
+    );
+    ui.painter().text(
+        egui::pos2(response.rect.left() + 12.0, response.rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        title,
+        egui::TextStyle::Button.resolve(ui.style()),
+        ui.visuals().text_color(),
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, title)
+    });
+    response
+}
+
+fn panel_surface(ctx: &egui::Context) -> egui::Color32 {
+    let color = crate::theme::surface(ctx);
+    egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 225)
+}
+
+fn panel_card_fill(ctx: &egui::Context) -> egui::Color32 {
+    let color = crate::theme::card(ctx);
+    egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 220)
+}
+
 // Allocate exactly one header row and paint independently of parent alignment.
 fn source_header_height(ui: &egui::Ui) -> f32 {
     (egui::TextStyle::Button.resolve(ui.style()).size + 6.0).max(26.0)
@@ -1750,7 +1775,7 @@ fn source_title(
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
     let galley = ui.painter().layout_job(job);
-    let position = egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
+    let position = egui::pos2(rect.left(), rect.center().y - galley.mesh_bounds.center().y);
     ui.painter()
         .with_clip_rect(rect)
         .galley(position, galley, ui.visuals().text_color());
@@ -1783,9 +1808,16 @@ fn panel_footer(ui: &mut egui::Ui, status: &str, settings: bool, playing: bool) 
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.set_min_height(height);
+            if settings {
+                ui.label(
+                    RichText::new("Změny se ukládají automaticky.")
+                        .weak()
+                        .small(),
+                );
+            }
             let response = if settings {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.button("Hotovo")
+                    ui.button("Zavřít")
                 })
                 .inner
             } else {
@@ -1926,11 +1958,11 @@ mod panel_geometry_tests {
         );
         assert_eq!(
             panel_vertical_band(bounds, false, false, Some(metadata), Some(strip), 320.0),
-            (72.0, 812.0)
+            (162.0, 688.0)
         );
         assert_eq!(
             panel_vertical_band(bounds, true, true, Some(metadata), Some(strip), 320.0),
-            (72.0, 812.0)
+            (162.0, 688.0)
         );
         let short_strip =
             egui::Rect::from_min_max(egui::pos2(0.0, 350.0), egui::pos2(1280.0, 820.0));

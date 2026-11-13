@@ -4347,7 +4347,7 @@ mod tests {
                                         <= (if dialog == Dialog::Settings {
                                             703.0
                                         } else {
-                                            553.0
+                                            653.0
                                         }),
                                 "panel overflows width: {panel:?}"
                             );

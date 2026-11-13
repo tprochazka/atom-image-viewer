@@ -462,7 +462,7 @@ fn glow_candidate(
 }
 
 fn glow_ring_alpha(alpha: f32, distance: f32) -> u8 {
-    let t = (distance / 22.0).clamp(0.0, 1.0);
+    let t = (distance / 14.0).clamp(0.0, 1.0);
     (alpha * 155.0 * (1.0 - t * t).powi(3)).round() as u8
 }
 
@@ -471,8 +471,9 @@ fn card_glow(rect: egui::Rect, alpha: f32) -> egui::Shape {
     const SEGMENTS: usize = 16;
     const POINTS: usize = 4 * (SEGMENTS + 1);
     let mut mesh = egui::Mesh::default();
-    for band in 0..=22 {
-        let distance = band as f32;
+    // Underlap the card edge so antialiasing and pixel snapping cannot open a dark seam.
+    for band in 0..=16 {
+        let distance = band as f32 - 2.0;
         let outer = rect.expand(distance);
         let radius = 10.0 + distance;
         let color = egui::Color32::from_white_alpha(glow_ring_alpha(alpha, distance));
@@ -3248,8 +3249,8 @@ mod tests {
         assert!(glow_ring_alpha(1.0, 1.0) > glow_ring_alpha(1.0, 8.0));
         assert_eq!(glow_ring_alpha(0.0, 1.0), 0);
         assert!(glow_ring_alpha(1.0, 1.0) >= 130);
-        assert!(glow_ring_alpha(1.0, 10.0) > 40);
-        assert_eq!(glow_ring_alpha(1.0, 22.0), 0);
+        assert!(glow_ring_alpha(1.0, 10.0) > 10);
+        assert_eq!(glow_ring_alpha(1.0, 14.0), 0);
         let mut reduced = GlowState::default();
         reduced.advance(Some((a.clone(), ra)), p, 1.0, 0.01, true);
         reduced.advance(Some((a, ra)), p, 1.13, 0.01, true);
