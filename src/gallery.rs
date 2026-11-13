@@ -521,6 +521,7 @@ pub struct State {
     toolbar_focus: bool,
     folder_root: Option<PathBuf>,
     folder_recursive: bool,
+    recursive_change: Option<bool>,
     pub context: Context,
     pub expanded: bool,
     pub grid_available: bool,
@@ -665,6 +666,7 @@ impl Default for State {
             toolbar_focus: false,
             folder_root: None,
             folder_recursive: false,
+            recursive_change: None,
             context: Context::Folder,
             expanded: false,
             grid_available: false,
@@ -1405,7 +1407,6 @@ impl State {
             crate::folder_tree::FolderTree::new(ctx.clone(), policy.clone())
         });
         tree.set_favorites(self.favorite_folders.clone());
-        tree.set_recursive(self.folder_recursive);
         let opening = !self.expanded || !tree.open;
         if opening {
             tree.reset_width();
@@ -1418,17 +1419,12 @@ impl State {
             self.folder_root = Some(root);
         }
         self.folder_recursive = recursive;
-        if let Some(tree) = &mut self.folder_tree {
-            tree.set_recursive(recursive);
-        }
     }
     pub fn folder_root(&self) -> Option<PathBuf> {
         self.folder_root.clone()
     }
     pub fn take_recursive_change(&mut self) -> Option<bool> {
-        self.folder_tree
-            .as_mut()
-            .and_then(|t| t.take_recursive_change())
+        self.recursive_change.take()
     }
     fn prepend_virtual_window(&mut self, ctx: &egui::Context) {
         if !(self.is_prepared() || self.playback_grid) || self.page.is_none() {
@@ -1812,10 +1808,25 @@ impl State {
                                 ui.label("Část oblíbených čeká na ověření soukromí…");
                             }
                             if let Some(page) = &self.page {
-                                // Keep the status row's height; its count is painted closer to the cards.
-                                ui.set_min_height(ui.text_style_height(&egui::TextStyle::Body));
                                 if page.unavailable > 0 {
                                     ui.label(format!("{} nedostupných indexů", page.unavailable));
+                                }
+                                {
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        ui.add_space(GRID_PADDING + ui.spacing().scroll.allocated_width());
+                                        let response = if folder_mode {
+                                            let response = ui.checkbox(&mut self.folder_recursive, format!("Včetně podsložek ({})", page.total));
+                                            if response.changed() {
+                                                self.recursive_change = Some(self.folder_recursive);
+                                            }
+                                            response
+                                        } else {
+                                            ui.label(format!("{} položek", page.total))
+                                        };
+                                        #[cfg(test)]
+                                        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("gallery-count-test-rect"), response.rect));
+                                        let _ = response;
+                                    });
                                 }
                             }
                         });
@@ -1929,18 +1940,7 @@ impl State {
                         self.item_focused = false;
                         if full {
                             drawer_top = ui.cursor().top() + padding;
-                            if !self.playback_grid && !prepared {
-                                let label = format!("{} položek", total);
-                                let font = egui::TextStyle::Body.resolve(ui.style());
-                                let galley = ui.painter().layout_no_wrap(label.clone(), font, ui.visuals().text_color());
-                                let right = ui.max_rect().right() - padding - ui.spacing().scroll.allocated_width();
-                                let count_rect = egui::Rect::from_min_size(egui::pos2(right - galley.size().x, drawer_top - 6.0 - galley.size().y), galley.size());
-                                ui.painter().galley(count_rect.min, galley, ui.visuals().text_color());
-                                ui.interact(count_rect, egui::Id::unique("gallery-item-count"), egui::Sense::hover())
-                                    .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &label));
-                                #[cfg(test)]
-                                ctx.data_mut(|d| d.insert_temp(egui::Id::unique("gallery-count-test-rect"), count_rect));
-                            }
+
                         }
                         let output = scroll
                             .id_salt(if full {
@@ -3178,6 +3178,65 @@ mod tests {
             page.items.iter().map(|i| &i.path).collect::<Vec<_>>(),
             vec![&network, &local]
         );
+    }
+    #[test]
+    fn grid_header_stays_above_scroll_clip_in_folder_and_favorites() {
+        for context in [Context::Folder, Context::Favorites] {
+            let ctx = egui::Context::default();
+            let paths = Arc::new(vec![PathBuf::from("synthetic.jpg")]);
+            let (tx, _commands) = mpsc::channel();
+            let (_send, rx) = mpsc::channel();
+            let mut state = State {
+                expanded: true,
+                context,
+                source: Some(Source::Paths(paths)),
+                worker: Some(Worker { tx, rx }),
+                page: Some(Page {
+                    generation: 0,
+                    start: 0,
+                    total: 500,
+                    current: None,
+                    unavailable: 0,
+                    items: vec![],
+                }),
+                ..Default::default()
+            };
+            let policy = Arc::new(unlocked());
+            for offset in [0.0, 300.0] {
+                state.grid_anchor = Some((offset as u64, 0.0));
+                for _ in 0..2 {
+                    let mut output = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(800.0, 600.0),
+                            )),
+                            ..Default::default()
+                        },
+                        |ui| {
+                            state.show(
+                                ui.ctx(),
+                                &policy,
+                                None,
+                                true,
+                                false,
+                                ui.ctx().content_rect(),
+                                false,
+                            );
+                        },
+                    );
+                    output.textures_delta.clear();
+                }
+                let header = ctx
+                    .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("gallery-count-test-rect")))
+                    .unwrap();
+                let viewport = state.grid_rect.unwrap();
+                assert!(
+                    header.bottom() <= viewport.top(),
+                    "header {header:?}, viewport {viewport:?}"
+                );
+            }
+        }
     }
     #[test]
     fn four_k_grid_keeps_all_visible_cells_in_the_bounded_thumbnail_batch() {

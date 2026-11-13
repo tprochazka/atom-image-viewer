@@ -118,8 +118,6 @@ pub struct FolderTree {
     pending_choice: Option<PathBuf>,
     pending_parent: Option<PathBuf>,
     pending_add_favorite: Option<PathBuf>,
-    recursive: bool,
-    recursive_change: Option<bool>,
     search_open: bool,
     search_focus: bool,
     search_query: String,
@@ -237,8 +235,6 @@ impl FolderTree {
             pending_choice: None,
             pending_parent: None,
             pending_add_favorite: None,
-            recursive: false,
-            recursive_change: None,
             search_open: false,
             search_focus: false,
             search_query: String::new(),
@@ -357,12 +353,6 @@ impl FolderTree {
         if let Ok(mut queue) = self.slot.0.lock() {
             queue.jobs.clear();
         }
-    }
-    pub fn set_recursive(&mut self, recursive: bool) {
-        self.recursive = recursive;
-    }
-    pub fn take_recursive_change(&mut self) -> Option<bool> {
-        self.recursive_change.take()
     }
     pub fn close_search(&mut self) -> bool {
         if !self.search_open {
@@ -877,12 +867,6 @@ impl FolderTree {
                                 {
                                     self.pending_parent = Some(parent);
                                 }
-                                let checkbox_width = (ui.available_width() - 4.0).max(0.0);
-                                if Self::recursive_checkbox(ui, &mut self.recursive, checkbox_width)
-                                    .changed()
-                                {
-                                    self.recursive_change = Some(self.recursive);
-                                }
                             });
                         }
                         ui.add_space(6.0);
@@ -968,56 +952,6 @@ impl FolderTree {
         }
         ui.add(button)
     }
-    fn recursive_checkbox(ui: &mut egui::Ui, value: &mut bool, width: f32) -> egui::Response {
-        let galley = ui.painter().layout_no_wrap(
-            "Včetně podsložek".to_owned(),
-            egui::TextStyle::Body.resolve(ui.style()),
-            ui.visuals().text_color(),
-        );
-        let height = galley.size().y.max(ui.spacing().icon_width).max(28.0);
-        ui.allocate_ui_with_layout(
-            egui::vec2(width, height),
-            egui::Layout::right_to_left(egui::Align::Center),
-            |ui| {
-                ui.set_min_height(height);
-                let (text_rect, text) = ui.allocate_exact_size(galley.size(), egui::Sense::click());
-                let checkbox = ui.add(egui::Checkbox::without_text(value));
-                // Align the actual glyph ink with the checkbox, not the font's line box.
-                let text_pos = egui::pos2(
-                    text_rect.left(),
-                    checkbox.rect.center().y - galley.mesh_bounds.center().y,
-                );
-                ui.painter()
-                    .galley(text_pos, galley.clone(), ui.visuals().text_color());
-                #[cfg(test)]
-                ui.ctx().data_mut(|d| {
-                    d.insert_temp(
-                        egui::Id::unique("recursive-checkbox-test-rects"),
-                        (
-                            checkbox.rect,
-                            galley.mesh_bounds.translate(text_pos.to_vec2()),
-                        ),
-                    )
-                });
-                checkbox.widget_info(|| {
-                    egui::WidgetInfo::selected(
-                        egui::Role::CheckBox,
-                        ui.is_enabled(),
-                        *value,
-                        "Včetně podsložek",
-                    )
-                });
-                let mut response = checkbox.union(text.clone());
-                if text.clicked() {
-                    *value = !*value;
-                    response.mark_changed();
-                }
-                response
-            },
-        )
-        .inner
-    }
-
     fn parent_button(ui: &mut egui::Ui) -> egui::Response {
         let label = "Nadřazená složka";
         let (rect, response) = ui.allocate_exact_size(egui::vec2(32.0, 28.0), egui::Sense::click());
@@ -1410,30 +1344,10 @@ mod tests {
                     "font {size}: close {close:?} other {rect:?}"
                 );
             }
-            let (checkbox, label) = ctx
-                .data(|d| {
-                    d.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::unique(
-                        "recursive-checkbox-test-rects",
-                    ))
-                })
-                .unwrap();
-            assert!(
-                (checkbox.center().y - label.center().y).abs() <= 1.0,
-                "font {size}: checkbox {checkbox:?} label {label:?}"
-            );
             let parent = ctx
                 .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("folder-parent-test-rect")))
                 .unwrap();
-            assert!(
-                parent.right() <= checkbox.left()
-                    && checkbox.right() <= label.left()
-                    && label.right() <= 290.0,
-                "font {size}: parent {parent:?} checkbox {checkbox:?} label {label:?}"
-            );
-            assert!(
-                (parent.center().y - checkbox.center().y).abs() <= 1.0,
-                "font {size}: checkbox {checkbox:?} parent {parent:?}"
-            );
+            assert!(parent.right() <= 290.0, "font {size}: parent {parent:?}");
         }
     }
 

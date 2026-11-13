@@ -798,8 +798,8 @@ fn render_gallery_with_drawer_offscreen() {
             "drawer {drawer:?} card {card:?}"
         );
         assert!(
-            (card.top() - count.bottom() - 6.0).abs() <= 1.0 / ctx.pixels_per_point(),
-            "count {count:?} card {card:?}"
+            count.bottom() <= grid.top(),
+            "count {count:?} grid {grid:?}"
         );
         assert!(
             (grid.right() - 22.0 - count.right()).abs() < 1.0,
