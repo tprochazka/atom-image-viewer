@@ -437,6 +437,7 @@ impl Viewer {
                     .inner_margin(14)
                     .show(ui, |ui| {
                         ui.set_width((width - 28.0).max(1.0));
+                        ui.set_min_height((height - 28.0).max(1.0));
                         ui.set_max_height((height - 28.0).max(1.0));
                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                         ui.horizontal(|ui| {
