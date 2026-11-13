@@ -1968,13 +1968,9 @@ impl Viewer {
         self.set_playing(true);
     }
     fn interval_control(&mut self, ui: &mut egui::Ui) {
-        if ui
-            .add(
-                egui::Slider::new(&mut self.config.slideshow_seconds, 0.5..=60.0)
-                    .text("Sekund na fotografii"),
-            )
-            .changed()
-        {
+        let mut seconds = self.config.slideshow_seconds as f64;
+        if panels::settings_slider(ui, "Sekund na fotografii", &mut seconds, 0.5..=60.0, "s", 1) {
+            self.config.slideshow_seconds = seconds as f32;
             self.slideshow_at = Instant::now();
             self.save();
         }

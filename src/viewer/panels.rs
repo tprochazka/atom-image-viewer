@@ -8,6 +8,7 @@ struct ShortcutCapture {
     old: Option<Binding>,
     candidate: Option<Binding>,
     error: Option<String>,
+    armed: bool,
 }
 fn shortcut_capture_id() -> egui::Id {
     egui::Id::unique("shortcut-capture")
@@ -38,9 +39,14 @@ pub(super) fn capture_shortcut_input(ctx: &egui::Context, settings: &Settings) -
     };
     let events = ctx.input_mut(|input| {
         let events = input.events.clone();
-        input
-            .events
-            .retain(|event| !matches!(event, egui::Event::Key { .. } | egui::Event::Text(_)));
+        input.events.retain(|event| match event {
+            egui::Event::Key {
+                key: egui::Key::Tab | egui::Key::Enter,
+                ..
+            } if !capture.armed => true,
+            egui::Event::Key { .. } | egui::Event::Text(_) => false,
+            _ => true,
+        });
         events
     });
     for event in &events {
@@ -54,16 +60,19 @@ pub(super) fn capture_shortcut_input(ctx: &egui::Context, settings: &Settings) -
             ctx.data_mut(|d| d.remove::<ShortcutCapture>(id));
             return true;
         }
-        if matches!(
-            event,
-            egui::Event::Key {
-                pressed: true,
-                repeat: false,
-                ..
-            }
-        ) && let Some(binding) = Binding::from_event(event)
+        if capture.armed
+            && matches!(
+                event,
+                egui::Event::Key {
+                    pressed: true,
+                    repeat: false,
+                    ..
+                }
+            )
+            && let Some(binding) = Binding::from_event(event)
         {
             capture.error = capture_validation(settings, &capture, &binding).err();
+            capture.armed = capture.error.is_some();
             capture.candidate = Some(binding);
             break;
         }
@@ -134,6 +143,151 @@ fn shortcut_matches(action: Action, bindings: &[Binding], query: &str) -> bool {
         || bindings
             .iter()
             .any(|b| b.display().to_lowercase().contains(&query))
+}
+
+fn control_track_color(ui: &egui::Ui) -> egui::Color32 {
+    ui.visuals().weak_text_color()
+}
+fn control_style(ui: &mut egui::Ui) {
+    let track = control_track_color(ui);
+    ui.visuals_mut().widgets.inactive.bg_fill = track;
+    ui.visuals_mut().widgets.inactive.bg_stroke.color = track;
+    ui.visuals_mut().selection.bg_fill = crate::theme::accent(ui.ctx());
+}
+fn numeric_field_width(
+    ui: &egui::Ui,
+    available: f32,
+    range: &std::ops::RangeInclusive<f64>,
+    unit: &str,
+    decimals: usize,
+) -> f32 {
+    let examples = [
+        format!("{:.*} {unit}", decimals, range.start()),
+        format!("{:.*} {unit}", decimals, range.end()),
+        "1000 ms".to_owned(),
+    ];
+    let fonts = [
+        egui::TextStyle::Monospace.resolve(ui.style()),
+        egui::TextStyle::Button.resolve(ui.style()),
+    ];
+    let mut measured = 0.0_f32;
+    for text in &examples {
+        for font in &fonts {
+            measured = measured.max(
+                ui.painter()
+                    .layout_no_wrap(text.clone(), font.clone(), ui.visuals().text_color())
+                    .size()
+                    .x,
+            );
+        }
+    }
+    (measured + 2.0 * ui.spacing().button_padding.x + 4.0)
+        .max(72.0)
+        .min((available - 44.0).max(1.0))
+}
+pub(super) fn settings_slider(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut f64,
+    range: std::ops::RangeInclusive<f64>,
+    unit: &str,
+    decimals: usize,
+) -> bool {
+    ui.label(label);
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        let width = ui.available_width();
+        let value_width = numeric_field_width(ui, width, &range, unit, decimals);
+        let gap = 12.0_f32.min((width - value_width).max(0.0));
+        let rail_width = (width - value_width - gap).max(1.0);
+        ui.scope(|ui| {
+            control_style(ui);
+            ui.spacing_mut().slider_width = rail_width;
+            let response = ui.add(
+                egui::Slider::new(value, range.clone())
+                    .show_value(false)
+                    .trailing_fill(true),
+            );
+            response.widget_info(|| egui::WidgetInfo::slider(ui.is_enabled(), *value, label));
+            changed = response.changed();
+        });
+        ui.add_space((gap - ui.spacing().item_spacing.x).max(0.0));
+        let response = ui.add_sized(
+            [value_width, 28.0],
+            egui::DragValue::new(value)
+                .range(range)
+                .fixed_decimals(decimals)
+                .suffix(format!(" {unit}")),
+        );
+        response.widget_info(|| {
+            let mut info = egui::WidgetInfo::drag_value(ui.is_enabled(), *value);
+            info.label = Some(format!("{label} — hodnota"));
+            info
+        });
+        changed |= response.changed();
+    });
+    changed
+}
+fn settings_checkbox(ui: &mut egui::Ui, value: &mut bool, label: &str) -> egui::Response {
+    ui.scope(|ui| {
+        control_style(ui);
+        ui.checkbox(value, label)
+    })
+    .inner
+}
+fn settings_segments<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    value: &mut T,
+    options: &[(T, &str)],
+) -> bool {
+    let mut changed = false;
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let width = options
+        .iter()
+        .map(|(_, label)| {
+            ui.painter()
+                .layout_no_wrap((*label).to_owned(), font.clone(), ui.visuals().text_color())
+                .size()
+                .x
+        })
+        .fold(0.0_f32, f32::max)
+        + ui.spacing().button_padding.x * 2.0;
+    let height = (font.size + ui.spacing().button_padding.y * 2.0).max(32.0);
+    let width = if width * options.len() as f32 > ui.available_width() {
+        ui.available_width().max(1.0)
+    } else {
+        width
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        for (option, label) in options {
+            let selected = *value == *option;
+            let color = if selected {
+                crate::theme::on_accent(ui.ctx())
+            } else {
+                ui.visuals().text_color()
+            };
+            let fill = if selected {
+                crate::theme::accent(ui.ctx())
+            } else {
+                ui.visuals().widgets.inactive.bg_fill
+            };
+            if ui
+                .add_sized(
+                    [width, height],
+                    egui::Button::new(RichText::new(*label).color(color))
+                        .fill(fill)
+                        .corner_radius(0)
+                        .wrap_mode(egui::TextWrapMode::Extend),
+                )
+                .clicked()
+            {
+                *value = *option;
+                changed = true;
+            }
+        }
+    });
+    changed
 }
 
 impl Viewer {
@@ -479,7 +633,7 @@ impl Viewer {
                                                         "Pohyb",
                                                         "Soubory",
                                                         "Soukromí",
-                                                        "Klávesové zkratky",
+                                                        "Zkratky",
                                                     ]
                                                     .iter()
                                                     .enumerate()
@@ -584,7 +738,7 @@ impl Viewer {
             .corner_radius(8)
             .inner_margin(10)
             .show(ui, |ui| {
-                let width = (ui.available_width() - 20.0).max(1.0);
+                let width = ui.available_width().max(1.0);
                 ui.set_width(width);
                 ui.set_max_width(width);
                 contents(ui);
@@ -592,87 +746,105 @@ impl Viewer {
         ui.add_space(8.0);
     }
 
+    fn settings_card(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
+        egui::Frame::new()
+            .fill(crate::theme::card(ui.ctx()))
+            .stroke(egui::Stroke::new(
+                1.0,
+                ui.visuals().widgets.noninteractive.bg_stroke.color,
+            ))
+            .corner_radius(8)
+            .inner_margin(16)
+            .show(ui, |ui| {
+                let width = ui.available_width().max(1.0);
+                ui.set_width(width);
+                ui.set_max_width(width);
+                ui.spacing_mut().item_spacing.y = 8.0;
+                contents(ui);
+            });
+        ui.add_space(20.0);
+    }
+
     fn settings_panel_body(&mut self, ui: &mut egui::Ui, category: usize) {
         if category == 0 {
-            Self::panel_card(ui, |ui| {
-                ui.heading("Vzhled a ovládání");
-                let mut theme_changed = false;
+            Self::settings_card(ui, |ui| {
+                ui.heading("Vzhled");
                 ui.label("Režim vzhledu");
-                ui.horizontal_wrapped(|ui| {
-                    for (mode, label) in [
-                        (crate::settings::ThemeMode::System, "Podle systému"),
+                let mut changed = settings_segments(
+                    ui,
+                    &mut self.config.theme_mode,
+                    &[
+                        (crate::settings::ThemeMode::System, "Systém"),
                         (crate::settings::ThemeMode::Dark, "Tmavý"),
                         (crate::settings::ThemeMode::Light, "Světlý"),
-                    ] {
-                        theme_changed |= ui
-                            .selectable_value(&mut self.config.theme_mode, mode, label)
-                            .changed();
-                    }
-                });
+                    ],
+                );
+                ui.add_space(8.0);
                 ui.label("Barva rozhraní");
-                ui.horizontal_wrapped(|ui| {
-                    theme_changed |= ui
-                        .selectable_value(
-                            &mut self.config.palette_source,
-                            crate::settings::PaletteSource::System,
-                            "Systémová",
-                        )
+                changed |= settings_segments(
+                    ui,
+                    &mut self.config.palette_source,
+                    &[
+                        (crate::settings::PaletteSource::System, "Systémová"),
+                        (crate::settings::PaletteSource::Custom, "Vlastní"),
+                    ],
+                );
+                if self.config.palette_source == crate::settings::PaletteSource::Custom {
+                    ui.label("Vlastní barva");
+                    changed |= ui
+                        .scope(|ui| {
+                            ui.spacing_mut().interact_size.y =
+                                (egui::TextStyle::Button.resolve(ui.style()).size + 8.0).max(32.0);
+                            ui.color_edit_button_srgb(&mut self.config.base_color)
+                        })
+                        .inner
                         .changed();
-                    theme_changed |= ui
-                        .selectable_value(
-                            &mut self.config.palette_source,
-                            crate::settings::PaletteSource::Custom,
-                            "Vlastní",
-                        )
+                }
+                if changed {
+                    self.save();
+                }
+            });
+            Self::settings_card(ui, |ui| {
+                ui.heading("Písmo a měřítko");
+                let mut font = self.config.font_size as f64;
+                if settings_slider(ui, "Velikost písma", &mut font, 11.0..=24.0, "px", 0) {
+                    self.config.font_size = font as f32;
+                    self.save();
+                }
+                ui.small("Mění velikost textu.");
+                ui.add_space(8.0);
+                let mut zoom = self.config.ui_zoom as f64 * 100.0;
+                if settings_slider(ui, "Zoom celého rozhraní", &mut zoom, 65.0..=250.0, "%", 0) {
+                    self.config.ui_zoom = (zoom / 100.0) as f32;
+                    self.save();
+                }
+                ui.small("Mění velikost celého rozhraní a doplňuje systémové DPI Windows.");
+            });
+            Self::settings_card(ui, |ui| {
+                ui.heading("Panely");
+                let mut changed =
+                    settings_checkbox(ui, &mut self.config.glass_panels, "Skleněné panely")
+                        .on_hover_text("Průsvitné pozadí panelů")
                         .changed();
-                    if self.config.palette_source == crate::settings::PaletteSource::Custom {
-                        theme_changed |= ui
-                            .color_edit_button_srgb(&mut self.config.base_color)
-                            .changed();
-                    }
-                });
-                theme_changed |= ui
-                    .add(
-                        egui::Slider::new(&mut self.config.font_size, 11.0..=24.0)
-                            .text("Velikost písma"),
-                    )
-                    .changed();
-                ui.label("Písmo mění velikost textu. Zoom mění celé rozhraní včetně ovládacích prvků; doplňuje systémové DPI Windows.");
-                if theme_changed {
+                changed |= settings_checkbox(
+                    ui,
+                    &mut self.config.auto_reveal_panels,
+                    "Automaticky zobrazovat panely",
+                )
+                .on_hover_text("Zobrazit ovládání při přiblížení ukazatele")
+                .changed();
+                if changed {
                     self.save();
                 }
-
-                let mut glass_changed = ui
-                    .checkbox(&mut self.config.glass_panels, "Skleněné panely")
-                    .on_hover_text("Průsvitné pozadí panelů")
-                    .changed();
-                glass_changed |= ui
-                    .checkbox(
-                        &mut self.config.auto_reveal_panels,
-                        "Automaticky zobrazovat panely",
-                    )
-                    .on_hover_text("Zobrazit ovládání při přiblížení ukazatele")
-                    .changed();
-                if glass_changed {
-                    self.save();
-                }
-                if ui
-                    .add(
-                        egui::Slider::new(&mut self.config.ui_zoom, 0.65..=2.5)
-                            .text("Zoom celého rozhraní"),
-                    )
-                    .changed()
-                {
-                    self.save();
-                }
-                self.interval_control(ui);
             });
         }
         if category == 1 {
-            Self::panel_card(ui, |ui| {
+            Self::settings_card(ui, |ui| {
                 ui.heading("Vykreslování");
                 let old_renderer = self.config.renderer;
+                ui.label("Renderer");
                 egui::ComboBox::from_id_salt("renderer-preference")
+                    .width(ui.available_width())
                     .selected_text(old_renderer.label())
                     .show_ui(ui, |ui| {
                         for value in [
@@ -686,38 +858,43 @@ impl Viewer {
                 if self.config.renderer != old_renderer {
                     self.save();
                 }
-                ui.label("Změna se projeví po restartování aplikace.");
+                ui.small("Změna se projeví po restartování aplikace.");
                 ui.label(format!("Aktuální adaptér: {}", self.renderer_info));
-                ui.separator();
+            });
+            Self::settings_card(ui, |ui| {
                 ui.heading("Náhledy");
-                if ui
-                    .checkbox(&mut self.config.thumbnail_fill, "Vyplnit náhledy ořezem")
-                    .changed()
+                if settings_checkbox(
+                    ui,
+                    &mut self.config.thumbnail_fill,
+                    "Vyplnit náhledy ořezem",
+                )
+                .changed()
                 {
                     self.save();
                 }
-                ui.label("Platí pro mřížku i pás náhledů. Ořez mění pouze zobrazení, původní fotografie zůstávají beze změny.");
+                ui.small("Platí pro mřížku i pás náhledů. Ořez mění pouze zobrazení, původní fotografie zůstávají beze změny.");
             });
         }
         if category == 2 {
-            Self::panel_card(ui, |ui| {
+            Self::settings_card(ui, |ui| {
                 ui.heading("Pohyb a animace");
-                let mut motion_changed = ui
-                    .checkbox(
-                        &mut self.config.animate_opening,
-                        "Úvodní zobrazení z černé s jemným přiblížením",
-                    )
-                    .changed();
-                motion_changed |= ui
-                    .checkbox(
-                        &mut self.config.reduce_motion,
-                        "Omezit pohyb — vypnout animace",
-                    )
-                    .changed();
+                let mut motion_changed = settings_checkbox(
+                    ui,
+                    &mut self.config.animate_opening,
+                    "Úvodní zobrazení z černé s jemným přiblížením",
+                )
+                .changed();
+                motion_changed |= settings_checkbox(
+                    ui,
+                    &mut self.config.reduce_motion,
+                    "Omezit pohyb — vypnout animace",
+                )
+                .changed();
                 ui.add_enabled_ui(!self.config.reduce_motion, |ui| {
                     ui.label("Při přepínání fotografií:");
                     let old = self.config.transition_style;
                     egui::ComboBox::from_id_salt("transition-style")
+                        .width(ui.available_width())
                         .selected_text(old.label())
                         .show_ui(ui, |ui| {
                             for style in TransitionStyle::ALL {
@@ -730,12 +907,12 @@ impl Viewer {
                         });
                     motion_changed |= old != self.config.transition_style;
                     self.config.transition_ms = self.config.transition_ms.clamp(100, 1000);
-                    motion_changed |= ui
-                        .add(
-                            egui::Slider::new(&mut self.config.transition_ms, 100..=1000)
-                                .text("Délka přechodu (ms)"),
-                        )
-                        .changed();
+                    let mut duration = self.config.transition_ms as f64;
+                    if settings_slider(ui, "Délka přechodu", &mut duration, 100.0..=1000.0, "ms", 0)
+                    {
+                        self.config.transition_ms = duration.round() as u32;
+                        motion_changed = true;
+                    }
                 });
                 if motion_changed {
                     self.finish_transition();
@@ -747,22 +924,22 @@ impl Viewer {
             });
         }
         if category == 3 {
-            Self::panel_card(ui, |ui| {
+            Self::settings_card(ui, |ui| {
                 ui.heading("Soubory a mazání");
-                if ui
-                    .checkbox(
-                        &mut self.config.delete_permanently,
-                        "Mazat trvale (bez koše)",
-                    )
-                    .changed()
+                if settings_checkbox(
+                    ui,
+                    &mut self.config.delete_permanently,
+                    "Mazat trvale (bez koše)",
+                )
+                .changed()
                 {
                     self.save();
                 }
                 ui.add(egui::Label::new("Smazání odstraní fotku bez dotazu. Po dobu 10 sekund ji lze vrátit tlačítkem Zpět; pak se přesune do koše, nebo smaže trvale podle této volby. Pokud koš není dostupný, trvalé smazání čeká 30 sekund.").wrap());
-                if ui
-                    .button("Zaregistrovat podporované formáty ve Windows")
-                    .clicked()
-                {
+                ui.add_space(8.0);
+                ui.label(RichText::new("Windows a výchozí aplikace").strong());
+                ui.small("Zaregistrujte podporované formáty; výchozí aplikaci vyberete v nastavení Windows.");
+                if ui.button("Zaregistrovat formáty").clicked() {
                     self.status = match crate::windows::register() {
                         Ok(()) => {
                             "Registrace hotová. Výchozí aplikaci zvolte v Nastavení Windows.".into()
@@ -781,17 +958,21 @@ impl Viewer {
             self.shortcut_settings(ui);
         }
         if category == 4 {
-            Self::panel_card(ui, |ui| {
+            Self::settings_card(ui, |ui| {
                 ui.heading("Soukromí");
                 if self.config.privacy.pin_hash.is_none() {
                     ui.label("Nejprve nastavte záložní PIN (alespoň 6 číslic).");
+                    ui.label("Nový PIN");
                     ui.add(
                         egui::TextEdit::singleline(&mut self.pin)
+                            .desired_width(ui.available_width())
                             .password(true)
                             .hint_text("Nový PIN"),
                     );
+                    ui.label("PIN znovu");
                     ui.add(
                         egui::TextEdit::singleline(&mut self.pin_confirm)
+                            .desired_width(ui.available_width())
                             .password(true)
                             .hint_text("PIN znovu"),
                     );
@@ -813,12 +994,12 @@ impl Viewer {
                         }
                     }
                 } else if self.unlocked {
-                    if ui
-                        .checkbox(
-                            &mut self.config.privacy.use_windows_hello,
-                            "Nabízet Windows Hello",
-                        )
-                        .changed()
+                    if settings_checkbox(
+                        ui,
+                        &mut self.config.privacy.use_windows_hello,
+                        "Nabízet Windows Hello",
+                    )
+                    .changed()
                     {
                         self.save();
                     }
@@ -836,8 +1017,10 @@ impl Viewer {
                         self.config.privacy.protected_folders.remove(i);
                         self.save();
                     }
+                    ui.label("Úplná cesta ke složce");
                     ui.add(
                         egui::TextEdit::singleline(&mut self.new_private)
+                            .desired_width(ui.available_width())
                             .hint_text("Úplná cesta ke složce"),
                     );
                     if ui.button("Přidat chráněnou složku").clicked() {
@@ -976,6 +1159,7 @@ impl Viewer {
                                                 old: Some(binding.clone()),
                                                 candidate: None,
                                                 error: None,
+                                                armed: true,
                                             },
                                         )
                                     });
@@ -1022,6 +1206,7 @@ impl Viewer {
                                             old: None,
                                             candidate: None,
                                             error: None,
+                                            armed: true,
                                         },
                                     )
                                 });
@@ -1108,11 +1293,11 @@ impl Viewer {
                                         egui::Button::new("Použít"),
                                     )
                                     .clicked()
-                                    && let Some(binding) = capture.candidate
+                                    && let Some(binding) = capture.candidate.clone()
                                 {
                                     let mut updated =
                                         shortcuts::bindings(&self.config.shortcuts, &action);
-                                    if let Some(old) = capture.old
+                                    if let Some(old) = capture.old.clone()
                                         && let Some(index) = updated.iter().position(|b| *b == old)
                                     {
                                         updated.remove(index);
@@ -1123,6 +1308,20 @@ impl Viewer {
                                         d.remove::<ShortcutCapture>(shortcut_capture_id())
                                     });
                                     self.save();
+                                }
+                                if !capture.armed && ui.button("Zaznamenat znovu").clicked() {
+                                    ui.ctx().data_mut(|d| {
+                                        d.insert_temp(
+                                            shortcut_capture_id(),
+                                            ShortcutCapture {
+                                                action,
+                                                old: capture.old.clone(),
+                                                candidate: None,
+                                                error: None,
+                                                armed: true,
+                                            },
+                                        )
+                                    });
                                 }
                                 if ui.button("Zrušit").clicked() {
                                     ui.ctx().data_mut(|d| {
@@ -1581,6 +1780,138 @@ mod panel_geometry_tests {
     }
 
     #[test]
+    fn settings_cards_and_slider_fit_narrow_widths_with_contrasting_tracks() {
+        for font_size in [14.0, 18.0, 24.0] {
+            for width in [260.0, 400.0] {
+                for mode in [
+                    crate::settings::ThemeMode::Light,
+                    crate::settings::ThemeMode::Dark,
+                ] {
+                    let ctx = egui::Context::default();
+                    let settings = Settings {
+                        theme_mode: mode,
+                        font_size,
+                        ..Default::default()
+                    };
+                    crate::theme::ThemeState::default().update(&ctx, &settings, false);
+                    ctx.all_styles_mut(|style| {
+                        for font in style.text_styles.values_mut() {
+                            font.size = font_size;
+                        }
+                    });
+                    let mut observed = None;
+                    let mut output = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(width + 16.0, 600.0),
+                            )),
+                            ..Default::default()
+                        },
+                        |ctx| {
+                            egui::CentralPanel::default().show(ctx, |ui| {
+                                ui.set_width(width);
+                                ui.set_max_width(width);
+                                let left = ui.min_rect().left();
+                                Viewer::settings_card(ui, |ui| {
+                                    let available = ui.available_width();
+                                    let track = control_track_color(ui);
+                                    let card = crate::theme::card(ui.ctx());
+                                    ui.scope(|ui| {
+                                        control_style(ui);
+                                        assert_ne!(ui.visuals().widgets.inactive.bg_fill, card);
+                                        let mut disabled = false;
+                                        ui.checkbox(&mut disabled, "Volba");
+                                    });
+                                    for (label, mut value, range, unit) in [("Písmo", 14.0, 11.0..=24.0, "px"), ("Přechod", 1000.0, 100.0..=1000.0, "ms"), ("Zoom", 250.0, 65.0..=250.0, "%")] {
+                                        let field = numeric_field_width(ui, ui.available_width(), &range, unit, 0);
+                                        let text = format!("{value:.0} {unit}");
+                                        let measured = ui.painter().layout_no_wrap(text, egui::TextStyle::Monospace.resolve(ui.style()), ui.visuals().text_color()).size().x;
+                                        assert!(field >= measured + 2.0 * ui.spacing().button_padding.x, "font {font_size}, width {width}, {label}: {field} < {measured}");
+                                        settings_slider(ui, label, &mut value, range, unit, 0);
+                                    }
+                                    observed = Some((
+                                        available,
+                                        track,
+                                        card,
+                                        ui.min_rect().right() - left,
+                                    ));
+                                });
+                            });
+                        },
+                    );
+                    output.textures_delta.clear();
+                    let (available, track, card, right) = observed.unwrap();
+                    assert!(
+                        (available - (width - 34.0)).abs() < 1.0,
+                        "font {font_size}, width {width}: {available}"
+                    );
+                    assert_ne!(track, card, "track must differ from card");
+                    assert!(
+                        right <= width + 1.0,
+                        "font {font_size}, width {width}: {right}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn valid_shortcut_capture_allows_ui_tab_but_blocks_global_dispatch() {
+        let ctx = egui::Context::default();
+        let settings = Settings::default();
+        ctx.data_mut(|d| {
+            d.insert_temp(
+                shortcut_capture_id(),
+                ShortcutCapture {
+                    action: Action::Gallery,
+                    old: None,
+                    candidate: None,
+                    error: None,
+                    armed: true,
+                },
+            )
+        });
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::CTRL,
+        };
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: vec![key(egui::Key::F6)],
+                ..Default::default()
+            },
+            |ui| assert!(capture_shortcut_input(ui.ctx(), &settings)),
+        );
+        output.textures_delta.clear();
+        assert!(
+            !ctx.data(|d| d.get_temp::<ShortcutCapture>(shortcut_capture_id()))
+                .unwrap()
+                .armed
+        );
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: vec![key(egui::Key::Tab)],
+                ..Default::default()
+            },
+            |ui| {
+                assert!(capture_shortcut_input(ui.ctx(), &settings));
+                assert!(ui.ctx().input(|i| i.events.iter().any(|e| matches!(
+                    e,
+                    egui::Event::Key {
+                        key: egui::Key::Tab,
+                        ..
+                    }
+                ))));
+            },
+        );
+        output.textures_delta.clear();
+    }
+
+    #[test]
     fn shortcut_capture_blocks_dispatch_and_rejects_conflicts() {
         let ctx = egui::Context::default();
         let settings = Settings::default();
@@ -1589,6 +1920,7 @@ mod panel_geometry_tests {
             old: None,
             candidate: None,
             error: None,
+            armed: true,
         };
         ctx.data_mut(|d| d.insert_temp(shortcut_capture_id(), capture));
         let event = egui::Event::Key {
@@ -1624,6 +1956,7 @@ mod panel_geometry_tests {
             old: Some(old.clone()),
             candidate: None,
             error: None,
+            armed: true,
         };
         assert!(capture_validation(&settings, &edit, &old).is_ok());
     }
