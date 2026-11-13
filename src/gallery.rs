@@ -1575,11 +1575,13 @@ impl State {
                         self.folder_drag_start =
                             self.folder_tree.as_ref().map(|tree| tree.width(bounds));
                     }
-                    if response.dragged()
+                    if let Some(delta) = response.total_drag_delta()
                         && let Some(start) = self.folder_drag_start
                         && let Some(tree) = &mut self.folder_tree
                     {
-                        tree.resize_width(start + response.drag_delta().x, bounds);
+                        // The saved width is from the beginning of the gesture,
+                        // so use the whole drag, not this frame's pointer delta.
+                        tree.resize_width(start + delta.x, bounds);
                     }
                     if response.drag_stopped() {
                         self.folder_drag_start = None;
@@ -2476,9 +2478,20 @@ mod tests {
         frame(&mut state, vec![press(at, true)]);
         let end = egui::pos2(385.0, 350.0);
         frame(&mut state, vec![egui::Event::PointerMoved(end)]);
+        frame(&mut state, vec![]);
+        frame(&mut state, vec![]);
+        assert!(
+            (state.folder_tree.as_ref().unwrap().width(bounds) - 380.0).abs() < 1.0,
+            "the width must not snap back while holding a stationary pointer"
+        );
+        let end = egui::pos2(425.0, 350.0);
+        frame(&mut state, vec![egui::Event::PointerMoved(end)]);
+        frame(&mut state, vec![]);
         frame(&mut state, vec![press(end, false)]);
-        assert!((state.folder_tree.as_ref().unwrap().width(bounds) - 380.0).abs() < 1.0);
-        let at = egui::pos2(385.0, 350.0);
+        assert!((state.folder_tree.as_ref().unwrap().width(bounds) - 420.0).abs() < 1.0);
+        frame(&mut state, vec![]);
+        assert!((state.folder_tree.as_ref().unwrap().width(bounds) - 420.0).abs() < 1.0);
+        let at = egui::pos2(425.0, 350.0);
         frame(
             &mut state,
             vec![egui::Event::PointerMoved(at), press(at, true)],
