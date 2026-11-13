@@ -826,10 +826,12 @@ impl Viewer {
                             .on_hover_text("Zapnout nebo vypnout zdroj").changed();
                         let full_path = display_path(&source.root);
                         let name = source.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| full_path.clone());
-                        let title_width = (ui.available_width() - 42.0).max(1.0);
-                        ui.add_sized([title_width, 26.0], egui::Label::new(RichText::new(name).strong()).halign(egui::Align::Min).truncate())
-                            .on_hover_text(full_path);
-                        ui.menu_button("•••", |ui| {
+                        let title_width = (ui.available_width() - 32.0 - ui.spacing().item_spacing.x).max(1.0);
+                        source_title(ui, &name, &full_path, title_width);
+                        egui::containers::menu::MenuButton::from_button(
+                            egui::Button::new("⋮").min_size(egui::vec2(32.0, 26.0))
+                                .wrap_mode(egui::TextWrapMode::Extend),
+                        ).ui(ui, |ui| {
                             if source.order == SlideshowOrder::Random && ui.button("Zamíchat").clicked() {
                                 orders.push((source.clone(), true));
                                 ui.close();
@@ -946,6 +948,31 @@ impl Viewer {
     }
 }
 
+// Allocate exactly one header row and paint independently of parent alignment.
+fn source_title(ui: &mut egui::Ui, name: &str, full_path: &str, width: f32) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 26.0), egui::Sense::hover());
+    let mut job = egui::text::LayoutJob::default();
+    job.append(
+        name,
+        0.0,
+        egui::TextFormat {
+            font_id: egui::TextStyle::Button.resolve(ui.style()),
+            color: ui.visuals().text_color(),
+            ..Default::default()
+        },
+    );
+    job.wrap.max_width = rect.width();
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let galley = ui.painter().layout_job(job);
+    let position = egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
+    ui.painter()
+        .with_clip_rect(rect)
+        .galley(position, galley, ui.visuals().text_color());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), name));
+    response.on_hover_text(full_path)
+}
+
 fn slideshow_play_button(ui: &mut egui::Ui, playing: bool) -> egui::Response {
     let label = if playing {
         "     Pauza"
@@ -1016,4 +1043,39 @@ fn source_direction_button(ui: &mut egui::Ui, descending: bool) -> egui::Respons
         stroke,
     );
     response
+}
+
+#[cfg(test)]
+mod panel_geometry_tests {
+    use super::*;
+
+    #[test]
+    fn source_header_remains_one_row_for_long_names() {
+        let ctx = egui::Context::default();
+        let mut rects = None;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let mut enabled = true;
+                    let check = ui.add_sized([26.0, 26.0], egui::Checkbox::new(&mut enabled, ""));
+                    let title =
+                        source_title(ui, &"Long folder name ".repeat(30), "C:/example", 120.0);
+                    let menu = egui::containers::menu::MenuButton::from_button(
+                        egui::Button::new("⋮")
+                            .min_size(egui::vec2(32.0, 26.0))
+                            .wrap_mode(egui::TextWrapMode::Extend),
+                    )
+                    .ui(ui, |_| {})
+                    .0;
+                    rects = Some((check.rect, title.rect, menu.rect));
+                });
+            });
+        });
+        output.textures_delta.clear();
+        let (check, title, menu) = rects.unwrap();
+        assert_eq!(title.size(), egui::vec2(120.0, 26.0));
+        assert!(check.right() <= title.left() && title.right() <= menu.left());
+        assert!(menu.height() <= 32.0, "menu unexpectedly wrapped: {menu:?}");
+        assert!((title.center().y - menu.center().y).abs() <= 3.0);
+    }
 }

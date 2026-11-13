@@ -566,9 +566,21 @@ impl FolderTree {
                 }
             }
         }
-        if self.open && ctx.input(|i| i.key_pressed(egui::Key::Slash)) && !ctx.text_edit_focused() {
-            self.search_open = true;
-            self.search_focus = true;
+        if self.open && !ctx.text_edit_focused() {
+            let shortcut = ctx.input(|i| {
+                i.key_pressed(egui::Key::Slash)
+                    || i.events
+                        .iter()
+                        .any(|event| matches!(event, egui::Event::Text(text) if text == "/"))
+            });
+            if shortcut {
+                ctx.input_mut(|i| {
+                    i.events
+                        .retain(|event| !matches!(event, egui::Event::Text(text) if text == "/"))
+                });
+                self.search_open = true;
+                self.search_focus = true;
+            }
         }
         self.update_search(ctx);
         let root = self.root.clone();
@@ -618,7 +630,12 @@ impl FolderTree {
                                         self.show_favorites = true;
                                         self.schedule_search();
                                     }
-                                    if ui.small_button("Obnovit").clicked() {
+                                    if Self::header_icon(ui, true, "Hledat složku · /").clicked()
+                                    {
+                                        self.search_open = true;
+                                        self.search_focus = true;
+                                    }
+                                    if Self::header_icon(ui, false, "Obnovit").clicked() {
                                         self.reset();
                                     }
                                 },
@@ -758,6 +775,40 @@ impl FolderTree {
                         }
                     });
             });
+    }
+    fn header_icon(ui: &mut egui::Ui, search: bool, label: &str) -> egui::Response {
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 32.0), egui::Sense::click());
+        response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
+        if response.hovered() || response.has_focus() {
+            ui.painter()
+                .rect_filled(rect, 8.0, ui.visuals().widgets.hovered.bg_fill);
+        }
+        let c = rect.center();
+        let stroke = egui::Stroke::new(1.5, ui.visuals().text_color());
+        if search {
+            ui.painter()
+                .circle_stroke(c + egui::vec2(-2.0, -2.0), 5.0, stroke);
+            ui.painter()
+                .line_segment([c + egui::vec2(2.0, 2.0), c + egui::vec2(7.0, 7.0)], stroke);
+        } else {
+            let points = (0..=12)
+                .map(|i| {
+                    let a = -2.5 + i as f32 * 4.7 / 12.0;
+                    c + egui::vec2(a.cos() * 7.0, a.sin() * 7.0)
+                })
+                .collect();
+            ui.painter().add(egui::Shape::line(points, stroke));
+            ui.painter().line_segment(
+                [c + egui::vec2(-7.0, -8.0), c + egui::vec2(-7.0, -3.0)],
+                stroke,
+            );
+            ui.painter().line_segment(
+                [c + egui::vec2(-7.0, -3.0), c + egui::vec2(-2.0, -3.0)],
+                stroke,
+            );
+        }
+        response.on_hover_text(label)
     }
     pub(crate) fn close_button(ui: &mut egui::Ui) -> egui::Response {
         let (rect, response) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::click());
@@ -996,6 +1047,41 @@ mod tests {
         assert!(tree.search_results.is_empty());
         assert!(tree.close_search());
         assert!(!tree.close_search());
+    }
+    #[test]
+    fn slash_text_opens_search_without_intercepting_focused_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            unlocked: true,
+            folders: vec![],
+        }));
+        let mut tree = FolderTree::new(ctx.clone(), policy.clone());
+        tree.open = true;
+        let bounds = egui::Rect::from_min_max(egui::pos2(0.0, 48.0), egui::pos2(760.0, 700.0));
+        let raw = |events| egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(760.0, 700.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(raw(vec![]), |ui| {
+            tree.show(ui.ctx(), &policy, Some(dir.path()), bounds, true)
+        });
+        output.textures_delta.clear();
+        let mut output = ctx.run_ui(raw(vec![egui::Event::Text("/".into())]), |ui| {
+            tree.show(ui.ctx(), &policy, Some(dir.path()), bounds, true)
+        });
+        output.textures_delta.clear();
+        assert!(tree.search_open);
+        assert!(tree.search_query.is_empty());
+        let mut output = ctx.run_ui(raw(vec![egui::Event::Text("/".into())]), |ui| {
+            tree.show(ui.ctx(), &policy, Some(dir.path()), bounds, true)
+        });
+        output.textures_delta.clear();
+        assert_eq!(tree.search_query, "/");
     }
     #[test]
     fn tabs_and_search_controls_remain_inside_header() {
