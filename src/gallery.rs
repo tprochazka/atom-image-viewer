@@ -916,6 +916,7 @@ impl State {
         policy: &Arc<RwLock<PrivacySnapshot>>,
         current: Option<PathBuf>,
         reduce_motion: bool,
+        thumbnail_fill: bool,
     ) -> (Option<Item>, Option<Context>) {
         self.poll(ctx, policy);
         if self.expanded && !self.was_expanded {
@@ -1205,18 +1206,12 @@ impl State {
                                         egui::Color32::from_gray(35),
                                     );
                                     if let Some(tex) = self.textures.get(&item.path) {
-                                        let size = tex.size_vec2();
-                                        let scale =
-                                            (rect.width() / size.x).min(rect.height() / size.y);
-                                        let fitted = egui::Rect::from_center_size(
-                                            rect.center(),
-                                            size * scale,
-                                        );
+                                        let (image_rect, uv) = thumbnail_geometry(rect, tex.size_vec2(), thumbnail_fill);
                                         let alpha = self.texture_arrivals.get(&item.path).map_or(1.0, |started| thumbnail_alpha(started.elapsed(), reduce_motion));
                                         if alpha < 1.0 { ctx.request_repaint_after(std::time::Duration::from_millis(16)); }
                                         ui.painter().image(
-                                            tex.id(), fitted,
-                                            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                                            tex.id(), image_rect,
+                                            uv,
                                             egui::Color32::from_white_alpha((alpha * 255.0) as u8),
                                         );
                                     } else if !self.failed_thumbnails.contains(&item.path) {
@@ -1327,6 +1322,30 @@ fn frame_in_content_position(
     origin: egui::Pos2,
 ) -> egui::Rect {
     frame.translate(origin - previous_origin)
+}
+
+// Crop in texture coordinates so cached pixels and source files remain unchanged.
+fn thumbnail_geometry(rect: egui::Rect, size: egui::Vec2, fill: bool) -> (egui::Rect, egui::Rect) {
+    let full_uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+    if !fill {
+        let scale = (rect.width() / size.x).min(rect.height() / size.y);
+        return (
+            egui::Rect::from_center_size(rect.center(), size * scale),
+            full_uv,
+        );
+    }
+    let scale = (rect.width() / size.x).max(rect.height() / size.y);
+    let visible = rect.size() / (size * scale);
+    let left = (1.0 - visible.x) / 2.0;
+    let top = if size.y > size.x {
+        0.0
+    } else {
+        (1.0 - visible.y) / 2.0
+    };
+    (
+        rect,
+        egui::Rect::from_min_size(egui::pos2(left, top), visible),
+    )
 }
 
 fn grid_open_alpha(elapsed: std::time::Duration, reduce_motion: bool) -> f32 {
@@ -1506,6 +1525,33 @@ mod tests {
         assert!(state.grid_scale > 0.9);
         assert_eq!(remaining, 0);
         assert_eq!(ctx.zoom_factor(), 1.0, "grid wheel must not zoom the UI");
+    }
+
+    #[test]
+    fn thumbnail_fill_crops_without_distortion_and_preserves_portrait_top() {
+        let rect = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(150.0, 100.0));
+        for size in [
+            egui::vec2(100.0, 200.0),
+            egui::vec2(300.0, 100.0),
+            egui::vec2(100.0, 100.0),
+        ] {
+            let (draw, uv) = thumbnail_geometry(rect, size, true);
+            assert_eq!(draw, rect);
+            let visible = size * uv.size();
+            assert!((visible.x / visible.y - rect.width() / rect.height()).abs() < 0.0001);
+            assert!((uv.min.x - (1.0 - uv.max.x)).abs() < 0.0001);
+            if size.y > size.x {
+                assert_eq!(uv.min.y, 0.0);
+            } else {
+                assert!((uv.min.y - (1.0 - uv.max.y)).abs() < 0.0001);
+            }
+        }
+        let (draw, uv) = thumbnail_geometry(rect, egui::vec2(100.0, 200.0), false);
+        assert_eq!(draw.size(), egui::vec2(50.0, 100.0));
+        assert_eq!(
+            uv,
+            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0))
+        );
     }
 
     #[test]
@@ -1795,7 +1841,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    state.show(ui.ctx(), &policy, Some(paths[0].clone()), false);
+                    state.show(ui.ctx(), &policy, Some(paths[0].clone()), false, false);
                 },
             );
             output.textures_delta.clear();
@@ -1818,7 +1864,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    state.show(ui.ctx(), &policy, Some(paths[0].clone()), false);
+                    state.show(ui.ctx(), &policy, Some(paths[0].clone()), false, false);
                 },
             );
             output.textures_delta.clear();

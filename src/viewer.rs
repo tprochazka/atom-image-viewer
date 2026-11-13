@@ -3436,6 +3436,9 @@ impl Viewer {
                 if self.config.renderer != old_renderer { self.save(); }
                 ui.label("Změna se projeví po restartování aplikace.");
                 ui.label(format!("Aktuální adaptér: {}", self.renderer_info));
+                ui.separator();ui.heading("Náhledy");
+                if ui.checkbox(&mut self.config.thumbnail_fill, "Vyplnit náhledy ořezem").changed() { self.save(); }
+                ui.label("Platí pro mřížku i pás náhledů. Ořez mění pouze zobrazení, původní fotografie zůstávají beze změny.");
                 ui.separator();ui.heading("Animace fotografií");
                 let mut motion_changed = ui.checkbox(&mut self.config.animate_opening, "Úvodní zobrazení z černé s jemným přiblížením").changed();
                 motion_changed |= ui.checkbox(&mut self.config.reduce_motion, "Omezit pohyb — vypnout animace").changed();
@@ -3990,6 +3993,7 @@ impl eframe::App for Viewer {
                 &self.policy,
                 self.path.clone(),
                 self.config.reduce_motion,
+                self.config.thumbnail_fill,
             );
             if !was_expanded && self.gallery.expanded {
                 self.playback_request = None;

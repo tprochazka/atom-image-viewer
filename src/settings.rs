@@ -62,6 +62,7 @@ pub struct Settings {
     pub transition_style: crate::motion::TransitionStyle,
     pub transition_ms: u32,
     pub reduce_motion: bool,
+    pub thumbnail_fill: bool,
     pub move_folders: Vec<PathBuf>,
     pub slideshow_roots: Vec<PathBuf>,
     pub slideshow_seconds: f32,
@@ -83,6 +84,7 @@ impl Default for Settings {
             transition_style: Default::default(),
             transition_ms: 250,
             reduce_motion: false,
+            thumbnail_fill: false,
             move_folders: vec![],
             slideshow_roots: vec![],
             slideshow_seconds: 4.0,
@@ -416,6 +418,27 @@ fn copy_noclobber(destination: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn thumbnail_fill_defaults_off_and_round_trips() {
+        use super::Settings;
+        assert!(!Settings::default().thumbnail_fill);
+        assert!(
+            !serde_json::from_str::<Settings>(r#"{"ui_zoom":1.2}"#)
+                .unwrap()
+                .thumbnail_fill
+        );
+        let settings = Settings {
+            thumbnail_fill: true,
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&settings).unwrap();
+        assert!(
+            serde_json::from_str::<Settings>(&json)
+                .unwrap()
+                .thumbnail_fill
+        );
+    }
+
     #[test]
     fn backups_recover_newest_valid_and_preserve_corrupt_primary() {
         use super::*;
