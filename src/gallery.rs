@@ -321,6 +321,7 @@ pub struct State {
     pub expanded: bool,
     pub grid_available: bool,
     playback_pending: bool,
+    hold_playback_prefixes: bool,
     playback_grid: bool,
     grid_known_end: u64,
     grid_complete: bool,
@@ -374,6 +375,7 @@ impl Default for State {
             expanded: false,
             grid_available: false,
             playback_pending: false,
+            hold_playback_prefixes: false,
             playback_grid: false,
             grid_known_end: 0,
             grid_complete: false,
@@ -460,6 +462,7 @@ impl State {
         self.strip_hovered = false;
         self.strip_shift = 0;
         self.playback_pending = false;
+        self.hold_playback_prefixes = false;
         self.playback_grid = false;
         self.grid_demand = None;
         self.requested = None;
@@ -491,6 +494,7 @@ impl State {
     }
     pub fn begin_playback(&mut self) {
         self.generation = self.generation.wrapping_add(1);
+        self.hold_playback_prefixes = self.is_playback();
         self.playback_pending = true;
         self.requested = None;
         if !self.is_playback() {
@@ -502,6 +506,9 @@ impl State {
             t.request(self.generation, vec![]);
         }
         self.thumb_batch.clear();
+    }
+    pub fn hold_playback_prefixes(&self) -> bool {
+        self.hold_playback_prefixes
     }
     pub fn replace_playback(
         &mut self,
@@ -902,7 +909,6 @@ impl State {
         }
         if self.selection != Some(index) {
             self.selection = Some(index);
-            self.center = true;
             self.focus_selection = true;
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
@@ -951,10 +957,14 @@ impl State {
         if full {
             self.grid_wheel(ctx);
         }
-        egui::Area::new(egui::Id::unique("gallery-panel"))
-            .order(egui::Order::Foreground)
-            .anchor(egui::Align2::CENTER_BOTTOM, [0.0, 0.0])
-            .show(ctx, |ui| {
+        let area =
+            egui::Area::new(egui::Id::unique("gallery-panel")).order(egui::Order::Foreground);
+        let area = if full {
+            area.fixed_pos(ctx.content_rect().min).constrain(false)
+        } else {
+            area.anchor(egui::Align2::CENTER_BOTTOM, [0.0, 0.0])
+        };
+        area.show(ctx, |ui| {
                 if full {
                     let alpha = self.grid_opened.map_or(1.0, |start| grid_open_alpha(start.elapsed(), reduce_motion));
                     ui.set_opacity(alpha);
@@ -1052,7 +1062,7 @@ impl State {
                         };
                         let total = page.total;
                         let columns = if full {
-                            ((ui.available_width() / (165.0 * self.grid_scale)).floor() as u64).clamp(1, 128)
+                            (((ui.available_width() - ui.spacing().scroll.allocated_width()).max(0.0) / (165.0 * self.grid_scale)).floor() as u64).clamp(1, 128)
                         } else {
                             total.max(1)
                         };
@@ -1070,6 +1080,8 @@ impl State {
                         let rows = if full { total.div_ceil(columns) } else { 1 };
                         let mut scroll = if full {
                             egui::ScrollArea::vertical()
+                                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                                .auto_shrink([false, false])
                         } else {
                             egui::ScrollArea::horizontal()
                         };
@@ -1083,6 +1095,17 @@ impl State {
                                     ((index / columns) as f32 * step.y - height / 2.0).max(0.0),
                                 );
                                 self.center = false;
+                            } else if self.focus_selection && let (Some(index), Some(rect)) = (self.selection, self.grid_rect) {
+                                let top = (index / columns) as f32 * step.y;
+                                let bottom = top + cell.y;
+                                let offset = if top < self.grid_offset {
+                                    top
+                                } else if bottom > self.grid_offset + rect.height() {
+                                    bottom - rect.height()
+                                } else {
+                                    self.grid_offset
+                                };
+                                scroll = scroll.vertical_scroll_offset(offset.max(0.0));
                             }
                         } else {
                             let hovered = self.strip_rect.is_some_and(|rect| {
@@ -1095,7 +1118,13 @@ impl State {
                                 self.strip_velocity = 0.0;
                             }
                             let view_width = ui.available_width().max(0.0);
-                            let shifted = self.strip_target_offset.unwrap_or(self.strip_offset) + self.strip_shift as f32 * step.x;
+                            // Index changes are a change of coordinates, not movement. Rebase
+                            // both spring endpoints before asking the spring to move the strip.
+                            let rebase = self.strip_shift as f32 * step.x;
+                            self.strip_offset += rebase;
+                            if let Some(target) = &mut self.strip_target_offset { *target += rebase; }
+                            if let Some((false, origin)) = &mut self.selection_content_origin { origin.x -= rebase; }
+                            let shifted = self.strip_target_offset.unwrap_or(self.strip_offset);
                             let reposition = self.center || left_strip || self.strip_shift != 0;
                             self.strip_shift = 0;
                             if reposition {
@@ -1110,6 +1139,9 @@ impl State {
                                 reset_strip_motion(ctx, self.strip_id);
                                 scroll = scroll.horizontal_scroll_offset(if done { target } else { offset });
                                 if done { self.strip_target_offset = None; self.strip_velocity = 0.0; } else { ctx.request_repaint_after(std::time::Duration::from_millis(16)); }
+                            } else if rebase != 0.0 {
+                                reset_strip_motion(ctx, self.strip_id);
+                                scroll = scroll.horizontal_scroll_offset(self.strip_offset);
                             }
                             self.center = false;
                         }
@@ -1122,7 +1154,7 @@ impl State {
                             })
                             .show_viewport(ui, |ui, vis| {
                                 let content = if full {
-                                    egui::vec2(width, rows as f32 * step.y)
+                                    egui::vec2(ui.available_width(), rows as f32 * step.y)
                                 } else {
                                     egui::vec2(total as f32 * step.x, step.y)
                                 };
@@ -1879,6 +1911,118 @@ mod tests {
         }
     }
     #[test]
+    fn grid_keyboard_navigation_keeps_viewport_stable_and_scrolls_only_when_needed() {
+        for scale in [0.9, 1.0, 1.7, 3.0] {
+            let ctx = egui::Context::default();
+            let paths: Arc<Vec<PathBuf>> = Arc::new(
+                (0..500)
+                    .map(|n| PathBuf::from(format!("{n}.jpg")))
+                    .collect(),
+            );
+            let (tx, _commands) = mpsc::channel();
+            let (_send, rx) = mpsc::channel();
+            let mut state = State {
+                expanded: true,
+                source: Some(Source::Paths(paths.clone())),
+                selection: Some(0),
+                focus_selection: true,
+                grid_scale: scale,
+                worker: Some(Worker { tx, rx }),
+                page: Some(Page {
+                    generation: 0,
+                    start: 0,
+                    total: 500,
+                    current: Some(0),
+                    unavailable: 0,
+                    items: paths
+                        .iter()
+                        .enumerate()
+                        .map(|(n, p)| Item {
+                            index: n as u64,
+                            path: p.clone(),
+                            root: None,
+                            source_position: n as u64,
+                            playback: None,
+                        })
+                        .collect(),
+                }),
+                ..Default::default()
+            };
+            let policy = Arc::new(unlocked());
+            let frame = |state: &mut State, key: Option<egui::Key>| {
+                let events = key
+                    .map(|key| {
+                        vec![egui::Event::Key {
+                            key,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        }]
+                    })
+                    .unwrap_or_default();
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1024.0, 768.0),
+                        )),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        state.key(ui.ctx());
+                        state.show(ui.ctx(), &policy, Some(paths[0].clone()), true, false);
+                    },
+                );
+                output.textures_delta.clear();
+            };
+            for _ in 0..4 {
+                frame(&mut state, None);
+            }
+            let rect = state.grid_rect.unwrap();
+            let columns = state.columns;
+            let offset = state.grid_offset;
+            frame(&mut state, Some(egui::Key::ArrowRight));
+            frame(&mut state, None);
+            assert_eq!(state.selection, Some(1));
+            assert_eq!(
+                state.grid_rect.unwrap(),
+                rect,
+                "viewport moved at scale {scale}"
+            );
+            assert_eq!(state.columns, columns);
+            assert!(
+                (state.grid_offset - offset).abs() < 0.01,
+                "visible selection scrolled at scale {scale}"
+            );
+            for _ in 0..8 {
+                frame(&mut state, Some(egui::Key::ArrowDown));
+                frame(&mut state, None);
+                assert_eq!(
+                    state.grid_rect.unwrap(),
+                    rect,
+                    "viewport moved at scale {scale}"
+                );
+                assert_eq!(state.columns, columns);
+            }
+            let index = state.selection.unwrap();
+            let top = (index / columns) as f32 * 150.0 * scale;
+            let bottom = top + 140.0 * scale;
+            assert!(state.grid_offset > offset);
+            assert!(
+                top >= state.grid_offset - 1.0 && bottom <= state.grid_offset + rect.height() + 1.0,
+                "selection outside viewport at scale {scale}: {top}..{bottom}, offset {} height {}",
+                state.grid_offset,
+                rect.height()
+            );
+            assert!(
+                state.grid_offset <= bottom,
+                "unbounded scroll at scale {scale}"
+            );
+        }
+    }
+    #[test]
     fn selection_frame_tracks_content_scroll_and_still_animates_selection() {
         let old_origin = egui::pos2(-100.0, 10.0);
         let new_origin = egui::pos2(-125.0, 10.0);
@@ -2040,6 +2184,100 @@ mod tests {
         state.replace_playback(new, 2);
         assert_eq!(state.strip_shift, -3);
         assert_eq!(state.selection, Some(1));
+    }
+    #[test]
+    fn playback_rebase_preserves_visible_position_and_frame_at_four_k() {
+        use crate::slideshow::{PlaybackPreview, PreviewPhoto};
+        let ctx = egui::Context::default();
+        let policy = Arc::new(unlocked());
+        let (tx, _commands) = mpsc::channel();
+        let (_send, rx) = mpsc::channel();
+        let mut state = State {
+            worker: Some(Worker { tx, rx }),
+            ..Default::default()
+        };
+        let snapshot = |current: i32, before: i32, after: i32| {
+            Arc::new(PlaybackPreview {
+                photos: (-before..=after)
+                    .map(|offset| PreviewPhoto {
+                        root: PathBuf::from("root"),
+                        path: PathBuf::from(format!("{}.jpg", current + offset)),
+                        position: (current + offset) as u64,
+                        offset,
+                    })
+                    .collect(),
+                current_index: before as usize,
+                truncated: false,
+            })
+        };
+        let render = |state: &mut State| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(3840.0, 2160.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    state.show(ui.ctx(), &policy, None, false, false);
+                },
+            );
+            output.textures_delta.clear();
+        };
+        state.replace_playback(snapshot(100, 40, 40), 1);
+        for _ in 0..150 {
+            render(&mut state);
+        }
+        assert!(state.strip_offset > 1000.0);
+        let old_offset = state.strip_offset;
+        let old_frame = state.selection_frame.unwrap();
+        state.begin_playback();
+        assert!(state.hold_playback_prefixes());
+        // The viewer skips these intermediate worker responses during a refresh.
+        for radius in [8, 16] {
+            let prefix = snapshot(101, radius, radius);
+            if !state.hold_playback_prefixes() {
+                state.replace_playback(prefix, 2);
+            }
+            render(&mut state);
+            assert!(
+                (state.strip_offset - old_offset).abs() < 0.1,
+                "prefix clamped the 4K strip"
+            );
+        }
+        state.replace_playback(snapshot(101, 40, 40), 2);
+        assert_eq!(state.strip_shift, -1);
+        render(&mut state);
+        let physical_old_delta = (39.0 * 122.0 - state.strip_offset) - (40.0 * 122.0 - old_offset);
+        assert!(
+            physical_old_delta.abs() < 15.0,
+            "unexpected physical travel: {physical_old_delta}"
+        );
+        let frame_delta = state.selection_frame.unwrap().center().x - old_frame.center().x;
+        assert!(frame_delta.abs() < 122.0, "frame jumped: {frame_delta}");
+        assert!(state.strip_velocity.is_finite());
+        // Navigate again while the first spring is still moving.
+        assert_ne!(state.strip_velocity, 0.0);
+        let offset_in_motion = state.strip_offset;
+        state.begin_playback();
+        state.replace_playback(snapshot(102, 40, 40), 3);
+        render(&mut state);
+        let second_physical_delta =
+            (39.0 * 122.0 - state.strip_offset) - (40.0 * 122.0 - offset_in_motion);
+        assert!(
+            second_physical_delta.abs() < 40.0,
+            "second step jumped: {second_physical_delta}"
+        );
+        for _ in 0..200 {
+            render(&mut state);
+        }
+        let total_physical_delta =
+            (38.0 * 122.0 - state.strip_offset) - (40.0 * 122.0 - old_offset);
+        assert!(
+            (total_physical_delta + 244.0).abs() < 1.0,
+            "settled movement: {total_physical_delta}"
+        );
     }
     #[test]
     fn playback_window_keeps_textures_and_aligns_current_and_offsets() {

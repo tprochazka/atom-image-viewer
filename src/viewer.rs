@@ -258,6 +258,9 @@ fn apply_playback_preview(
         gallery.start_playback_grid();
     }
 }
+fn accept_playback_preview(gallery: &crate::gallery::State, complete: bool) -> bool {
+    complete || !gallery.hold_playback_prefixes()
+}
 fn playback_preview_needed(
     overlay: bool,
     expanded: bool,
@@ -3670,6 +3673,11 @@ impl eframe::App for Viewer {
                 })
                 && current.as_ref() == self.playback_request.as_ref()
             {
+                // Keep the existing window until the new one is complete. Small
+                // progressive prefixes would clamp the scroll offset on every step.
+                if !accept_playback_preview(&self.gallery, reply.complete) {
+                    continue;
+                }
                 match reply.result {
                     Ok(snapshot) => apply_playback_preview(
                         &mut self.gallery,
@@ -4488,6 +4496,37 @@ mod tests {
         assert_eq!(gallery.playback_version(), Some(8));
         assert_eq!(gallery.take_grid_demand(), None);
         assert_eq!(seed.unwrap().0.photos.len(), 2);
+    }
+
+    #[test]
+    fn progressive_preview_waits_for_final_only_when_refreshing_existing_strip() {
+        use crate::slideshow::{PlaybackPreview, PreviewPhoto};
+        let make = |before: i32, after: i32| PlaybackPreview {
+            photos: (-before..=after)
+                .map(|offset| PreviewPhoto {
+                    path: format!("{}.jpg", 100 + offset).into(),
+                    root: "root".into(),
+                    position: (100 + offset) as u64,
+                    offset,
+                })
+                .collect(),
+            current_index: before as usize,
+            truncated: false,
+        };
+        let mut gallery = crate::gallery::State::default();
+        let mut seed = None;
+        gallery.begin_playback();
+        for size in [8, 16, 32] {
+            assert!(accept_playback_preview(&gallery, false));
+            apply_playback_preview(&mut gallery, &mut seed, make(size, size), 1);
+        }
+        gallery.begin_playback();
+        for _ in [8, 16, 32] {
+            assert!(!accept_playback_preview(&gallery, false));
+        }
+        assert!(accept_playback_preview(&gallery, true));
+        apply_playback_preview(&mut gallery, &mut seed, make(1, 1), 2);
+        assert_eq!(seed.unwrap().0.photos.len(), 3);
     }
 
     #[test]

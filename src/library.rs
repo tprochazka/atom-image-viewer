@@ -164,6 +164,7 @@ pub struct PreviewReply {
     pub id: u64,
     pub version: u64,
     pub generation: u64,
+    pub complete: bool,
     pub result: Result<PlaybackPreview, String>,
 }
 pub struct View {
@@ -793,11 +794,13 @@ fn start_preview_worker(
                         break;
                     }
                     let failed = preview.as_ref().map_or(true, |preview| preview.truncated);
+                    let complete = failed || size >= job.before.max(job.after);
                     if preview_tx
                         .send(PreviewReply {
                             id: job.id,
                             version: job.version,
                             generation: job.generation,
+                            complete,
                             result: preview,
                         })
                         .is_err()
@@ -805,7 +808,7 @@ fn start_preview_worker(
                         return;
                     }
                     preview_ctx.request_repaint();
-                    if failed || size >= job.before.max(job.after) {
+                    if complete {
                         break;
                     }
                     size = size.saturating_mul(2);
@@ -937,6 +940,7 @@ impl Worker {
                                     id,
                                     version: session_version,
                                     generation: actor_generation.load(Ordering::Acquire),
+                                    complete: true,
                                     result: Err("Probíhá navigace".into()),
                                 });
                                 ctx.request_repaint();
@@ -1066,7 +1070,7 @@ impl Worker {
                             }
                         } else {
                             let result = session.playback_preview(*before, *after, &policy).map_err(|e| e.to_string());
-                            let _ = playback_preview_tx.send(PreviewReply { id, version: session_version, generation, result });
+                            let _ = playback_preview_tx.send(PreviewReply { id, version: session_version, generation, complete: true, result });
                             ctx.request_repaint();
                         }
                         continue;
