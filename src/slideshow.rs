@@ -601,6 +601,52 @@ impl MixedPreviewSnapshot {
     }
 }
 impl MixedSlideshow {
+    /// Prepare the first weighted round using existing indexes only. No scan,
+    /// index writes or saved cursor changes are allowed while browsing setup.
+    pub(crate) fn prepare(
+        specs: Vec<SlideshowSource>,
+        policy: &RwLock<PrivacySnapshot>,
+    ) -> Result<Self> {
+        let mut mix = Self {
+            sources: vec![],
+            history: VecDeque::new(),
+            index: 0,
+            replay: None,
+        };
+        for spec in specs.into_iter().filter(|s| s.enabled && s.weight > 0) {
+            if !allowed(policy, &spec.root) {
+                continue;
+            }
+            let Ok(root) = spec.root.canonicalize() else {
+                continue;
+            };
+            if !allowed(policy, &root) || mix.sources.iter().any(|s| s.root == root) {
+                continue;
+            }
+            let Ok(db) = Catalog::open_read_only_at(&root, &root.join(".lumenview.sqlite")) else {
+                continue;
+            };
+            if let Some(order) = spec.order.catalog_order() {
+                anyhow::ensure!(
+                    db.stored_order()? == Some((order, spec.descending)),
+                    "Pořadí indexu se připravuje; zkuste náhled znovu po dokončení řazení."
+                );
+            }
+            mix.sources.push(Source {
+                last: load_cursor(&root),
+                root,
+                db,
+                weight: spec.weight.min(10_000),
+                score: 0,
+                reverse_score: 0,
+                reverse_frontier: None,
+                order: spec.order,
+                descending: spec.descending,
+            });
+        }
+        mix.consume_without_save(policy)?;
+        Ok(mix)
+    }
     pub(crate) fn preview_snapshot(&self) -> MixedPreviewSnapshot {
         MixedPreviewSnapshot {
             sources: self
@@ -859,6 +905,12 @@ impl MixedSlideshow {
         Ok(None)
     }
     fn consume(&mut self, policy: &RwLock<PrivacySnapshot>) -> Result<()> {
+        self.consume_round(policy, true)
+    }
+    fn consume_without_save(&mut self, policy: &RwLock<PrivacySnapshot>) -> Result<()> {
+        self.consume_round(policy, false)
+    }
+    fn consume_round(&mut self, policy: &RwLock<PrivacySnapshot>, persist: bool) -> Result<()> {
         let mut eligible: Vec<usize> = self
             .sources
             .iter()
@@ -886,7 +938,9 @@ impl MixedSlideshow {
             .iter()
             .map(|i| self.sources[*i].weight as i64)
             .sum();
-        save_cursor(&self.sources[i].root, pos)?;
+        if persist {
+            save_cursor(&self.sources[i].root, pos)?;
+        }
         for index in eligible {
             let source = &mut self.sources[index];
             source.score += source.weight as i64;
@@ -1702,6 +1756,53 @@ mod tests {
             |_| {},
         )
         .unwrap()
+    }
+    #[test]
+    fn prepared_order_matches_start_without_writing_cursors_or_indexes() {
+        let (_dir, roots) = fixture();
+        let policy = policy();
+        for root in &roots {
+            Catalog::build(root, false, |_| {}, &AtomicBool::new(false)).unwrap();
+            save_cursor(root, 1).unwrap();
+        }
+        let specs: Vec<_> = roots
+            .iter()
+            .map(|root| SlideshowSource {
+                root: root.clone(),
+                weight: 50,
+                ..Default::default()
+            })
+            .collect();
+        let bytes: Vec<_> = roots
+            .iter()
+            .map(|r| std::fs::read(r.join(".lumenview.sqlite")).unwrap())
+            .collect();
+        let prepared = MixedSlideshow::prepare(specs.clone(), &policy).unwrap();
+        let preview = prepared.preview(0, 15, &policy).unwrap();
+        assert_eq!(preview.photos.len(), 16);
+        for (root, original) in roots.iter().zip(bytes) {
+            assert_eq!(load_cursor(root), Some(1));
+            assert_eq!(
+                std::fs::read(root.join(".lumenview.sqlite")).unwrap(),
+                original
+            );
+        }
+        let mut playing = MixedSlideshow::open_configured(
+            specs,
+            false,
+            &[],
+            &policy,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        for photo in preview.photos {
+            let view = playing.view(&policy).unwrap();
+            assert_eq!(view.path, Some(photo.path));
+            assert_eq!(view.root, photo.root);
+            assert_eq!(view.position, photo.position);
+            playing.step(1, &policy).unwrap();
+        }
     }
     #[test]
     fn gallery_jump_targets_source_path_and_saves_its_cursor() {

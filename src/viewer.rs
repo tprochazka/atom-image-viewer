@@ -1082,6 +1082,14 @@ impl Viewer {
         sample.new_alpha > 0.0
     }
     fn gallery_reset(&mut self, context: crate::gallery::Context) {
+        let context = if context == crate::gallery::Context::Slideshow
+            && self.collection_active
+            && self.view.as_ref().is_some_and(|v| v.mixed)
+        {
+            crate::gallery::Context::Playback
+        } else {
+            context
+        };
         self.grid_inflight = None;
         self.grid_continue = None;
         self.grid_click = None;
@@ -1109,24 +1117,9 @@ impl Viewer {
                         self.config.favorites.clone(),
                     )))
             }
-            crate::gallery::Context::Slideshow
-                if self.collection_active
-                    && self.view.as_ref().is_some_and(|v| v.catalog && !v.mixed) =>
-            {
-                self.gallery
-                    .set_source(crate::gallery::Source::Catalogs(vec![
-                        self.view.as_ref().unwrap().root.clone(),
-                    ]));
-            }
             crate::gallery::Context::Slideshow => {
-                self.gallery.set_source(crate::gallery::Source::Catalogs(
-                    self.config
-                        .slideshow_sources
-                        .iter()
-                        .filter(|s| s.enabled && s.weight > 0)
-                        .map(|s| s.root.clone())
-                        .collect(),
-                ))
+                self.gallery
+                    .set_source(crate::gallery::Source::Prepared(self.mix_sources()));
             }
         }
     }
@@ -1172,6 +1165,7 @@ impl Viewer {
         }
     }
     fn gallery_select(&mut self, item: crate::gallery::Item) {
+        let prepared = self.gallery.is_prepared();
         let opening_from_grid = self.gallery.expanded;
         if opening_from_grid {
             self.clear();
@@ -1227,7 +1221,9 @@ impl Viewer {
                 self.command(Command::Favorites(self.config.favorites.clone()));
             }
             crate::gallery::Context::Slideshow
-                if !self.collection_active || !self.view.as_ref().is_some_and(|v| v.mixed) =>
+                if prepared
+                    || !self.collection_active
+                    || !self.view.as_ref().is_some_and(|v| v.mixed) =>
             {
                 let Some(root) = item.root.clone() else {
                     self.status = "Chybí zdroj".into();
@@ -1277,6 +1273,7 @@ impl Viewer {
                 | Command::Mix { .. }
                 | Command::GalleryMix { .. }
                 | Command::SourceOrder { .. }
+                | Command::ResetSource(..)
                 | Command::StageDelete(..)
                 | Command::UndoDelete(..)
                 | Command::UndoDeleteKeepingSelection(..)
@@ -3588,6 +3585,8 @@ impl eframe::App for Viewer {
             self.gallery.grid_available =
                 self.grid_seed.is_some() && self.view.as_ref().is_some_and(|v| v.mixed);
             let was_expanded = self.gallery.expanded;
+            self.gallery
+                .set_favorite_folders(self.config.favorite_folders.clone());
             let (item, context) = self.gallery.show(
                 &ctx,
                 &self.policy,
@@ -3608,6 +3607,10 @@ impl eframe::App for Viewer {
                 ),
                 self.config.glass_panels,
             );
+            if let Some(folders) = self.gallery.take_favorite_folders_change() {
+                self.config.favorite_folders = folders;
+                self.save();
+            }
             if let Some(folder) = self.gallery.take_folder_choice() {
                 self.ui_collection = crate::gallery::Context::Folder;
                 self.open(folder);

@@ -3,15 +3,17 @@ use super::*;
 const ACCENT: Color32 = Color32::from_rgb(139, 239, 229);
 pub(super) const HEADER: f32 = 48.0;
 
-enum Icon {
+pub(super) enum Icon {
     Play,
     Pause,
     Grid,
     Fullscreen,
     Star,
     Sliders,
+    Folder,
+    Slideshow,
 }
-fn icon_button(
+pub(super) fn icon_button(
     ui: &mut egui::Ui,
     icon: Icon,
     label: &str,
@@ -108,6 +110,34 @@ fn icon_button(
                 .collect();
             p.add(egui::Shape::closed_line(points, stroke));
         }
+        Icon::Folder => {
+            let points = vec![
+                c + egui::vec2(-8.0, -5.0),
+                c + egui::vec2(-2.0, -5.0),
+                c + egui::vec2(0.0, -2.0),
+                c + egui::vec2(8.0, -2.0),
+                c + egui::vec2(8.0, 6.0),
+                c + egui::vec2(-8.0, 6.0),
+            ];
+            p.add(egui::Shape::closed_line(points, stroke));
+        }
+        Icon::Slideshow => {
+            p.rect_stroke(
+                egui::Rect::from_center_size(c, egui::vec2(17.0, 13.0)),
+                1.0,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            p.add(egui::Shape::convex_polygon(
+                vec![
+                    c + egui::vec2(-2.0, -4.0),
+                    c + egui::vec2(4.0, 0.0),
+                    c + egui::vec2(-2.0, 4.0),
+                ],
+                color,
+                egui::Stroke::NONE,
+            ));
+        }
         Icon::Sliders => {
             for (y, x) in [(-6.0, -3.0), (0.0, 4.0), (6.0, -1.0)] {
                 p.line_segment([c + egui::vec2(-8.0, y), c + egui::vec2(8.0, y)], stroke);
@@ -125,6 +155,94 @@ fn icon_button(
     response.on_hover_text(help)
 }
 
+fn app_icon(ui: &mut egui::Ui) {
+    let id = egui::Id::unique("header-app-icon");
+    let texture = ui
+        .ctx()
+        .data_mut(|data| data.get_temp::<egui::TextureHandle>(id));
+    let texture = texture.unwrap_or_else(|| {
+        let image = image::load_from_memory(include_bytes!("../../assets/icons/app-small.png"))
+            .expect("bundled application icon must be valid")
+            .to_rgba8();
+        let size = [image.width() as usize, image.height() as usize];
+        let image = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
+        let texture = ui
+            .ctx()
+            .load_texture("header-app-icon", image, egui::TextureOptions::LINEAR);
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(id, texture.clone()));
+        texture
+    });
+    ui.add(egui::Image::new((texture.id(), egui::vec2(20.0, 20.0))));
+}
+
+#[derive(Clone, Copy)]
+enum CaptionIcon {
+    Minimize,
+    Maximize,
+    Restore,
+    Close,
+}
+
+fn caption_button(ui: &mut egui::Ui, icon: CaptionIcon, help: &str) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(46.0, 36.0), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), help));
+    if response.hovered() || response.is_pointer_button_down_on() || response.has_focus() {
+        let fill = if matches!(icon, CaptionIcon::Close) {
+            Color32::from_rgb(196, 43, 28)
+        } else {
+            ui.visuals().widgets.hovered.bg_fill
+        };
+        ui.painter().rect_filled(rect, 0.0, fill);
+    }
+    let p = ui.painter();
+    let c = rect.center();
+    let stroke = egui::Stroke::new(1.0, ui.visuals().text_color());
+    match icon {
+        CaptionIcon::Minimize => {
+            p.line_segment(
+                [c + egui::vec2(-5.0, 0.0), c + egui::vec2(5.0, 0.0)],
+                stroke,
+            );
+        }
+        CaptionIcon::Maximize => {
+            p.rect_stroke(
+                egui::Rect::from_center_size(c, egui::vec2(10.0, 10.0)),
+                0.0,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
+        CaptionIcon::Restore => {
+            p.line_segment(
+                [c + egui::vec2(-2.0, -5.0), c + egui::vec2(5.0, -5.0)],
+                stroke,
+            );
+            p.line_segment(
+                [c + egui::vec2(5.0, -5.0), c + egui::vec2(5.0, 2.0)],
+                stroke,
+            );
+            p.rect_stroke(
+                egui::Rect::from_min_size(c + egui::vec2(-5.0, -2.0), egui::vec2(8.0, 8.0)),
+                0.0,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
+        CaptionIcon::Close => {
+            p.line_segment(
+                [c + egui::vec2(-5.0, -5.0), c + egui::vec2(5.0, 5.0)],
+                stroke,
+            );
+            p.line_segment(
+                [c + egui::vec2(5.0, -5.0), c + egui::vec2(-5.0, 5.0)],
+                stroke,
+            );
+        }
+    }
+    response.on_hover_text(help)
+}
+
 impl Viewer {
     pub(super) fn choose_collection(&mut self, context: crate::gallery::Context) {
         self.ui_collection = context;
@@ -133,8 +251,12 @@ impl Viewer {
         let grid = self.gallery.expanded;
         match context {
             crate::gallery::Context::Slideshow => {
-                self.gallery.expanded = true;
-                self.gallery_reset(context);
+                if self.collection_active && self.view.as_ref().is_some_and(|v| v.mixed) {
+                    self.gallery_expand();
+                } else {
+                    self.gallery.expanded = true;
+                    self.gallery_reset(context);
+                }
                 self.dialog = Dialog::Slideshow;
                 self.refresh_source_progress();
             }
@@ -231,28 +353,42 @@ impl Viewer {
                 }
                 egui::Frame::new().inner_margin(6).show(ui, |ui| {
                     ui.set_min_width(header.width() - 12.0);
-                    ui.horizontal(|ui| {
+                    ui.horizontal_centered(|ui| {
                         if !full {
-                            ui.label(
-                                RichText::new("ATomImageViewer")
-                                    .size(if header.width() < 760.0 { 10.0 } else { 12.0 })
-                                    .color(ACCENT),
-                            );
+                            app_icon(ui);
+                            ui.label(RichText::new("ATomImageViewer").size(12.0));
+                            ui.add_space(8.0);
                         }
                         if controls {
                             let compact = header.width() < 820.0;
-                            for (kind, label, short) in [
-                                (crate::gallery::Context::Folder, "Aktivní složka", "Složka"),
-                                (crate::gallery::Context::Favorites, "Oblíbené", "Oblíbené"),
-                                (crate::gallery::Context::Slideshow, "Slideshow", "Slidy"),
+                            for (kind, icon, label, short) in [
+                                (
+                                    crate::gallery::Context::Folder,
+                                    Icon::Folder,
+                                    "Aktivní složka",
+                                    "Složka",
+                                ),
+                                (
+                                    crate::gallery::Context::Favorites,
+                                    Icon::Star,
+                                    "Oblíbené",
+                                    "Oblíbené",
+                                ),
+                                (
+                                    crate::gallery::Context::Slideshow,
+                                    Icon::Slideshow,
+                                    "Slideshow",
+                                    "Slidy",
+                                ),
                             ] {
-                                if ui
-                                    .selectable_label(
-                                        self.ui_collection == kind,
-                                        if compact { short } else { label },
-                                    )
-                                    .on_hover_text(label)
-                                    .clicked()
+                                if icon_button(
+                                    ui,
+                                    icon,
+                                    if compact { short } else { label },
+                                    label,
+                                    self.ui_collection == kind,
+                                )
+                                .clicked()
                                 {
                                     self.choose_collection(kind);
                                 }
@@ -276,21 +412,43 @@ impl Viewer {
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if !full {
-                                if ui.button("×").on_hover_text("Zavřít · Esc").clicked() {
+                                if caption_button(ui, CaptionIcon::Close, "Zavřít · Esc").clicked()
+                                {
                                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                                 }
-                                if ui
-                                    .button("□")
-                                    .on_hover_text("Maximalizovat / obnovit")
-                                    .clicked()
+                                let max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+                                if caption_button(
+                                    ui,
+                                    if max {
+                                        CaptionIcon::Restore
+                                    } else {
+                                        CaptionIcon::Maximize
+                                    },
+                                    if max { "Obnovit" } else { "Maximalizovat" },
+                                )
+                                .clicked()
                                 {
-                                    let max =
-                                        ctx.input(|i| i.viewport().maximized.unwrap_or(false));
                                     ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
                                 }
-                                if ui.button("−").on_hover_text("Minimalizovat").clicked() {
+                                if caption_button(ui, CaptionIcon::Minimize, "Minimalizovat")
+                                    .clicked()
+                                {
                                     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                                 }
+                            }
+                            if controls {
+                                if icon_button(
+                                    ui,
+                                    Icon::Fullscreen,
+                                    "",
+                                    "Celá obrazovka · F11",
+                                    full,
+                                )
+                                .clicked()
+                                {
+                                    self.set_fullscreen(ctx, !full);
+                                }
+                                ui.add_space(12.0);
                             }
                             if controls {
                                 ui.menu_button("•••", |ui| {
@@ -335,12 +493,12 @@ impl Viewer {
                                     ui,
                                     Icon::Sliders,
                                     "",
-                                    "Zdroje a nastavení slideshow · S",
-                                    self.dialog == Dialog::Slideshow,
+                                    "Nastavení",
+                                    self.dialog == Dialog::Settings,
                                 )
                                 .clicked()
                                 {
-                                    self.dialog = Dialog::Slideshow;
+                                    self.dialog = Dialog::Settings;
                                 }
                             }
                         });
@@ -463,18 +621,6 @@ impl Viewer {
                                     if ui.button("+").on_hover_text("Přiblížit · +").clicked() {
                                         self.fit = false;
                                         self.zoom = (self.zoom * 1.18).min(64.0);
-                                    }
-                                    if icon_button(
-                                        ui,
-                                        Icon::Fullscreen,
-                                        "",
-                                        "Celá obrazovka · F11",
-                                        self.config.fullscreen,
-                                    )
-                                    .on_hover_text("Celá obrazovka · F11")
-                                    .clicked()
-                                    {
-                                        self.set_fullscreen(ctx, !self.config.fullscreen);
                                     }
                                 });
                             });

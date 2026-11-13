@@ -338,16 +338,8 @@ impl Viewer {
                             });
                         ui.separator();
                         ui.horizontal(|ui| {
-                            if !settings
-                                && ui
-                                    .button(if self.playing && self.collection_active {
-                                        "Pauza"
-                                    } else {
-                                        "Spustit"
-                                    })
-                                    .on_hover_text("Přehrávat vybrané zdroje")
-                                    .clicked()
-                            {
+                            let playing = self.playing && self.collection_active;
+                            if !settings && slideshow_play_button(ui, playing).clicked() {
                                 if self.playing && self.collection_active {
                                     self.set_playing(false);
                                 } else {
@@ -355,14 +347,16 @@ impl Viewer {
                                     self.start_selected_slideshow();
                                 }
                             }
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui.button("Hotovo").clicked() {
-                                        close = true;
-                                    }
-                                },
-                            );
+                            if settings {
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.button("Hotovo").clicked() {
+                                            close = true;
+                                        }
+                                    },
+                                );
+                            }
                         });
                         if !self.status.is_empty() {
                             ui.add(egui::Label::new(RichText::new(&self.status).weak()).truncate());
@@ -719,20 +713,64 @@ impl Viewer {
             if !allowed[i] {
                 continue;
             }
-            let edge = if source.enabled {
-                egui::Color32::from_rgb(65, 176, 118)
-            } else {
+            let current = active_root
+                .as_ref()
+                .is_some_and(|root| same_folder(root, &source.root));
+            let ready = rows[i].as_ref().is_some_and(|row| row.total.is_some());
+            let stripe_color = if !source.enabled {
                 egui::Color32::from_rgb(199, 85, 85)
+            } else if !ready {
+                egui::Color32::from_rgb(106, 128, 117)
+            } else {
+                egui::Color32::from_rgb(65, 176, 118)
             };
-            let card = egui::Frame::new().fill(egui::Color32::from_black_alpha(55)).stroke(egui::Stroke::new(1.0, edge)).corner_radius(8).inner_margin(10).show(ui, |ui| {
-                    ui.add(egui::Label::new(RichText::new(display_path(&source.root)).strong()).wrap());
-                    if active_root.as_ref().is_some_and(|root| same_folder(root, &source.root)) { ui.label(RichText::new("Zdroj aktuální fotografie").color(GOLD)); }
+            let border = if current {
+                GOLD
+            } else {
+                egui::Color32::from_rgb(75, 83, 89)
+            };
+            let card = egui::Frame::new()
+                .fill(egui::Color32::from_rgb(30, 34, 38))
+                .stroke(egui::Stroke::new(1.0, border))
+                .corner_radius(8)
+                .inner_margin(egui::Margin { left: 13, right: 10, top: 10, bottom: 10 })
+                .show(ui, |ui| {
+                    ui.set_width((ui.available_width() - 1.0).max(1.0));
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.menu_button("•••", |ui| {
+                                if source.order == SlideshowOrder::Random && ui.button("Zamíchat").clicked() {
+                                    orders.push((source.clone(), true));
+                                    ui.close();
+                                }
+                                if ui.button("Od začátku").on_hover_text("Vynuluje uloženou pozici této složky bez změny pořadí. Příští výběr začne první položkou; právě otevřený samostatný index zobrazí první fotku hned.").clicked() {
+                                    reset = Some(source.root.clone());
+                                    ui.close();
+                                }
+                                if ui.button("Přeskenovat složku").on_hover_text("Pozastaví současnou prezentaci a otevře tuto složku").clicked() {
+                                    rescan = Some(source.root.clone());
+                                    ui.close();
+                                }
+                                if ui.button("Odebrat").clicked() {
+                                    remove = Some(i);
+                                    ui.close();
+                                }
+                            });
+                            ui.add(egui::Label::new(RichText::new(display_path(&source.root)).strong()).wrap());
+                        });
+                    });
+                    if current { ui.label(RichText::new("Zdroj aktuální fotografie").color(GOLD)); }
                     ui.label(match rows[i].as_ref() {
                         Some(row) if row.total.is_some() => format!("Pozice v indexu: {}/{} · Zbývá: {} fotek", row.position, row.total.unwrap(), row.remaining().unwrap_or(0)),
                         Some(_) => "Index není připravený nebo dostupný".into(),
                         None => "Zjišťování počtu fotografií…".into(),
                     });
+                    if let Some(row) = rows[i].as_ref() && let Some(count) = row.total {
+                        let fraction = if count == 0 { 0.0 } else { row.position as f32 / count as f32 };
+                        ui.add(egui::ProgressBar::new(fraction).desired_width(ui.available_width()).desired_height(5.0));
+                    }
                     ui.horizontal_wrapped(|ui| {
+                        ui.style_mut().spacing.item_spacing.y = 6.0;
                         changed |= ui.checkbox(&mut source.enabled, "Zapnuto").changed();
                         ui.label("Váha:");
                         changed |= ui.add(egui::DragValue::new(&mut source.weight).range(0..=1000)).changed();
@@ -745,30 +783,32 @@ impl Viewer {
                         });
                         let can_descend = !matches!(source.order, SlideshowOrder::Stored | SlideshowOrder::Random | SlideshowOrder::Favorites);
                         if previous.0 != source.order && !can_descend { source.descending = false; }
-                        ui.add_enabled(can_descend, egui::Checkbox::new(&mut source.descending, "Sestupně"));
+                        if ui.add_enabled_ui(can_descend, |ui| source_direction_button(ui, source.descending)).inner.clicked() {
+                            source.descending = !source.descending;
+                        }
                         if previous != (source.order, source.descending) { orders.push((source.clone(), false)); }
-                        if source.order == SlideshowOrder::Random && ui.small_button("Zamíchat").clicked() { orders.push((source.clone(), true)); }
-                        if ui.small_button("Od začátku").on_hover_text("Vynuluje uloženou pozici této složky bez změny pořadí. Příští výběr začne první položkou; právě otevřený samostatný index zobrazí první fotku hned.").clicked() { reset = Some(source.root.clone()); }
-                        if ui.small_button("Přeskenovat složku").on_hover_text("Pozastaví současnou prezentaci a otevře tuto složku").clicked() { rescan = Some(source.root.clone()); }
-                        if ui.small_button("Odebrat").clicked() { remove = Some(i); }
                     });
-                    });
-            let stripe = egui::Rect::from_min_max(
-                egui::pos2(
-                    card.response.rect.left() + 1.0,
-                    card.response.rect.top() + 5.0,
-                ),
-                egui::pos2(
-                    card.response.rect.left() + 5.0,
-                    card.response.rect.bottom() - 5.0,
-                ),
-            );
-            let stripe_color = if source.enabled {
-                egui::Color32::from_rgb(65, 176, 118)
-            } else {
-                egui::Color32::from_rgb(199, 85, 85)
-            };
-            ui.painter().rect_filled(stripe, 2.0, stripe_color);
+                });
+            // Follow the rounded left edge without painting outside the card.
+            let rect = card.response.rect;
+            let x = rect.left();
+            let y = rect.top();
+            let bottom = rect.bottom();
+            ui.painter().add(egui::Shape::convex_polygon(
+                vec![
+                    egui::pos2(x + 8.0, y),
+                    egui::pos2(x + 5.0, y + 1.0),
+                    egui::pos2(x + 2.0, y + 3.0),
+                    egui::pos2(x, y + 8.0),
+                    egui::pos2(x, bottom - 8.0),
+                    egui::pos2(x + 2.0, bottom - 3.0),
+                    egui::pos2(x + 5.0, bottom - 1.0),
+                    egui::pos2(x + 8.0, bottom),
+                    egui::pos2(x + 8.0, y),
+                ],
+                stripe_color,
+                egui::Stroke::NONE,
+            ));
             ui.add_space(6.0);
         }
         if let Some(i) = remove {
@@ -804,16 +844,6 @@ impl Viewer {
         if total == 0 {
             ui.label("Zaškrtněte alespoň jednu složku a nastavte jí nenulovou váhu.");
         }
-        if ui
-            .add_enabled(
-                total > 0,
-                egui::Button::new("Otevřít / použít zapnuté složky"),
-            )
-            .clicked()
-        {
-            self.open_mixed();
-            self.dialog = Dialog::None;
-        }
         ui.checkbox(
             &mut self.include_exif,
             "Nový sken: číst EXIF data pořízení (pomalejší)",
@@ -822,4 +852,76 @@ impl Viewer {
             self.library.cancel.store(true, Ordering::Relaxed);
         }
     }
+}
+
+fn slideshow_play_button(ui: &mut egui::Ui, playing: bool) -> egui::Response {
+    let label = if playing {
+        "     Pauza"
+    } else {
+        "     Spustit"
+    };
+    let response = ui
+        .add_sized(
+            [128.0, 36.0],
+            egui::Button::new(RichText::new(label).strong())
+                .fill(egui::Color32::from_rgb(35, 102, 99)),
+        )
+        .on_hover_text("Přehrávat vybrané zdroje");
+    let center = egui::pos2(response.rect.left() + 19.0, response.rect.center().y);
+    let color = ui.visuals().text_color();
+    if playing {
+        for x in [-3.0, 3.0] {
+            ui.painter().rect_filled(
+                egui::Rect::from_center_size(center + egui::vec2(x, 0.0), egui::vec2(3.0, 12.0)),
+                1.0,
+                color,
+            );
+        }
+    } else {
+        ui.painter().add(egui::Shape::convex_polygon(
+            vec![
+                center + egui::vec2(-4.0, -7.0),
+                center + egui::vec2(7.0, 0.0),
+                center + egui::vec2(-4.0, 7.0),
+            ],
+            color,
+            egui::Stroke::NONE,
+        ));
+    }
+    response
+}
+
+fn source_direction_button(ui: &mut egui::Ui, descending: bool) -> egui::Response {
+    let response = ui
+        .add_sized([25.0, 22.0], egui::Button::new(""))
+        .on_hover_text(if descending {
+            "Sestupně — změnit na vzestupně"
+        } else {
+            "Vzestupně — změnit na sestupně"
+        });
+    let c = response.rect.center();
+    let direction = if descending { 1.0 } else { -1.0 };
+    let stroke = egui::Stroke::new(1.5, ui.visuals().text_color());
+    ui.painter().line_segment(
+        [
+            c + egui::vec2(0.0, -6.0 * direction),
+            c + egui::vec2(0.0, 6.0 * direction),
+        ],
+        stroke,
+    );
+    ui.painter().line_segment(
+        [
+            c + egui::vec2(-4.0, 2.0 * direction),
+            c + egui::vec2(0.0, 6.0 * direction),
+        ],
+        stroke,
+    );
+    ui.painter().line_segment(
+        [
+            c + egui::vec2(4.0, 2.0 * direction),
+            c + egui::vec2(0.0, 6.0 * direction),
+        ],
+        stroke,
+    );
+    response
 }

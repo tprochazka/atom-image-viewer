@@ -73,6 +73,7 @@ pub struct Settings {
     pub sort: String,
     pub descending: bool,
     pub favorites: Vec<PathBuf>,
+    pub favorite_folders: Vec<PathBuf>,
     pub delete_permanently: bool,
     pub privacy: crate::privacy::PrivacyConfig,
 }
@@ -97,6 +98,7 @@ impl Default for Settings {
             sort: "name".into(),
             descending: false,
             favorites: vec![],
+            favorite_folders: vec![],
             delete_permanently: false,
             privacy: Default::default(),
         }
@@ -422,6 +424,21 @@ fn copy_noclobber(destination: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn favorite_folders_preserve_legacy_and_round_trip() {
+        let mut settings: super::Settings = serde_json::from_str("{}").unwrap();
+        assert!(settings.favorite_folders.is_empty());
+        settings
+            .favorite_folders
+            .push(std::path::PathBuf::from("D:/Photos"));
+        let restored: super::Settings =
+            serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert_eq!(restored.favorite_folders, settings.favorite_folders);
+        assert!(
+            restored.favorites.is_empty(),
+            "favorite folders are independent from favorite images"
+        );
+    }
     #[test]
     fn panel_settings_default_for_legacy_and_round_trip() {
         let legacy: super::Settings = serde_json::from_str(r#"{"ui_zoom":1.2}"#).unwrap();

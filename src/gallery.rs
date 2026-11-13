@@ -14,6 +14,7 @@ pub enum Source {
     Paths(Arc<Vec<PathBuf>>),
     Favorites(Arc<Vec<PathBuf>>),
     Catalogs(Vec<PathBuf>),
+    Prepared(Vec<crate::settings::SlideshowSource>),
     Playback {
         snapshot: Arc<crate::slideshow::PlaybackPreview>,
         version: u64,
@@ -68,6 +69,10 @@ fn allowed(policy: &RwLock<PrivacySnapshot>, path: &std::path::Path) -> bool {
 enum OpenSource {
     Paths(Arc<Vec<PathBuf>>),
     Catalogs(Vec<(PathBuf, Catalog)>),
+    Prepared {
+        mix: crate::slideshow::MixedSlideshow,
+        planner: Box<crate::slideshow::PlaybackGridPlanner>,
+    },
     Playback {
         snapshot: Arc<crate::slideshow::PlaybackPreview>,
         version: u64,
@@ -87,6 +92,13 @@ impl OpenGallery {
         let mut current = None;
         let mut unavailable = 0;
         let source = match &r.source {
+            Source::Prepared(specs) => {
+                let mix = crate::slideshow::MixedSlideshow::prepare(specs.clone(), policy)?;
+                let planner = Box::new(crate::slideshow::PlaybackGridPlanner::new(&mix, policy)?);
+                current = Some(0);
+                total = PAGE_SIZE;
+                OpenSource::Prepared { mix, planner }
+            }
             Source::Paths(paths) | Source::Favorites(paths) => {
                 let filtered;
                 let paths = if matches!(r.source, Source::Favorites(_)) {
@@ -157,6 +169,9 @@ impl OpenGallery {
         self.current = None;
         let Some(path) = path else { return Ok(()) };
         match &self.source {
+            OpenSource::Prepared { .. } => {
+                self.current = Some(0);
+            }
             OpenSource::Paths(paths) => {
                 self.current = paths.iter().position(|p| p == path).map(|n| n as u64)
             }
@@ -176,7 +191,54 @@ impl OpenGallery {
         }
         Ok(())
     }
-    fn page(&self, r: &Request, policy: &RwLock<PrivacySnapshot>) -> anyhow::Result<Page> {
+    fn page(&mut self, r: &Request, policy: &RwLock<PrivacySnapshot>) -> anyhow::Result<Page> {
+        if let OpenSource::Prepared { mix, planner } = &mut self.source {
+            let start = r.start / PAGE_SIZE * PAGE_SIZE;
+            let mut result = planner.page(
+                mix,
+                start,
+                (PAGE_SIZE * r.pages.clamp(1, MAX_PAGES)) as usize,
+                policy,
+            )?;
+            // Continue the bounded planner on this worker, never animate a seek
+            // through all source-index positions on the UI thread.
+            for _ in 0..8 {
+                if !result.pending || result.truncated {
+                    break;
+                }
+                result = planner.page(
+                    mix,
+                    start,
+                    (PAGE_SIZE * r.pages.clamp(1, MAX_PAGES)) as usize,
+                    policy,
+                )?;
+            }
+            let total = result.known_end
+                + if result.complete || result.truncated {
+                    0
+                } else {
+                    PAGE_SIZE
+                };
+            return Ok(Page {
+                generation: r.generation,
+                start,
+                total,
+                current: Some(0),
+                unavailable: 0,
+                items: result
+                    .items
+                    .into_iter()
+                    .enumerate()
+                    .map(|(n, p)| Item {
+                        index: start + n as u64,
+                        path: p.path,
+                        root: Some(p.root),
+                        source_position: p.position,
+                        playback: None,
+                    })
+                    .collect(),
+            });
+        }
         let start = r.start / PAGE_SIZE * PAGE_SIZE;
         let end = start
             .saturating_add(PAGE_SIZE * r.pages.clamp(1, MAX_PAGES))
@@ -190,6 +252,7 @@ impl OpenGallery {
             unavailable: self.unavailable,
         };
         match &self.source {
+            OpenSource::Prepared { .. } => unreachable!(),
             OpenSource::Paths(paths) => {
                 for i in start..end {
                     let path = &paths[i as usize];
@@ -288,7 +351,7 @@ impl Worker {
                             open = Some(OpenGallery::open(&r, &policy)?);
                         }
                         open.as_mut().unwrap().update_current(r.current.as_ref())?;
-                        open.as_ref().unwrap().page(&r, &policy)
+                        open.as_mut().unwrap().page(&r, &policy)
                     })()
                     .map_err(|e| e.to_string());
                     if replies
@@ -318,6 +381,7 @@ pub enum Context {
 }
 pub struct State {
     folder_tree: Option<crate::folder_tree::FolderTree>,
+    favorite_folders: Vec<PathBuf>,
     pub context: Context,
     pub expanded: bool,
     pub grid_available: bool,
@@ -373,6 +437,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             folder_tree: None,
+            favorite_folders: Vec::new(),
             context: Context::Folder,
             expanded: false,
             grid_available: false,
@@ -469,6 +534,9 @@ impl State {
         self.grid_demand = None;
         self.requested = None;
         self.selection = None;
+        self.recenter_current = false;
+        self.grid_anchor = None;
+        self.grid_offset = 0.0;
         self.center = true;
         self.thumb_batch.clear();
         self.textures.clear();
@@ -700,6 +768,9 @@ impl State {
         matches!(self.source, Some(Source::Playback { .. }))
     }
     pub fn set_current(&mut self, path: Option<&PathBuf>) {
+        if self.is_prepared() {
+            return;
+        }
         self.requested = None;
         if let Some(index) = self
             .page
@@ -718,6 +789,20 @@ impl State {
         self.source = Some(source);
         self.requested = None;
         self.center = true;
+    }
+    pub fn is_prepared(&self) -> bool {
+        matches!(self.source, Some(Source::Prepared(_)))
+    }
+    pub fn set_favorite_folders(&mut self, paths: Vec<PathBuf>) {
+        self.favorite_folders = paths;
+        if let Some(tree) = &mut self.folder_tree {
+            tree.set_favorites(self.favorite_folders.clone());
+        }
+    }
+    pub fn take_favorite_folders_change(&mut self) -> Option<Vec<PathBuf>> {
+        self.folder_tree
+            .as_mut()
+            .and_then(|tree| tree.take_favorites_change())
     }
     fn fetch(
         &mut self,
@@ -931,6 +1016,86 @@ impl State {
             tree.open = false;
         }
     }
+    fn folder_edge(
+        &mut self,
+        ctx: &egui::Context,
+        policy: &Arc<RwLock<PrivacySnapshot>>,
+        bounds: egui::Rect,
+        reduce_motion: bool,
+    ) -> egui::Rect {
+        let drawer_width = self
+            .folder_tree
+            .as_ref()
+            .map_or(0.0, |tree| tree.visible_width(ctx, bounds, reduce_motion));
+        let hover = ctx.input(|i| {
+            i.pointer.hover_pos().is_some_and(|p| {
+                p.x >= bounds.left()
+                    && p.x <= bounds.left() + drawer_width + 38.0
+                    && bounds.y_range().contains(p.y)
+            })
+        });
+        let reveal = ctx.animate_bool_with_time(
+            egui::Id::unique("folder-edge-reveal"),
+            hover,
+            if reduce_motion { 0.0 } else { 0.14 },
+        );
+        let width = 10.0 + reveal * 24.0;
+        egui::Area::new(egui::Id::unique("folder-edge"))
+            .order(egui::Order::Foreground)
+            .constrain(false)
+            .fixed_pos(egui::pos2(
+                bounds.left() + drawer_width,
+                bounds.center().y - 48.0,
+            ))
+            .show(ctx, |ui| {
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::vec2(width, 96.0), egui::Sense::click());
+                response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Button, true, "Strom složek")
+                });
+                ui.painter().rect_filled(
+                    rect,
+                    egui::CornerRadius {
+                        nw: 0,
+                        ne: 8,
+                        sw: 0,
+                        se: 8,
+                    },
+                    egui::Color32::from_rgb(30, 57, 61),
+                );
+                ui.painter().line_segment(
+                    [
+                        rect.center_top() + egui::vec2(0.0, 34.0),
+                        rect.center_bottom() - egui::vec2(0.0, 34.0),
+                    ],
+                    egui::Stroke::new(2.0, egui::Color32::from_rgb(103, 182, 179)),
+                );
+                if reveal > 0.3 {
+                    let icon = egui::Rect::from_center_size(rect.center(), egui::vec2(18.0, 13.0));
+                    ui.painter()
+                        .rect_filled(icon, 2, egui::Color32::from_rgb(132, 230, 214));
+                    ui.painter().rect_filled(
+                        egui::Rect::from_min_size(
+                            icon.min - egui::vec2(0.0, 3.0),
+                            egui::vec2(8.0, 5.0),
+                        ),
+                        2,
+                        egui::Color32::from_rgb(132, 230, 214),
+                    );
+                }
+                if response.on_hover_text("Složky a oblíbené složky").clicked() {
+                    let tree = self.folder_tree.get_or_insert_with(|| {
+                        crate::folder_tree::FolderTree::new(ctx.clone(), policy.clone())
+                    });
+                    tree.set_favorites(self.favorite_folders.clone());
+                    tree.open = !tree.open;
+                }
+            });
+        egui::Rect::from_min_max(
+            bounds.min + egui::vec2(drawer_width + 14.0, 0.0),
+            bounds.max,
+        )
+    }
     #[allow(clippy::too_many_arguments)] // Explicit viewport and presentation controls share one bounded renderer.
     pub fn show(
         &mut self,
@@ -949,7 +1114,24 @@ impl State {
             self.grid_opened = None;
         }
         self.was_expanded = self.expanded;
+        let original_bounds = bounds;
+        let bounds = if self.expanded {
+            self.folder_edge(ctx, policy, bounds, reduce_motion)
+        } else {
+            bounds
+        };
         if self.source.is_none() {
+            if self.expanded
+                && let Some(tree) = &mut self.folder_tree
+            {
+                tree.show(
+                    ctx,
+                    policy,
+                    current.as_deref().and_then(|p| p.parent()),
+                    original_bounds,
+                    reduce_motion,
+                );
+            }
             if self.expanded && self.context == Context::Playback {
                 egui::Area::new(egui::Id::unique("playback-grid-loading"))
                     .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -972,6 +1154,7 @@ impl State {
         let mut viewport = (0u64, 1u64);
         let mut batch = Vec::new();
         let full = self.expanded;
+        let prepared = self.is_prepared();
         if full {
             self.grid_wheel(ctx);
         }
@@ -1017,15 +1200,9 @@ impl State {
                                     ui.label("Další pořadí zatím neověřeno").on_hover_text("Náhled skončil po dosažení limitu práce; další soubory mohou být pomalé nebo nedostupné.");
                                 }
                             }
-                            if full {
-                                if ui.button("Složky").clicked() {
-                                    let tree = self.folder_tree.get_or_insert_with(|| crate::folder_tree::FolderTree::new(ctx.clone(), policy.clone()));
-                                    tree.open = !tree.open;
-                                }
-                                ui.small("Ctrl+kolečko / + −");
-                            }
+                            if prepared { ui.label("Pořadí po spuštění · náhled bez změny pozic"); }
                             if let Some(page) = &self.page {
-                                if !playback {
+                                if !playback && !prepared {
                                     ui.label(format!("{} položek", page.total));
                                 }
                                 if page.unavailable > 0 {
@@ -1080,6 +1257,7 @@ impl State {
                                 scroll = scroll.vertical_scroll_offset(((index / columns) as f32 * step.y - y).max(0.0));
                                 self.center = false;
                             } else if self.center && let Some(index) = self.selection {
+                                reset_strip_motion(ctx, self.grid_scroll_id);
                                 scroll = scroll.vertical_scroll_offset(
                                     ((index / columns) as f32 * step.y - height / 2.0).max(0.0),
                                 );
@@ -1247,13 +1425,15 @@ impl State {
                                             ctx.request_repaint_after(std::time::Duration::from_millis(500) - elapsed);
                                         }
                                     }
-                                    if let Some(pick) = &item.playback {
-                                        let label = match pick.target.offset {
+                                    if item.playback.is_some() || prepared {
+                                        let offset = item.playback.as_ref().map_or(item.index as i32, |pick| pick.target.offset);
+                                        let label = match offset {
+                                            0 if prepared => "Po spuštění".to_owned(),
                                             0 => "Teď".to_owned(),
                                             n if n > 0 => format!("+{n}"),
                                             n => n.to_string(),
                                         };
-                                        let badge = egui::Rect::from_min_size(rect.left_top()+egui::vec2(4.0,4.0),egui::vec2(38.0,22.0));
+                                        let badge = egui::Rect::from_min_size(rect.left_top()+egui::vec2(4.0,4.0),egui::vec2(if prepared && offset == 0 {90.0} else {38.0},22.0));
                                         ui.painter().rect_filled(badge,4.0,egui::Color32::from_black_alpha(220));
                                         ui.painter().text(
                                             badge.center(),
@@ -1288,7 +1468,9 @@ impl State {
                                     let frame = egui::Rect::from_min_max(egui::pos2(min_x, min_y), egui::pos2(max_x, max_y));
                                     if frame != target || self.selection_velocity != [egui::Vec2::ZERO; 2] { ctx.request_repaint_after(std::time::Duration::from_millis(16)); }
                                     self.selection_frame = Some(frame);
-                                    ui.painter().rect_stroke(frame.expand(3.0), 12.0, egui::Stroke::new(4.0, egui::Color32::from_rgba_unmultiplied(104, 235, 190, 35)), egui::StrokeKind::Inside);
+                                    for (spread,alpha) in [(12.0,10),(9.0,18),(6.0,35),(3.0,80)] {
+                                        ui.painter().rect_stroke(frame.expand(spread), 12.0+spread, egui::Stroke::new(5.0, egui::Color32::from_rgba_unmultiplied(97, 241, 210, alpha)), egui::StrokeKind::Middle);
+                                    }
                                     ui.painter().rect_stroke(frame, 10.0, egui::Stroke::new(3.0, egui::Color32::from_rgb(18, 42, 36)), egui::StrokeKind::Inside);
                                     ui.painter().rect_stroke(frame.shrink(2.0), 8.0, egui::Stroke::new(2.0, egui::Color32::from_rgb(130, 239, 198)), egui::StrokeKind::Inside);
                                 } else { self.selection_frame = None; self.selection_content_origin = None; self.selection_velocity = [egui::Vec2::ZERO; 2]; }
@@ -1311,7 +1493,7 @@ impl State {
                 ctx,
                 policy,
                 current.as_deref().and_then(|p| p.parent()),
-                bounds,
+                original_bounds,
                 reduce_motion,
             );
         }
@@ -1777,7 +1959,7 @@ mod tests {
             0,
             1,
         );
-        let opened = OpenGallery::open(&req, &policy).unwrap();
+        let mut opened = OpenGallery::open(&req, &policy).unwrap();
         let page = opened.page(&req, &policy).unwrap();
         assert_eq!((page.total, page.unavailable, page.items.len()), (3, 1, 3));
         *policy.write().unwrap() = PrivacySnapshot {
@@ -1805,7 +1987,7 @@ mod tests {
             unlocked: false,
         });
         let req = request(Source::Favorites(paths), Some(visible.clone()), 0, 1);
-        let opened = OpenGallery::open(&req, &policy).unwrap();
+        let mut opened = OpenGallery::open(&req, &policy).unwrap();
         let page = opened.page(&req, &policy).unwrap();
         assert_eq!(
             (page.total, page.current, page.items.len()),
@@ -2345,7 +2527,7 @@ mod tests {
         assert!(state.textures.contains_key(&b.path));
         assert!(state.is_playback());
         let req = request(state.source.clone().unwrap(), Some(b.path.clone()), 0, 1);
-        let opened = OpenGallery::open(&req, &policy).unwrap();
+        let mut opened = OpenGallery::open(&req, &policy).unwrap();
         let page = opened.page(&req, &policy).unwrap();
         assert_eq!(page.current, Some(1));
         assert_eq!(page.items.len(), 3);
