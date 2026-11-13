@@ -3788,7 +3788,12 @@ impl eframe::App for Viewer {
             &ctx,
             glass_allowed.map(|p| p.as_path()),
             self.displayed_pixels.clone(),
-            self.config.glass_panels && glass_allowed.is_some() && self.first_drawn,
+            self.config.glass_panels
+                && glass_allowed.is_some()
+                && self.first_drawn
+                && self.overlay
+                && !self.gallery.expanded
+                && self.transition.is_none(),
         );
         ui.painter().rect_filled(canvas_rect, 0, Color32::BLACK);
         let r = ui.allocate_rect(rect, egui::Sense::click_and_drag());

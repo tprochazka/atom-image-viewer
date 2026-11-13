@@ -378,6 +378,115 @@ mod tests {
         }
     }
     #[test]
+    fn app_ui_defers_glass_until_visible_opening_finishes_and_clears_on_hide() {
+        let temp = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let config = crate::settings::Settings {
+            glass_panels: true,
+            auto_reveal_panels: false,
+            ..Default::default()
+        };
+        let policy = Arc::new(RwLock::new(crate::privacy::snapshot(
+            &config.privacy,
+            false,
+        )));
+        let media = crate::media::Worker::start(policy.clone());
+        let mut viewer = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            String::new(),
+            None,
+            false,
+            config,
+            policy,
+            media,
+            temp.path().join("settings.json"),
+        );
+        let path = temp.path().join("synthetic.png");
+        let pixels = Arc::new(egui::ColorImage::filled([8, 8], Color32::RED));
+        viewer.texture = Some(ctx.load_texture(
+            "photo-fixture",
+            pixels.clone(),
+            egui::TextureOptions::LINEAR,
+        ));
+        viewer.displayed_pixels = Some(pixels.clone());
+        viewer.path = Some(path.clone());
+        viewer.displayed_path = Some(path.clone());
+        viewer.photo = Some(Arc::new(crate::media::Photo {
+            pixels,
+            reduced_preview: false,
+            original: [8, 8],
+            source_original: [8, 8],
+            source_orientation: 1,
+            source_identity: crate::crop::SourceIdentity {
+                len: 0,
+                modified_ns: None,
+            },
+            applied_crop: None,
+            sidecar_warning: None,
+            sidecar_present: false,
+            metadata: Default::default(),
+            elapsed_ms: 0.0,
+        }));
+        viewer.first_drawn = true;
+        viewer.overlay = false;
+        let mut frame = eframe::Frame::_new_kittest();
+        let run = |viewer: &mut Viewer, frame: &mut eframe::Frame| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800.0, 600.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| eframe::App::ui(viewer, ui, frame),
+            );
+            output.textures_delta.clear();
+        };
+        run(&mut viewer, &mut frame);
+        assert!(
+            viewer.glass_cache.worker.is_none(),
+            "hidden overlay must not start blur"
+        );
+
+        viewer.overlay = true;
+        viewer.transition = Some(ImageTransition {
+            elapsed: Duration::ZERO,
+            queued_frame: u64::MAX,
+            last_frame: None,
+            last_visible_at: None,
+            style: TransitionStyle::None,
+            opening: true,
+            direction: 1,
+            previous: None,
+        });
+        run(&mut viewer, &mut frame);
+        assert!(
+            viewer.glass_cache.worker.is_none(),
+            "opening must not start blur"
+        );
+
+        viewer.finish_transition();
+        run(&mut viewer, &mut frame);
+        assert!(
+            viewer.glass_cache.worker.is_some(),
+            "visible overlay must start blur"
+        );
+        assert!(viewer.glass_cache.requested.is_some());
+        let texture = ctx.load_texture(
+            "private-glass-fixture",
+            egui::ColorImage::filled([1, 1], Color32::RED),
+            egui::TextureOptions::LINEAR,
+        );
+        viewer.glass_cache.seed_test_texture(texture, path);
+        viewer.overlay = false;
+        run(&mut viewer, &mut frame);
+        assert!(viewer.glass_cache.requested.is_none());
+        assert!(viewer.glass_cache.texture.is_none());
+    }
+
+    #[test]
     fn cropped_uv_preserves_photo_mapping() {
         let photo = egui::Rect::from_min_max(egui::pos2(100.0, 50.0), egui::pos2(500.0, 250.0));
         let clip = egui::Rect::from_min_max(egui::pos2(200.0, 100.0), egui::pos2(400.0, 200.0));
