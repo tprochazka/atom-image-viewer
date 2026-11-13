@@ -1,0 +1,39 @@
+{
+  "date": "2026-11-14",
+  "status": "checks_passed_awaiting_build_and_deployment",
+  "application_code_commit": "1207e25",
+  "sidebar_fix_commit": "0abdb3d",
+  "changes": [
+    "Shortcut bindings stacked vertically with trash icons",
+    "Add and reset icons aligned right on the final binding row",
+    "Global and per-action resets require confirmation and cancel active recording",
+    "Capture box occupies the right column with stable width and height before and after recording",
+    "Folder resize uses total gesture delta instead of per-frame delta"
+  ],
+  "automated_checks": {
+    "format": "passed",
+    "clippy": "passed; default features, all targets, warnings denied",
+    "rust_tests_passed": 267,
+    "rust_tests_ignored": 12,
+    "performance_comparator_python_tests_passed": 15,
+    "other_offline_script_tests": "passed",
+    "shortcut_interaction_regression": "Both reset scopes confirmed and cancelled using egui pointer events; recording cancelled before reset; unchanged capture box geometry",
+    "sidebar_resize_regression": "Failed before fix, passed after fix; stationary held pointer, continued motion, release, collapse and default width on reopen",
+    "offscreen_gpu": "Recording and captured states rendered in 18 variants each; normal state also rendered. Root inspected normal/recording/captured dark 14px and captured narrow 24px."
+  },
+  "visual_artifacts": {
+    "normal": "visual/shortcut-editor-2026-11-14/normal.png",
+    "recording": "visual/shortcut-editor-2026-11-14/recording.png",
+    "captured": "visual/shortcut-editor-2026-11-14/captured.png"
+  },
+  "native_gui_observed": false,
+  "performance_status": "unmeasured",
+  "limitations": [
+    "Offscreen rendering and egui event tests do not constitute native Windows GUI observation",
+    "No quiet-machine performance comparison was performed",
+    "Nonlinear glow remains in the separate preview worktree"
+  ],
+  "deployment": {
+    "build_package_installed_match": false
+  }
+}
