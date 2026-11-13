@@ -1,0 +1,44 @@
+{
+  "date": "2026-11-14",
+  "status": "built_not_deployed",
+  "application_code_commit": "aaf39d3",
+  "quality_pipeline_commit": "9e8b926",
+  "sha256": "824fb89602e2bc29c1fe79f3a8b970d743103e17d4c95cf5fe51483ec81147c3",
+  "changes": [
+    "Fixed gallery header outside scrolling content, with include-subfolders checkbox and item count",
+    "Shared fail-fast formatting, strict Clippy, Rust tests and offline script test pipeline",
+    "Pipeline runs before release packaging including SkipBuild",
+    "Includes prior startup caption and frame-driven opening animation fixes"
+  ],
+  "automated_checks": {
+    "format": "passed",
+    "clippy": "passed; default features, all targets, warnings denied",
+    "rust_tests_passed": 266,
+    "rust_tests_ignored": 12,
+    "performance_comparator_python_tests_passed": 15,
+    "other_offline_script_tests": "passed",
+    "quality_fail_fast_and_deployment_gate": "passed; simulated failures prevent deployment",
+    "performance_deployment_gate": "passed; matching failed/inconclusive/incomparable report or stale explicit passing report blocks release",
+    "gallery_header_offscreen": "six DX12 renders; folder/favorites geometry at scroll offsets 0 and 300"
+  },
+  "native_gui": {
+    "this_executable_observed": false,
+    "startup_fix_preceding_executable": "native-startup-reveal-release-2026-11-13.json",
+    "preceding_executable_trials": 20,
+    "preceding_executable_caption_occurrences": 0,
+    "note": "Twenty native startup trials apply to a088ff5 before the gallery-only code change, not to this executable. Gallery verification is automated/offscreen."
+  },
+  "performance": {
+    "status": "unmeasured",
+    "reason": "Machine active with video and other agents; no quiet matched benchmark calibration",
+    "reference": "Previous native-verified executable frozen locally before gallery edit"
+  },
+  "limitations": [
+    "Nonlinear glow remains isolated preview and is not included",
+    "cargo-deny, cargo-audit, cargo-machete, Miri and fuzzing are recommendations, not completed checks",
+    "Ignored native tests are not counted as passed"
+  ],
+  "deployment": {
+    "build_package_installed_match": false
+  }
+}
