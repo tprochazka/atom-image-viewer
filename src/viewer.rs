@@ -2702,11 +2702,7 @@ impl Viewer {
                         .crop_notice
                         .take()
                         .or_else(|| p.sidecar_warning.clone())
-                        .unwrap_or_else(|| {
-                            self.planned_warning
-                                .take()
-                                .unwrap_or_else(|| format!("Načteno za {:.0} ms", p.elapsed_ms))
-                        });
+                        .unwrap_or_else(|| self.planned_warning.take().unwrap_or_default());
                     self.displayed_pixels = Some(p.pixels.clone());
                     self.photo = Some(p);
                     if self
