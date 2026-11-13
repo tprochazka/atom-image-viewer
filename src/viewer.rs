@@ -358,6 +358,9 @@ struct Viewer {
     generation: u64,
     photo_request: u64,
     photo_in_flight: bool,
+    quality_in_flight: bool,
+    quality_attempted: bool,
+    pending_previous: Option<PreviousFrame>,
     content_requested: bool,
     loading_started: Option<Instant>,
     pending_prefetch: Vec<PathBuf>,
@@ -565,6 +568,9 @@ impl Viewer {
             generation: 0,
             photo_request: 0,
             photo_in_flight: false,
+            quality_in_flight: false,
+            quality_attempted: false,
+            pending_previous: None,
             content_requested: path.is_some(),
             loading_started: None,
             pending_prefetch: vec![],
@@ -1728,6 +1734,30 @@ impl Viewer {
         }
         self.photo_request += 1;
         self.finish_transition();
+        if self.displayed_path.as_ref() != Some(&p) {
+            if let Some(frame) = self
+                .texture
+                .as_ref()
+                .zip(self.photo.as_ref())
+                .zip(self.displayed_path.as_ref())
+                .map(|((texture, photo), path)| PreviousFrame {
+                    texture: texture.clone(),
+                    original: photo.original,
+                    path: path.clone(),
+                    fit: self.fit,
+                    zoom: self.zoom,
+                    pan: self.pan,
+                })
+            {
+                self.pending_previous = Some(frame);
+            }
+            self.texture = None;
+            self.photo = None;
+            self.displayed_path = None;
+            self.displayed_pixels = None;
+        }
+        self.quality_in_flight = false;
+        self.quality_attempted = false;
         self.animation = None;
         self.path = Some(p.clone());
         self.busy = true;
@@ -1747,7 +1777,44 @@ impl Viewer {
             self.status = "Načítání obrázku není dostupné".into();
         }
     }
+    fn request_high_quality_if_needed(&mut self) {
+        if self.fit
+            || self.quality_attempted
+            || self.photo_in_flight
+            || self.crop_session.is_some()
+            || !self
+                .photo
+                .as_ref()
+                .is_some_and(|photo| photo.reduced_preview)
+            || self.path != self.displayed_path
+        {
+            return;
+        }
+        let Some(path) = self.displayed_path.clone() else {
+            return;
+        };
+        self.quality_attempted = true;
+        self.photo_request += 1;
+        self.photo_in_flight = self
+            .media
+            .tx
+            .send(media::Command::LoadHighQuality(media::Request {
+                id: self.photo_request,
+                path,
+                prefetch: Vec::new(),
+            }))
+            .is_ok();
+        self.quality_in_flight = self.photo_in_flight;
+        self.busy = self.photo_in_flight;
+        self.loading_started = self.photo_in_flight.then(Instant::now);
+        if !self.photo_in_flight {
+            self.status = "Načítání obrázku není dostupné".into();
+        }
+    }
     fn clear(&mut self) {
+        self.quality_in_flight = false;
+        self.quality_attempted = false;
+        self.pending_previous = None;
         self.rotation = None;
         self.cancel_crop(false);
         self.finish_transition();
@@ -2718,6 +2785,10 @@ impl Viewer {
                 continue;
             }
             self.photo_in_flight = false;
+            let quality_upgrade = std::mem::take(&mut self.quality_in_flight);
+            let delayed = self
+                .loading_started
+                .is_some_and(|started| started.elapsed() >= Duration::from_millis(150));
             self.loading_started = None;
             if r.photo.is_ok() && !self.pending_prefetch.is_empty() {
                 let _ = self.media.tx.send(media::Command::Prefetch(std::mem::take(
@@ -2732,18 +2803,7 @@ impl Viewer {
                 Ok(p) => {
                     let changed = self.displayed_path.as_ref() != Some(&r.path);
                     let previous = if changed {
-                        self.texture
-                            .as_ref()
-                            .zip(self.photo.as_ref())
-                            .zip(self.displayed_path.as_ref())
-                            .map(|((texture, photo), path)| PreviousFrame {
-                                texture: texture.clone(),
-                                original: photo.original,
-                                path: path.clone(),
-                                fit: self.fit,
-                                zoom: self.zoom,
-                                pan: self.pan,
-                            })
+                        self.pending_previous.take().filter(|_| !delayed)
                     } else {
                         None
                     };
@@ -2802,19 +2862,25 @@ impl Viewer {
                         });
                         self.transition = None;
                     }
-                    self.animation = self.crop_session.is_none().then(|| {
-                        crate::animation::Stream::start(
-                            r.path.clone(),
-                            self.policy.clone(),
-                            self.ctx.clone(),
-                        )
-                    });
-                    self.animation_due = Instant::now();
-                    self.animation_count = 0;
-                    self.pan = Vec2::ZERO;
-                    self.slideshow_at = Instant::now();
+                    if !quality_upgrade {
+                        self.animation = self.crop_session.is_none().then(|| {
+                            crate::animation::Stream::start(
+                                r.path.clone(),
+                                self.policy.clone(),
+                                self.ctx.clone(),
+                            )
+                        });
+                        self.animation_due = Instant::now();
+                        self.animation_count = 0;
+                        self.pan = Vec2::ZERO;
+                        self.slideshow_at = Instant::now();
+                    }
+                }
+                Err(e) if quality_upgrade => {
+                    self.status = e;
                 }
                 Err(e) => {
+                    self.pending_previous = None;
                     self.feedback = None;
                     self.restore_feedback_path = None;
                     let crop_failed = self
@@ -3677,6 +3743,7 @@ impl eframe::App for Viewer {
             {
                 self.pan += r.drag_delta();
             }
+            self.request_high_quality_if_needed();
             let restoring = self.feedback.as_ref().is_some_and(|f| {
                 f.kind == motion::FeedbackKind::Restore
                     && !motion::feedback_sample(
@@ -4108,6 +4175,169 @@ mod visual_tests;
 
 #[cfg(test)]
 mod tests {
+    fn quality_fixture() -> (
+        tempfile::TempDir,
+        Viewer,
+        std::sync::mpsc::Receiver<media::Command>,
+        std::sync::mpsc::Sender<media::Ready>,
+    ) {
+        let temp = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let settings = Settings::default();
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
+        let media = media::Worker::start(policy.clone());
+        let mut viewer = Viewer::new_in_context(
+            ctx,
+            0,
+            String::new(),
+            None,
+            false,
+            settings,
+            policy,
+            media,
+            temp.path().join("settings.json"),
+        );
+        let (tx, commands) = std::sync::mpsc::channel();
+        viewer.media.tx = tx;
+        let (ready, rx) = std::sync::mpsc::channel();
+        viewer.media.rx = rx;
+        (temp, viewer, commands, ready)
+    }
+
+    fn fixture_photo(reduced_preview: bool) -> Arc<media::Photo> {
+        Arc::new(media::Photo {
+            pixels: Arc::new(egui::ColorImage::new([2, 2], vec![Color32::WHITE; 4])),
+            reduced_preview,
+            original: [8000, 6000],
+            source_original: [8000, 6000],
+            source_orientation: 1,
+            source_identity: crate::crop::SourceIdentity {
+                len: 1,
+                modified_ns: None,
+            },
+            applied_crop: None,
+            sidecar_warning: None,
+            sidecar_present: false,
+            metadata: Default::default(),
+            elapsed_ms: 0.0,
+        })
+    }
+
+    fn set_fixture_photo(viewer: &mut Viewer, path: PathBuf) {
+        let photo = fixture_photo(true);
+        viewer.texture = Some(viewer.ctx.load_texture(
+            "fixture",
+            photo.pixels.clone(),
+            egui::TextureOptions::LINEAR,
+        ));
+        viewer.displayed_pixels = Some(photo.pixels.clone());
+        viewer.photo = Some(photo);
+        viewer.path = Some(path.clone());
+        viewer.displayed_path = Some(path);
+    }
+
+    #[test]
+    fn different_photo_request_clears_canvas_until_ready() {
+        let (temp, mut viewer, commands, _) = quality_fixture();
+        set_fixture_photo(&mut viewer, temp.path().join("old.jpg"));
+        viewer.request(temp.path().join("new.jpg"), vec![]);
+        assert!(matches!(commands.try_recv(), Ok(media::Command::Load(_))));
+        assert!(
+            viewer.photo.is_none() && viewer.texture.is_none() && viewer.displayed_pixels.is_none()
+        );
+        assert!(viewer.displayed_path.is_none() && viewer.pending_previous.is_some());
+        assert_eq!(
+            empty_canvas_state(
+                viewer.content_requested,
+                viewer.busy,
+                viewer.photo_in_flight
+            ),
+            EmptyCanvas::Loading
+        );
+    }
+
+    #[test]
+    fn delayed_photo_does_not_reintroduce_old_frame() {
+        let (temp, mut viewer, commands, ready) = quality_fixture();
+        let path = temp.path().join("new.jpg");
+        set_fixture_photo(&mut viewer, temp.path().join("old.jpg"));
+        viewer.config.reduce_motion = false;
+        viewer.config.animate_opening = true;
+        viewer.request(path.clone(), vec![]);
+        let request = match commands.try_recv().unwrap() {
+            media::Command::Load(r) => r,
+            _ => panic!("expected load"),
+        };
+        viewer.loading_started = Some(Instant::now() - Duration::from_millis(200));
+        ready
+            .send(media::Ready {
+                id: request.id,
+                path,
+                photo: Ok(fixture_photo(false)),
+            })
+            .unwrap();
+        viewer.drain();
+        assert!(viewer.pending_previous.is_none());
+        assert!(
+            viewer
+                .transition
+                .as_ref()
+                .is_none_or(|transition| transition.previous.is_none())
+        );
+    }
+
+    #[test]
+    fn quality_upgrade_keeps_preview_and_view_and_does_not_retry_failure() {
+        let (temp, mut viewer, commands, ready) = quality_fixture();
+        let path = temp.path().join("photo.jpg");
+        set_fixture_photo(&mut viewer, path.clone());
+        viewer.request_high_quality_if_needed();
+        assert!(
+            commands.try_recv().is_err(),
+            "fit must not request an upgrade"
+        );
+        viewer.fit = false;
+        viewer.zoom = 1.0;
+        viewer.pan = egui::vec2(12.0, 18.0);
+        viewer.request_high_quality_if_needed();
+        let request = match commands.try_recv().unwrap() {
+            media::Command::LoadHighQuality(r) => r,
+            _ => panic!("expected high quality"),
+        };
+        assert!(viewer.texture.is_some() && viewer.photo.is_some());
+        ready
+            .send(media::Ready {
+                id: request.id,
+                path: path.clone(),
+                photo: Ok(fixture_photo(false)),
+            })
+            .unwrap();
+        viewer.drain();
+        assert_eq!(viewer.pan, egui::vec2(12.0, 18.0));
+        assert_eq!(viewer.zoom, 1.0);
+        assert!(!viewer.fit && viewer.transition.is_none());
+        assert!(!viewer.photo.as_ref().unwrap().reduced_preview);
+        viewer.photo = Some(fixture_photo(true));
+        viewer.quality_attempted = false;
+        viewer.request_high_quality_if_needed();
+        let request = match commands.try_recv().unwrap() {
+            media::Command::LoadHighQuality(r) => r,
+            _ => panic!("expected high quality"),
+        };
+        ready
+            .send(media::Ready {
+                id: request.id,
+                path,
+                photo: Err("quality failed".into()),
+            })
+            .unwrap();
+        viewer.drain();
+        assert!(viewer.texture.is_some() && viewer.photo.is_some());
+        assert_eq!(viewer.status, "quality failed");
+        viewer.request_high_quality_if_needed();
+        assert!(commands.try_recv().is_err());
+    }
+
     #[test]
     fn favorites_picker_invalidates_old_requests_and_locked_collapsed_opens_grid() {
         for locked in [false, true] {

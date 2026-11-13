@@ -61,6 +61,7 @@ pub enum ThemeMode {
 }
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PaletteSource {
+    Original,
     #[default]
     System,
     Custom,
@@ -487,6 +488,11 @@ mod tests {
         assert_eq!(restored.palette_source, PaletteSource::Custom);
         assert_eq!(restored.base_color, [5, 17, 254]);
         assert_eq!(restored.font_size, 21.0);
+        settings.palette_source = PaletteSource::Original;
+        let original: Settings =
+            serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert_eq!(original.palette_source, PaletteSource::Original);
+        assert_eq!(original.base_color, [5, 17, 254]);
         let clamped: Settings = serde_json::from_str(r#"{"font_size":100}"#).unwrap();
         assert_eq!(clamped.font_size, 24.0);
     }

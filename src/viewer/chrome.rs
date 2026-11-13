@@ -68,6 +68,17 @@ pub(super) fn icon_button(
     help: &str,
     selected: bool,
 ) -> egui::Response {
+    icon_button_styled(ui, icon, label, help, selected, false)
+}
+
+fn icon_button_styled(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    label: &str,
+    help: &str,
+    selected: bool,
+    source_segment: bool,
+) -> egui::Response {
     let help = icon_action(&icon, label).map_or_else(
         || help.to_owned(),
         |action| shortcut_hint(ui.ctx(), help, action),
@@ -86,12 +97,22 @@ pub(super) fn icon_button(
         egui::vec2(width, (font.size + 8.0).max(32.0)),
         egui::Sense::click(),
     );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &help));
+    response.widget_info(|| {
+        if source_segment {
+            egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, &help)
+        } else {
+            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &help)
+        }
+    });
     let visuals = ui.style().interact(&response);
     ui.painter().rect_filled(
         rect,
-        8.0,
-        if selected && matches!(icon, Icon::Star) {
+        if source_segment { 10.0 } else { 8.0 },
+        if source_segment && selected {
+            ui.visuals().widgets.active.weak_bg_fill
+        } else if source_segment {
+            Color32::TRANSPARENT
+        } else if selected && matches!(icon, Icon::Star) {
             Color32::from_rgb(54, 46, 24)
         } else if selected {
             crate::theme::accent(ui.ctx())
@@ -107,7 +128,9 @@ pub(super) fn icon_button(
             egui::StrokeKind::Inside,
         );
     }
-    let color = if selected && matches!(icon, Icon::Star) {
+    let color = if source_segment {
+        ui.visuals().text_color()
+    } else if selected && matches!(icon, Icon::Star) {
         Color32::from_rgb(255, 208, 64)
     } else if selected {
         crate::theme::on_accent(ui.ctx())
@@ -672,38 +695,83 @@ impl Viewer {
                                     }
                                     if controls {
                                         let compact = header.width() < 820.0;
-                                        for (kind, icon, label, short) in [
-                                            (
-                                                crate::gallery::Context::Folder,
-                                                Icon::Folder,
-                                                "Aktivní složka",
-                                                "Složka",
-                                            ),
-                                            (
-                                                crate::gallery::Context::Favorites,
-                                                Icon::Star,
-                                                "Oblíbené",
-                                                "Oblíbené",
-                                            ),
-                                            (
-                                                crate::gallery::Context::Slideshow,
-                                                Icon::Slideshow,
-                                                "Slideshow",
-                                                "Slidy",
-                                            ),
-                                        ] {
-                                            if icon_button(
-                                                ui,
-                                                icon,
-                                                if compact { short } else { label },
-                                                label,
-                                                self.ui_collection == kind,
-                                            )
-                                            .clicked()
-                                            {
-                                                self.choose_collection(kind);
-                                            }
-                                        }
+                                        egui::Frame::new()
+                                            .inner_margin(1)
+                                            .corner_radius(12)
+                                            .fill(ui.visuals().widgets.noninteractive.weak_bg_fill)
+                                            .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+                                            .show(ui, |ui| {
+                                                ui.spacing_mut().item_spacing.x = 0.0;
+                                                ui.horizontal_centered(|ui| {
+                                                    let options = [
+                                                        (
+                                                            crate::gallery::Context::Folder,
+                                                            Icon::Folder,
+                                                            "Aktivní složka",
+                                                            "Složka",
+                                                        ),
+                                                        (
+                                                            crate::gallery::Context::Favorites,
+                                                            Icon::Star,
+                                                            "Oblíbené",
+                                                            "Oblíbené",
+                                                        ),
+                                                        (
+                                                            crate::gallery::Context::Slideshow,
+                                                            Icon::Slideshow,
+                                                            "Slideshow",
+                                                            "Slidy",
+                                                        ),
+                                                    ];
+                                                    let mut move_focus = None;
+                                                    let mut responses = Vec::new();
+                                                    for (index, (kind, icon, label, short)) in
+                                                        options.into_iter().enumerate()
+                                                    {
+                                                        let response = icon_button_styled(
+                                                            ui,
+                                                            icon,
+                                                            if compact { short } else { label },
+                                                            label,
+                                                            self.ui_collection == kind,
+                                                            true,
+                                                        );
+                                                        if response.has_focus() {
+                                                            let delta = ui.input_mut(|input| {
+                                                                if input.consume_key(
+                                                                    egui::Modifiers::NONE,
+                                                                    egui::Key::ArrowLeft,
+                                                                ) {
+                                                                    -1
+                                                                } else if input.consume_key(
+                                                                    egui::Modifiers::NONE,
+                                                                    egui::Key::ArrowRight,
+                                                                ) {
+                                                                    1
+                                                                } else {
+                                                                    0
+                                                                }
+                                                            });
+                                                            if delta != 0 {
+                                                                move_focus = Some(
+                                                                    (index as i32 + delta)
+                                                                        .rem_euclid(3)
+                                                                        as usize,
+                                                                );
+                                                            }
+                                                        }
+                                                        if response.clicked() {
+                                                            self.ui_keyboard_focus = true;
+                                                            self.choose_collection(kind);
+                                                        }
+                                                        responses.push((kind, response));
+                                                    }
+                                                    if let Some(index) = move_focus {
+                                                        responses[index].1.request_focus();
+                                                        self.choose_collection(responses[index].0);
+                                                    }
+                                                });
+                                            });
                                         let gallery_button = icon_button(
                                             ui,
                                             Icon::Grid,

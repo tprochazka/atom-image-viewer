@@ -489,6 +489,7 @@ fn render_header_and_folder_tree_offscreen() {
         app.displayed_path = Some(path);
         app.photo = Some(Arc::new(crate::media::Photo {
             pixels,
+            reduced_preview: false,
             original: [width, height],
             source_original: [width, height],
             source_orientation: 1,

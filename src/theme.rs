@@ -94,6 +94,18 @@ fn palette(dark: bool, base: [u8; 3], size: f32) -> Palette {
         },
     }
 }
+const ORIGINAL_ACCENT: [u8; 3] = [29, 71, 78];
+
+fn original_palette(dark: bool, size: f32) -> Palette {
+    let mut p = palette(dark, ORIGINAL_ACCENT, size);
+    if dark {
+        p.surface = Color32::from_rgb(13, 28, 38);
+        p.card = Color32::from_rgb(19, 36, 46);
+        p.tint = Color32::from_rgba_unmultiplied(13, 28, 38, 175);
+        p.accent_text = Color32::from_rgb(139, 239, 229);
+    }
+    p
+}
 fn palette_id() -> egui::Id {
     egui::Id::unique("atom-theme-palette")
 }
@@ -126,7 +138,7 @@ pub fn on_accent(ctx: &egui::Context) -> Color32 {
 #[derive(Default)]
 pub struct ThemeState {
     system: SystemColors,
-    last: Option<(bool, [u8; 3], u32)>,
+    last: Option<(bool, PaletteSource, [u8; 3], u32)>,
     worker: Option<(mpsc::Sender<()>, mpsc::Receiver<SystemColors>)>,
 }
 impl ThemeState {
@@ -162,6 +174,7 @@ impl ThemeState {
             ThemeMode::Light => false,
         };
         let base = match settings.palette_source {
+            PaletteSource::Original => ORIGINAL_ACCENT,
             PaletteSource::System => self.system.accent,
             PaletteSource::Custom => settings.base_color,
         };
@@ -170,29 +183,45 @@ impl ThemeState {
         } else {
             14.0
         };
-        let key = (dark, base, size.to_bits());
+        let key = (dark, settings.palette_source, base, size.to_bits());
         if self.last == Some(key) {
             return;
         }
         self.last = Some(key);
-        let palette = palette(dark, base, size);
+        let palette = if settings.palette_source == PaletteSource::Original {
+            original_palette(dark, size)
+        } else {
+            palette(dark, base, size)
+        };
         let text = foreground(palette.surface);
         let mut visuals = if dark {
             egui::Visuals::dark()
         } else {
             egui::Visuals::light()
         };
-        visuals.override_text_color = Some(text);
-        visuals.panel_fill = palette.surface;
-        visuals.window_fill = palette.surface;
-        visuals.extreme_bg_color = palette.surface;
-        visuals.faint_bg_color = palette.card;
-        visuals.widgets.noninteractive.bg_fill = palette.card;
-        visuals.widgets.inactive.bg_fill = palette.card;
-        visuals.widgets.hovered.bg_fill = blend(palette.card, palette.accent, 0.12);
-        visuals.widgets.active.bg_fill = blend(palette.card, palette.accent, 0.2);
-        visuals.selection.bg_fill = palette.accent;
-        visuals.selection.stroke.color = palette.on_accent;
+        if settings.palette_source == PaletteSource::Original && dark {
+            visuals.panel_fill = Color32::from_rgb(13, 28, 38);
+            visuals.window_fill = Color32::from_rgb(19, 36, 46);
+            visuals.override_text_color = Some(Color32::from_rgb(226, 240, 244));
+            visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(26, 44, 54);
+            visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(35, 69, 77);
+            visuals.widgets.active.weak_bg_fill = Color32::from_rgb(31, 81, 85);
+            visuals.selection.bg_fill = palette.accent;
+            visuals.selection.stroke.color = palette.accent_text;
+            visuals.widgets.active.fg_stroke.color = Color32::from_rgb(225, 190, 116);
+        } else {
+            visuals.override_text_color = Some(text);
+            visuals.panel_fill = palette.surface;
+            visuals.window_fill = palette.surface;
+            visuals.extreme_bg_color = palette.surface;
+            visuals.faint_bg_color = palette.card;
+            visuals.widgets.noninteractive.bg_fill = palette.card;
+            visuals.widgets.inactive.bg_fill = palette.card;
+            visuals.widgets.hovered.bg_fill = blend(palette.card, palette.accent, 0.12);
+            visuals.widgets.active.bg_fill = blend(palette.card, palette.accent, 0.2);
+            visuals.selection.bg_fill = palette.accent;
+            visuals.selection.stroke.color = palette.on_accent;
+        }
         ctx.set_theme(if dark {
             egui::ThemePreference::Dark
         } else {
@@ -269,6 +298,65 @@ mod tests {
                 );
             }
         }
+    }
+    #[test]
+    fn original_palette_restores_dark_visuals_and_switches_without_stale_cache() {
+        let ctx = egui::Context::default();
+        let mut state = ThemeState::default();
+        state.system.accent = ORIGINAL_ACCENT;
+        let mut settings = Settings {
+            theme_mode: ThemeMode::Dark,
+            palette_source: PaletteSource::Original,
+            base_color: ORIGINAL_ACCENT,
+            ..Settings::default()
+        };
+        state.update(&ctx, &settings, false);
+        let v = ctx.style_of(egui::Theme::Dark).visuals.clone();
+        assert_eq!(v.panel_fill, Color32::from_rgb(13, 28, 38));
+        assert_eq!(v.window_fill, Color32::from_rgb(19, 36, 46));
+        assert_eq!(
+            v.override_text_color,
+            Some(Color32::from_rgb(226, 240, 244))
+        );
+        assert_eq!(
+            v.widgets.inactive.weak_bg_fill,
+            Color32::from_rgb(26, 44, 54)
+        );
+        assert_eq!(
+            v.widgets.hovered.weak_bg_fill,
+            Color32::from_rgb(35, 69, 77)
+        );
+        assert_eq!(v.widgets.active.weak_bg_fill, Color32::from_rgb(31, 81, 85));
+        assert_eq!(v.selection.bg_fill, Color32::from_rgb(29, 71, 78));
+        assert_eq!(v.selection.stroke.color, Color32::from_rgb(139, 239, 229));
+        assert_eq!(
+            v.widgets.active.fg_stroke.color,
+            Color32::from_rgb(225, 190, 116)
+        );
+        assert!(contrast(accent(&ctx), on_accent(&ctx)) >= 4.5);
+        for source in [
+            PaletteSource::Custom,
+            PaletteSource::Original,
+            PaletteSource::System,
+            PaletteSource::Original,
+        ] {
+            settings.palette_source = source;
+            state.update(&ctx, &settings, false);
+            assert_eq!(
+                surface(&ctx),
+                if source == PaletteSource::Original {
+                    Color32::from_rgb(13, 28, 38)
+                } else {
+                    palette(true, ORIGINAL_ACCENT, 14.0).surface
+                }
+            );
+        }
+        assert_eq!(settings.base_color, ORIGINAL_ACCENT);
+        settings.theme_mode = ThemeMode::Light;
+        state.update(&ctx, &settings, false);
+        assert_eq!(ctx.theme(), egui::Theme::Light);
+        assert!(contrast(accent_text(&ctx), surface(&ctx)) >= 4.5);
+        assert!(contrast(accent_text(&ctx), card(&ctx)) >= 4.5);
     }
     #[cfg(windows)]
     #[test]

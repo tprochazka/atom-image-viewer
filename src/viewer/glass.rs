@@ -343,6 +343,7 @@ mod tests {
             egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
         viewer.photo = Some(Arc::new(crate::media::Photo {
             pixels,
+            reduced_preview: false,
             original: [800, 600],
             source_original: [800, 600],
             source_orientation: 1,

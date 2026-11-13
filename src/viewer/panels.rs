@@ -888,6 +888,7 @@ impl Viewer {
                     ui,
                     &mut self.config.palette_source,
                     &[
+                        (crate::settings::PaletteSource::Original, "Výchozí"),
                         (crate::settings::PaletteSource::System, "Systémová"),
                         (crate::settings::PaletteSource::Custom, "Vlastní"),
                     ],
