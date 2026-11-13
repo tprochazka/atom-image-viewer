@@ -286,18 +286,20 @@ impl Viewer {
             self.save();
         }
     }
-    fn side_panel(&mut self, ctx: &egui::Context) {
+    pub(super) fn side_panel(&mut self, ctx: &egui::Context) -> egui::Rect {
         let bounds = ctx.content_rect();
-        let width = 470.0_f32.min((bounds.width() - 16.0).max(180.0));
+        let width = 470.0_f32.min((bounds.width() - 16.0).max(1.0));
         let top = (bounds.top() + 72.0).min(bounds.bottom());
-        let height = (bounds.bottom() - top - 8.0).max(80.0);
+        let height = (bounds.bottom() - top - 8.0).max(1.0);
         let settings = self.dialog == Dialog::Settings;
         let mut close = false;
-        egui::Area::new(egui::Id::unique("viewer-side-panel"))
+        let panel = egui::Area::new(egui::Id::unique("viewer-side-panel"))
             .order(egui::Order::Foreground)
+            .constrain(false)
             .fixed_pos(egui::pos2(bounds.right() - width - 8.0, top))
             .show(ctx, |ui| {
-                ui.set_min_size(egui::vec2(width, height));
+                ui.set_width(width);
+                ui.set_max_size(egui::vec2(width, height));
                 let rect = egui::Rect::from_min_size(ui.min_rect().min, egui::vec2(width, height));
                 self.glass_background(ui, rect);
                 egui::Frame::new()
@@ -308,27 +310,26 @@ impl Viewer {
                     .corner_radius(12)
                     .inner_margin(14)
                     .show(ui, |ui| {
-                        ui.set_min_size(egui::vec2(width - 28.0, height - 28.0));
+                        ui.set_width((width - 28.0).max(1.0));
+                        ui.set_max_height((height - 28.0).max(1.0));
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                         ui.horizontal(|ui| {
-                            ui.heading(if settings {
-                                "⚙  Nastavení"
-                            } else {
-                                "▶  Prezentace"
-                            });
+                            ui.heading(if settings { "Nastavení" } else { "Prezentace" });
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    close = ui.button("✕").on_hover_text("Zavřít panel").clicked();
+                                    close = ui.button("×").on_hover_text("Zavřít panel").clicked();
                                 },
                             );
                         });
                         ui.separator();
                         egui::ScrollArea::vertical()
                             .id_salt("side-panel-body")
-                            .max_height((height - 115.0).max(20.0))
+                            .max_height((height - 170.0).max(1.0))
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
-                                ui.set_min_width(width - 48.0);
+                                ui.set_width((width - 48.0).max(1.0));
+                                ui.set_max_width((width - 48.0).max(1.0));
                                 if settings {
                                     self.settings_panel_body(ui);
                                 } else {
@@ -340,9 +341,9 @@ impl Viewer {
                             if !settings
                                 && ui
                                     .button(if self.playing && self.collection_active {
-                                        "❚❚  Pauza"
+                                        "Pauza"
                                     } else {
-                                        "▶  Spustit"
+                                        "Spustit"
                                     })
                                     .on_hover_text("Přehrávat vybrané zdroje")
                                     .clicked()
@@ -364,7 +365,7 @@ impl Viewer {
                             );
                         });
                         if !self.status.is_empty() {
-                            ui.small(RichText::new(&self.status).weak());
+                            ui.add(egui::Label::new(RichText::new(&self.status).weak()).truncate());
                         }
                     });
             });
@@ -374,6 +375,7 @@ impl Viewer {
             self.pin_confirm.clear();
             self.save();
         }
+        panel.response.rect
     }
 
     fn panel_card(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
@@ -383,7 +385,9 @@ impl Viewer {
             .corner_radius(8)
             .inner_margin(10)
             .show(ui, |ui| {
-                ui.set_min_width((ui.available_width() - 20.0).max(0.0));
+                let width = (ui.available_width() - 20.0).max(1.0);
+                ui.set_width(width);
+                ui.set_max_width(width);
                 contents(ui);
             });
         ui.add_space(8.0);
@@ -391,7 +395,7 @@ impl Viewer {
 
     fn settings_panel_body(&mut self, ui: &mut egui::Ui) {
         Self::panel_card(ui, |ui| {
-            ui.heading("◈  Vzhled a ovládání");
+            ui.heading("Vzhled a ovládání");
             let mut glass_changed = ui
                 .checkbox(&mut self.config.glass_panels, "Skleněné panely")
                 .on_hover_text("Průsvitné pozadí panelů")
@@ -447,7 +451,7 @@ impl Viewer {
             ui.label("Platí pro mřížku i pás náhledů. Ořez mění pouze zobrazení, původní fotografie zůstávají beze změny.");
         });
         Self::panel_card(ui, |ui| {
-            ui.heading("◉  Pohyb a animace");
+            ui.heading("Pohyb a animace");
             let mut motion_changed = ui
                 .checkbox(
                     &mut self.config.animate_opening,
@@ -492,7 +496,7 @@ impl Viewer {
             }
         });
         Self::panel_card(ui, |ui| {
-            ui.heading("▤  Soubory a mazání");
+            ui.heading("Soubory a mazání");
             if ui
                 .checkbox(
                     &mut self.config.delete_permanently,
@@ -521,7 +525,7 @@ impl Viewer {
             }
         });
         Self::panel_card(ui, |ui| {
-            ui.heading("◇  Soukromí");
+            ui.heading("Soukromí");
             if self.config.privacy.pin_hash.is_none() {
                 ui.label("Nejprve nastavte záložní PIN (alespoň 6 číslic).");
                 ui.add(
@@ -610,7 +614,7 @@ impl Viewer {
             self.progress_dialog_open = true;
             self.refresh_source_progress();
         }
-        ui.heading("▶  Přehrávání");
+        ui.heading("Přehrávání");
         ui.horizontal(|ui| {
             let old = self.config.slideshow_mode;
             ui.selectable_value(
@@ -719,7 +723,7 @@ impl Viewer {
             };
             let card = egui::Frame::new().fill(egui::Color32::from_black_alpha(55)).stroke(egui::Stroke::new(1.0, edge)).corner_radius(8).inner_margin(10).show(ui, |ui| {
                     ui.add(egui::Label::new(RichText::new(display_path(&source.root)).strong()).wrap());
-                    if active_root.as_ref().is_some_and(|root| same_folder(root, &source.root)) { ui.label(RichText::new("● Právě přehrávaný zdroj").color(GOLD)); }
+                    if active_root.as_ref().is_some_and(|root| same_folder(root, &source.root)) { ui.label(RichText::new("Zdroj aktuální fotografie").color(GOLD)); }
                     ui.label(match rows[i].as_ref() {
                         Some(row) if row.total.is_some() => format!("Pozice v indexu: {}/{} · Zbývá: {} fotek", row.position, row.total.unwrap(), row.remaining().unwrap_or(0)),
                         Some(_) => "Index není připravený nebo dostupný".into(),
@@ -777,8 +781,15 @@ impl Viewer {
         if changed {
             self.update_mix();
         }
+        let refresh_gallery = changed || !orders.is_empty();
         for (source, reshuffle) in orders {
             self.source_order(source, reshuffle);
+        }
+        if refresh_gallery
+            && self.gallery.expanded
+            && self.ui_collection == crate::gallery::Context::Slideshow
+        {
+            self.gallery_reset(crate::gallery::Context::Slideshow);
         }
         if let Some(root) = reset {
             self.reset_source_position(root);

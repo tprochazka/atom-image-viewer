@@ -18,6 +18,7 @@ struct Reply {
     children: Vec<PathBuf>,
     allowed: bool,
     truncated: bool,
+    failed: bool,
 }
 
 pub struct FolderTree {
@@ -25,6 +26,7 @@ pub struct FolderTree {
     root: Option<PathBuf>,
     current: Option<PathBuf>,
     denied: HashSet<PathBuf>,
+    failed: HashSet<PathBuf>,
     truncated: HashSet<PathBuf>,
     expanded: HashSet<PathBuf>,
     children: HashMap<PathBuf, Vec<PathBuf>>,
@@ -37,6 +39,7 @@ pub struct FolderTree {
 }
 impl FolderTree {
     pub fn new(ctx: egui::Context, policy: Arc<RwLock<PrivacySnapshot>>) -> Self {
+        ctx.animate_bool_with_time(egui::Id::unique("folder-drawer-animation"), false, 0.0);
         let slot: Arc<(Mutex<Queue>, Condvar)> =
             Arc::new((Mutex::new(Queue::default()), Condvar::new()));
         let work = slot.clone();
@@ -55,8 +58,20 @@ impl FolderTree {
                 drop(job);
                 let mut children = Vec::new();
                 let mut truncated = false;
+                let mut failed = false;
                 let allowed = policy.read().is_ok_and(|p| p.allows(&path));
-                if allowed && let Ok(entries) = std::fs::read_dir(&path) {
+                let entries = if allowed {
+                    match std::fs::read_dir(&path) {
+                        Ok(entries) => Some(entries),
+                        Err(_) => {
+                            failed = true;
+                            None
+                        }
+                    }
+                } else {
+                    None
+                };
+                if let Some(entries) = entries {
                     for (index, entry) in entries.flatten().enumerate() {
                         if index == 4096 {
                             truncated = true;
@@ -85,6 +100,7 @@ impl FolderTree {
                         children,
                         allowed,
                         truncated,
+                        failed,
                     })
                     .is_err()
                 {
@@ -98,6 +114,7 @@ impl FolderTree {
             root: None,
             current: None,
             denied: HashSet::new(),
+            failed: HashSet::new(),
             truncated: HashSet::new(),
             expanded: HashSet::new(),
             children: HashMap::new(),
@@ -113,6 +130,7 @@ impl FolderTree {
         if self.children.contains_key(&path)
             || self.pending.contains(&path)
             || self.denied.contains(&path)
+            || self.failed.contains(&path)
         {
             return;
         }
@@ -130,6 +148,7 @@ impl FolderTree {
         self.children.clear();
         self.pending.clear();
         self.denied.clear();
+        self.failed.clear();
         self.truncated.clear();
         if let Ok(mut queue) = self.slot.0.lock() {
             queue.jobs.clear();
@@ -146,7 +165,9 @@ impl FolderTree {
         bounds: egui::Rect,
         reduce_motion: bool,
     ) {
+        let animation_id = egui::Id::unique("folder-drawer-animation");
         if !self.open {
+            ctx.animate_bool_with_time(animation_id, false, 0.0);
             return;
         }
         let identity = policy.read().ok().map(|p| (p.unlocked, p.folders.clone()));
@@ -166,7 +187,9 @@ impl FolderTree {
         while let Ok(reply) = self.rx.try_recv() {
             if reply.generation == self.generation {
                 self.pending.remove(&reply.path);
-                if reply.allowed {
+                if reply.failed {
+                    self.failed.insert(reply.path);
+                } else if reply.allowed {
                     if reply.truncated {
                         self.truncated.insert(reply.path.clone());
                     }
@@ -176,18 +199,18 @@ impl FolderTree {
                 }
             }
         }
-        let Some(root) = self.root.clone() else {
-            return;
-        };
-        self.request(root.clone());
-        if !self.children.contains_key(&root) {
-            return;
+        let root = self.root.clone();
+        if let Some(root) = &root {
+            self.request(root.clone());
         }
         let animation = if reduce_motion {
-            1.0
+            ctx.animate_bool_with_time(animation_id, true, 0.0)
         } else {
-            ctx.animate_bool(egui::Id::unique("folder-drawer-animation"), self.open)
+            ctx.animate_bool_with_time(animation_id, true, 0.24)
         };
+        if animation < 1.0 {
+            ctx.request_repaint();
+        }
         let width = 270.0_f32.min(bounds.width());
         egui::Area::new(egui::Id::unique("folder-drawer"))
             .order(egui::Order::Foreground)
@@ -209,15 +232,35 @@ impl FolderTree {
                                 self.open = false;
                             }
                         });
-                        if let Some(parent) = root.parent().filter(|p| !p.as_os_str().is_empty())
-                            && ui.button("↑ Nadřazená složka").clicked()
-                        {
-                            self.root = Some(parent.to_path_buf());
-                            self.expanded.insert(parent.to_path_buf());
+                        match root.as_ref() {
+                            None => {
+                                ui.label("Není vybrána žádná složka.");
+                            }
+                            Some(root) if self.denied.contains(root) => {
+                                ui.label("Složka není přístupná.");
+                            }
+                            Some(root) if self.failed.contains(root) => {
+                                ui.label("Složku se nepodařilo načíst. Zkuste ji obnovit.");
+                            }
+                            Some(root) if !self.children.contains_key(root) => {
+                                ui.horizontal(|ui| {
+                                    ui.spinner();
+                                    ui.label("Načítám složky…");
+                                });
+                            }
+                            Some(root) => {
+                                if let Some(parent) =
+                                    root.parent().filter(|p| !p.as_os_str().is_empty())
+                                    && ui.button("↑ Nadřazená složka").clicked()
+                                {
+                                    self.root = Some(parent.to_path_buf());
+                                    self.expanded.insert(parent.to_path_buf());
+                                }
+                                egui::ScrollArea::vertical().show(ui, |ui| {
+                                    self.node(ui, root.clone(), 0);
+                                });
+                            }
                         }
-                        egui::ScrollArea::vertical().show(ui, |ui| {
-                            self.node(ui, root, 0);
-                        });
                     });
             });
     }
@@ -225,11 +268,38 @@ impl FolderTree {
         let expanded = self.expanded.contains(&path);
         ui.horizontal(|ui| {
             ui.add_space((depth.min(12) as f32) * 12.0);
-            if ui
-                .button(if expanded { "▾" } else { "▸" })
-                .on_hover_text("Rozbalit složku")
-                .clicked()
-            {
+            let (arrow, response) =
+                ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::Role::Button,
+                    ui.is_enabled(),
+                    if expanded {
+                        "Sbalit složku"
+                    } else {
+                        "Rozbalit složku"
+                    },
+                )
+            });
+            let center = arrow.center();
+            let points = if expanded {
+                [
+                    center + egui::vec2(-4.0, -2.0),
+                    center + egui::vec2(0.0, 3.0),
+                    center + egui::vec2(4.0, -2.0),
+                ]
+            } else {
+                [
+                    center + egui::vec2(-2.0, -4.0),
+                    center + egui::vec2(3.0, 0.0),
+                    center + egui::vec2(-2.0, 4.0),
+                ]
+            };
+            ui.painter().add(egui::Shape::line(
+                points.to_vec(),
+                egui::Stroke::new(1.5, ui.visuals().text_color()),
+            ));
+            if response.on_hover_text("Rozbalit / sbalit složku").clicked() {
                 if expanded {
                     self.expanded.remove(&path);
                 } else {
@@ -241,7 +311,7 @@ impl FolderTree {
                 .unwrap_or(path.as_os_str())
                 .to_string_lossy();
             if ui
-                .selectable_label(false, name)
+                .selectable_label(self.root.as_ref() == Some(&path), name)
                 .on_hover_text(path.display().to_string())
                 .clicked()
             {
@@ -319,5 +389,31 @@ mod tests {
             HashSet::from([a.path, b.path]),
             HashSet::from([first, second])
         );
+    }
+    #[test]
+    fn open_drawer_renders_while_root_is_pending() {
+        let ctx = egui::Context::default();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            unlocked: true,
+            folders: vec![],
+        }));
+        let mut tree = FolderTree::new(ctx.clone(), policy.clone());
+        let path = PathBuf::from("pending-root");
+        tree.root = Some(path.clone());
+        tree.current = Some(path.clone());
+        tree.identity = Some((true, vec![]));
+        tree.pending.insert(path.clone());
+        tree.open = true;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let ctx = ui.ctx();
+            tree.show(ctx, &policy, Some(&path), ctx.content_rect(), true);
+        });
+        output.textures_delta.clear();
+        assert!(
+            !output.shapes.is_empty(),
+            "drawer must render before filesystem reply"
+        );
+        assert!(tree.pending.contains(&path));
+        assert!(!tree.children.contains_key(&path));
     }
 }

@@ -1018,7 +1018,7 @@ impl State {
                                 }
                             }
                             if full {
-                                if ui.button("☰ Složky").clicked() {
+                                if ui.button("Složky").clicked() {
                                     let tree = self.folder_tree.get_or_insert_with(|| crate::folder_tree::FolderTree::new(ctx.clone(), policy.clone()));
                                     tree.open = !tree.open;
                                 }

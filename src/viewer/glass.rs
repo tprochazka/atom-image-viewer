@@ -237,6 +237,16 @@ fn blurred(source: &egui::ColorImage, cancelled: impl Fn() -> bool) -> Option<eg
     })
 }
 
+fn image_uv(image_rect: egui::Rect, clip: egui::Rect) -> egui::Rect {
+    let coordinate = |p: egui::Pos2| {
+        egui::pos2(
+            (p.x - image_rect.left()) / image_rect.width(),
+            (p.y - image_rect.top()) / image_rect.height(),
+        )
+    };
+    egui::Rect::from_min_max(coordinate(clip.min), coordinate(clip.max))
+}
+
 impl Viewer {
     pub(super) fn glass_background(&self, ui: &egui::Ui, rect: egui::Rect) {
         let painter = ui.painter().with_clip_rect(rect);
@@ -258,17 +268,15 @@ impl Viewer {
                 );
                 let clip = rect.intersect(self.photo_viewport).intersect(image_rect);
                 if clip.is_positive() {
-                    painter.with_clip_rect(clip).image(
-                        texture.id(),
-                        image_rect,
-                        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-                        egui::Color32::WHITE,
-                    );
+                    egui::Image::from_texture(texture)
+                        .uv(image_uv(image_rect, clip))
+                        .corner_radius(14)
+                        .paint_at(ui, clip);
                 }
             }
-            painter.rect_filled(rect, 0, egui::Color32::from_black_alpha(175));
+            painter.rect_filled(rect, 14, egui::Color32::from_black_alpha(175));
         } else {
-            painter.rect_filled(rect, 0, egui::Color32::from_rgb(24, 24, 26));
+            painter.rect_filled(rect, 14, egui::Color32::from_rgb(24, 24, 26));
         }
     }
 }
@@ -276,6 +284,14 @@ impl Viewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cropped_uv_preserves_photo_mapping() {
+        let photo = egui::Rect::from_min_max(egui::pos2(100.0, 50.0), egui::pos2(500.0, 250.0));
+        let clip = egui::Rect::from_min_max(egui::pos2(200.0, 100.0), egui::pos2(400.0, 200.0));
+        let uv = image_uv(photo, clip);
+        assert_eq!(uv.min, egui::pos2(0.25, 0.25));
+        assert_eq!(uv.max, egui::pos2(0.75, 0.75));
+    }
     #[test]
     fn bounded_dimensions_preserve_aspect_and_nonzero() {
         assert_eq!(dimensions(8000, 4000), (768, 384));

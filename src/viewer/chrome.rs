@@ -3,6 +3,128 @@ use super::*;
 const ACCENT: Color32 = Color32::from_rgb(139, 239, 229);
 pub(super) const HEADER: f32 = 48.0;
 
+enum Icon {
+    Play,
+    Pause,
+    Grid,
+    Fullscreen,
+    Star,
+    Sliders,
+}
+fn icon_button(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    label: &str,
+    help: &str,
+    selected: bool,
+) -> egui::Response {
+    let font = egui::FontId::proportional(13.0);
+    let text =
+        ui.painter()
+            .layout_no_wrap(label.to_owned(), font.clone(), ui.visuals().text_color());
+    let width = 34.0
+        + if label.is_empty() {
+            0.0
+        } else {
+            text.size().x + 5.0
+        };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 32.0), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), help));
+    let visuals = ui.style().interact(&response);
+    ui.painter().rect_filled(
+        rect,
+        8.0,
+        if selected {
+            Color32::from_rgb(28, 78, 81)
+        } else {
+            visuals.weak_bg_fill
+        },
+    );
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect.shrink(1.0),
+            8.0,
+            egui::Stroke::new(1.5, ACCENT),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let color = if selected {
+        ACCENT
+    } else {
+        ui.visuals().text_color()
+    };
+    let stroke = egui::Stroke::new(1.6, color);
+    let c = egui::pos2(rect.left() + 17.0, rect.center().y);
+    let p = ui.painter();
+    match icon {
+        Icon::Play => {
+            p.add(egui::Shape::convex_polygon(
+                vec![
+                    c + egui::vec2(-4.0, -7.0),
+                    c + egui::vec2(7.0, 0.0),
+                    c + egui::vec2(-4.0, 7.0),
+                ],
+                color,
+                egui::Stroke::NONE,
+            ));
+        }
+        Icon::Pause => {
+            for x in [-4.0, 4.0] {
+                p.rect_filled(
+                    egui::Rect::from_center_size(c + egui::vec2(x, 0.0), egui::vec2(3.0, 14.0)),
+                    1.0,
+                    color,
+                );
+            }
+        }
+        Icon::Grid => {
+            for x in [-4.5, 4.5] {
+                for y in [-4.5, 4.5] {
+                    p.rect_stroke(
+                        egui::Rect::from_center_size(c + egui::vec2(x, y), Vec2::splat(6.0)),
+                        1.0,
+                        stroke,
+                        egui::StrokeKind::Inside,
+                    );
+                }
+            }
+        }
+        Icon::Fullscreen => {
+            for x in [-1.0, 1.0] {
+                for y in [-1.0, 1.0] {
+                    let a = c + egui::vec2(x * 7.0, y * 7.0);
+                    p.line_segment([a, a - egui::vec2(x * 5.0, 0.0)], stroke);
+                    p.line_segment([a, a - egui::vec2(0.0, y * 5.0)], stroke);
+                }
+            }
+        }
+        Icon::Star => {
+            let points = (0..10)
+                .map(|i| {
+                    let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
+                    let r = if i % 2 == 0 { 8.0 } else { 3.5 };
+                    c + egui::vec2(a.cos() * r, a.sin() * r)
+                })
+                .collect();
+            p.add(egui::Shape::closed_line(points, stroke));
+        }
+        Icon::Sliders => {
+            for (y, x) in [(-6.0, -3.0), (0.0, 4.0), (6.0, -1.0)] {
+                p.line_segment([c + egui::vec2(-8.0, y), c + egui::vec2(8.0, y)], stroke);
+                p.circle_filled(c + egui::vec2(x, y), 2.6, color);
+            }
+        }
+    }
+    if !label.is_empty() {
+        p.galley(
+            egui::pos2(rect.left() + 32.0, rect.center().y - text.size().y / 2.0),
+            text,
+            color,
+        );
+    }
+    response.on_hover_text(help)
+}
+
 impl Viewer {
     pub(super) fn choose_collection(&mut self, context: crate::gallery::Context) {
         self.ui_collection = context;
@@ -120,9 +242,9 @@ impl Viewer {
                         if controls {
                             let compact = header.width() < 820.0;
                             for (kind, label, short) in [
-                                (crate::gallery::Context::Folder, "Aktivní složka", "▣"),
-                                (crate::gallery::Context::Favorites, "Oblíbené", "☆"),
-                                (crate::gallery::Context::Slideshow, "Slideshow", "▶"),
+                                (crate::gallery::Context::Folder, "Aktivní složka", "Složka"),
+                                (crate::gallery::Context::Favorites, "Oblíbené", "Oblíbené"),
+                                (crate::gallery::Context::Slideshow, "Slideshow", "Slidy"),
                             ] {
                                 if ui
                                     .selectable_label(
@@ -135,13 +257,14 @@ impl Viewer {
                                     self.choose_collection(kind);
                                 }
                             }
-                            if ui
-                                .selectable_label(
-                                    self.gallery.expanded,
-                                    if compact { "▦" } else { "▦ Galerie" },
-                                )
-                                .on_hover_text("Galerie · G")
-                                .clicked()
+                            if icon_button(
+                                ui,
+                                Icon::Grid,
+                                if compact { "" } else { "Galerie" },
+                                "Galerie · G",
+                                self.gallery.expanded,
+                            )
+                            .clicked()
                             {
                                 if self.gallery.expanded {
                                     self.gallery.expanded = false;
@@ -208,10 +331,14 @@ impl Viewer {
                                         ui.close();
                                     }
                                 });
-                                if ui
-                                    .button("☷")
-                                    .on_hover_text("Zdroje a nastavení slideshow · S")
-                                    .clicked()
+                                if icon_button(
+                                    ui,
+                                    Icon::Sliders,
+                                    "",
+                                    "Zdroje a nastavení slideshow · S",
+                                    self.dialog == Dialog::Slideshow,
+                                )
+                                .clicked()
                                 {
                                     self.dialog = Dialog::Slideshow;
                                 }
@@ -292,10 +419,19 @@ impl Viewer {
                                     if ui.button("‹").on_hover_text("Předchozí").clicked() {
                                         self.navigate(-1);
                                     }
-                                    if ui
-                                        .button(if self.playing { "Ⅱ" } else { "▶" })
-                                        .on_hover_text("Přehrát / pozastavit")
-                                        .clicked()
+                                    if icon_button(
+                                        ui,
+                                        if self.playing {
+                                            Icon::Pause
+                                        } else {
+                                            Icon::Play
+                                        },
+                                        "",
+                                        "Přehrát / pozastavit",
+                                        self.playing,
+                                    )
+                                    .on_hover_text("Přehrát / pozastavit")
+                                    .clicked()
                                     {
                                         if self.ui_collection == crate::gallery::Context::Slideshow
                                             && !self.playing
@@ -328,10 +464,15 @@ impl Viewer {
                                         self.fit = false;
                                         self.zoom = (self.zoom * 1.18).min(64.0);
                                     }
-                                    if ui
-                                        .button("⛶")
-                                        .on_hover_text("Celá obrazovka · F11")
-                                        .clicked()
+                                    if icon_button(
+                                        ui,
+                                        Icon::Fullscreen,
+                                        "",
+                                        "Celá obrazovka · F11",
+                                        self.config.fullscreen,
+                                    )
+                                    .on_hover_text("Celá obrazovka · F11")
+                                    .clicked()
                                     {
                                         self.set_fullscreen(ctx, !self.config.fullscreen);
                                     }
@@ -345,12 +486,7 @@ impl Viewer {
                                         .path
                                         .as_ref()
                                         .is_some_and(|p| self.config.favorites.contains(p));
-                                    if ui
-                                        .button(
-                                            RichText::new(if star { "★" } else { "☆" })
-                                                .color(ACCENT),
-                                        )
-                                        .on_hover_text("Oblíbená · F")
+                                    if icon_button(ui, Icon::Star, "", "Oblíbená · F", star)
                                         .clicked()
                                     {
                                         self.star();

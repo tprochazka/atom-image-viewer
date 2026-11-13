@@ -467,10 +467,14 @@ impl Viewer {
     ) -> Self {
         let _styles = crate::startup_profile::span("styles_config");
         let mut v = egui::Visuals::dark();
-        v.panel_fill = Color32::from_rgb(12, 14, 18);
-        v.window_fill = Color32::from_rgb(24, 27, 33);
-        v.selection.bg_fill = Color32::from_rgb(90, 73, 43);
-        v.selection.stroke.color = GOLD;
+        v.panel_fill = Color32::from_rgb(13, 28, 38);
+        v.window_fill = Color32::from_rgb(19, 36, 46);
+        v.override_text_color = Some(Color32::from_rgb(226, 240, 244));
+        v.widgets.inactive.weak_bg_fill = Color32::from_rgb(26, 44, 54);
+        v.widgets.hovered.weak_bg_fill = Color32::from_rgb(35, 69, 77);
+        v.widgets.active.weak_bg_fill = Color32::from_rgb(31, 81, 85);
+        v.selection.bg_fill = Color32::from_rgb(29, 71, 78);
+        v.selection.stroke.color = Color32::from_rgb(139, 239, 229);
         v.widgets.active.fg_stroke.color = GOLD;
         ctx.set_visuals(v);
         ctx.style_mut_of(egui::Theme::Dark, |s| {
@@ -1617,6 +1621,9 @@ impl Viewer {
     }
     fn open(&mut self, p: PathBuf) {
         self.ui_collection = crate::gallery::Context::Folder;
+        self.gallery.invalidate();
+        self.gallery.context = crate::gallery::Context::Folder;
+        self.gallery_current = None;
         self.feedback = None;
         self.delete_capture = None;
         self.restore_feedback_path = None;
@@ -3799,6 +3806,70 @@ impl Drop for Viewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_side_panels_stay_below_header_and_inside_window() {
+        for (width, height) in [(1280.0, 820.0), (760.0, 520.0), (1920.0, 1080.0)] {
+            let temp = tempfile::tempdir().unwrap();
+            let ctx = egui::Context::default();
+            let config = Settings {
+                slideshow_sources: vec![
+                    crate::settings::SlideshowSource {
+                        root: temp.path().join(
+                            "Zdroj s velmi dlouhým názvem pro ověření zalamování a velikosti karty",
+                        ),
+                        ..Default::default()
+                    },
+                    crate::settings::SlideshowSource {
+                        root: temp.path().join("Vypnutý zdroj"),
+                        enabled: false,
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            };
+            let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
+            let media = media::Worker::start(policy.clone());
+            let mut app = Viewer::new_in_context(
+                ctx.clone(),
+                0,
+                String::new(),
+                None,
+                false,
+                config,
+                policy,
+                media,
+                temp.path().join("profile/settings.json"),
+            );
+            for dialog in [Dialog::Settings, Dialog::Slideshow] {
+                app.dialog = dialog;
+                for _ in 0..3 {
+                    let mut output = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(width, height),
+                            )),
+                            ..Default::default()
+                        },
+                        |ui| {
+                            let panel = app.side_panel(ui.ctx());
+                            assert!(panel.top() >= 71.0, "panel overlaps header: {panel:?}");
+                            assert!(
+                                panel.bottom() <= height + 1.0,
+                                "panel overflows bottom: {panel:?}"
+                            );
+                            assert!(
+                                panel.right() <= width + 1.0 && panel.width() <= 473.0,
+                                "panel overflows width: {panel:?}"
+                            );
+                        },
+                    );
+                    output.textures_delta.clear();
+                }
+            }
+        }
+    }
+
     #[test]
     fn hidden_controls_keep_undo_visible_and_navigation_available() {
         let dir = tempfile::tempdir().unwrap();
