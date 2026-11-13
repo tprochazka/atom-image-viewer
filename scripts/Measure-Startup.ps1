@@ -6,11 +6,18 @@ param(
 [ValidateRange(1,100)][int]$Runs=10,
 [ValidateRange(0,30)][int]$PilotHoldSeconds=0,
 [int]$Seed=4711,
-[string]$XnViewArguments='-ini "{ini}" "{image}"'
+[string]$XnViewArguments='-ini "{ini}" "{image}"',
+[string]$BenchRoot,
+[string]$BaselineExePath,
+[string]$CandidateExePath,
+[switch]$SkipXnView
 )
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
-$bench=Join-Path $root '.local/startup-bench'
+$bench=if($BenchRoot) { [IO.Path]::GetFullPath($BenchRoot) } else { Join-Path $root '.local/startup-bench' }
+if (($BaselineExePath -or $CandidateExePath) -and (!$BenchRoot -or !$BaselineExePath -or !$CandidateExePath -or $Mode -ne 'Prepare')) {
+    throw 'Custom sources require both executable paths, explicit BenchRoot and Prepare mode.'
+}
 $helper=Join-Path $PSScriptRoot 'startup-bench/StartupBench.cs'
 Add-Type -Path $helper -ReferencedAssemblies System.Drawing,System.Windows.Forms
 if($Mode -eq 'SelfTest') {
@@ -27,9 +34,18 @@ $fixtures=Join-Path $bench 'fixtures'
 if(!(Test-Path (Join-Path $fixtures 'fixture.png')) -or !(Test-Path (Join-Path $fixtures 'fixture.jpg'))) {
     [StartupBench]::Fixtures($fixtures)
 }
+$enforcedProfile='{"renderer":"Auto","fullscreen":true,"ui_zoom":1.0,"font_size":14.0,"animate_opening":false,"reduce_motion":true,"auto_reveal_panels":false}'
 foreach($name in @('baseline','optimized')) {
     $config=Join-Path $bench "profiles/$name/settings.json"
-    '{"fullscreen":true,"animate_opening":false,"reduce_motion":true}' | Set-Content -Encoding ASCII $config
+    $enforcedProfile | Set-Content -Encoding ASCII $config
+}
+function Get-ProfileSnapshot($path) {
+    if(!(Test-Path -LiteralPath $path)) { return $null }
+    return [ordered]@{ sha256=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash; settings=(Get-Content -Raw -LiteralPath $path | ConvertFrom-Json) }
+}
+function Get-PerformanceProfile($settings) {
+    if(!$settings) { return $null }
+    return [ordered]@{ renderer=$settings.renderer; fullscreen=$settings.fullscreen; ui_zoom=$settings.ui_zoom; font_size=$settings.font_size; animate_opening=$settings.animate_opening; reduce_motion=$settings.reduce_motion; auto_reveal_panels=$settings.auto_reveal_panels }
 }
 $ini=Join-Path $bench 'profiles/xnview/xnview.ini'
 # This file is wholly owned by the benchmark, never the user's XnView profile.
@@ -40,7 +56,22 @@ if(!(Test-Path -LiteralPath $ini)) {
     # the choice not to ask about saving a synthetic viewing session.
     @('[Start]','startInFull=1','startBrowser=false','updater=0','restoreLastFilename=false',"PathBrowser=$fixturePath","customPath=$fixturePath",'otherFlag=2',"otherFolder=$xn",'dbFlag=2',"dbFolder=$xn",'dbThumbFlag=2',"dbThumbFolder=$xn",'oneInstance=false','sessionSave=false') | Set-Content -Encoding ASCII $ini
 }
-if($Mode -eq 'Prepare') {
+if($Mode -eq 'Prepare' -and $BaselineExePath) {
+    foreach($item in @(@{name='baseline'; path=$BaselineExePath}, @{name='optimized'; path=$CandidateExePath})) {
+        $sourceExe=(Resolve-Path -LiteralPath $item.path).Path
+        $dest=Join-Path $bench $item.name
+        if(Test-Path -LiteralPath $dest) { throw "Refusing to overwrite existing snapshot: $dest" }
+        $runtime=Join-Path (Split-Path -Parent $sourceExe) 'vcruntime140.dll'
+        if(!(Test-Path -LiteralPath $runtime)) { throw "Missing runtime beside $sourceExe" }
+        $sourceHash=(Get-FileHash -LiteralPath $sourceExe -Algorithm SHA256).Hash
+        $runtimeHash=(Get-FileHash -LiteralPath $runtime -Algorithm SHA256).Hash
+        New-Item -ItemType Directory -Path $dest | Out-Null
+        Copy-Item -LiteralPath $sourceExe -Destination (Join-Path $dest 'ATomImageViewer.exe')
+        Copy-Item -LiteralPath $runtime -Destination (Join-Path $dest 'vcruntime140.dll')
+        if((Get-FileHash -LiteralPath $sourceExe).Hash -ne $sourceHash -or (Get-FileHash -LiteralPath (Join-Path $dest 'ATomImageViewer.exe')).Hash -ne $sourceHash -or (Get-FileHash -LiteralPath $runtime).Hash -ne $runtimeHash -or (Get-FileHash -LiteralPath (Join-Path $dest 'vcruntime140.dll')).Hash -ne $runtimeHash) { throw 'Snapshot changed during copy.' }
+        [ordered]@{source_sha256=$sourceHash; runtime_sha256=$runtimeHash; benchmark_generated=$true} | ConvertTo-Json | Set-Content -Encoding UTF8 (Join-Path $dest 'deployment.json')
+    }
+} elseif($Mode -eq 'Prepare') {
     $source=Join-Path $env:LOCALAPPDATA 'Programs/ATomSoft/ImageViewer';
     $dest=Join-Path $bench 'optimized';
     New-Item -ItemType Directory -Force $dest | Out-Null;
@@ -68,6 +99,7 @@ $apps=@(
     config=''
 }
 )
+if($SkipXnView) { $apps=@($apps | Where-Object { $_.name -ne 'xnview' }) }
 function Get-Snapshot {
     $snapshot=[ordered]@{
         apps=@($apps | ForEach-Object {
@@ -91,6 +123,10 @@ function Get-Snapshot {
                 name=$_;
                 sha256=(Get-FileHash (Join-Path $fixtures $_)).Hash
             }
+        });
+        profiles=@(foreach($name in @('baseline','optimized')) {
+            $path=Join-Path $bench "profiles/$name/settings.json"
+            [ordered]@{ name=$name; sha256=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash; settings=(Get-Content -Raw -LiteralPath $path | ConvertFrom-Json) }
         });
         packages=@(foreach($name in @('baseline','optimized')){
             foreach($f in @('vcruntime140.dll','deployment.json')){
@@ -221,6 +257,9 @@ $meta=[ordered]@{
     });
     os=[Environment]::OSVersion.VersionString;
     cpu=(Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty Name);
+    monitor_device=$screen.DeviceName;
+    monitor_left=$screen.Bounds.Left;
+    monitor_top=$screen.Bounds.Top;
     monitor_width=$screen.Bounds.Width;
     monitor_height=$screen.Bounds.Height;
     monitor_nominal_refresh_hz=$refresh;
@@ -251,7 +290,18 @@ try {
         }
         $metrics=Join-Path $bench "results/$runId-$($app.name)-$($item.round)-$($item.file).metrics.json"
         $hold=if($Mode -eq 'Pilot') { $PilotHoldSeconds } else { 0 }
+        $profileBefore=$null; $profileAfter=$null
+        if($app.name -ne 'xnview') {
+            $profilePath=Join-Path $app.config 'settings.json'
+            $enforcedProfile | Set-Content -Encoding ASCII -LiteralPath $profilePath
+            $profileBefore=Get-ProfileSnapshot $profilePath
+        }
         $result=[StartupBench]::RunTrial($app.exe,$arguments,$app.config,$metrics,$hold)
+        if($app.name -ne 'xnview') { $profileAfter=Get-ProfileSnapshot $profilePath }
+        $adapter=$null
+        if($app.name -ne 'xnview' -and (Test-Path -LiteralPath ($metrics+'.adapter.json'))) {
+            $adapter=Get-Content -Raw -LiteralPath ($metrics+'.adapter.json') | ConvertFrom-Json
+        }
         $trials.Add([pscustomobject]@{
             app=$app.name;
             file=$item.file;
@@ -260,6 +310,9 @@ try {
             phase=$item.phase;
             cache='new process; files read before trials, OS cache uncontrolled';
             cold=$false;
+            adapter=$adapter;
+            profile_before=$profileBefore;
+            profile_after=$profileAfter;
             result=$result
         })
         Save-Checkpoint
@@ -274,8 +327,32 @@ try {
     throw
 } finally {
     $meta['after']=Get-Snapshot;
-    $beforeJson=$meta.before | ConvertTo-Json -Depth 12 -Compress
-    $afterJson=$meta.after | ConvertTo-Json -Depth 12 -Compress
+    $screenAfter=[System.Windows.Forms.Screen]::PrimaryScreen
+    $monitorStable=($screenAfter.DeviceName -eq $screen.DeviceName -and $screenAfter.Bounds -eq $screen.Bounds -and [StartupBench]::PrimaryRefresh() -eq $refresh)
+    $meta['monitor_unchanged']=$monitorStable
+    # Context is derived from every actual viewer trial and frozen profile, never reconstructed for old reports.
+    $context=[ordered]@{}
+    foreach($name in @('baseline','optimized')) {
+        $roleTrials=@($trials | Where-Object { $_.app -eq $name })
+        $profile=@($meta.before.profiles | Where-Object { $_.name -eq $name })[0]
+        $adapters=@($roleTrials | ForEach-Object { if($_.adapter -and $_.adapter.name -and $_.adapter.backend -and $_.adapter.device_type) { "$($_.adapter.name)|$($_.adapter.backend)|$($_.adapter.device_type)" } else { '' } } | Select-Object -Unique)
+        $dpis=@($roleTrials | ForEach-Object { $_.result.windowDpi } | Select-Object -Unique)
+        $context[$name]=[ordered]@{
+            renderer=$(if($adapters.Count -eq 1 -and $adapters[0]) { $adapters[0] } else { $null });
+            profile=(Get-PerformanceProfile $profile.settings);
+            monitor_id=$(if($monitorStable) { "$($screen.DeviceName)|$($screen.Bounds.Left),$($screen.Bounds.Top),$($screen.Bounds.Width),$($screen.Bounds.Height)|$refresh" } else { $null });
+            dpi_scale=$(if($dpis.Count -eq 1 -and $dpis[0] -gt 0) { [double]$dpis[0]/96 } else { $null });
+            animations=$(if($profile.settings.fullscreen -eq $true -and $profile.settings.animate_opening -eq $false -and $profile.settings.reduce_motion -eq $true) { 'fullscreen;animate_opening=false;reduce_motion=true' } else { $null })
+        }
+    }
+    $meta['comparison_context']=[ordered]@{}
+    foreach($field in @('renderer','profile','monitor_id','dpi_scale','animations')) {
+        $meta['comparison_context'][$field]=[ordered]@{baseline=$context.baseline[$field]; optimized=$context.optimized[$field]}
+    }
+    # Profiles are saved by the app on exit and may gain benign fields. Their
+    # performance-sensitive fields are checked per trial by the comparator.
+    $beforeJson=[ordered]@{apps=$meta.before.apps; fixtures=$meta.before.fixtures; packages=$meta.before.packages} | ConvertTo-Json -Depth 12 -Compress
+    $afterJson=[ordered]@{apps=$meta.after.apps; fixtures=$meta.after.fixtures; packages=$meta.after.packages} | ConvertTo-Json -Depth 12 -Compress
     $meta['artifacts_unchanged']=($beforeJson -ceq $afterJson)
     if(!$meta.artifacts_unchanged) {
         $meta['aborted']='artifacts_changed'

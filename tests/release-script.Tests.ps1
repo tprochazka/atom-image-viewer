@@ -10,6 +10,7 @@ try {
     '{"manufacturer":"ATomSoft","app_id":"ATomSoft.ATomImageViewer","prog_id":"ATomSoft.ATomImageViewer.Image","executable_name":"ATomImageViewer.exe","install_folder":"ImageViewer","cargo_binary":"ATomImageViewer"}' | Set-Content (Join-Path $root 'app-identity.json')
     'version = "1.2.3"' | Set-Content (Join-Path $root 'Cargo.toml')
     '' | Set-Content (Join-Path $root 'scripts\package.ps1')
+    'param($Jobs); if ($global:atomReleaseQualityFailure) { throw "Simulated quality failure" }' | Set-Content (Join-Path $root 'scripts\Test.ps1')
     $shortcutScript = Join-Path $root 'scripts\install-shortcut.ps1'
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\scripts\install-shortcut.ps1') -Destination $shortcutScript
     $programs = Join-Path $base 'Start Menu'
@@ -23,6 +24,7 @@ try {
     $global:LASTEXITCODE = -1
     function git { '0123456789012345678901234567890123456789'; $global:LASTEXITCODE = 0 }
     $global:registrationCalls = 0
+    $global:atomReleaseQualityFailure = $false
     $global:failRegistration = $false
     function Start-Process {
         param($FilePath, $ArgumentList, [switch]$Wait, [switch]$PassThru, $WindowStyle)
@@ -50,6 +52,36 @@ try {
         if ((Get-Content (Join-Path $installed $name) -Raw).Trim() -ne "old-$name") { throw "Rollback failed: $name" }
     }
     if (@(Get-ChildItem -LiteralPath $installed -Directory -Filter '.stage-*').Count -ne 0) { throw 'Staging cleanup failed' }
+    $global:atomReleaseQualityFailure = $true
+    $global:registrationCalls = 0
+    $blocked = $false
+    try { & (Join-Path $root 'Build-Release.ps1') -SkipBuild -NoStart } catch {
+        if ($_.Exception.Message -ne 'Simulated quality failure') { throw }
+        $blocked = $true
+    }
+    if (-not $blocked -or $global:registrationCalls -ne 0) { throw 'Quality failure did not block deployment' }
+    if ((Get-Content (Join-Path $installed 'ATomImageViewer.exe') -Raw).Trim() -ne 'old-ATomImageViewer.exe') { throw 'Quality failure changed installed executable' }
+    $global:atomReleaseQualityFailure = $false
+    New-Item -ItemType Directory -Path (Join-Path $root 'target\release') -Force | Out-Null
+    $candidate = Join-Path $root 'target\release\ATomImageViewer.exe'
+    Copy-Item -LiteralPath (Join-Path $bundle 'ATomImageViewer.exe') -Destination $candidate
+    $report = Join-Path $root 'comparison.json'
+    foreach ($status in @('regressed', 'inconclusive', 'incomparable')) {
+        @{ status=$status; candidate_exe_sha256=(Get-FileHash -LiteralPath $candidate).Hash } | ConvertTo-Json | Set-Content -LiteralPath $report
+        $blocked = $false
+        try { & (Join-Path $root 'Build-Release.ps1') -SkipBuild -NoStart -PerformanceReportPath $report } catch {
+            if ($_.Exception.Message -ne "Performance comparison is $status; release blocked.") { throw }
+            $blocked = $true
+        }
+        if (-not $blocked -or $global:registrationCalls -ne 0) { throw 'Performance gate did not block deployment' }
+    }
+    @{ status='pass'; candidate_exe_sha256=('0' * 64) } | ConvertTo-Json | Set-Content -LiteralPath $report
+    $blocked = $false
+    try { & (Join-Path $root 'Build-Release.ps1') -SkipBuild -NoStart -PerformanceReportPath $report } catch {
+        if ($_.Exception.Message -ne 'Performance comparison does not identify this release executable.') { throw }
+        $blocked = $true
+    }
+    if (-not $blocked -or $global:registrationCalls -ne 0) { throw 'Stale performance result accepted' }
     Write-Host 'Release deployment success and registration rollback tests passed.'
 } finally {
     if (([IO.Path]::GetDirectoryName($base) -eq [IO.Path]::GetTempPath().TrimEnd('\')) -and ([IO.Path]::GetFileName($base) -like 'release test ž *')) { Remove-Item -LiteralPath $base -Recurse -Force }

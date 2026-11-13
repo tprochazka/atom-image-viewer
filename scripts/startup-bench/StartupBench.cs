@@ -16,6 +16,7 @@ public sealed class StartupTrial
     public double? recognizableStartMs, recognizableEndMs, readyStartMs, readyEndMs;
     public double captureMeanMs, cadenceMeanMs;
     public int captures;
+    public uint windowDpi;
     public string captureVisibilityGuard;
     public uint readyForegroundPid, lastForegroundPid;
     public int capturedWithoutForeground;
@@ -24,6 +25,7 @@ public sealed class StartupTrial
 public static class StartupBench
 {
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
@@ -311,9 +313,16 @@ public static class StartupBench
             {
                 psi.EnvironmentVariables["ATOMIMAGEVIEWER_CONFIG_DIR"] = config;
                 psi.EnvironmentVariables["LUMENVIEW_CONFIG_DIR"] = config;
-                if (!prepared) psi.EnvironmentVariables["LUMENVIEW_METRICS"] = metrics;
+                if (!prepared && !String.IsNullOrEmpty(metrics))
+                {
+                    psi.EnvironmentVariables["LUMENVIEW_METRICS"] = metrics;
+                    string adapterPath = metrics + ".adapter.json";
+                    if (File.Exists(adapterPath)) File.Delete(adapterPath);
+                    psi.EnvironmentVariables["LUMENVIEW_ADAPTER_METRICS"] = adapterPath;
+                }
             }
             if (prepared) psi.EnvironmentVariables.Remove("LUMENVIEW_METRICS");
+            if (prepared || String.IsNullOrEmpty(config) || String.IsNullOrEmpty(metrics)) psi.EnvironmentVariables.Remove("LUMENVIEW_ADAPTER_METRICS");
             psi.EnvironmentVariables.Remove("ATOMIMAGEVIEWER_STARTUP_TRACE");
             if (!String.IsNullOrEmpty(tracePath)) psi.EnvironmentVariables["ATOMIMAGEVIEWER_STARTUP_TRACE"] = tracePath;
             InvokeBeforeLaunch(r, beforeLaunch);
@@ -343,6 +352,8 @@ public static class StartupBench
                     continue;
                 }
                 foregroundSeen = true;
+                try { r.windowDpi = GetDpiForWindow(GetForegroundWindow()); }
+                catch (EntryPointNotFoundException) { r.windowDpi = 0; }
                 double start = ElapsedMilliseconds(r.launchQpc);
                 graphics.CopyFromScreen(region.Left, region.Top, 0, 0, region.Size, CopyPixelOperation.SourceCopy);
                 double[,] samples = ReadSamples(bmp, fitted, region.Left, region.Top);

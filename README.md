@@ -72,6 +72,16 @@ Balíček obsahuje LICENSE, THIRD_PARTY_NOTICES.md a SOURCE.zip s verzovanými z
 
 ## Ověření a benchmarky
 
+Společná lokální pipeline (bez spouštění GUI a skutečných výkonnostních měření):
+
+```powershell
+./scripts/Test.ps1
+```
+
+Spouští rustfmt, Clippy s chybou při varování, Rust testy a offline PowerShell/Python testy nástrojů. `Build-Release.ps1` ji povinně spouští před buildem a nasazením, také při `-SkipBuild`. Každá chyba zastaví další kroky. Rustfmt kontroluje formátování, soubory automaticky nepřepisuje. Clippy zahrnuje výchozí kontroly correctness, suspicious, style, complexity a perf; `-D warnings` zahrnuje také varování překladače o použití deprecated API, pokud nejsou v kódu výslovně potlačena. Nejde o bezpečnostní audit ani o měření skutečného výkonu. Ignorované GUI testy zůstávají samostatnou přejímkou.
+
+Další vhodné nástroje: [cargo-audit](https://github.com/rustsec/rustsec/tree/main/cargo-audit) pro známé bezpečnostní problémy závislostí, [cargo-deny](https://embarkstudios.github.io/cargo-deny/checks/index.html) také pro licence a povolené zdroje, [cargo-machete](https://github.com/bnjbvr/cargo-machete) pro nepoužívané přímé závislosti a [Miri](https://github.com/rust-lang/miri) pro vybrané testy paměťové bezpečnosti. Tyto dodatečné nástroje zatím nejsou součástí povinné pipeline. Miri nepokrývá běžné Windows GUI/FFI testy; pro parsery a dekodéry dává smysl samostatný [cargo-fuzz](https://rust-fuzz.github.io/book/cargo-fuzz.html). Celou skupinu Clippy pedantic/restriction nezapínáme plošně; vhodná dodatečná pravidla se posuzují jednotlivě.
+
 ```powershell
 cargo test --all-targets
 cargo clippy --all-targets -- -D warnings

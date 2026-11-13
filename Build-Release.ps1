@@ -4,6 +4,7 @@ param(
     [switch]$NoStart,
     [switch]$OpenDefaultApps,
     [switch]$StopRunning,
+    [string]$PerformanceReportPath,
     [ValidateRange(1, 64)][int]$Jobs = 1,
     [string]$RuntimePath
 )
@@ -36,12 +37,36 @@ function Assert-NoRunningInstances {
     if ($running.Count -gt 0) { Wait-Process -Id @($running.Id) -Timeout 15 -ErrorAction Stop }
 }
 
+# Checks also apply to packaging an existing binary with -SkipBuild.
+# They run before asking the running viewer to be closed for deployment.
+& (Join-Path $root 'scripts\Test.ps1') -Jobs $Jobs
 Assert-NoRunningInstances
+$performanceStatus = 'unmeasured'
 Push-Location $root
 try {
     if (-not $SkipBuild) {
         & cargo build --release --locked --bin $identity.cargo_binary -j $Jobs
         if ($LASTEXITCODE -ne 0) { throw "Release build failed ($LASTEXITCODE)." }
+    }
+    # A measured comparison may approve only this exact executable. Never reuse
+    # a passing result from another build, or publish a known measured regression.
+    $explicitPerformanceReport = $PSBoundParameters.ContainsKey('PerformanceReportPath')
+    if (-not $PerformanceReportPath) {
+        $latestComparison = Join-Path $root '.local\performance\latest-comparison.json'
+        if (Test-Path -LiteralPath $latestComparison -PathType Leaf) { $PerformanceReportPath = $latestComparison }
+    }
+    if ($PerformanceReportPath) {
+        $performance = Get-Content -LiteralPath $PerformanceReportPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $candidateHash = (Get-FileHash -LiteralPath $release -Algorithm SHA256).Hash
+        $hashProperty = $performance.PSObject.Properties['candidate_exe_sha256']
+        $matchesCurrent = $hashProperty -and $hashProperty.Value -ieq $candidateHash
+        if ($explicitPerformanceReport -and -not $matchesCurrent) {
+            throw 'Performance comparison does not identify this release executable.'
+        }
+        if ($matchesCurrent -and $performance.status -ne 'pass') {
+            throw "Performance comparison is $($performance.status); release blocked."
+        }
+        if ($matchesCurrent) { $performanceStatus = 'pass' }
     }
     $packageArgs = @{}
     if ($RuntimePath) { $packageArgs.RuntimePath = $RuntimePath }
@@ -78,7 +103,7 @@ try {
         }
     }
     $sourceHash = (Get-FileHash -LiteralPath (Join-Path $bundle $identity.executable_name) -Algorithm SHA256).Hash.ToLowerInvariant()
-    [ordered]@{ version = $version; commit = $commit; source_sha256 = $sourceHash; app_id = $identity.app_id; prog_id = $identity.prog_id; executable_name = $identity.executable_name } |
+    [ordered]@{ version = $version; commit = $commit; source_sha256 = $sourceHash; app_id = $identity.app_id; prog_id = $identity.prog_id; executable_name = $identity.executable_name; performance_status = $performanceStatus } |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stage 'deployment.json') -Encoding UTF8
     Assert-NoRunningInstances
     foreach ($name in $names) {
