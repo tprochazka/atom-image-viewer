@@ -1,6 +1,6 @@
 {
   "date": "2026-11-14",
-  "status": "built_not_deployed",
+  "status": "deployed",
   "application_code_commit": "aaf39d3",
   "quality_pipeline_commit": "9e8b926",
   "sha256": "824fb89602e2bc29c1fe79f3a8b970d743103e17d4c95cf5fe51483ec81147c3",
@@ -39,6 +39,15 @@
     "Ignored native tests are not counted as passed"
   ],
   "deployment": {
-    "build_package_installed_match": false
+    "build_package_installed_match": true,
+    "verified_at": "2026-11-14T00:32:50.3611142+01:00",
+    "sha256": "824fb89602e2bc29c1fe79f3a8b970d743103e17d4c95cf5fe51483ec81147c3",
+    "executable_bytes": 17620992,
+    "icon_groups": 2,
+    "start_menu_shortcuts": 1,
+    "package_commit": "be9cc163e117d604f002af4367d4bb009ff400f8",
+    "settings_reset": false,
+    "viewer_closed_normally": true,
+    "viewer_restarted": false
   }
 }
