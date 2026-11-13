@@ -522,6 +522,7 @@ impl Viewer {
                 self.refresh_source_progress();
             }
             crate::gallery::Context::Favorites => {
+                self.content_requested = true;
                 self.collection_active = false;
                 crate::favorites_metadata::refresh_async(
                     self.config.favorites.clone(),

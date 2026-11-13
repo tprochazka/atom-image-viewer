@@ -4147,6 +4147,7 @@ mod tests {
             viewer.displayed_path = Some(temp.path().join("displayed.png"));
             viewer.path = Some(temp.path().join("old-inflight.png"));
             viewer.choose_collection(crate::gallery::Context::Favorites);
+            assert!(viewer.content_requested);
             assert!(viewer.gallery.expanded);
             assert!(viewer.gallery.context == crate::gallery::Context::Favorites);
             assert_eq!(viewer.generation, 43);
