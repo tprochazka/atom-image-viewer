@@ -1,0 +1,1018 @@
+{
+  "date": "2026-11-13",
+  "scope": "Read-only isolated experiment; no production integration or desktop control",
+  "experiment_branch": "codex/jpeg-preview-experiment",
+  "experiment_commit": "27277d075a3bb0f8e1eb77d44d0d58b8d92399ea",
+  "production_commit": "99a37073b5c2902a7526e3a63815538279ffd30c",
+  "production_executable_sha256": "C39DA5C4CA02AB545C6918741600BB70CC6B6140F4D6E28406265D2F8194BA96",
+  "environment": {
+    "cpu": "Intel Core i9-13900K",
+    "os": "Windows NT 10.0.26300.0",
+    "rust": "1.99.1",
+    "profile": "release opt-level3 thinLTO codegen1",
+    "input": "local D drive; no cache flush"
+  },
+  "sample": {
+    "alias": "large-jpeg-52mb",
+    "bytes": 52511756,
+    "dimensions": [
+      13984,
+      9616
+    ],
+    "pixels": 134470144,
+    "jpeg_progressive": false,
+    "exif_present": false,
+    "sidecar_present": false
+  },
+  "methodology": [
+    "One process for pilot; 3 repetitions per method; cache-only512/1024 BEFORE any extraction, then Shell extraction512, WIC1/8, WIC1/4, current image pipeline.",
+    "Confirmation in three new processes in order cache, full, WIC; 5 repetitions per method. Grouped sequential order, no randomized crossover.",
+    "Cache state initially unknown; initial thumbnail cache queries missed. Extraction may populate the Windows cache. Later file and codec caches can be warm.",
+    "All raw stage timestamps cumulative. ready_ms includes ColorImage, excludes process launch, COM apartment creation, GPU upload and first paint.",
+    "Different output sizes represent different quality levels; this is not an equal-quality decoder benchmark.",
+    "No photos modified, copied or displayed. No pixels or personal source filename persisted. Input inspected header-only for dimensions/EXIF."
+  ],
+  "pilot": {
+    "cache_state": "unknown_not_flushed",
+    "embedded_thumbnail": "not_probed_sample_reportedly_no_exif",
+    "mode": "all",
+    "ordering": "cache_only_before_extraction_wic_full_in_all_mode",
+    "runs": [
+      {
+        "hresult": "0x80030002",
+        "method": "shell_cache_only",
+        "ready_ms": 44.2404,
+        "repetition": 1,
+        "size": 512,
+        "status": "miss_or_error"
+      },
+      {
+        "hresult": "0x80030002",
+        "method": "shell_cache_only",
+        "ready_ms": 0.735,
+        "repetition": 2,
+        "size": 512,
+        "status": "miss_or_error"
+      },
+      {
+        "hresult": "0x80030002",
+        "method": "shell_cache_only",
+        "ready_ms": 0.5067999999999999,
+        "repetition": 3,
+        "size": 512,
+        "status": "miss_or_error"
+      },
+      {
+        "hresult": "0x80030002",
+        "method": "shell_cache_only",
+        "ready_ms": 0.441,
+        "repetition": 1,
+        "size": 1024,
+        "status": "miss_or_error"
+      },
+      {
+        "hresult": "0x80030002",
+        "method": "shell_cache_only",
+        "ready_ms": 0.46349999999999997,
+        "repetition": 2,
+        "size": 1024,
+        "status": "miss_or_error"
+      },
+      {
+        "hresult": "0x80030002",
+        "method": "shell_cache_only",
+        "ready_ms": 0.4002,
+        "repetition": 3,
+        "size": 1024,
+        "status": "miss_or_error"
+      },
+      {
+        "copy_pixels_ms": 388.7676,
+        "get_image_ms": 388.5565,
+        "method": "shell_extraction_allowed",
+        "output_dimensions": [
+          512,
+          352
+        ],
+        "ready_ms": 388.93280000000004,
+        "repetition": 1,
+        "rgba_ms": 388.8057,
+        "size": 512,
+        "status": "ok"
+      },
+      {
+        "copy_pixels_ms": 3.5834,
+        "get_image_ms": 3.3958,
+        "method": "shell_extraction_allowed",
+        "output_dimensions": [
+          512,
+          352
+        ],
+        "ready_ms": 3.7334,
+        "repetition": 2,
+        "rgba_ms": 3.6208,
+        "size": 512,
+        "status": "ok"
+      },
+      {
+        "copy_pixels_ms": 3.1781,
+        "get_image_ms": 2.9718,
+        "method": "shell_extraction_allowed",
+        "output_dimensions": [
+          512,
+          352
+        ],
+        "ready_ms": 3.3234,
+        "repetition": 3,
+        "rgba_ms": 3.2161,
+        "size": 512,
+        "status": "ok"
+      },
+      {
+        "copy_pixels_ms": 339.6504,
+        "divisor": 8,
+        "method": "wic_native_scale",
+        "native_pixel_format": "24bppBGR",
+        "orientation": "not_applied_sample_has_no_exif",
+        "output_dimensions": [
+          1748,
+          1202
+        ],
+        "ready_ms": 343.2504,
+        "repetition": 1,
+        "requested_dimensions": [
+          1748,
+          1202
+        ],
+        "rgba_ms": 341.7618,
+        "setup_ms": 2.645,
+        "source_dimensions": [
+          13984,
+          9616
+        ],
+        "status": "ok"
+      },
+      {
+        "copy_pixels_ms": 321.0643,
+        "divisor": 8,
+        "method": "wic_native_scale",
+        "native_pixel_format": "24bppBGR",
+        "orientation": "not_applied_sample_has_no_exif",
+        "output_dimensions": [
+          1748,
+          1202
+        ],
+        "ready_ms": 324.6811,
+        "repetition": 2,
+        "requested_dimensions": [
+          1748,
+          1202
+        ],
+        "rgba_ms": 323.1738,
+        "setup_ms": 0.1461,
+        "source_dimensions": [
+          13984,
+          9616
+        ],
+        "status": "ok"
+      },
+      {
+        "copy_pixels_ms": 320.1009,
+        "divisor": 8,
+        "method": "wic_native_scale",
+        "native_pixel_format": "24bppBGR",
+        "orientation": "not_applied_sample_has_no_exif",
+        "output_dimensions": [
+          1748,
+          1202
+        ],
+        "ready_ms": 323.99129999999997,
+        "repetition": 3,
+        "requested_dimensions": [
+          1748,
+          1202
+        ],
+        "rgba_ms": 322.4661,
+        "setup_ms": 0.1164,
+        "source_dimensions": [
+          13984,
+          9616
+        ],
+        "status": "ok"
+      },
+      {
+        "copy_pixels_ms": 365.818,
+        "divisor": 4,
+        "method": "wic_native_scale",
+        "native_pixel_format": "24bppBGR",
+        "orientation": "not_applied_sample_has_no_exif",
+        "output_dimensions": [
+          3496,
+          2404
+        ],
+        "ready_ms": 380.2548,
+        "repetition": 1,
+        "requested_dimensions": [
+          3496,
+          2404
+        ],
+        "rgba_ms": 374.3761,
+        "setup_ms": 0.1103,
+        "source_dimensions": [
+          13984,
+          9616
+        ],
+        "status": "ok"
+      },
+      {
+        "copy_pixels_ms": 365.9919,
+        "divisor": 4,
+        "method": "wic_native_scale",
+        "native_pixel_format": "24bppBGR",
+        "orientation": "not_applied_sample_has_no_exif",
+        "output_dimensions": [
+          3496,
+          2404
+        ],
+        "ready_ms": 380.4038,
+        "repetition": 2,
+        "requested_dimensions": [
+          3496,
+          2404
+        ],
+        "rgba_ms": 374.3179,
+        "setup_ms": 0.1342,
+        "source_dimensions": [
+          13984,
+          9616
+        ],
+        "status": "ok"
+      },
+      {
+        "copy_pixels_ms": 363.5245,
+        "divisor": 4,
+        "method": "wic_native_scale",
+        "native_pixel_format": "24bppBGR",
+        "orientation": "not_applied_sample_has_no_exif",
+        "output_dimensions": [
+          3496,
+          2404
+        ],
+        "ready_ms": 377.8549,
+        "repetition": 3,
+        "requested_dimensions": [
+          3496,
+          2404
+        ],
+        "rgba_ms": 371.98350000000005,
+        "setup_ms": 0.1467,
+        "source_dimensions": [
+          13984,
+          9616
+        ],
+        "status": "ok"
+      },
+      {
+        "decode_ms": 532.0325,
+        "header_orientation_ms": 13.696,
+        "method": "image_full_resize8192",
+        "open_ms": 0.07550000000000001,
+        "orientation_ms": 532.0331,
+        "oriented_dimensions": [
+          13984,
+          9616
+        ],
+        "output_dimensions": [
+          8192,
+          5633
+        ],
+        "ready_ms": 2414.7411,
+        "repetition": 1,
+        "resize_ms": 2325.3514,
+        "rgba_ms": 2380.1356,
+        "source_dimensions": [
+          13984,
+          9616
+        ],
+        "status": "ok"
+      },
+      {
+        "decode_ms": 546.5023,
+        "header_orientation_ms": 15.1917,
+        "method": "image_full_resize8192",
+        "open_ms": 0.10569999999999999,
+        "orientation_ms": 546.5027,
+        "oriented_dimensions": [
+          13984,
+          9616
+        ],
+        "output_dimensions": [
+          8192,
+          5633
+        ],
+        "ready_ms": 2406.5534,
+        "repetition": 2,
+        "resize_ms": 2316.6422,
+        "rgba_ms": 2371.9364,
+        "source_dimensions": [
+          13984,
+          9616
+        ],
+        "status": "ok"
+      },
+      {
+        "decode_ms": 537.6654,
+        "header_orientation_ms": 15.373299999999999,
+        "method": "image_full_resize8192",
+        "open_ms": 0.0923,
+        "orientation_ms": 537.6657,
+        "oriented_dimensions": [
+          13984,
+          9616
+        ],
+        "output_dimensions": [
+          8192,
+          5633
+        ],
+        "ready_ms": 2400.9841,
+        "repetition": 3,
+        "resize_ms": 2308.0683999999997,
+        "rgba_ms": 2364.5429999999997,
+        "source_dimensions": [
+          13984,
+          9616
+        ],
+        "status": "ok"
+      }
+    ],
+    "sample": "large-jpeg-52mb",
+    "source_bytes": 52511756,
+    "timing": "CPU-side ready; not GPU upload or first paint"
+  },
+  "confirmation": {
+    "cache": {
+      "cache_state": "unknown_not_flushed",
+      "embedded_thumbnail": "not_probed_sample_reportedly_no_exif",
+      "mode": "cache",
+      "ordering": "cache_only_before_extraction_wic_full_in_all_mode",
+      "runs": [
+        {
+          "copy_pixels_ms": 48.3636,
+          "get_image_ms": 48.084799999999994,
+          "method": "shell_cache_only",
+          "output_dimensions": [
+            512,
+            352
+          ],
+          "ready_ms": 48.5361,
+          "repetition": 1,
+          "rgba_ms": 48.412499999999994,
+          "size": 512,
+          "status": "ok"
+        },
+        {
+          "copy_pixels_ms": 3.6121,
+          "get_image_ms": 3.3761,
+          "method": "shell_cache_only",
+          "output_dimensions": [
+            512,
+            352
+          ],
+          "ready_ms": 3.7702999999999998,
+          "repetition": 2,
+          "rgba_ms": 3.6513,
+          "size": 512,
+          "status": "ok"
+        },
+        {
+          "copy_pixels_ms": 3.3985,
+          "get_image_ms": 3.141,
+          "method": "shell_cache_only",
+          "output_dimensions": [
+            512,
+            352
+          ],
+          "ready_ms": 3.5871000000000004,
+          "repetition": 3,
+          "rgba_ms": 3.4374000000000002,
+          "size": 512,
+          "status": "ok"
+        },
+        {
+          "copy_pixels_ms": 3.3998,
+          "get_image_ms": 3.2064,
+          "method": "shell_cache_only",
+          "output_dimensions": [
+            512,
+            352
+          ],
+          "ready_ms": 3.5571,
+          "repetition": 4,
+          "rgba_ms": 3.4375999999999998,
+          "size": 512,
+          "status": "ok"
+        },
+        {
+          "copy_pixels_ms": 3.3247,
+          "get_image_ms": 3.1232,
+          "method": "shell_cache_only",
+          "output_dimensions": [
+            512,
+            352
+          ],
+          "ready_ms": 3.4765,
+          "repetition": 5,
+          "rgba_ms": 3.3625,
+          "size": 512,
+          "status": "ok"
+        },
+        {
+          "copy_pixels_ms": 3.0893,
+          "get_image_ms": 2.7258999999999998,
+          "method": "shell_cache_only",
+          "output_dimensions": [
+            768,
+            528
+          ],
+          "ready_ms": 3.3597,
+          "repetition": 1,
+          "rgba_ms": 3.1832000000000003,
+          "size": 1024,
+          "status": "ok"
+        },
+        {
+          "copy_pixels_ms": 3.0551,
+          "get_image_ms": 2.6489000000000003,
+          "method": "shell_cache_only",
+          "output_dimensions": [
+            768,
+            528
+          ],
+          "ready_ms": 3.3314999999999997,
+          "repetition": 2,
+          "rgba_ms": 3.1541,
+          "size": 1024,
+          "status": "ok"
+        },
+        {
+          "copy_pixels_ms": 3.5387999999999997,
+          "get_image_ms": 3.1446,
+          "method": "shell_cache_only",
+          "output_dimensions": [
+            768,
+            528
+          ],
+          "ready_ms": 3.8186999999999998,
+          "repetition": 3,
+          "rgba_ms": 3.6330999999999998,
+          "size": 1024,
+          "status": "ok"
+        },
+        {
+          "copy_pixels_ms": 3.1712,
+          "get_image_ms": 2.7685,
+          "method": "shell_cache_only",
+          "output_dimensions": [
+            768,
+            528
+          ],
+          "ready_ms": 3.4711,
+          "repetition": 4,
+          "rgba_ms": 3.2678999999999996,
+          "size": 1024,
+          "status": "ok"
+        },
+        {
+          "copy_pixels_ms": 3.227,
+          "get_image_ms": 2.8478000000000003,
+          "method": "shell_cache_only",
+          "output_dimensions": [
+            768,
+            528
+          ],
+          "ready_ms": 3.5073000000000003,
+          "repetition": 5,
+          "rgba_ms": 3.3202000000000003,
+          "size": 1024,
+          "status": "ok"
+        }
+      ],
+      "sample": "large-jpeg-52mb",
+      "source_bytes": 52511756,
+      "timing": "CPU-side ready; not GPU upload or first paint"
+    },
+    "full": {
+      "cache_state": "unknown_not_flushed",
+      "embedded_thumbnail": "not_probed_sample_reportedly_no_exif",
+      "mode": "full",
+      "ordering": "cache_only_before_extraction_wic_full_in_all_mode",
+      "runs": [
+        {
+          "decode_ms": 533.1047,
+          "header_orientation_ms": 15.0977,
+          "method": "image_full_resize8192",
+          "open_ms": 0.0526,
+          "orientation_ms": 533.1119,
+          "oriented_dimensions": [
+            13984,
+            9616
+          ],
+          "output_dimensions": [
+            8192,
+            5633
+          ],
+          "ready_ms": 2337.1661,
+          "repetition": 1,
+          "resize_ms": 2242.9613,
+          "rgba_ms": 2303.0234,
+          "source_dimensions": [
+            13984,
+            9616
+          ],
+          "status": "ok"
+        },
+        {
+          "decode_ms": 530.0418,
+          "header_orientation_ms": 14.2303,
+          "method": "image_full_resize8192",
+          "open_ms": 0.0726,
+          "orientation_ms": 530.042,
+          "oriented_dimensions": [
+            13984,
+            9616
+          ],
+          "output_dimensions": [
+            8192,
+            5633
+          ],
+          "ready_ms": 2369.7317,
+          "repetition": 2,
+          "resize_ms": 2277.8758,
+          "rgba_ms": 2335.1825000000003,
+          "source_dimensions": [
+            13984,
+            9616
+          ],
+          "status": "ok"
+        },
+        {
+          "decode_ms": 526.7112999999999,
+          "header_orientation_ms": 14.831499999999998,
+          "method": "image_full_resize8192",
+          "open_ms": 0.0955,
+          "orientation_ms": 526.7117,
+          "oriented_dimensions": [
+            13984,
+            9616
+          ],
+          "output_dimensions": [
+            8192,
+            5633
+          ],
+          "ready_ms": 2370.1406,
+          "repetition": 3,
+          "resize_ms": 2276.4118999999996,
+          "rgba_ms": 2335.5649,
+          "source_dimensions": [
+            13984,
+            9616
+          ],
+          "status": "ok"
+        },
+        {
+          "decode_ms": 539.4849,
+          "header_orientation_ms": 14.5047,
+          "method": "image_full_resize8192",
+          "open_ms": 0.0813,
+          "orientation_ms": 539.4858,
+          "oriented_dimensions": [
+            13984,
+            9616
+          ],
+          "output_dimensions": [
+            8192,
+            5633
+          ],
+          "ready_ms": 2400.5600999999997,
+          "repetition": 4,
+          "resize_ms": 2314.103,
+          "rgba_ms": 2368.0593,
+          "source_dimensions": [
+            13984,
+            9616
+          ],
+          "status": "ok"
+        },
+        {
+          "decode_ms": 539.7066,
+          "header_orientation_ms": 13.4632,
+          "method": "image_full_resize8192",
+          "open_ms": 0.0818,
+          "orientation_ms": 539.707,
+          "oriented_dimensions": [
+            13984,
+            9616
+          ],
+          "output_dimensions": [
+            8192,
+            5633
+          ],
+          "ready_ms": 2408.5191,
+          "repetition": 5,
+          "resize_ms": 2316.7367,
+          "rgba_ms": 2373.0984,
+          "source_dimensions": [
+            13984,
+            9616
+          ],
+          "status": "ok"
+        }
+      ],
+      "sample": "large-jpeg-52mb",
+      "source_bytes": 52511756,
+      "timing": "CPU-side ready; not GPU upload or first paint"
+    },
+    "wic": {
+      "cache_state": "unknown_not_flushed",
+      "embedded_thumbnail": "not_probed_sample_reportedly_no_exif",
+      "mode": "wic",
+      "ordering": "cache_only_before_extraction_wic_full_in_all_mode",
+      "runs": [
+        {
+          "copy_pixels_ms": 327.6021,
+          "divisor": 8,
+          "method": "wic_native_scale",
+          "native_pixel_format": "24bppBGR",
+          "orientation": "not_applied_sample_has_no_exif",
+          "output_dimensions": [
+            1748,
+            1202
+          ],
+          "ready_ms": 331.1919,
+          "repetition": 1,
+          "requested_dimensions": [
+            1748,
+            1202
+          ],
+          "rgba_ms": 329.7198,
+          "setup_ms": 3.3981,
+          "source_dimensions": [
+            13984,
+            9616
+          ],
+          "status": "ok"
+        },
+        {
+          "copy_pixels_ms": 319.94129999999996,
+          "divisor": 8,
+          "method": "wic_native_scale",
+          "native_pixel_format": "24bppBGR",
+          "orientation": "not_applied_sample_has_no_exif",
+          "output_dimensions": [
+            1748,
+            1202
+          ],
+          "ready_ms": 323.41540000000003,
+          "repetition": 2,
+          "requested_dimensions": [
+            1748,
+            1202
+          ],
+          "rgba_ms": 321.95079999999996,
+          "setup_ms": 0.1218,
+          "source_dimensions": [
+            13984,
+            9616
+          ],
+          "status": "ok"
+        },
+        {
+          "copy_pixels_ms": 320.8159,
+          "divisor": 8,
+          "method": "wic_native_scale",
+          "native_pixel_format": "24bppBGR",
+          "orientation": "not_applied_sample_has_no_exif",
+          "output_dimensions": [
+            1748,
+            1202
+          ],
+          "ready_ms": 324.3891,
+          "repetition": 3,
+          "requested_dimensions": [
+            1748,
+            1202
+          ],
+          "rgba_ms": 322.9187,
+          "setup_ms": 0.118,
+          "source_dimensions": [
+            13984,
+            9616
+          ],
+          "status": "ok"
+        },
+        {
+          "copy_pixels_ms": 323.2699,
+          "divisor": 8,
+          "method": "wic_native_scale",
+          "native_pixel_format": "24bppBGR",
+          "orientation": "not_applied_sample_has_no_exif",
+          "output_dimensions": [
+            1748,
+            1202
+          ],
+          "ready_ms": 326.9939,
+          "repetition": 4,
+          "requested_dimensions": [
+            1748,
+            1202
+          ],
+          "rgba_ms": 325.4769,
+          "setup_ms": 0.12320000000000002,
+          "source_dimensions": [
+            13984,
+            9616
+          ],
+          "status": "ok"
+        },
+        {
+          "copy_pixels_ms": 337.61,
+          "divisor": 8,
+          "method": "wic_native_scale",
+          "native_pixel_format": "24bppBGR",
+          "orientation": "not_applied_sample_has_no_exif",
+          "output_dimensions": [
+            1748,
+            1202
+          ],
+          "ready_ms": 341.1652,
+          "repetition": 5,
+          "requested_dimensions": [
+            1748,
+            1202
+          ],
+          "rgba_ms": 339.7013,
+          "setup_ms": 0.11019999999999999,
+          "source_dimensions": [
+            13984,
+            9616
+          ],
+          "status": "ok"
+        },
+        {
+          "copy_pixels_ms": 368.027,
+          "divisor": 4,
+          "method": "wic_native_scale",
+          "native_pixel_format": "24bppBGR",
+          "orientation": "not_applied_sample_has_no_exif",
+          "output_dimensions": [
+            3496,
+            2404
+          ],
+          "ready_ms": 383.1053,
+          "repetition": 1,
+          "requested_dimensions": [
+            3496,
+            2404
+          ],
+          "rgba_ms": 377.2331,
+          "setup_ms": 0.1178,
+          "source_dimensions": [
+            13984,
+            9616
+          ],
+          "status": "ok"
+        },
+        {
+          "copy_pixels_ms": 367.8653,
+          "divisor": 4,
+          "method": "wic_native_scale",
+          "native_pixel_format": "24bppBGR",
+          "orientation": "not_applied_sample_has_no_exif",
+          "output_dimensions": [
+            3496,
+            2404
+          ],
+          "ready_ms": 381.8822,
+          "repetition": 2,
+          "requested_dimensions": [
+            3496,
+            2404
+          ],
+          "rgba_ms": 376.0886,
+          "setup_ms": 0.1158,
+          "source_dimensions": [
+            13984,
+            9616
+          ],
+          "status": "ok"
+        },
+        {
+          "copy_pixels_ms": 365.88939999999997,
+          "divisor": 4,
+          "method": "wic_native_scale",
+          "native_pixel_format": "24bppBGR",
+          "orientation": "not_applied_sample_has_no_exif",
+          "output_dimensions": [
+            3496,
+            2404
+          ],
+          "ready_ms": 380.8064,
+          "repetition": 3,
+          "requested_dimensions": [
+            3496,
+            2404
+          ],
+          "rgba_ms": 374.3829,
+          "setup_ms": 0.1248,
+          "source_dimensions": [
+            13984,
+            9616
+          ],
+          "status": "ok"
+        },
+        {
+          "copy_pixels_ms": 364.4635,
+          "divisor": 4,
+          "method": "wic_native_scale",
+          "native_pixel_format": "24bppBGR",
+          "orientation": "not_applied_sample_has_no_exif",
+          "output_dimensions": [
+            3496,
+            2404
+          ],
+          "ready_ms": 379.3671,
+          "repetition": 4,
+          "requested_dimensions": [
+            3496,
+            2404
+          ],
+          "rgba_ms": 372.767,
+          "setup_ms": 0.12469999999999999,
+          "source_dimensions": [
+            13984,
+            9616
+          ],
+          "status": "ok"
+        },
+        {
+          "copy_pixels_ms": 361.8343,
+          "divisor": 4,
+          "method": "wic_native_scale",
+          "native_pixel_format": "24bppBGR",
+          "orientation": "not_applied_sample_has_no_exif",
+          "output_dimensions": [
+            3496,
+            2404
+          ],
+          "ready_ms": 376.14910000000003,
+          "repetition": 5,
+          "requested_dimensions": [
+            3496,
+            2404
+          ],
+          "rgba_ms": 370.0143,
+          "setup_ms": 0.1305,
+          "source_dimensions": [
+            13984,
+            9616
+          ],
+          "status": "ok"
+        }
+      ],
+      "sample": "large-jpeg-52mb",
+      "source_bytes": 52511756,
+      "timing": "CPU-side ready; not GPU upload or first paint"
+    }
+  },
+  "summary": {
+    "cache": {
+      "shell_cache_only:512": {
+        "n": 5,
+        "median_ms": 3.5871000000000004,
+        "min_ms": 3.4765,
+        "max_ms": 48.5361,
+        "statuses": [
+          "ok",
+          "ok",
+          "ok",
+          "ok",
+          "ok"
+        ],
+        "output_dimensions": [
+          512,
+          352
+        ]
+      },
+      "shell_cache_only:1024": {
+        "n": 5,
+        "median_ms": 3.4711,
+        "min_ms": 3.3314999999999997,
+        "max_ms": 3.8186999999999998,
+        "statuses": [
+          "ok",
+          "ok",
+          "ok",
+          "ok",
+          "ok"
+        ],
+        "output_dimensions": [
+          768,
+          528
+        ]
+      }
+    },
+    "full": {
+      "image_full_resize8192:0": {
+        "n": 5,
+        "median_ms": 2370.1406,
+        "min_ms": 2337.1661,
+        "max_ms": 2408.5191,
+        "statuses": [
+          "ok",
+          "ok",
+          "ok",
+          "ok",
+          "ok"
+        ],
+        "output_dimensions": [
+          8192,
+          5633
+        ]
+      }
+    },
+    "wic": {
+      "wic_native_scale:8": {
+        "n": 5,
+        "median_ms": 326.9939,
+        "min_ms": 323.41540000000003,
+        "max_ms": 341.1652,
+        "statuses": [
+          "ok",
+          "ok",
+          "ok",
+          "ok",
+          "ok"
+        ],
+        "output_dimensions": [
+          1748,
+          1202
+        ]
+      },
+      "wic_native_scale:4": {
+        "n": 5,
+        "median_ms": 380.8064,
+        "min_ms": 376.14910000000003,
+        "max_ms": 383.1053,
+        "statuses": [
+          "ok",
+          "ok",
+          "ok",
+          "ok",
+          "ok"
+        ],
+        "output_dimensions": [
+          3496,
+          2404
+        ]
+      }
+    }
+  },
+  "current_pipeline_stage_median_ms": {
+    "open_ms": 0.0813,
+    "header_orientation_ms": 14.423399999999999,
+    "decode_ms": 518.007,
+    "orientation_ms": 0.0004000000000132786,
+    "resize_ms": 1749.7001999999998,
+    "rgba_ms": 57.306700000000546,
+    "ready_ms": 34.54919999999947
+  },
+  "source_audit": {
+    "kind": "static source allocation analysis, not RSS measurement",
+    "locked_image": "0.25.10",
+    "locked_zune_jpeg": "0.5.15",
+    "locked_zune_core": "0.5.3",
+    "finding": "JPEG max_alloc384MiB is best-effort and not enforced for this path. Current zune has no native reduced JPEG scaling API. Triangle resize uses a full-width Rgba32F intermediate.",
+    "source_rgb_bytes": 403410432,
+    "triangle_float_intermediate_bytes": 1260349952,
+    "resized_rgb_bytes": 138436608,
+    "resized_rgba_bytes": 184582144,
+    "simultaneously_live_resize_buffers_lower_estimate_bytes": 1802196992
+  },
+  "checks": {
+    "release_probe_build": "passed",
+    "probe_clippy_warnings_denied": "passed",
+    "fmt": "passed",
+    "production_binary_unchanged": "verified after measurement"
+  },
+  "limitations": [
+    "One 134MP baseline RGB JPEG on one PC; no progressive JPEG, CMYK, rotations, corrupted data, sidecars or NAS coverage.",
+    "No quality comparison of actual displayed pixels or EXIF/crop equivalence; WIC probe intentionally omits orientation for this EXIF-free sample.",
+    "No native first-paint/startup, GPU, peak RSS, cancellation or UI responsiveness measurements. No tiled decode or full-resolution zoom implementation."
+  ],
+  "recommendation": "Use cache-only preview opportunistically off UI thread, then native WIC scale chosen by physical fit viewport. Decode higher resolution only as needed. Preserve orientation/crop/privacy/source identity, generation cancellation and memory budgets before production integration.",
+  "sources": [
+    "https://learn.microsoft.com/en-us/windows/win32/api/wincodec/nf-wincodec-iwicbitmapsourcetransform-getclosestsize",
+    "https://learn.microsoft.com/en-us/windows/win32/wic/-wic-imp-iwicbitmapsourcetransform",
+    "https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ishellitemimagefactory-getimage"
+  ]
+}
