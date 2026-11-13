@@ -317,6 +317,7 @@ pub enum Context {
     Slideshow,
 }
 pub struct State {
+    folder_tree: Option<crate::folder_tree::FolderTree>,
     pub context: Context,
     pub expanded: bool,
     pub grid_available: bool,
@@ -371,6 +372,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            folder_tree: None,
             context: Context::Folder,
             expanded: false,
             grid_available: false,
@@ -916,6 +918,20 @@ impl State {
         }
         None
     }
+    pub fn take_folder_choice(&mut self) -> Option<PathBuf> {
+        self.folder_tree
+            .as_mut()
+            .and_then(|tree| tree.take_choice())
+    }
+    pub fn has_open_folder_tree(&self) -> bool {
+        self.folder_tree.as_ref().is_some_and(|tree| tree.open)
+    }
+    pub fn close_folder_tree(&mut self) {
+        if let Some(tree) = &mut self.folder_tree {
+            tree.open = false;
+        }
+    }
+    #[allow(clippy::too_many_arguments)] // Explicit viewport and presentation controls share one bounded renderer.
     pub fn show(
         &mut self,
         ctx: &egui::Context,
@@ -923,6 +939,8 @@ impl State {
         current: Option<PathBuf>,
         reduce_motion: bool,
         thumbnail_fill: bool,
+        bounds: egui::Rect,
+        glass_panels: bool,
     ) -> (Option<Item>, Option<Context>) {
         self.poll(ctx, policy);
         if self.expanded && !self.was_expanded {
@@ -950,7 +968,7 @@ impl State {
             self.fetch(ctx, policy, 0, 1, current.clone());
         }
         let mut chosen = None;
-        let mut context_change = None;
+        let context_change = None;
         let mut viewport = (0u64, 1u64);
         let mut batch = Vec::new();
         let full = self.expanded;
@@ -960,9 +978,10 @@ impl State {
         let area =
             egui::Area::new(egui::Id::unique("gallery-panel")).order(egui::Order::Foreground);
         let area = if full {
-            area.fixed_pos(ctx.content_rect().min).constrain(false)
+            area.fixed_pos(bounds.min).constrain(false)
         } else {
-            area.anchor(egui::Align2::CENTER_BOTTOM, [0.0, 0.0])
+            area.fixed_pos(egui::pos2(bounds.left(), bounds.bottom() - 140.0))
+                .constrain(false)
         };
         area.show(ctx, |ui| {
                 if full {
@@ -971,18 +990,14 @@ impl State {
                     if alpha < 0.05 { ui.disable(); }
                     if alpha < 1.0 { ctx.request_repaint_after(std::time::Duration::from_millis(16)); }
                 }
-                let width = ctx.content_rect().width();
+                let width = bounds.width();
                 let height = if full {
-                    ctx.content_rect().height().max(160.0)
+                    bounds.height().max(0.0)
                 } else {
                     140.0
                 };
                 egui::Frame::new()
-                    .fill(egui::Color32::from_black_alpha(if full {
-                        255
-                    } else {
-                        238
-                    }))
+                    .fill(if glass_panels { egui::Color32::TRANSPARENT } else { egui::Color32::from_black_alpha(if full { 255 } else { 238 }) })
                     .show(ui, |ui| {
                         ui.set_min_size(egui::vec2(width, height));
                         ui.set_max_size(egui::vec2(width, height));
@@ -991,6 +1006,7 @@ impl State {
                             egui::Id::unique("gallery-background"),
                             egui::Sense::click(),
                         );
+                        if full {
                         ui.horizontal(|ui| {
                             let playback = self.is_playback() && (!full || self.playback_grid);
                             if playback {
@@ -1001,41 +1017,13 @@ impl State {
                                     ui.label("Další pořadí zatím neověřeno").on_hover_text("Náhled skončil po dosažení limitu práce; další soubory mohou být pomalé nebo nedostupné.");
                                 }
                             }
-                            for (kind, label) in [
-                                (Context::Playback, "Pořadí přehrávání"),
-                                (Context::Folder, "Aktivní složka"),
-                                (Context::Favorites, "Oblíbené"),
-                                (Context::Slideshow, "Zdroje slideshow"),
-                            ] {
-                                if (kind != Context::Playback || self.grid_available) && ui
-                                    .selectable_label(if kind == Context::Playback { self.playback_grid } else { !playback && self.context == kind }, label)
-                                    .on_hover_text(if kind == Context::Slideshow {
-                                        "Zapnuté zdroje s kladnou váhou, v pořadí zdrojů"
-                                    } else {
-                                        label
-                                    })
-                                    .clicked()
-                                    && (if kind == Context::Playback { !self.playback_grid } else { playback || self.context != kind })
-                                {
-                                    context_change = Some(kind);
+                            if full {
+                                if ui.button("☰ Složky").clicked() {
+                                    let tree = self.folder_tree.get_or_insert_with(|| crate::folder_tree::FolderTree::new(ctx.clone(), policy.clone()));
+                                    tree.open = !tree.open;
                                 }
+                                ui.small("Ctrl+kolečko / + −");
                             }
-                            if !playback && self.context == Context::Slideshow {
-                                ui.label("Zapnuté zdroje s kladnou váhou · pořadí podle zdrojů");
-                            }
-                            if ui
-                                .button(if full {
-                                    "Zpět k fotografii"
-                                } else {
-                                    "Galerie"
-                                })
-                                .clicked()
-                            {
-                                self.expanded = !full;
-                                self.center = true;
-                                self.focus_selection = self.expanded;
-                            }
-                            if full { ui.small("Ctrl+kolečko / + −"); }
                             if let Some(page) = &self.page {
                                 if !playback {
                                     ui.label(format!("{} položek", page.total));
@@ -1045,6 +1033,7 @@ impl State {
                                 }
                             }
                         });
+                        }
                         if let Some(error) = &self.error {
                             ui.label(error);
                             let retry = if self.playback_grid { "Zavřít a obnovit pořadí" } else { "Zkusit znovu" };
@@ -1234,18 +1223,16 @@ impl State {
                                     self.item_focused |= response.has_focus();
                                     ui.painter().rect_filled(
                                         rect,
-                                        4.0,
+                                        10.0,
                                         egui::Color32::from_gray(35),
                                     );
                                     if let Some(tex) = self.textures.get(&item.path) {
                                         let (image_rect, uv) = thumbnail_geometry(rect, tex.size_vec2(), thumbnail_fill);
                                         let alpha = self.texture_arrivals.get(&item.path).map_or(1.0, |started| thumbnail_alpha(started.elapsed(), reduce_motion));
                                         if alpha < 1.0 { ctx.request_repaint_after(std::time::Duration::from_millis(16)); }
-                                        ui.painter().image(
-                                            tex.id(), image_rect,
-                                            uv,
-                                            egui::Color32::from_white_alpha((alpha * 255.0) as u8),
-                                        );
+                                        egui::Image::new((tex.id(), image_rect.size()))
+                                            .uv(uv).corner_radius(10).tint(egui::Color32::from_white_alpha((alpha * 255.0) as u8))
+                                            .paint_at(ui, image_rect);
                                     } else if !self.failed_thumbnails.contains(&item.path) {
                                         let started = *self.loading_since.entry(item.path.clone()).or_insert_with(std::time::Instant::now);
                                         let elapsed = started.elapsed();
@@ -1301,7 +1288,9 @@ impl State {
                                     let frame = egui::Rect::from_min_max(egui::pos2(min_x, min_y), egui::pos2(max_x, max_y));
                                     if frame != target || self.selection_velocity != [egui::Vec2::ZERO; 2] { ctx.request_repaint_after(std::time::Duration::from_millis(16)); }
                                     self.selection_frame = Some(frame);
-                                    ui.painter().rect_stroke(frame, 4.0, egui::Stroke::new(2.0, egui::Color32::GOLD), egui::StrokeKind::Inside);
+                                    ui.painter().rect_stroke(frame.expand(3.0), 12.0, egui::Stroke::new(4.0, egui::Color32::from_rgba_unmultiplied(104, 235, 190, 35)), egui::StrokeKind::Inside);
+                                    ui.painter().rect_stroke(frame, 10.0, egui::Stroke::new(3.0, egui::Color32::from_rgb(18, 42, 36)), egui::StrokeKind::Inside);
+                                    ui.painter().rect_stroke(frame.shrink(2.0), 8.0, egui::Stroke::new(2.0, egui::Color32::from_rgb(130, 239, 198)), egui::StrokeKind::Inside);
                                 } else { self.selection_frame = None; self.selection_content_origin = None; self.selection_velocity = [egui::Vec2::ZERO; 2]; }
                             });
                         if full {
@@ -1317,6 +1306,15 @@ impl State {
                         }
                     });
             });
+        if full && let Some(tree) = &mut self.folder_tree {
+            tree.show(
+                ctx,
+                policy,
+                current.as_deref().and_then(|p| p.parent()),
+                bounds,
+                reduce_motion,
+            );
+        }
         self.fetch(ctx, policy, viewport.0, viewport.1, current);
         if batch != self.thumb_batch {
             self.textures
@@ -1873,7 +1871,15 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    state.show(ui.ctx(), &policy, Some(paths[0].clone()), false, false);
+                    state.show(
+                        ui.ctx(),
+                        &policy,
+                        Some(paths[0].clone()),
+                        false,
+                        false,
+                        ui.ctx().content_rect(),
+                        false,
+                    );
                 },
             );
             output.textures_delta.clear();
@@ -1896,7 +1902,15 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    state.show(ui.ctx(), &policy, Some(paths[0].clone()), false, false);
+                    state.show(
+                        ui.ctx(),
+                        &policy,
+                        Some(paths[0].clone()),
+                        false,
+                        false,
+                        ui.ctx().content_rect(),
+                        false,
+                    );
                 },
             );
             output.textures_delta.clear();
@@ -1972,7 +1986,15 @@ mod tests {
                     },
                     |ui| {
                         state.key(ui.ctx());
-                        state.show(ui.ctx(), &policy, Some(paths[0].clone()), true, false);
+                        state.show(
+                            ui.ctx(),
+                            &policy,
+                            Some(paths[0].clone()),
+                            true,
+                            false,
+                            ui.ctx().content_rect(),
+                            false,
+                        );
                     },
                 );
                 output.textures_delta.clear();
@@ -2220,7 +2242,15 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    state.show(ui.ctx(), &policy, None, false, false);
+                    state.show(
+                        ui.ctx(),
+                        &policy,
+                        None,
+                        false,
+                        false,
+                        ui.ctx().content_rect(),
+                        false,
+                    );
                 },
             );
             output.textures_delta.clear();

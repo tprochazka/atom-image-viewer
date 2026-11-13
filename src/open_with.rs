@@ -29,14 +29,30 @@ fn is_own_handler(id: &str) -> bool {
     .any(|ours| candidate.eq_ignore_ascii_case(ours) || basename.eq_ignore_ascii_case(ours))
 }
 
-fn repair_missing_alpha(rgba: &mut [u8]) {
-    if rgba.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0) {
-        for pixel in rgba.as_chunks_mut::<4>().0 {
-            if pixel[..3].iter().any(|channel| *channel != 0) {
-                pixel[3] = 255;
-            }
-        }
+// A legacy icon can have no alpha channel at all. Its AND mask distinguishes
+// transparent pixels from opaque black pixels, which RGB alone cannot do.
+fn apply_icon_mask(rgba: &mut [u8], mask: &[u8]) -> bool {
+    if rgba.len() != mask.len() || !rgba.len().is_multiple_of(4) {
+        return false;
     }
+    if rgba.as_chunks::<4>().0.iter().any(|pixel| pixel[3] != 0) {
+        return true;
+    }
+    let mut visible = false;
+    for (pixel, mask_pixel) in rgba
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(mask.as_chunks::<4>().0)
+    {
+        let opaque = mask_pixel[..3].iter().all(|channel| *channel < 128);
+        pixel[3] = if opaque { 255 } else { 0 };
+        if !opaque {
+            pixel[..3].fill(0);
+        }
+        visible |= opaque;
+    }
+    visible
 }
 
 #[cfg(windows)]
@@ -49,6 +65,7 @@ mod platform {
                 BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection,
                 DIB_RGB_COLORS, DeleteDC, DeleteObject, HGDIOBJ, SelectObject,
             },
+            Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES,
             System::Com::{
                 COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize,
                 IDataObject,
@@ -57,9 +74,10 @@ mod platform {
                 Shell::{
                     ASSOC_FILTER_NONE, BHID_DataObject, ExtractIconExW, IAssocHandler, IShellItem,
                     IShellItemArray, SHAssocEnumHandlers, SHCreateItemFromParsingName,
-                    SHCreateShellItemArrayFromShellItem,
+                    SHCreateShellItemArrayFromShellItem, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON,
+                    SHGetFileInfoW,
                 },
-                WindowsAndMessaging::{DI_NORMAL, DestroyIcon, DrawIconEx, HICON},
+                WindowsAndMessaging::{DI_MASK, DI_NORMAL, DestroyIcon, DrawIconEx, HICON},
             },
         },
         core::{PCWSTR, PWSTR},
@@ -213,15 +231,49 @@ mod platform {
         }
         Ok(())
     }
-    unsafe fn icon(handler: &IAssocHandler) -> Option<eframe::egui::ColorImage> {
+    // The Shell returns a caller-owned icon. Restrict file lookup to an
+    // absolute executable path: handler names can also be ProgIDs or commands.
+    unsafe fn shell_exe_icon(path: &str) -> Option<HICON> {
+        let candidate = Path::new(path.trim().trim_matches('"'));
+        if !candidate.is_absolute()
+            || !candidate
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+        {
+            return None;
+        }
+        let name = wide(candidate.as_os_str());
+        let mut info = SHFILEINFOW::default();
+        let ok = unsafe {
+            SHGetFileInfoW(
+                PCWSTR(name.as_ptr()),
+                FILE_FLAGS_AND_ATTRIBUTES(0),
+                Some(&mut info),
+                std::mem::size_of::<SHFILEINFOW>() as u32,
+                SHGFI_ICON | SHGFI_LARGEICON,
+            )
+        };
+        (ok != 0 && !info.hIcon.is_invalid()).then_some(info.hIcon)
+    }
+    unsafe fn icon(handler: &IAssocHandler, handler_id: &str) -> Option<eframe::egui::ColorImage> {
         let mut loc = PWSTR::null();
         let mut index = 0;
-        unsafe { handler.GetIconLocation(&mut loc, &mut index) }.ok()?;
-        let path = unsafe { owned_string(loc) };
-        let path = wide(path.as_ref());
+        let location =
+            if unsafe { handler.GetIconLocation(&mut loc, &mut index) }.is_ok() && !loc.is_null() {
+                Some(unsafe { owned_string(loc) })
+            } else {
+                None
+            };
         let mut icon = HICON::default();
-        if unsafe { ExtractIconExW(PCWSTR(path.as_ptr()), index, None, Some(&mut icon), 1) } == 0 {
-            return None;
+        if let Some(path) = location.as_ref() {
+            let path = wide(path.as_ref());
+            unsafe { ExtractIconExW(PCWSTR(path.as_ptr()), index, None, Some(&mut icon), 1) };
+        }
+        if icon.is_invalid() {
+            icon = location
+                .as_deref()
+                .and_then(|path| unsafe { shell_exe_icon(path) })
+                .or_else(|| unsafe { shell_exe_icon(handler_id) })?;
         }
         let dc = unsafe { CreateCompatibleDC(None) };
         if dc.is_invalid() {
@@ -254,12 +306,24 @@ mod platform {
             for pixel in rgba.as_chunks_mut::<4>().0 {
                 pixel.swap(0, 2);
             }
+            let valid = if rgba.as_chunks::<4>().0.iter().any(|pixel| pixel[3] != 0) {
+                true
+            } else {
+                // Draw the AND mask onto white: black is opaque, white transparent.
+                unsafe {
+                    ptr::write_bytes(bits, 255, 32 * 32 * 4);
+                }
+                let mask_drawn =
+                    unsafe { DrawIconEx(dc, 0, 0, icon, 32, 32, 0, None, DI_MASK) }.is_ok();
+                let mask = unsafe { std::slice::from_raw_parts(bits.cast::<u8>(), 32 * 32 * 4) };
+                mask_drawn && apply_icon_mask(&mut rgba, mask)
+            };
             unsafe {
                 SelectObject(dc, old);
                 let _ = DeleteObject(HGDIOBJ(bitmap.0));
             }
-            repair_missing_alpha(&mut rgba);
-            drawn.then(|| eframe::egui::ColorImage::from_rgba_premultiplied([32, 32], &rgba))
+            (drawn && valid)
+                .then(|| eframe::egui::ColorImage::from_rgba_premultiplied([32, 32], &rgba))
         } else {
             None
         };
@@ -278,10 +342,10 @@ mod platform {
                 let name = h.GetUIName().map(|s| owned_string(s)).unwrap_or_default();
                 if !id.is_empty() && !name.is_empty() && !is_own_handler(&id) {
                     handlers.push(Handler {
+                        icon: icon(&h, &id),
                         id,
                         name,
                         recommended: h.IsRecommended().0 == 0,
-                        icon: icon(&h),
                     });
                 }
                 true
@@ -493,12 +557,14 @@ mod tests {
     }
 
     #[test]
-    fn repairs_only_completely_missing_alpha() {
-        let mut missing = [0, 0, 0, 0, 20, 10, 2, 0];
-        repair_missing_alpha(&mut missing);
-        assert_eq!(missing, [0, 0, 0, 0, 20, 10, 2, 255]);
+    fn applies_mask_to_opaque_black_and_preserves_existing_alpha() {
+        let mut pixels = [0, 0, 0, 0, 20, 10, 2, 0, 8, 9, 10, 0];
+        let mask = [0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255];
+        assert!(apply_icon_mask(&mut pixels, &mask));
+        assert_eq!(pixels, [0, 0, 0, 255, 20, 10, 2, 255, 0, 0, 0, 0]);
         let mut present = [10, 0, 0, 10, 20, 0, 0, 0];
-        repair_missing_alpha(&mut present);
+        assert!(apply_icon_mask(&mut present, &[255; 8]));
         assert_eq!(present, [10, 0, 0, 10, 20, 0, 0, 0]);
+        assert!(!apply_icon_mask(&mut [0; 8], &[255; 8]));
     }
 }

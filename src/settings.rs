@@ -63,6 +63,8 @@ pub struct Settings {
     pub transition_ms: u32,
     pub reduce_motion: bool,
     pub thumbnail_fill: bool,
+    pub glass_panels: bool,
+    pub auto_reveal_panels: bool,
     pub move_folders: Vec<PathBuf>,
     pub slideshow_roots: Vec<PathBuf>,
     pub slideshow_seconds: f32,
@@ -85,6 +87,8 @@ impl Default for Settings {
             transition_ms: 250,
             reduce_motion: false,
             thumbnail_fill: false,
+            glass_panels: true,
+            auto_reveal_panels: false,
             move_folders: vec![],
             slideshow_roots: vec![],
             slideshow_seconds: 4.0,
@@ -418,6 +422,22 @@ fn copy_noclobber(destination: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn panel_settings_default_for_legacy_and_round_trip() {
+        let legacy: super::Settings = serde_json::from_str(r#"{"ui_zoom":1.2}"#).unwrap();
+        assert!(legacy.glass_panels);
+        assert!(!legacy.auto_reveal_panels);
+        let settings = super::Settings {
+            glass_panels: false,
+            auto_reveal_panels: true,
+            ..Default::default()
+        };
+        let restored: super::Settings =
+            serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert!(!restored.glass_panels);
+        assert!(restored.auto_reveal_panels);
+    }
+
     #[test]
     fn thumbnail_fill_defaults_off_and_round_trips() {
         use super::Settings;
