@@ -442,6 +442,15 @@ mod tests {
                 },
                 |ui| eframe::App::ui(viewer, ui, frame),
             );
+            assert!(
+                output.viewport_output.values().all(|viewport| {
+                    viewport
+                        .commands
+                        .iter()
+                        .all(|command| !matches!(command, egui::ViewportCommand::SetTheme(_)))
+                }),
+                "custom chrome must not request native caption repaint"
+            );
             output.textures_delta.clear();
         };
         run(&mut viewer, &mut frame);
@@ -449,6 +458,7 @@ mod tests {
             viewer.glass_cache.worker.is_none(),
             "hidden overlay must not start blur"
         );
+        assert!(!viewer.theme.system_worker_started());
 
         viewer.overlay = true;
         viewer.transition = Some(ImageTransition {
@@ -466,6 +476,7 @@ mod tests {
             viewer.glass_cache.worker.is_none(),
             "opening must not start blur"
         );
+        assert!(!viewer.theme.system_worker_started());
 
         viewer.finish_transition();
         run(&mut viewer, &mut frame);
@@ -474,6 +485,7 @@ mod tests {
             "visible overlay must start blur"
         );
         assert!(viewer.glass_cache.requested.is_some());
+        assert!(viewer.theme.system_worker_started());
         let texture = ctx.load_texture(
             "private-glass-fixture",
             egui::ColorImage::filled([1, 1], Color32::RED),

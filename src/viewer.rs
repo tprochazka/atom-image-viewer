@@ -345,7 +345,6 @@ fn needs_photo_request(
     current != Some(requested) || (!has_photo && !in_flight)
 }
 struct Viewer {
-    startup_window: Option<crate::startup_window::StartupWindow>,
     rotation: Option<RotationAnimation>,
     config: Settings,
     theme: crate::theme::ThemeState,
@@ -499,7 +498,6 @@ impl Viewer {
                 _ => None,
             })
             .unwrap_or(0);
-        let startup_window = crate::startup_window::StartupWindow::new(hwnd);
         let mut viewer = Self::new_in_context(
             cc.egui_ctx.clone(),
             hwnd,
@@ -511,7 +509,6 @@ impl Viewer {
             media,
             Settings::path(),
         );
-        viewer.startup_window = startup_window;
         viewer.backdrop.set_state(cc.wgpu_render_state.clone());
         viewer
     }
@@ -528,6 +525,10 @@ impl Viewer {
         settings_path: PathBuf,
     ) -> Self {
         let _styles = crate::startup_profile::span("styles_config");
+        // We draw the title bar ourselves. Native theme synchronization sends
+        // WM_NCACTIVATE and can briefly repaint a classic caption on Windows.
+        ctx.options_mut(|options| options.sync_window_theme = false);
+        crate::startup_profile::mark("native_title_theme_sync_disabled");
         let mut theme = crate::theme::ThemeState::default();
         theme.update(&ctx, &config, false);
         ctx.all_styles_mut(|s| {
@@ -555,7 +556,6 @@ impl Viewer {
         };
         let (send, events) = mpsc::channel();
         let mut app = Self {
-            startup_window: None,
             rotation: None,
             glass_cache: glass::GlassCache::default(),
             backdrop: backdrop::Backdrop::default(),
@@ -3456,23 +3456,6 @@ impl eframe::App for Viewer {
             .then(|| crate::startup_profile::span_request("ui_frame", self.ui_frames));
         self.ui_frames = self.ui_frames.saturating_add(1);
         let ctx = ui.ctx().clone();
-        let native_visible = _frame
-            .winit_window()
-            .and_then(|window| window.is_visible())
-            .unwrap_or(true);
-        if self.startup_window.as_mut().is_some_and(|guard| {
-            guard.black_frame(
-                ctx.cumulative_frame_nr(),
-                native_visible,
-                _frame.wgpu_render_state().map(|state| &state.device),
-            )
-        }) {
-            ui.painter()
-                .rect_filled(ctx.content_rect(), 0.0, Color32::BLACK);
-            ctx.request_repaint_after(Duration::from_millis(16));
-            return;
-        }
-        self.startup_window = None;
         self.drain();
         self.tick_rotation();
         if self.gallery_open_pending && !self.busy && !self.gallery_dirty {
@@ -3732,7 +3715,12 @@ impl eframe::App for Viewer {
         self.theme.update(
             &ctx,
             &self.config,
-            self.first_drawn || self.path.is_none() || self.dialog == Dialog::Settings,
+            self.transition.is_none()
+                && (self.overlay
+                    || self.gallery.expanded
+                    || !self.config.fullscreen
+                    || self.path.is_none()
+                    || self.dialog != Dialog::None),
         );
         let delta = (self.config.ui_zoom - self.ui_zoom) * 0.22;
         if delta.abs() > 0.001 {

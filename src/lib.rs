@@ -53,8 +53,6 @@ pub mod slideshow_options;
 #[cfg(feature = "gui")]
 pub mod startup_profile;
 #[cfg(feature = "gui")]
-mod startup_window;
-#[cfg(feature = "gui")]
 pub mod theme;
 #[cfg(feature = "gui")]
 pub mod viewer;

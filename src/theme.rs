@@ -142,8 +142,13 @@ pub struct ThemeState {
     worker: Option<(mpsc::Sender<()>, mpsc::Receiver<SystemColors>)>,
 }
 impl ThemeState {
+    #[cfg(test)]
+    pub(crate) fn system_worker_started(&self) -> bool {
+        self.worker.is_some()
+    }
     pub fn update(&mut self, ctx: &egui::Context, settings: &Settings, allow_system_read: bool) {
         if allow_system_read && self.worker.is_none() {
+            crate::startup_profile::mark("system_theme_worker_start");
             let (stop_tx, stop_rx) = mpsc::channel();
             let (tx, rx) = mpsc::channel();
             let ctx = ctx.clone();
