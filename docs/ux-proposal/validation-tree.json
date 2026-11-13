@@ -1,0 +1,13 @@
+{
+  "date": "2026-11-13",
+  "scope": "Design extension only before native implementation",
+  "tree_checks_passed": 37,
+  "regression_checks_passed": 47,
+  "app_source_unchanged": true,
+  "changes": [
+    "Hidden sliding folder panel with nested selection, keyboard and responsive layout",
+    "Path once and resolution above photograph, not titlebar",
+    "Contrasting mint edge, dark keyline and glow, no layout shift",
+    "Enabled/disabled source side stripes, green/red"
+  ]
+}
