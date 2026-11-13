@@ -372,7 +372,7 @@ impl FolderTree {
                             (width - 20.0).max(0.0),
                             (bounds.height() - 20.0).max(0.0),
                         ));
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.horizontal(|ui| {
                             ui.strong(if self.show_favorites {
                                 "Oblíbené složky"
                             } else {
@@ -392,11 +392,12 @@ impl FolderTree {
                             }
                         });
                         ui.add_space(5.0);
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.horizontal(|ui| {
                             let input_width = (ui.available_width() - 34.0).max(20.0);
                             let response = ui.add_sized(
                                 [input_width, 28.0],
                                 egui::TextEdit::singleline(&mut self.path_input)
+                                    .id(egui::Id::unique("folder-path-input"))
                                     .hint_text("Cesta ke složce"),
                             );
                             if response.lost_focus()
@@ -610,6 +611,47 @@ impl Drop for FolderTree {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn address_row_stays_at_top_of_drawer_and_inside_bounds() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_path_buf();
+        let ctx = egui::Context::default();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            unlocked: true,
+            folders: vec![],
+        }));
+        let mut tree = FolderTree::new(ctx.clone(), policy.clone());
+        tree.open = true;
+        let bounds = egui::Rect::from_min_max(egui::pos2(0.0, 48.0), egui::pos2(1280.0, 820.0));
+        for frame in 0..3 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 820.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| tree.show(ui.ctx(), &policy, Some(&path), bounds, true),
+            );
+            output.textures_delta.clear();
+            if frame > 0 {
+                let input = ctx
+                    .read_response(egui::Id::unique("folder-path-input"))
+                    .unwrap()
+                    .rect;
+                assert!(
+                    input.top() >= bounds.top() && input.bottom() < bounds.top() + 100.0,
+                    "address field pushed below header: {input:?}"
+                );
+                assert!(
+                    input.right() <= 300.0 && input.left() >= 0.0,
+                    "input outside drawer: {input:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn worker_filters_protected_directories_and_denied_roots() {
