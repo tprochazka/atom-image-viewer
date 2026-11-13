@@ -1160,6 +1160,9 @@ impl State {
                 self.selection = current.or((total > 0).then_some(0));
             }
             self.requested = Some(request);
+            // The UI for this frame was already built before the in-memory page.
+            // Unlike an asynchronous worker, this path has no reply wakeup.
+            ctx.request_repaint();
             return;
         }
         if is_favorites {
