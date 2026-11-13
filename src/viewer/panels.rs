@@ -194,43 +194,81 @@ pub(super) fn settings_slider(
     decimals: usize,
 ) -> bool {
     ui.label(label);
-    let mut changed = false;
-    ui.horizontal(|ui| {
-        let width = ui.available_width();
-        let value_width = numeric_field_width(ui, width, &range, unit, decimals);
-        let gap = 12.0_f32.min((width - value_width).max(0.0));
-        let rail_width = (width - value_width - gap).max(1.0);
-        ui.scope(|ui| {
+    let width = ui.available_width();
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let text_height = ui
+        .painter()
+        .layout_no_wrap("1000 ms".to_owned(), font, ui.visuals().text_color())
+        .size()
+        .y;
+    let row_height = (text_height + 2.0 * ui.spacing().button_padding.y).max(32.0);
+    let (row, _) = ui.allocate_exact_size(egui::vec2(width, row_height), egui::Sense::hover());
+    let value_width = numeric_field_width(ui, width, &range, unit, decimals);
+    let gap = 12.0_f32.min((width - value_width).max(0.0));
+    let rail_width = (width - value_width - gap).max(1.0);
+    let rail_rect = egui::Rect::from_min_size(row.min, egui::vec2(rail_width, row_height));
+    let value_rect =
+        egui::Rect::from_min_max(egui::pos2(row.right() - value_width, row.top()), row.max);
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(row)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    child.set_clip_rect(child.clip_rect().intersect(row));
+    let slider = child
+        .scope(|ui| {
             control_style(ui);
             ui.spacing_mut().slider_width = rail_width;
-            let response = ui.add(
+            ui.put(
+                rail_rect,
                 egui::Slider::new(value, range.clone())
                     .show_value(false)
                     .trailing_fill(true),
-            );
-            response.widget_info(|| egui::WidgetInfo::slider(ui.is_enabled(), *value, label));
-            changed = response.changed();
-        });
-        ui.add_space((gap - ui.spacing().item_spacing.x).max(0.0));
-        let response = ui.add_sized(
-            [value_width, 28.0],
-            egui::DragValue::new(value)
-                .range(range)
-                .fixed_decimals(decimals)
-                .suffix(format!(" {unit}")),
-        );
-        response.widget_info(|| {
-            let mut info = egui::WidgetInfo::drag_value(ui.is_enabled(), *value);
-            info.label = Some(format!("{label} — hodnota"));
-            info
-        });
-        changed |= response.changed();
+            )
+        })
+        .inner;
+    slider.widget_info(|| egui::WidgetInfo::slider(child.is_enabled(), *value, label));
+    let number = child.put(
+        value_rect,
+        egui::DragValue::new(value)
+            .range(range)
+            .fixed_decimals(decimals)
+            .suffix(format!(" {unit}")),
+    );
+    number.widget_info(|| {
+        let mut info = egui::WidgetInfo::drag_value(child.is_enabled(), *value);
+        info.label = Some(format!("{label} — hodnota"));
+        info
     });
-    changed
+    #[cfg(test)]
+    child.ctx().data_mut(|d| {
+        d.insert_temp(
+            egui::Id::unique("settings-slider-test-rects"),
+            (slider.rect, number.rect),
+        )
+    });
+    slider.changed() || number.changed()
 }
 fn settings_checkbox(ui: &mut egui::Ui, value: &mut bool, label: &str) -> egui::Response {
     ui.scope(|ui| {
-        control_style(ui);
+        let track = control_track_color(ui);
+        let luminance =
+            0.2126 * track.r() as f32 + 0.7152 * track.g() as f32 + 0.0722 * track.b() as f32;
+        let check = if luminance > 128.0 {
+            egui::Color32::BLACK
+        } else {
+            egui::Color32::WHITE
+        };
+        let widgets = &mut ui.visuals_mut().widgets;
+        for visual in [
+            &mut widgets.inactive,
+            &mut widgets.hovered,
+            &mut widgets.active,
+        ] {
+            visual.bg_fill = track;
+            visual.bg_stroke.color = track;
+            visual.fg_stroke.color = check;
+        }
         ui.checkbox(value, label)
     })
     .inner
@@ -573,147 +611,145 @@ impl Viewer {
             .constrain(false)
             .fixed_pos(egui::pos2(bounds.right() - width - 8.0, top))
             .show(ctx, |ui| {
-                ui.set_width(width);
-                ui.set_max_size(egui::vec2(width, height));
-                let rect = egui::Rect::from_min_size(ui.min_rect().min, egui::vec2(width, height));
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
                 self.panel_glass_background(ui, rect);
-                egui::Frame::new()
-                    .fill(if self.config.glass_panels {
-                        crate::theme::glass_tint(ui.ctx())
-                    } else {
-                        crate::theme::surface(ui.ctx())
-                    })
-                    .stroke(egui::Stroke::new(
-                        1.0,
-                        ui.visuals().widgets.noninteractive.bg_stroke.color,
-                    ))
-                    .corner_radius(12)
-                    .inner_margin(14)
-                    .show(ui, |ui| {
-                        ui.set_width((width - 28.0).max(1.0));
-                        ui.set_min_height((height - 28.0).max(1.0));
-                        ui.set_max_height((height - 28.0).max(1.0));
-                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                        ui.horizontal(|ui| {
-                            ui.set_min_height(32.0);
-                            ui.heading(if settings { "Nastavení" } else { "Prezentace" });
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    close =
-                                        crate::folder_tree::FolderTree::close_button(ui).clicked();
-                                },
-                            );
-                        });
-                        ui.separator();
-                        if settings {
-                            let category_id = egui::Id::unique("settings-category");
-                            let mut category =
-                                ctx.data(|d| d.get_temp::<usize>(category_id).unwrap_or(0));
-                            let nav_width = 150.0_f32.min((width * 0.3).max(1.0));
-                            let body_height = (height - 170.0).max(1.0);
-                            let body_width = (width - 28.0 - nav_width - 28.0).max(1.0);
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(width - 28.0, body_height),
-                                egui::Layout::left_to_right(egui::Align::Min),
-                                |ui| {
-                                    ui.allocate_ui_with_layout(
-                                        egui::vec2(nav_width, body_height),
-                                        egui::Layout::top_down(egui::Align::Min),
-                                        |ui| {
-                                            ui.set_width(nav_width);
-                                            egui::ScrollArea::vertical()
-                                                .id_salt("settings-navigation")
-                                                .max_height(body_height)
-                                                .auto_shrink([false, false])
-                                                .show(ui, |ui| {
-                                                    for (index, title) in [
-                                                        "Vzhled",
-                                                        "Zobrazení",
-                                                        "Pohyb",
-                                                        "Soubory",
-                                                        "Soukromí",
-                                                        "Zkratky",
-                                                    ]
-                                                    .iter()
-                                                    .enumerate()
-                                                    {
-                                                        if ui
-                                                            .selectable_label(
-                                                                category == index,
-                                                                *title,
-                                                            )
-                                                            .clicked()
-                                                        {
-                                                            if category != index {
-                                                                ctx.data_mut(|d| {
-                                                                    d.remove::<ShortcutCapture>(
-                                                                        shortcut_capture_id(),
-                                                                    )
-                                                                });
-                                                            }
-                                                            category = index;
-                                                        }
-                                                    }
-                                                });
-                                        },
-                                    );
-                                    ui.separator();
-                                    ui.allocate_ui_with_layout(
-                                        egui::vec2(body_width, body_height),
-                                        egui::Layout::top_down(egui::Align::Min),
-                                        |ui| {
-                                            ui.set_width(body_width);
-                                            ui.set_max_width(body_width);
-                                            egui::ScrollArea::vertical()
-                                                .id_salt(("settings-body", category))
-                                                .max_height((height - 170.0).max(1.0))
-                                                .auto_shrink([false, false])
-                                                .show(ui, |ui| {
-                                                    self.settings_panel_body(ui, category)
-                                                });
-                                        },
-                                    );
-                                },
-                            );
-                            ctx.data_mut(|d| d.insert_temp(category_id, category));
-                        } else {
-                            egui::ScrollArea::vertical()
-                                .id_salt("side-panel-body")
-                                .max_height((height - 170.0).max(1.0))
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| {
-                                    ui.set_width((width - 48.0).max(1.0));
-                                    ui.set_max_width((width - 48.0).max(1.0));
-                                    self.slideshow_panel_body(ui);
-                                });
-                        }
-                        ui.separator();
-                        ui.horizontal(|ui| {
-                            let playing = self.playing && self.collection_active;
-                            if !settings && slideshow_play_button(ui, playing).clicked() {
-                                if self.playing && self.collection_active {
-                                    self.set_playing(false);
-                                } else {
-                                    self.gallery.expanded = false;
-                                    self.start_selected_slideshow();
-                                }
-                            }
-                            if settings {
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if ui.button("Hotovo").clicked() {
-                                            close = true;
-                                        }
-                                    },
-                                );
-                            }
-                        });
-                        if !self.status.is_empty() {
-                            ui.add(egui::Label::new(RichText::new(&self.status).weak()).truncate());
-                        }
+                let fill = if self.config.glass_panels {
+                    crate::theme::glass_tint(ui.ctx())
+                } else {
+                    crate::theme::surface(ui.ctx())
+                };
+                ui.painter().rect_filled(rect, 12.0, fill);
+                ui.painter().rect_stroke(
+                    rect,
+                    12.0,
+                    egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
+                    egui::StrokeKind::Inside,
+                );
+                let inner = rect.shrink(14.0);
+                let mut header = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(inner)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                );
+                header.set_clip_rect(header.clip_rect().intersect(inner));
+                header.horizontal(|ui| {
+                    ui.set_min_height(32.0);
+                    ui.heading(if settings { "Nastavení" } else { "Prezentace" });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        close = crate::folder_tree::FolderTree::close_button(ui).clicked();
                     });
+                });
+                header.separator();
+                let mut footer = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(inner)
+                        .layout(egui::Layout::bottom_up(egui::Align::Min)),
+                );
+                footer.set_clip_rect(footer.clip_rect().intersect(inner));
+                let playing = self.playing && self.collection_active;
+                if panel_footer(&mut footer, &self.status, settings, playing) {
+                    if settings {
+                        close = true;
+                    } else if playing {
+                        self.set_playing(false);
+                    } else {
+                        self.gallery.expanded = false;
+                        self.start_selected_slideshow();
+                    }
+                }
+                footer.separator();
+                let top =
+                    (header.min_rect().bottom() + ui.spacing().item_spacing.y).min(inner.bottom());
+                let bottom = (footer.min_rect().top() - ui.spacing().item_spacing.y).max(top);
+                let body_rect = egui::Rect::from_min_max(
+                    egui::pos2(inner.left(), top),
+                    egui::pos2(inner.right(), bottom),
+                );
+                let mut body = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(body_rect)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                );
+                body.set_clip_rect(body.clip_rect().intersect(body_rect));
+                body.set_max_size(body_rect.size());
+                body.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                let body_height = body_rect.height();
+                if settings {
+                    let category_id = egui::Id::unique("settings-category");
+                    let mut category = ctx.data(|d| d.get_temp::<usize>(category_id).unwrap_or(0));
+                    let nav_width = 150.0_f32.min((body_rect.width() * 0.3).max(1.0));
+                    let body_width = (body_rect.width() - nav_width - 20.0).max(1.0);
+                    body.allocate_ui_with_layout(
+                        body_rect.size(),
+                        egui::Layout::left_to_right(egui::Align::Min),
+                        |ui| {
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(nav_width, body_height),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    ui.set_width(nav_width);
+                                    egui::ScrollArea::vertical()
+                                        .id_salt("settings-navigation")
+                                        .max_height(body_height)
+                                        .auto_shrink([false, false])
+                                        .show(ui, |ui| {
+                                            for (index, title) in [
+                                                "Vzhled",
+                                                "Zobrazení",
+                                                "Pohyb",
+                                                "Soubory",
+                                                "Soukromí",
+                                                "Zkratky",
+                                            ]
+                                            .iter()
+                                            .enumerate()
+                                            {
+                                                if ui
+                                                    .selectable_label(category == index, *title)
+                                                    .clicked()
+                                                {
+                                                    if category != index {
+                                                        ctx.data_mut(|d| {
+                                                            d.remove::<ShortcutCapture>(
+                                                                shortcut_capture_id(),
+                                                            )
+                                                        });
+                                                    }
+                                                    category = index;
+                                                }
+                                            }
+                                        });
+                                },
+                            );
+                            ui.separator();
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(body_width, body_height),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    ui.set_width(body_width);
+                                    ui.set_max_width(body_width);
+                                    egui::ScrollArea::vertical()
+                                        .id_salt(("settings-body", category))
+                                        .max_height(body_height)
+                                        .auto_shrink([false, false])
+                                        .show(ui, |ui| self.settings_panel_body(ui, category));
+                                },
+                            );
+                        },
+                    );
+                    ctx.data_mut(|d| d.insert_temp(category_id, category));
+                } else {
+                    egui::ScrollArea::vertical()
+                        .id_salt("side-panel-body")
+                        .max_height(body_height)
+                        .auto_shrink([false, false])
+                        .show(&mut body, |ui| {
+                            ui.set_width((body_rect.width() - 20.0).max(1.0));
+                            ui.set_max_width((body_rect.width() - 20.0).max(1.0));
+                            self.slideshow_panel_body(ui);
+                        });
+                }
             });
         // The gallery and transport dock are also foreground Areas. Their
         // creation/click order must never cover this panel or intercept its footer.
@@ -762,7 +798,7 @@ impl Viewer {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 contents(ui);
             });
-        ui.add_space(20.0);
+        ui.add_space((20.0 - ui.spacing().item_spacing.y).max(0.0));
     }
 
     fn settings_panel_body(&mut self, ui: &mut egui::Ui, category: usize) {
@@ -1675,6 +1711,55 @@ fn source_title(
     response.on_hover_text(full_path)
 }
 
+fn panel_footer(ui: &mut egui::Ui, status: &str, settings: bool, playing: bool) -> bool {
+    let status_rect = if status.is_empty() {
+        None
+    } else {
+        Some(
+            ui.add(egui::Label::new(RichText::new(status).weak()).truncate())
+                .rect,
+        )
+    };
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let height = (ui
+        .painter()
+        .layout_no_wrap("Hotovo".to_owned(), font, ui.visuals().text_color())
+        .size()
+        .y
+        + 2.0 * ui.spacing().button_padding.y
+        + 4.0)
+        .max(36.0);
+    let mut clicked = false;
+    let mut button_rect = egui::Rect::NOTHING;
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), height),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_min_height(height);
+            let response = if settings {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.button("Hotovo")
+                })
+                .inner
+            } else {
+                slideshow_play_button(ui, playing)
+            };
+            clicked = response.clicked();
+            button_rect = response.rect;
+        },
+    );
+    #[cfg(test)]
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(
+            egui::Id::unique("panel-footer-test-rects"),
+            (status_rect, button_rect),
+        )
+    });
+    #[cfg(not(test))]
+    let _ = (status_rect, button_rect);
+    clicked
+}
+
 fn slideshow_play_button(ui: &mut egui::Ui, playing: bool) -> egui::Response {
     let label = if playing {
         "     Pauza"
@@ -1780,6 +1865,45 @@ mod panel_geometry_tests {
     }
 
     #[test]
+    fn footer_status_does_not_overlap_button_at_large_fonts() {
+        for font_size in [14.0, 18.0, 24.0] {
+            for settings in [false, true] {
+                let ctx = egui::Context::default();
+                ctx.all_styles_mut(|style| {
+                    style.spacing.button_padding = egui::vec2(12.0, 8.0);
+                    for font in style.text_styles.values_mut() {
+                        font.size = font_size;
+                    }
+                });
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(400.0, 100.0),
+                            egui::Layout::bottom_up(egui::Align::Min),
+                            |ui| {
+                                panel_footer(ui, "Připraveno", settings, false);
+                            },
+                        );
+                    });
+                });
+                output.textures_delta.clear();
+                let (status, button) = ctx
+                    .data(|d| {
+                        d.get_temp::<(Option<egui::Rect>, egui::Rect)>(egui::Id::unique(
+                            "panel-footer-test-rects",
+                        ))
+                    })
+                    .unwrap();
+                let status = status.unwrap();
+                assert!(
+                    button.bottom() <= status.top(),
+                    "font {font_size}, settings {settings}: {button:?} {status:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn settings_cards_and_slider_fit_narrow_widths_with_contrasting_tracks() {
         for font_size in [14.0, 18.0, 24.0] {
             for width in [260.0, 400.0] {
@@ -1795,6 +1919,7 @@ mod panel_geometry_tests {
                     };
                     crate::theme::ThemeState::default().update(&ctx, &settings, false);
                     ctx.all_styles_mut(|style| {
+                        style.spacing.button_padding = egui::vec2(12.0, 8.0);
                         for font in style.text_styles.values_mut() {
                             font.size = font_size;
                         }
@@ -1829,6 +1954,8 @@ mod panel_geometry_tests {
                                         let measured = ui.painter().layout_no_wrap(text, egui::TextStyle::Monospace.resolve(ui.style()), ui.visuals().text_color()).size().x;
                                         assert!(field >= measured + 2.0 * ui.spacing().button_padding.x, "font {font_size}, width {width}, {label}: {field} < {measured}");
                                         settings_slider(ui, label, &mut value, range, unit, 0);
+                                        let (rail, number) = ui.ctx().data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::unique("settings-slider-test-rects"))).unwrap();
+                                        assert!((rail.center().y - number.center().y).abs() <= 1.0, "font {font_size}, width {width}, {label}: {rail:?} {number:?}");
                                     }
                                     observed = Some((
                                         available,

@@ -3996,6 +3996,9 @@ impl Drop for Viewer {
 }
 
 #[cfg(test)]
+mod visual_tests;
+
+#[cfg(test)]
 mod tests {
     #[test]
     fn panel_popup_is_raised_above_panel_and_gallery() {
