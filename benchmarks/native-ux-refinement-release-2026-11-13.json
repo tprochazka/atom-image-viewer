@@ -1,0 +1,66 @@
+{
+  "date": "2026-11-13",
+  "implementation_commits": [
+    "a5c793e",
+    "9cfae2b",
+    "4ccc0c3"
+  ],
+  "sha256": "3331437783F7B6057100D6976679C733D27C0AD824BADB52EAB5E5CDC74971D9",
+  "bytes": 17182720,
+  "deployment": {
+    "verified_at": "2026-11-13T11:04:50.6618561+01:00",
+    "build_package_installed_hashes_equal": true,
+    "stable_path": "%LOCALAPPDATA%/Programs/ATomSoft/ImageViewer/ATomImageViewer.exe",
+    "start_menu_target_matches": true,
+    "icon_groups": 2,
+    "graceful_close_only": true
+  },
+  "automated_checks": {
+    "full_suite_before_final_drawer_layout_fix": {
+      "passed": 200,
+      "failed": 0,
+      "ignored": 5
+    },
+    "clippy_all_targets_deny_warnings": true,
+    "diagnostic_features_compile": "passed before final TEMP ordering projection; final default suite and Clippy passed afterward",
+    "prepared_preview": "60/40 weights, requested Name ascending over persisted descending index; 16 next items match actual start; saved cursors and database bytes unchanged",
+    "side_panels": "geometry and foreground hit-test at 1280x820, 760x520, 1920x1080",
+    "folder_tree": "Final 6 tests passed: queued branches, pending rendering, privacy filtering, stale/rejected validation and actual address field bounds within top 100px of drawer",
+    "favorite_folders": "legacy defaults and serde round-trip independent of image favorites",
+    "profile_isolation": "ATOMIMAGEVIEWER_CONFIG_DIR points to a project-local test profile",
+    "prototype": "JavaScript syntax check and duplicate-ID check; no new browser visual acceptance"
+  },
+  "native_gui": {
+    "scope": "installed Windows release, synthetic images, isolated profile, 1280x820 window",
+    "observed": [
+      "Window header: app icon/title centered with folder/favorites/slideshow icons; fullscreen at right separated from settings/overflow; no duplicate slideshow action",
+      "Fullscreen button enters fullscreen; title/icon and caption controls disappear from accessibility tree; F11 restores window header",
+      "Opaque source cards with full-height left stripe, position progress and prominent Play/Start; no duplicate Done/Open-use action",
+      "Prepared weighted grid begins at highlighted Po spuštění, followed by +1, +2 etc; no seek to the old source-index position",
+      "Before Start: fixture index hashes unchanged and isolated profile still has zero cursor files",
+      "Gallery selection glow is visibly stronger and Ctrl+wheel hint is absent",
+      "Edge handle opens folder drawer; grid moves right; address/header stay at top and tree shows folder icons, branches and current selection",
+      "Current folder added to favorites; top star switches to favorites list; favorite folder persisted in isolated settings.json",
+      "Choosing child folder keeps parent hierarchy and updates gallery to its single image",
+      "Test viewer closed normally; computer-use runtime reset immediately"
+    ],
+    "preview_index_hashes_unchanged": true,
+    "preview_cursor_files_written": 0,
+    "favorite_folder_persisted": true
+  },
+  "implementation_notes": [
+    "Caption controls are custom egui widgets with Windows-style vector symbols, not native DWM widgets",
+    "Prepared grid uses read-only SQLite source connections and disk-backed TEMP ordering projections if recipe order differs",
+    "Only visible thumbnail windows and bounded scheduler pages are retained; scrolling extends the synthetic future",
+    "Folder favorites persist via the existing backed-up settings writer; path validation and tree listing run on a worker"
+  ],
+  "limitations": [
+    "No new latency, GPU smoothness, physical 4K/mixed-DPI or sleeping NAS measurements",
+    "Missing indexes are not scanned merely to display setup; Start or explicit scan may build them",
+    "TEMP sort of a differing index runs off the UI thread but still takes work proportional to index size",
+    "Folder branches are limited to the first 4096 inspected entries with a visible warning",
+    "Windows Snap Layout hover menu and native DWM caption integration are not implemented",
+    "No destructive native file operations or Windows Hello changes were exercised",
+    "Typed address entry and every source overflow action were not individually exercised in the native GUI pass"
+  ]
+}
