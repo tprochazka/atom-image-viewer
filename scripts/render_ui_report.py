@@ -1,0 +1,25 @@
+from pathlib import Path
+from PIL import Image
+from html import escape
+import argparse,json
+parser=argparse.ArgumentParser(description='Build an HTML preview of real offscreen egui renders.')
+parser.add_argument('--input',type=Path,default=Path('.local/settings-visual'))
+parser.add_argument('--output',type=Path,default=Path('.local/settings-visual/report'))
+args=parser.parse_args()
+src=args.input;out=args.output;out.mkdir(parents=True,exist_ok=True)
+cases=json.loads((src/'manifest.json').read_text(encoding='utf-8'))
+assert cases and all(c['inside'] for c in cases), 'Render cases must exist and fit their viewport'
+selected=[c for c in cases if (c['width']==1280 and c['font']==18 and c['dpi']==1 and c['ui_zoom']==1) or (c['width']==760 and c['font']==24 and c['category'] in [0,5,6]) or (c['dpi']==2 and c['category']==0)]
+labels=['Vzhled','Zobrazení','Pohyb','Soubory','Soukromí','Zkratky','Slideshow']
+items=[]
+for c in selected:
+    filename=Path(c['file']).with_suffix('.jpg').name
+    Image.open(src/c['file']).convert('RGB').save(out/filename,quality=92,subsampling=0,optimize=True)
+    caption=f"{labels[c['category']]} · {'tmavé' if c['dark'] else 'světlé'} · písmo {c['font']} · {c['width']}×{c['height']} · DPI {c['dpi']} · zoom {c['ui_zoom']}"
+    items.append(dict(file=filename,caption=caption))
+(out/'manifest.json').write_text(json.dumps({'all_cases':cases,'preview_cases':items,'scope':'Actual egui offscreen GPU rendering; synthetic background; no native window, no blur, no desktop input.'},ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+cards=''.join(f'<button class="card" data-i="{i}"><img src="{escape(c["file"])}" loading="lazy" alt="{escape(c["caption"])}"><span>{escape(c["caption"])}</span></button>' for i,c in enumerate(items))
+html='''<!doctype html><html lang="cs"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ATomImageViewer · vizuální přejímka nastavení</title><style>
+*{box-sizing:border-box}body{background:#10151d;color:#edf2fa;font:16px/1.5 system-ui;margin:0}main{max-width:1500px;margin:auto;padding:32px}h1{line-height:1.15}a{color:#8bd6e9}.note{border-left:3px solid #8bd6e9;padding:14px 20px;background:#1b2736}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:20px;margin-top:28px}.card{padding:0;overflow:hidden;background:#1b2430;color:inherit;border:1px solid #465367;border-radius:12px;text-align:left;cursor:zoom-in}.card img{width:100%;aspect-ratio:1.2;object-fit:cover;object-position:right top;display:block}.card span{display:block;padding:14px;font:14px/1.5 system-ui}dialog{width:96vw;max-width:1800px;background:#111820;color:inherit;border:1px solid #667384;border-radius:12px;padding:16px}dialog::backdrop{background:#000d}dialog img{display:block;max-width:100%;max-height:82vh;margin:auto;object-fit:contain}dialog header{display:flex;gap:12px;align-items:center;padding-bottom:14px}dialog p{flex:1;margin:0}dialog button{background:#29384b;color:white;border:0;border-radius:6px;padding:10px 18px;cursor:pointer}button:focus-visible,a:focus-visible{outline:3px solid #8bd6e9;outline-offset:3px}</style><main><a href="../../../analysys.html">← Analýza</a><h1>Vizuální přejímka nastavení</h1><p class="note">126 skutečných GPU renderů egui, 0 přesahů panelů. Bez vytvoření nativního okna a bez ovládání počítače. Zde jsou vybrané náhledy; úplná matice parametrů je v <a href="manifest.json">manifestu</a>. Světlý/tmavý motiv, šest kategorií a slideshow, písmo 14/18/24, 1280×820 a 760×520, DPI 1/1,5/2 a zoom 1,25.</p><p>Jde o skutečný kód panelů se syntetickým pozadím a vypnutým glass efektem. Snímky nepotvrzují nativní dialogy, fokus Windows ani fullscreen. JPG jsou úsporné náhledy; původní PNG vznikají lokálním testem. Kliknutí zvětší, šipky přepínají, Escape zavře.</p><div class="grid">'''+cards+'''</div></main><dialog><header><button id="prev" aria-label="Předchozí">←</button><p id="caption"></p><button id="next" aria-label="Další">→</button><button id="close">Zavřít</button></header><img id="detail" alt=""></dialog><script>const items='''+json.dumps(items,ensure_ascii=False)+''';const d=document.querySelector('dialog');const detail=document.getElementById('detail'),caption=document.getElementById('caption'),prev=document.getElementById('prev'),next=document.getElementById('next');let i=0;function show(n){i=(n+items.length)%items.length;detail.src=items[i].file;detail.alt=items[i].caption;caption.textContent=items[i].caption;if(!d.open)d.showModal()}document.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>show(+b.dataset.i));prev.onclick=()=>show(i-1);next.onclick=()=>show(i+1);document.getElementById('close').onclick=()=>d.close();d.addEventListener('keydown',e=>{if(e.key==='ArrowLeft'){e.preventDefault();show(i-1)}if(e.key==='ArrowRight'){e.preventDefault();show(i+1)}});</script></html>'''
+(out/'index.html').write_text(html.replace('126 skutečných', f'{len(cases)} skutečných'),encoding='utf-8')
+print(f'{len(selected)} previews from {len(cases)} cases: {out / 'index.html'}')
