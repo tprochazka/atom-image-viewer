@@ -14,6 +14,10 @@ pub mod crop_ui;
 pub mod deletion;
 #[cfg(all(feature = "gui", windows))]
 mod deletion_windows;
+#[cfg(feature = "gui")]
+mod favorite_verify;
+#[cfg(feature = "gui")]
+mod favorites_metadata;
 pub mod files;
 #[cfg(feature = "gui")]
 pub mod gallery;

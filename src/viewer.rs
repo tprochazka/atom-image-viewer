@@ -1205,7 +1205,9 @@ impl Viewer {
         }
     }
     fn gallery_expand(&mut self) {
-        if self.busy || self.gallery_dirty {
+        if (self.busy || self.gallery_dirty)
+            && self.gallery.context != crate::gallery::Context::Favorites
+        {
             self.gallery_open_pending = true;
             self.gallery.expanded = false;
             self.playing = false;
@@ -1299,7 +1301,18 @@ impl Viewer {
         match self.gallery.context {
             crate::gallery::Context::Favorites => {
                 self.collection_active = false;
-                self.command(Command::Favorites(self.config.favorites.clone()));
+                let Some(paths) = self.gallery.favorites_snapshot() else {
+                    return;
+                };
+                if !paths.contains(&item.path) {
+                    return;
+                }
+                self.command(Command::FavoritesAt(
+                    paths,
+                    item.path,
+                    self.config.favorites.clone(),
+                ));
+                return;
             }
             crate::gallery::Context::Slideshow
                 if prepared
@@ -1334,6 +1347,21 @@ impl Viewer {
         }
     }
     fn command(&mut self, c: Command) {
+        // Favorites replaces an in-memory path list and does not mutate a catalog.
+        if matches!(&c, Command::Favorites(..) | Command::FavoritesAt(..)) {
+            self.content_requested = true;
+            self.loading_started = Some(Instant::now());
+            self.planned_warning = None;
+            self.generation += 1;
+            self.busy = true;
+            self.gallery_dirty = false;
+            if self.library.tx.send((self.generation, c)).is_err() {
+                self.busy = false;
+                self.loading_started = None;
+                self.status = "Načítání knihovny není dostupné".into();
+            }
+            return;
+        }
         if matches!(
             &c,
             Command::Open(..)
@@ -4080,6 +4108,70 @@ mod visual_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn favorites_picker_invalidates_old_requests_and_locked_collapsed_opens_grid() {
+        for locked in [false, true] {
+            let ctx = egui::Context::default();
+            let temp = tempfile::tempdir().unwrap();
+            let settings = Settings::default();
+            let policy = Arc::new(RwLock::new(privacy::PrivacySnapshot {
+                folders: if locked {
+                    vec![temp.path().join("protected")]
+                } else {
+                    vec![]
+                },
+                unlocked: false,
+            }));
+            let media = media::Worker::start(policy.clone());
+            let mut viewer = Viewer::new_in_context(
+                ctx,
+                0,
+                String::new(),
+                None,
+                false,
+                settings,
+                policy,
+                media,
+                temp.path().join("settings.json"),
+            );
+            let (command_tx, commands) = std::sync::mpsc::channel();
+            let original_tx = std::mem::replace(&mut viewer.library.tx, command_tx);
+            let (reply_tx, replies) = std::sync::mpsc::channel();
+            let original_rx = std::mem::replace(&mut viewer.library.rx, replies);
+            viewer.gallery.expanded = !locked;
+            viewer.generation = 42;
+            viewer.photo_request = 17;
+            viewer.photo_in_flight = true;
+            viewer.busy = true;
+            viewer.gallery_dirty = true;
+            viewer.displayed_path = Some(temp.path().join("displayed.png"));
+            viewer.path = Some(temp.path().join("old-inflight.png"));
+            viewer.choose_collection(crate::gallery::Context::Favorites);
+            assert!(viewer.gallery.expanded);
+            assert!(viewer.gallery.context == crate::gallery::Context::Favorites);
+            assert_eq!(viewer.generation, 43);
+            assert_eq!(viewer.photo_request, 18);
+            assert!(!viewer.photo_in_flight && !viewer.busy && !viewer.gallery_dirty);
+            assert_eq!(viewer.path, viewer.displayed_path);
+            assert!(commands.try_recv().is_err());
+            if locked {
+                assert_eq!(viewer.status, "Vyberte oblíbenou fotografii");
+            }
+            let status = viewer.status.clone();
+            reply_tx
+                .send(crate::library::Reply {
+                    id: 42,
+                    result: Err("old library result".into()),
+                })
+                .unwrap();
+            viewer.drain();
+            assert_eq!(viewer.status, status);
+            assert_eq!(viewer.photo_request, 18);
+            viewer.library.tx = original_tx;
+            viewer.library.rx = original_rx;
+        }
+    }
+
     #[test]
     fn canceling_photo_request_clears_progress_without_returning_to_welcome() {
         let ctx = egui::Context::default();

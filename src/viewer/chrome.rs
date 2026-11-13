@@ -523,9 +523,39 @@ impl Viewer {
             }
             crate::gallery::Context::Favorites => {
                 self.collection_active = false;
-                self.command(Command::Favorites(self.config.favorites.clone()));
+                crate::favorites_metadata::refresh_async(
+                    self.config.favorites.clone(),
+                    self.policy.clone(),
+                );
+                let unlocked = self
+                    .policy
+                    .read()
+                    .is_ok_and(|p| p.unlocked || p.folders.is_empty());
+                let deferred_locked = !grid && !unlocked;
+                if !grid && unlocked {
+                    self.command(Command::Favorites(self.config.favorites.clone()));
+                } else {
+                    // Ignore old asynchronous library and photo results without clearing
+                    // the photo already on the canvas.
+                    self.generation = self.generation.wrapping_add(1);
+                    self.library
+                        .cancel
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                    self.photo_request = self.photo_request.wrapping_add(1);
+                    self.photo_in_flight = false;
+                    self.pending_prefetch.clear();
+                    self.path = self.displayed_path.clone();
+                    self.busy = false;
+                    self.gallery_dirty = false;
+                    self.loading_started = None;
+                    self.planned_navigation = None;
+                    self.gallery_open_pending = false;
+                    if deferred_locked {
+                        self.status = "Vyberte oblíbenou fotografii".into();
+                    }
+                }
                 self.gallery_reset(context);
-                self.gallery.expanded = grid;
+                self.gallery.expanded = grid || deferred_locked;
             }
             _ => {
                 self.collection_active = false;

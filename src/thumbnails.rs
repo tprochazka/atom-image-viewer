@@ -10,7 +10,7 @@ use std::{
 };
 
 const MAX_BATCH: usize = 512;
-// Each result is at most 512 × 512 × 4 bytes, so pixel storage is at most 64 MiB.
+// Each lane holds at most 64 MiB of pixel storage; the two queues are independent.
 const MAX_READY: usize = 64;
 const MAX_SIZE: u32 = 512;
 
@@ -23,12 +23,14 @@ pub struct Ready {
 }
 struct Batch {
     generation: u64,
+    epoch: u64,
     items: Vec<(PathBuf, u32)>,
 }
 impl Batch {
-    fn new(generation: u64, items: Vec<(PathBuf, u32)>) -> Self {
+    fn new(generation: u64, epoch: u64, items: Vec<(PathBuf, u32)>) -> Self {
         Self {
             generation,
+            epoch,
             items: items
                 .into_iter()
                 .take(MAX_BATCH)
@@ -39,9 +41,10 @@ impl Batch {
 }
 #[derive(Default)]
 struct State {
-    batch: Option<Batch>,
+    batches: [Option<Batch>; 2],
     generation: u64,
-    results: VecDeque<Ready>,
+    epoch: u64,
+    results: [VecDeque<Ready>; 2],
     stopped: bool,
 }
 pub struct Worker {
@@ -63,20 +66,40 @@ impl Worker {
     pub fn request(&mut self, generation: u64, items: Vec<(PathBuf, u32)>) {
         if !self.started && !items.is_empty() {
             self.started = true;
-            let shared = self.shared.clone();
-            let policy = self.policy.clone();
-            let ctx = self.ctx.clone();
-            thread::Builder::new()
-                .name("thumbnail-worker".into())
-                .spawn(move || run(shared, policy, ctx))
-                .expect("thumbnail worker creation failed");
+            for lane in 0..2 {
+                let shared = self.shared.clone();
+                let policy = self.policy.clone();
+                let ctx = self.ctx.clone();
+                thread::Builder::new()
+                    .name(
+                        if lane == 0 {
+                            "thumbnail-local"
+                        } else {
+                            "thumbnail-network"
+                        }
+                        .into(),
+                    )
+                    .spawn(move || run_lane(shared, policy, ctx, lane, is_network_path, load))
+                    .expect("thumbnail worker creation failed");
+            }
         }
         let (lock, wake) = &*self.shared;
         if let Ok(mut state) = lock.lock() {
             state.generation = generation;
-            state.results.clear();
-            state.batch = Some(Batch::new(generation, items));
-            wake.notify_one();
+            state.epoch = state.epoch.wrapping_add(1);
+            let epoch = state.epoch;
+            state.results.iter_mut().for_each(VecDeque::clear);
+            let mut lanes = [Vec::new(), Vec::new()];
+            for (path, size) in items.into_iter().take(MAX_BATCH) {
+                lanes[usize::from(is_network_path(&path))].push((path, size));
+            }
+            state.batches = [
+                (!lanes[0].is_empty())
+                    .then(|| Batch::new(generation, epoch, std::mem::take(&mut lanes[0]))),
+                (!lanes[1].is_empty())
+                    .then(|| Batch::new(generation, epoch, std::mem::take(&mut lanes[1]))),
+            ];
+            wake.notify_all();
         }
     }
     /// No filesystem access: discard a result if the policy changed since the worker checked it.
@@ -84,8 +107,10 @@ impl Worker {
         loop {
             let ready = {
                 let mut state = self.shared.0.lock().ok()?;
-                let ready = state.results.pop_front()?;
-                self.shared.1.notify_one();
+                let ready = state.results[0]
+                    .pop_front()
+                    .or_else(|| state.results[1].pop_front())?;
+                self.shared.1.notify_all();
                 ready
             };
             let current = self.policy.read().ok()?;
@@ -100,32 +125,44 @@ impl Drop for Worker {
     fn drop(&mut self) {
         if let Ok(mut s) = self.shared.0.lock() {
             s.stopped = true;
-            self.shared.1.notify_one();
+            self.shared.1.notify_all();
         }
     }
 }
-fn run(
+fn run_lane<C, L>(
     shared: Arc<(Mutex<State>, Condvar)>,
     policy: Arc<RwLock<PrivacySnapshot>>,
     ctx: egui::Context,
-) {
+    lane: usize,
+    classify: C,
+    loader: L,
+) where
+    C: Fn(&Path) -> bool + Send + Sync + 'static,
+    L: Fn(&Path, u32, bool, &RwLock<PrivacySnapshot>) -> anyhow::Result<ColorImage>
+        + Send
+        + Sync
+        + 'static,
+{
     #[cfg(windows)]
     let _apartment = shell::Apartment::new();
     loop {
         let batch = {
             let Ok(mut s) = shared.0.lock() else { return };
-            while s.batch.is_none() && !s.stopped {
+            while s.batches[lane].is_none() && !s.stopped {
                 let Ok(next) = shared.1.wait(s) else { return };
                 s = next;
             }
             if s.stopped {
                 return;
             }
-            s.batch.take().unwrap()
+            s.batches[lane].take().unwrap()
         };
         for (path, size) in batch.items {
             if shared.0.lock().map_or(true, |s| {
-                s.stopped || s.generation != batch.generation || s.batch.is_some()
+                s.stopped
+                    || s.generation != batch.generation
+                    || s.epoch != batch.epoch
+                    || s.batches[lane].is_some()
             }) {
                 break;
             }
@@ -140,7 +177,8 @@ fn run(
             let mut locked = snapshot.clone();
             locked.unlocked = false;
             let private_or_unknown = !locked.allows(&path);
-            let image = load(&path, size, private_or_unknown, &policy)
+            debug_assert_eq!(classify(&path), lane == 1);
+            let image = loader(&path, size, private_or_unknown, &policy)
                 .map(Arc::new)
                 .map_err(|e| e.to_string());
             let current = match policy.read() {
@@ -154,21 +192,30 @@ fn run(
                 continue;
             }
             let Ok(mut s) = shared.0.lock() else { return };
-            if s.stopped || s.generation != batch.generation || s.batch.is_some() {
+            if s.stopped
+                || s.generation != batch.generation
+                || s.epoch != batch.epoch
+                || s.batches[lane].is_some()
+            {
                 break;
             }
-            while s.results.len() >= MAX_READY
+            while s.results[lane].len() >= MAX_READY
                 && !s.stopped
                 && s.generation == batch.generation
-                && s.batch.is_none()
+                && s.epoch == batch.epoch
+                && s.batches[lane].is_none()
             {
                 let Ok(next) = shared.1.wait(s) else { return };
                 s = next;
             }
-            if s.stopped || s.generation != batch.generation || s.batch.is_some() {
+            if s.stopped
+                || s.generation != batch.generation
+                || s.epoch != batch.epoch
+                || s.batches[lane].is_some()
+            {
                 break;
             }
-            s.results.push_back(Ready {
+            s.results[lane].push_back(Ready {
                 generation: batch.generation,
                 path,
                 size,
@@ -178,6 +225,43 @@ fn run(
             drop(s);
             ctx.request_repaint();
         }
+    }
+}
+
+/// Classifies network locations without opening or probing the target filesystem.
+/// Unknown Windows drive types are treated as network so they cannot stall local work.
+pub(crate) fn is_network_path(path: &Path) -> bool {
+    let text = path.as_os_str().to_string_lossy();
+    // Canonicalized local Windows paths commonly use the verbatim prefix;
+    // verbatim UNC paths remain network paths.
+    let drive_path = text.strip_prefix(r"\\?\").unwrap_or(&text);
+    if drive_path
+        .as_bytes()
+        .get(..4)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"UNC\\"))
+    {
+        return true;
+    }
+    if drive_path == text && (text.starts_with("\\\\") || text.starts_with("//")) {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+        if drive_path.len() >= 2
+            && drive_path.as_bytes()[1] == b':'
+            && drive_path.as_bytes()[0].is_ascii_alphabetic()
+        {
+            let root = format!("{}:\\", &drive_path[..1]);
+            let wide: Vec<u16> = root.encode_utf16().chain(Some(0)).collect();
+            let kind = unsafe { GetDriveTypeW(windows::core::PCWSTR(wide.as_ptr())) };
+            return !matches!(kind, 2 | 3 | 5 | 6); // removable, fixed, CD-ROM, RAM disk
+        }
+        true
+    }
+    #[cfg(not(windows))]
+    {
+        false
     }
 }
 fn load(
@@ -368,11 +452,11 @@ mod tests {
         let items = (0..600)
             .map(|n| (PathBuf::from(n.to_string()), 999))
             .collect::<Vec<_>>();
-        let batch = Batch::new(2, items);
+        let batch = Batch::new(2, 0, items);
         assert_eq!(batch.items.len(), MAX_BATCH);
         assert!(batch.items.iter().all(|(_, size)| *size == 512));
         let old = policy.read().unwrap().clone();
-        worker.shared.0.lock().unwrap().results.push_back(Ready {
+        worker.shared.0.lock().unwrap().results[0].push_back(Ready {
             generation: 1,
             path: "private.jpg".into(),
             size: 1,
@@ -384,7 +468,7 @@ mod tests {
         });
         policy.write().unwrap().unlocked = true;
         assert!(worker.poll().is_none());
-        worker.shared.0.lock().unwrap().results.push_back(Ready {
+        worker.shared.0.lock().unwrap().results[0].push_back(Ready {
             generation: 1,
             path: "old.jpg".into(),
             size: 1,
@@ -480,6 +564,207 @@ mod tests {
             .is_err()
         );
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn verbatim_local_drive_is_not_classified_as_unc() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().canonicalize().unwrap();
+        assert!(!is_network_path(&local));
+        assert!(is_network_path(Path::new(r"\\?\UNC\fake\share\photo.jpg")));
+        assert!(is_network_path(Path::new(r"\\fake\share\photo.jpg")));
+    }
+
+    #[test]
+    fn blocked_network_lane_does_not_delay_local_thumbnail() {
+        use std::{
+            sync::mpsc,
+            time::{Duration, Instant},
+        };
+
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            folders: vec![],
+            unlocked: true,
+        }));
+        let shared = Arc::new((Mutex::new(State::default()), Condvar::new()));
+        {
+            let mut state = shared.0.lock().unwrap();
+            state.generation = 1;
+            state.batches = [
+                Some(Batch::new(1, 0, vec![("local-fake.png".into(), 8)])),
+                Some(Batch::new(
+                    1,
+                    0,
+                    vec![("nas://fake/share/image.png".into(), 8)],
+                )),
+            ];
+        }
+
+        let classify = |path: &Path| path.to_string_lossy().starts_with("nas://");
+        let (network_entered_tx, network_entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let release_rx = Arc::new(Mutex::new(release_rx));
+        let loaded = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
+        type TestLoader = dyn Fn(&Path, u32, bool, &RwLock<PrivacySnapshot>) -> anyhow::Result<ColorImage>
+            + Send
+            + Sync;
+        let loader: Arc<TestLoader> = Arc::new({
+            let release_rx = release_rx.clone();
+            let loaded = loaded.clone();
+            let network_entered_tx = network_entered_tx.clone();
+            move |path: &Path, _size: u32, _private: bool, _policy: &RwLock<PrivacySnapshot>| {
+                loaded.lock().unwrap().push(path.to_path_buf());
+                if path.to_string_lossy().starts_with("nas://") {
+                    network_entered_tx.send(()).unwrap();
+                    release_rx.lock().unwrap().recv().unwrap();
+                }
+                Ok(ColorImage::from_rgba_unmultiplied(
+                    [1, 1],
+                    &[10, 20, 30, 255],
+                ))
+            }
+        });
+        let local = {
+            let shared = shared.clone();
+            let policy = policy.clone();
+            let ctx = egui::Context::default();
+            let loader = loader.clone();
+            thread::spawn(move || {
+                run_lane(shared, policy, ctx, 0, classify, move |p, s, v, l| {
+                    loader(p, s, v, l)
+                })
+            })
+        };
+        let network = {
+            let shared = shared.clone();
+            let policy = policy.clone();
+            let ctx = egui::Context::default();
+            thread::spawn(move || {
+                run_lane(shared, policy, ctx, 1, classify, move |p, s, v, l| {
+                    loader(p, s, v, l)
+                })
+            })
+        };
+
+        network_entered_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("fake network loader did not block");
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let result = loop {
+            if let Some(result) = shared.0.lock().unwrap().results[0].pop_front() {
+                break result;
+            }
+            assert!(Instant::now() < deadline, "local lane waited for fake NAS");
+            thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(result.path, PathBuf::from("local-fake.png"));
+        assert!(result.image.is_ok());
+        let loaded = loaded.lock().unwrap();
+        assert_eq!(loaded.len(), 2);
+        assert!(loaded.contains(&PathBuf::from("local-fake.png")));
+        assert!(loaded.contains(&PathBuf::from("nas://fake/share/image.png")));
+        drop(loaded);
+
+        release_tx.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while shared.0.lock().unwrap().results[1].is_empty() {
+            assert!(
+                Instant::now() < deadline,
+                "fake network lane did not finish after release"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+        {
+            let mut state = shared.0.lock().unwrap();
+            state.stopped = true;
+            shared.1.notify_all();
+        }
+        local.join().unwrap();
+        network.join().unwrap();
+    }
+    #[test]
+    fn empty_replacement_cancels_blocked_network_batch_at_same_generation() {
+        use std::{sync::mpsc, time::Duration};
+
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            folders: vec![],
+            unlocked: true,
+        }));
+        let mut worker = Worker::new(egui::Context::default(), policy.clone());
+        worker.started = true; // The test supplies its own lane workers and fake loader.
+        let shared = worker.shared.clone();
+        {
+            let mut state = shared.0.lock().unwrap();
+            state.generation = 7;
+            state.epoch = 1;
+            state.batches = [
+                Some(Batch::new(7, 1, vec![("local".into(), 8)])),
+                Some(Batch::new(
+                    7,
+                    1,
+                    vec![("network-first".into(), 8), ("network-next".into(), 8)],
+                )),
+            ];
+        }
+        let classify = |path: &Path| path.to_string_lossy().starts_with("network");
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let (loaded_tx, loaded_rx) = mpsc::channel();
+        let release_rx = Arc::new(Mutex::new(release_rx));
+        let mut threads = Vec::new();
+        for lane in 0..2 {
+            let shared = shared.clone();
+            let policy = policy.clone();
+            let entered_tx = entered_tx.clone();
+            let loaded_tx = loaded_tx.clone();
+            let release_rx = release_rx.clone();
+            threads.push(thread::spawn(move || {
+                run_lane(
+                    shared,
+                    policy,
+                    egui::Context::default(),
+                    lane,
+                    classify,
+                    move |path, _, _, _| {
+                        loaded_tx.send(path.to_path_buf()).unwrap();
+                        if path == Path::new("network-first") {
+                            entered_tx.send(()).unwrap();
+                            release_rx.lock().unwrap().recv().unwrap();
+                        }
+                        Ok(ColorImage::from_rgba_unmultiplied([1, 1], &[1, 2, 3, 255]))
+                    },
+                );
+            }));
+        }
+        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let first = loaded_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let second = loaded_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(
+            [first, second].contains(&PathBuf::from("local")),
+            "local lane was blocked"
+        );
+        worker.request(7, vec![]);
+        release_tx.send(()).unwrap();
+        // Give the worker an opportunity to publish or continue obsolete work before shutdown.
+        assert!(
+            loaded_rx.recv_timeout(Duration::from_millis(300)).is_err(),
+            "obsolete network work continued"
+        );
+        assert!(
+            shared
+                .0
+                .lock()
+                .unwrap()
+                .results
+                .iter()
+                .all(VecDeque::is_empty)
+        );
+        drop(worker);
+        for thread in threads {
+            thread.join().unwrap();
+        }
+    }
+
     #[test]
     fn full_queue_backpressure_unblocks_for_cancel_and_drop() {
         use std::time::{Duration, Instant};
@@ -496,7 +781,7 @@ mod tests {
         let shared = worker.shared.clone();
         worker.request(1, (0..(MAX_READY + 5)).map(|_| (path.clone(), 8)).collect());
         let deadline = Instant::now() + Duration::from_secs(20);
-        while shared.0.lock().unwrap().results.len() < MAX_READY {
+        while shared.0.lock().unwrap().results[0].len() < MAX_READY {
             assert!(Instant::now() < deadline, "worker did not fill queue");
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -514,7 +799,7 @@ mod tests {
         assert_eq!(result.generation, 2);
         assert!(result.image.is_ok());
         worker.request(3, (0..(MAX_READY + 5)).map(|_| (path.clone(), 8)).collect());
-        while shared.0.lock().unwrap().results.len() < MAX_READY {
+        while shared.0.lock().unwrap().results[0].len() < MAX_READY {
             assert!(Instant::now() < deadline, "worker did not fill queue again");
             std::thread::sleep(Duration::from_millis(5));
         }

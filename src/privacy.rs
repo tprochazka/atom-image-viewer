@@ -112,16 +112,20 @@ fn is_under(path: &Path, root: &Path) -> bool {
 
 impl PrivacySnapshot {
     pub fn allows(&self, path: &Path) -> bool {
+        self.check(path).unwrap_or(false)
+    }
+
+    pub(crate) fn check(&self, path: &Path) -> io::Result<bool> {
         if self.unlocked || self.folders.is_empty() {
-            return true;
+            return Ok(true);
         }
-        let Ok(path) = resolve(path) else {
-            return false;
-        };
-        self.folders.iter().all(|root| {
-            root.canonicalize()
-                .is_ok_and(|root| !is_under(&path, &root))
-        })
+        let path = resolve(path)?;
+        for root in &self.folders {
+            if is_under(&path, &root.canonicalize()?) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 }
 

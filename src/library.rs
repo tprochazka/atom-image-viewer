@@ -132,6 +132,7 @@ pub enum Command {
     },
     ResetSource(PathBuf),
     Favorites(Vec<PathBuf>),
+    FavoritesAt(Vec<PathBuf>, PathBuf, Vec<PathBuf>),
     Step(i64),
     StepPlaybackGrid {
         version: u64,
@@ -537,10 +538,16 @@ impl Session {
             .filter(|p| allowed(policy, p)))
         };
         let path = get(pos)?;
-        let next = [pos.saturating_add(1), pos.saturating_sub(1)]
-            .into_iter()
-            .filter_map(|i| get(i).ok().flatten())
-            .collect();
+        // Favorites may contain offline paths. Do not synchronously resolve
+        // adjacent items merely to prefetch the selected photo.
+        let next = if root.as_os_str().is_empty() {
+            vec![]
+        } else {
+            [pos.saturating_add(1), pos.saturating_sub(1)]
+                .into_iter()
+                .filter_map(|i| get(i).ok().flatten())
+                .collect()
+        };
         Ok(View {
             playback_warning: None,
             source_progress: match self {
@@ -1486,29 +1493,37 @@ impl Worker {
                                 session = Session::Folder { root, entries, pos };
                             }
                             Command::Favorites(paths) => {
-                                let mut entries = vec![];
-                                for path in paths {
-                                    if allowed(&policy, &path) && path.is_file() {
-                                        let meta = std::fs::metadata(&path)?;
-                                        entries.push(Entry {
-                                            name: path
-                                                .file_name()
-                                                .unwrap_or_default()
-                                                .to_string_lossy()
-                                                .to_lowercase(),
-                                            modified: seconds(meta.modified()),
-                                            created: seconds(meta.created()),
-                                            exif: None,
-                                            size: meta.len(),
-                                            path,
-                                        });
+                                let cached = crate::favorites_metadata::snapshot(&paths, &policy);
+                                let entries = paths.into_iter().map(|path| {
+                                    let meta = cached.get(&path).cloned().unwrap_or_default();
+                                    Entry {
+                                        name: path.file_name().unwrap_or_default().to_string_lossy().to_lowercase(),
+                                        modified: meta.modified,
+                                        created: meta.created,
+                                        exif: None,
+                                        size: meta.size,
+                                        path,
                                     }
-                                }
-                                session = Session::Folder {
-                                    root: PathBuf::new(),
-                                    entries,
-                                    pos: 0,
-                                };
+                                }).collect();
+                                session = Session::Folder { root: PathBuf::new(), entries, pos: 0 };
+                            }
+                            Command::FavoritesAt(paths, target, all_favorites) => {
+                                let target = Some(target);
+                                let cached = crate::favorites_metadata::snapshot(&all_favorites, &policy);
+                                let entries: Vec<Entry> = paths.into_iter().map(|path| {
+                                    let meta = cached.get(&path).cloned().unwrap_or_default();
+                                    Entry {
+                                        name: path.file_name().unwrap_or_default().to_string_lossy().to_lowercase(),
+                                        modified: meta.modified,
+                                        created: meta.created,
+                                        exif: None,
+                                        size: meta.size,
+                                        path,
+                                    }
+                                }).collect();
+                                let pos = target.as_ref().and_then(|p| entries.iter().position(|e: &Entry| &e.path == p)).ok_or_else(|| anyhow::anyhow!("Položka již není v oblíbených"))?;
+                                anyhow::ensure!(allowed(&policy, target.as_ref().unwrap()) && target.as_ref().unwrap().is_file(), "Položka je zamčená nebo nedostupná");
+                                session = Session::Folder { root: PathBuf::new(), entries, pos };
                             }
                             Command::Catalog {
                                 root,

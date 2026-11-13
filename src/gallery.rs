@@ -15,6 +15,7 @@ const TEXTURE_BUDGET: usize = 96 * 1024 * 1024;
 pub enum Source {
     Paths(Arc<Vec<PathBuf>>),
     Favorites(Arc<Vec<PathBuf>>),
+    VerifiedFavorites(Arc<Vec<PathBuf>>),
     Catalogs(Vec<PathBuf>),
     Prepared(Vec<crate::settings::SlideshowSource>),
     Playback {
@@ -70,7 +71,7 @@ fn allowed(policy: &RwLock<PrivacySnapshot>, path: &std::path::Path) -> bool {
     policy.read().is_ok_and(|p| p.allows(path))
 }
 enum OpenSource {
-    Paths(Arc<Vec<PathBuf>>),
+    Paths(Arc<Vec<PathBuf>>, bool),
     Catalogs(Vec<(PathBuf, Catalog)>),
     Prepared {
         mix: crate::slideshow::MixedSlideshow,
@@ -102,27 +103,17 @@ impl OpenGallery {
                 total = PAGE_SIZE;
                 OpenSource::Prepared { mix, planner }
             }
-            Source::Paths(paths) | Source::Favorites(paths) => {
-                let filtered;
-                let paths = if matches!(r.source, Source::Favorites(_)) {
-                    filtered = Arc::new(
-                        paths
-                            .iter()
-                            .filter(|path| allowed(policy, path) && path.is_file())
-                            .cloned()
-                            .collect::<Vec<_>>(),
-                    );
-                    &filtered
-                } else {
-                    paths
-                };
+            Source::Paths(paths) | Source::Favorites(paths) | Source::VerifiedFavorites(paths) => {
                 total = paths.len() as u64;
                 current = r
                     .current
                     .as_ref()
                     .and_then(|p| paths.iter().position(|v| v == p))
                     .map(|v| v as u64);
-                OpenSource::Paths(paths.clone())
+                OpenSource::Paths(
+                    paths.clone(),
+                    matches!(r.source, Source::VerifiedFavorites(_)),
+                )
             }
             Source::Playback { snapshot, version } => {
                 total = snapshot.photos.len() as u64;
@@ -175,7 +166,7 @@ impl OpenGallery {
             OpenSource::Prepared { .. } => {
                 self.current = Some(0);
             }
-            OpenSource::Paths(paths) => {
+            OpenSource::Paths(paths, _) => {
                 self.current = paths.iter().position(|p| p == path).map(|n| n as u64)
             }
             OpenSource::Playback { snapshot, .. } => {
@@ -257,10 +248,10 @@ impl OpenGallery {
         };
         match &self.source {
             OpenSource::Prepared { .. } => unreachable!(),
-            OpenSource::Paths(paths) => {
+            OpenSource::Paths(paths, verified) => {
                 for i in start..end {
                     let path = &paths[i as usize];
-                    if allowed(policy, path) {
+                    if *verified || allowed(policy, path) {
                         page.items.push(Item {
                             index: i,
                             path: path.clone(),
@@ -514,6 +505,14 @@ fn card_glow(rect: egui::Rect, alpha: f32) -> egui::Shape {
     egui::Shape::mesh(mesh)
 }
 
+struct FavoritePending {
+    paths: Arc<Vec<PathBuf>>,
+    allowed: Vec<bool>,
+    remaining: usize,
+    token: u64,
+    policy: (bool, Vec<PathBuf>),
+}
+
 pub struct State {
     folder_tree: Option<crate::folder_tree::FolderTree>,
     folder_drag_start: Option<f32>,
@@ -536,6 +535,8 @@ pub struct State {
     pub source: Option<Source>,
     worker: Option<Worker>,
     thumbnails: Option<crate::thumbnails::Worker>,
+    favorite_verifier: Option<crate::favorite_verify::Verifier>,
+    favorite_pending: Option<FavoritePending>,
     page: Option<Page>,
     requested: Option<(u64, u64)>,
     tombstones: std::collections::HashSet<PathBuf>,
@@ -678,6 +679,8 @@ impl Default for State {
             source: None,
             worker: None,
             thumbnails: None,
+            favorite_verifier: None,
+            favorite_pending: None,
             page: None,
             requested: None,
             tombstones: Default::default(),
@@ -748,6 +751,10 @@ impl State {
     }
     pub fn invalidate_release(&mut self) -> mpsc::Receiver<()> {
         self.generation = self.generation.wrapping_add(1);
+        if let Some(verifier) = &self.favorite_verifier {
+            verifier.cancel();
+        }
+        self.favorite_pending = None;
         self.page = None;
         self.hidden_grid_indices.clear();
         self.source = None;
@@ -1043,6 +1050,18 @@ impl State {
             self.recenter_current = true;
         }
     }
+    pub fn favorites_snapshot(&self) -> Option<Vec<PathBuf>> {
+        match &self.source {
+            Some(Source::Favorites(paths) | Source::VerifiedFavorites(paths)) => Some(
+                paths
+                    .iter()
+                    .filter(|p| !self.tombstones.contains(*p))
+                    .cloned()
+                    .collect(),
+            ),
+            _ => None,
+        }
+    }
     pub fn set_source(&mut self, source: Source) {
         if matches!(source, Source::Prepared(_)) {
             self.virtual_origin = PAGE_SIZE;
@@ -1087,6 +1106,66 @@ impl State {
         if self.requested == Some(request) {
             return;
         }
+        // Favorites already have an in-memory ordered snapshot. Serving it here
+        // keeps a previous, uninterruptible catalog request from delaying the grid.
+        let is_favorites = matches!(source, Source::Favorites(_) | Source::VerifiedFavorites(_));
+        let policy_guard = policy.read().ok();
+        let immediate = match (&source, policy_guard.as_ref()) {
+            (Source::Favorites(paths), Some(p)) if p.unlocked || p.folders.is_empty() => {
+                Some(paths.clone())
+            }
+            (Source::VerifiedFavorites(paths), Some(p))
+                if self
+                    .favorite_pending
+                    .as_ref()
+                    .is_some_and(|v| (p.unlocked, &p.folders) == (v.policy.0, &v.policy.1)) =>
+            {
+                Some(paths.clone())
+            }
+            _ => None,
+        };
+        if let Some(paths) = immediate {
+            self.revision = self.revision.wrapping_add(1);
+            let total = paths.len() as u64;
+            let current = current
+                .as_ref()
+                .and_then(|p| paths.iter().position(|v| v == p))
+                .map(|n| n as u64);
+            let end = request.0.saturating_add(PAGE_SIZE * request.1).min(total);
+            let items = (request.0..end)
+                .filter_map(|i| {
+                    let path = &paths[i as usize];
+                    (!self.tombstones.contains(path)).then(|| Item {
+                        index: i,
+                        path: path.clone(),
+                        root: None,
+                        source_position: i,
+                        playback: None,
+                    })
+                })
+                .collect();
+            self.page = Some(Page {
+                generation: self.generation,
+                start: request.0,
+                total,
+                current,
+                items,
+                unavailable: 0,
+            });
+            if self.recenter_current && current.is_some() {
+                self.selection = current;
+                self.center = true;
+                self.recenter_current = false;
+            } else if self.selection.is_none() {
+                self.selection = current.or((total > 0).then_some(0));
+            }
+            self.requested = Some(request);
+            return;
+        }
+        if is_favorites {
+            return;
+        }
+        drop(policy_guard);
         let worker = self
             .worker
             .get_or_insert_with(|| Worker::new(ctx.clone(), policy.clone()));
@@ -1516,6 +1595,82 @@ impl State {
             bounds.max,
         )
     }
+    fn advance_favorites_verification(
+        &mut self,
+        ctx: &egui::Context,
+        policy: &Arc<RwLock<PrivacySnapshot>>,
+    ) {
+        // A locked collection is published only after canonical privacy checks.
+        // Checks run in independent lanes, so a sleeping network path cannot stall local checks.
+        if let Some(Source::Favorites(paths)) = &self.source
+            && let Ok(snapshot) = policy.read().map(|p| p.clone())
+            && !snapshot.unlocked
+            && !snapshot.folders.is_empty()
+            && self.favorite_pending.is_none()
+        {
+            let paths = paths.clone();
+            let verifier = self
+                .favorite_verifier
+                .get_or_insert_with(|| crate::favorite_verify::Verifier::new(ctx.clone()));
+            let token = verifier.start(&paths, snapshot.clone());
+            self.favorite_pending = Some(FavoritePending {
+                allowed: vec![false; paths.len()],
+                remaining: paths.len(),
+                paths,
+                token,
+                policy: (snapshot.unlocked, snapshot.folders),
+            });
+            self.source = Some(Source::VerifiedFavorites(Arc::new(vec![])));
+            self.requested = None;
+        }
+        let mut changed = false;
+        if let (Some(verifier), Some(pending)) =
+            (&self.favorite_verifier, &mut self.favorite_pending)
+        {
+            while let Ok(reply) = verifier.rx.try_recv() {
+                if reply.token == pending.token
+                    && policy.read().is_ok_and(|p| {
+                        (p.unlocked, &p.folders) == (pending.policy.0, &pending.policy.1)
+                    })
+                    && reply.index < pending.allowed.len()
+                    && let Some(allowed) = reply.allowed
+                {
+                    pending.remaining = pending.remaining.saturating_sub(1);
+                    if allowed {
+                        pending.allowed[reply.index] = true;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if changed {
+            let selected = self
+                .page
+                .as_ref()
+                .and_then(|p| p.items.iter().find(|i| Some(i.index) == self.selection))
+                .map(|i| i.path.clone());
+            let pending = self.favorite_pending.as_ref().unwrap();
+            let paths: Vec<_> = pending
+                .paths
+                .iter()
+                .zip(&pending.allowed)
+                .filter(|(_, allowed)| **allowed)
+                .map(|(path, _)| path.clone())
+                .collect();
+            self.selection = selected
+                .as_ref()
+                .and_then(|p| paths.iter().position(|x| x == p))
+                .map(|i| i as u64);
+            self.generation = self.generation.wrapping_add(1);
+            self.source = Some(Source::VerifiedFavorites(Arc::new(paths)));
+            self.page = None;
+            self.requested = None;
+            self.thumb_batch.clear();
+            if let Some(t) = &mut self.thumbnails {
+                t.request(self.generation, vec![]);
+            }
+        }
+    }
     #[allow(clippy::too_many_arguments)] // Explicit viewport and presentation controls share one bounded renderer.
     pub fn show(
         &mut self,
@@ -1527,6 +1682,7 @@ impl State {
         bounds: egui::Rect,
         glass_panels: bool,
     ) -> (Option<Item>, Option<Context>) {
+        self.advance_favorites_verification(ctx, policy);
         self.poll(ctx, policy);
         if self.was_expanded && !self.expanded {
             self.restore_collapsed_selection(current.as_ref());
@@ -1649,6 +1805,9 @@ impl State {
                                 }
                             }
                             if prepared { ui.label("Pořadí po spuštění · náhled bez změny pozic"); }
+                            if self.favorite_pending.as_ref().is_some_and(|p| p.remaining > 0) {
+                                ui.label("Část oblíbených čeká na ověření soukromí…");
+                            }
                             if let Some(page) = &self.page {
                                 // Keep the status row's height; its count is painted closer to the cards.
                                 ui.set_min_height(ui.text_style_height(&egui::TextStyle::Body));
@@ -2932,31 +3091,90 @@ mod tests {
         assert!(opened.page(&req, &policy).unwrap().items.is_empty());
     }
     #[test]
-    fn favorites_count_and_positions_exclude_locked_and_missing_files() {
-        let dir = tempfile::tempdir().unwrap();
-        let private = dir.path().join("private");
-        std::fs::create_dir(&private).unwrap();
-        let visible = dir.path().join("visible.jpg");
-        let hidden = private.join("hidden.jpg");
-        std::fs::write(&visible, b"fixture").unwrap();
-        std::fs::write(&hidden, b"fixture").unwrap();
-        let paths = Arc::new(vec![
-            hidden,
-            visible.clone(),
-            dir.path().join("missing.jpg"),
-        ]);
+    fn locked_favorites_publish_local_page_while_network_verification_is_blocked() {
+        use std::time::Duration;
+        let ctx = egui::Context::default();
+        let (started_tx, started_rx) = mpsc::channel();
+        let (wake_tx, wake_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let release_rx = std::sync::Mutex::new(release_rx);
+        let verifier = crate::favorite_verify::Verifier::with_check(
+            Arc::new(move |_, path| {
+                if path.to_string_lossy().contains("blocked.jpg") {
+                    started_tx.send(()).unwrap();
+                    release_rx.lock().unwrap().recv().unwrap();
+                }
+                Some(true)
+            }),
+            Arc::new(move || {
+                let _ = wake_tx.send(());
+            }),
+        );
+        let local = PathBuf::from(r"C:\local.jpg");
+        let remote = PathBuf::from(r"\\fake-server\share\blocked.jpg");
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            folders: vec![PathBuf::from("protected")],
+            unlocked: false,
+        }));
+        let mut state = State {
+            source: Some(Source::Favorites(Arc::new(vec![
+                remote.clone(),
+                local.clone(),
+            ]))),
+            favorite_verifier: Some(verifier),
+            ..Default::default()
+        };
+        state.advance_favorites_verification(&ctx, &policy);
+        started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        wake_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        state.advance_favorites_verification(&ctx, &policy);
+        // A previous gallery worker can be stuck in an unrelated NAS request.
+        // No consumer exists for this channel, so a page must be served locally.
+        let (tx, _blocked_worker) = mpsc::channel();
+        let (_unused_reply, rx) = mpsc::channel();
+        state.worker = Some(Worker { tx, rx });
+        state.fetch(&ctx, &policy, 0, 1, Some(local.clone()));
+        let page = state
+            .page
+            .take()
+            .expect("local page while worker is blocked");
+        assert_eq!(
+            page.items.iter().map(|i| &i.path).collect::<Vec<_>>(),
+            vec![&local]
+        );
+        assert_eq!((page.total, page.current), (1, Some(0)));
+        assert_eq!(state.favorite_pending.as_ref().unwrap().remaining, 1);
+        state.selection = Some(0);
+        state.page = Some(page);
+        release_tx.send(()).unwrap();
+        wake_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        state.advance_favorites_verification(&ctx, &policy);
+        assert_eq!(state.selection, Some(1));
+        assert_eq!(
+            state.favorites_snapshot().unwrap(),
+            vec![remote.clone(), local.clone()]
+        );
+        state.stage_deleted(&local);
+        assert_eq!(state.favorites_snapshot().unwrap(), vec![remote]);
+    }
+
+    #[test]
+    fn unlocked_favorites_page_preserves_offline_paths_and_order_without_io() {
+        let network = PathBuf::from(r"\\fake-server\share\asleep.jpg");
+        let local = PathBuf::from("local.jpg");
+        let paths = Arc::new(vec![network.clone(), local.clone()]);
         let policy = RwLock::new(PrivacySnapshot {
-            folders: vec![private],
+            folders: vec![],
             unlocked: false,
         });
-        let req = request(Source::Favorites(paths), Some(visible.clone()), 0, 1);
+        let req = request(Source::Favorites(paths), Some(local.clone()), 0, 1);
         let mut opened = OpenGallery::open(&req, &policy).unwrap();
         let page = opened.page(&req, &policy).unwrap();
+        assert_eq!(page.current, Some(1));
         assert_eq!(
-            (page.total, page.current, page.items.len()),
-            (1, Some(0), 1)
+            page.items.iter().map(|i| &i.path).collect::<Vec<_>>(),
+            vec![&network, &local]
         );
-        assert_eq!(page.items[0].path, visible);
     }
     #[test]
     fn four_k_grid_keeps_all_visible_cells_in_the_bounded_thumbnail_batch() {
