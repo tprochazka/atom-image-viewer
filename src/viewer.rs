@@ -90,11 +90,20 @@ struct Feedback {
     backdrop: Option<PreviousFrame>,
 }
 struct ImageTransition {
-    started: Instant,
+    // Register/upload the texture in a black frame before starting the reveal.
+    // Otherwise first-frame renderer work can consume the entire animation.
+    started: Option<Instant>,
+    queued_frame: u64,
     style: TransitionStyle,
     opening: bool,
     direction: i32,
     previous: Option<PreviousFrame>,
+}
+impl ImageTransition {
+    fn elapsed(&self) -> Duration {
+        self.started
+            .map_or(Duration::ZERO, |started| started.elapsed())
+    }
 }
 struct RotationAnimation {
     frame: PreviousFrame,
@@ -682,10 +691,16 @@ impl Viewer {
         self.transition = None;
     }
     fn tick_transition(&mut self) {
+        if let Some(transition) = &mut self.transition
+            && transition.started.is_none()
+            && self.ctx.cumulative_frame_nr() > transition.queued_frame
+        {
+            transition.started = Some(Instant::now());
+        }
         if let Some(transition) = &self.transition {
             if self.config.reduce_motion
                 || motion::elapsed_progress(
-                    transition.started.elapsed(),
+                    transition.elapsed(),
                     u64::from(self.config.transition_ms.clamp(100, 1000)),
                 ) >= 1.0
             {
@@ -973,7 +988,7 @@ impl Viewer {
                     motion::sample(
                         t.style,
                         motion::elapsed_progress(
-                            t.started.elapsed(),
+                            t.elapsed(),
                             u64::from(self.config.transition_ms.clamp(100, 1000)),
                         ),
                         t.direction,
@@ -1105,7 +1120,7 @@ impl Viewer {
                 motion::sample(
                     t.style,
                     motion::elapsed_progress(
-                        t.started.elapsed(),
+                        t.elapsed(),
                         u64::from(self.config.transition_ms.clamp(100, 1000)),
                     ),
                     t.direction,
@@ -2821,7 +2836,8 @@ impl Viewer {
                             self.config.transition_style != TransitionStyle::None
                         };
                     self.transition = animate.then(|| ImageTransition {
-                        started: Instant::now(),
+                        started: None,
+                        queued_frame: self.ctx.cumulative_frame_nr(),
                         style: self.config.transition_style,
                         opening,
                         direction: self.navigation_direction,
@@ -4234,6 +4250,51 @@ mod tests {
         viewer.photo = Some(photo);
         viewer.path = Some(path.clone());
         viewer.displayed_path = Some(path);
+    }
+
+    #[test]
+    fn opening_clock_waits_for_texture_registration_frame() {
+        let (temp, mut viewer, commands, ready) = quality_fixture();
+        viewer.config.animate_opening = true;
+        viewer.config.reduce_motion = false;
+        viewer.config.transition_ms = 100;
+        viewer.request(temp.path().join("first.jpg"), vec![]);
+        let media::Command::Load(request) = commands.try_recv().unwrap() else {
+            panic!("expected image request");
+        };
+        ready
+            .send(media::Ready {
+                id: request.id,
+                path: request.path,
+                photo: Ok(fixture_photo(false)),
+            })
+            .unwrap();
+        viewer.drain();
+        // Model renderer/first-frame preparation taking longer than the effect.
+        // The opening must still be pending when no frame has been submitted.
+        std::thread::sleep(Duration::from_millis(150));
+        viewer.tick_transition();
+        let transition = viewer.transition.as_ref().expect("opening animation");
+        assert!(transition.started.is_none());
+        assert_eq!(transition.elapsed(), Duration::ZERO);
+        let sample = motion::sample(transition.style, 0.0, 1, true, false);
+        assert_eq!(sample.new_alpha, 0.0, "upload frame must be black");
+        assert!(sample.new_scale < 1.0);
+        let mut output = viewer.ctx.run_ui(egui::RawInput::default(), |_| {});
+        output.textures_delta.clear();
+        viewer.tick_transition();
+        let transition = viewer.transition.as_mut().unwrap();
+        assert!(
+            transition.started.is_some(),
+            "start after registration frame"
+        );
+        transition.started = Some(Instant::now() - Duration::from_millis(125));
+        let progress = motion::elapsed_progress(transition.elapsed(), 250);
+        let sample = motion::sample(transition.style, progress, 1, true, false);
+        assert!(sample.new_alpha > 0.4 && sample.new_alpha < 0.7);
+        transition.started = Some(Instant::now() - Duration::from_secs(1));
+        viewer.tick_transition();
+        assert!(viewer.transition.is_none());
     }
 
     #[test]

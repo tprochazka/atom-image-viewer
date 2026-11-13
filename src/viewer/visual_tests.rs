@@ -808,3 +808,97 @@ fn render_gallery_with_drawer_offscreen() {
         assert!(glow, "focused card glow missing");
     }
 }
+
+#[test]
+#[ignore = "offscreen GPU checks opening fade against black"]
+fn render_opening_fade_stages_offscreen() {
+    let out = std::env::var_os("ATOMIMAGEVIEWER_VISUAL_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(".local/opening-fade"));
+    std::fs::create_dir_all(&out).unwrap();
+    let mut config = WgpuConfiguration::default();
+    let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup else {
+        unreachable!()
+    };
+    setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    let WgpuSetup::CreateNew(copy) = config.wgpu_setup.clone() else {
+        unreachable!()
+    };
+    let instance = wgpu::Instance::new(copy.instance_descriptor);
+    let renderer = pollster::block_on(RenderState::create(
+        &config,
+        &instance,
+        None,
+        RendererOptions::default(),
+    ))
+    .unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let settings = Settings {
+        reduce_motion: false,
+        transition_ms: 250,
+        ..Default::default()
+    };
+    let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
+    let media = media::Worker::start(policy.clone());
+    let mut app = Viewer::new_in_context(
+        ctx.clone(),
+        0,
+        String::new(),
+        None,
+        false,
+        settings,
+        policy,
+        media,
+        temp.path().join("settings.json"),
+    );
+    let pixels = Arc::new(egui::ColorImage::new([2, 2], vec![Color32::WHITE; 4]));
+    app.texture =
+        Some(ctx.load_texture("fade-proof", pixels.clone(), egui::TextureOptions::LINEAR));
+    app.displayed_path = Some(temp.path().join("synthetic.jpg"));
+    app.photo = Some(Arc::new(media::Photo {
+        pixels,
+        reduced_preview: false,
+        original: [800, 600],
+        source_original: [800, 600],
+        source_orientation: 1,
+        source_identity: crate::crop::SourceIdentity {
+            len: 0,
+            modified_ns: None,
+        },
+        applied_crop: None,
+        sidecar_warning: None,
+        sidecar_present: false,
+        metadata: Default::default(),
+        elapsed_ms: 0.0,
+    }));
+    let mut values = Vec::new();
+    for (label, elapsed) in [
+        ("upload-black", None),
+        ("fade-middle", Some(125)),
+        ("fade-finished", Some(250)),
+    ] {
+        let path = out.join(format!("opening-{label}.png"));
+        render_visual_frame(&ctx, &renderer, 400, 300, &path, |ctx, ui| {
+            app.transition = Some(ImageTransition {
+                started: elapsed.map(|ms| Instant::now() - Duration::from_millis(ms)),
+                queued_frame: ctx.cumulative_frame_nr(),
+                style: TransitionStyle::FadeZoom,
+                opening: true,
+                direction: 1,
+                previous: None,
+            });
+            ui.painter()
+                .rect_filled(ctx.content_rect(), 0, Color32::BLACK);
+            app.paint_photo(ui, ctx.content_rect());
+        });
+        let image = image::open(path).unwrap().into_rgba8();
+        values.push(image.get_pixel(200, 150)[0]);
+    }
+    assert_eq!(values[0], 0, "texture registration frame is black");
+    assert!(
+        values[1] > 30 && values[1] < 230,
+        "intermediate fade: {values:?}"
+    );
+    assert_eq!(values[2], 255);
+}

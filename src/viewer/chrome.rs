@@ -678,7 +678,7 @@ impl Viewer {
                     ui.horizontal_centered(|ui| {
                         let controls_width =
                             (header.width() - 12.0 - if full { 0.0 } else { 150.0 }).max(0.0);
-                        egui::ScrollArea::horizontal()
+                        let scroll = egui::ScrollArea::horizontal()
                             .id_salt("header-controls-scroll")
                             .max_width(controls_width)
                             .max_height(36.0)
@@ -695,7 +695,7 @@ impl Viewer {
                                     }
                                     if controls {
                                         let compact = header.width() < 820.0;
-                                        egui::Frame::new()
+                                        let group = egui::Frame::new()
                                             .inner_margin(1)
                                             .corner_radius(12)
                                             .fill(ui.visuals().widgets.noninteractive.weak_bg_fill)
@@ -772,6 +772,15 @@ impl Viewer {
                                                     }
                                                 });
                                             });
+                                        #[cfg(not(test))]
+                                        let _ = group;
+                                        #[cfg(test)]
+                                        ctx.data_mut(|data| {
+                                            data.insert_temp(
+                                                egui::Id::unique("test-header-group"),
+                                                group.response.rect,
+                                            )
+                                        });
                                         let gallery_button = icon_button(
                                             ui,
                                             Icon::Grid,
@@ -904,6 +913,15 @@ impl Viewer {
                                     }
                                 }
                             });
+                        #[cfg(test)]
+                        ctx.data_mut(|data| {
+                            data.insert_temp(
+                                egui::Id::unique("test-header-scroll"),
+                                (scroll.content_size, scroll.inner_rect),
+                            )
+                        });
+                        #[cfg(not(test))]
+                        let _ = scroll;
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if !full {
                                 if caption_button(ui, CaptionIcon::Close, "Zavřít · Esc").clicked()
@@ -1413,6 +1431,93 @@ impl Viewer {
 #[cfg(test)]
 mod shortcut_hint_tests {
     use super::*;
+    #[test]
+    fn startup_header_group_remains_bounded_on_first_control_frames() {
+        for fullscreen in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let ctx = egui::Context::default();
+            let config = crate::settings::Settings {
+                fullscreen,
+                font_size: 14.0,
+                ui_zoom: 1.0,
+                auto_reveal_panels: false,
+                ..Default::default()
+            };
+            let policy = Arc::new(RwLock::new(crate::privacy::snapshot(
+                &config.privacy,
+                false,
+            )));
+            let media = crate::media::Worker::start(policy.clone());
+            let mut app = Viewer::new_in_context(
+                ctx.clone(),
+                0,
+                String::new(),
+                None,
+                false,
+                config,
+                policy,
+                media,
+                temp.path().join("settings.json"),
+            );
+            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 700.0));
+            for frame in 0..5 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(rect),
+                        time: Some(frame as f64 * 0.016),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        app.native_header(ui.ctx(), rect, frame > 0);
+                    },
+                );
+                if fullscreen && frame == 0 {
+                    assert!(
+                        ctx.data_mut(|data| data.get_temp::<(Vec2, egui::Rect)>(egui::Id::unique(
+                            "test-header-scroll"
+                        )))
+                        .is_none()
+                    );
+                    assert!(
+                        ctx.memory(|memory| memory.area_rect(egui::Id::unique("native-header")))
+                            .is_none()
+                    );
+                    output.textures_delta.clear();
+                    continue;
+                }
+                let (content, viewport) = ctx
+                    .data_mut(|data| {
+                        data.get_temp::<(Vec2, egui::Rect)>(egui::Id::unique("test-header-scroll"))
+                    })
+                    .unwrap();
+                assert!(
+                    content.x <= viewport.width(),
+                    "unexpected overflow on frame {frame}: {content:?} / {viewport:?}"
+                );
+                assert!(
+                    content.y <= viewport.height(),
+                    "header content exceeds height on frame {frame}: {content:?} / {viewport:?}"
+                );
+                if frame > 0 {
+                    let group = ctx
+                        .data_mut(|data| {
+                            data.get_temp::<egui::Rect>(egui::Id::unique("test-header-group"))
+                        })
+                        .unwrap();
+                    assert!(
+                        group.width() > 200.0 && group.width() < 400.0,
+                        "unexpected group width on frame {frame}: {group:?}"
+                    );
+                    assert!(
+                        group.top() >= viewport.top() && group.bottom() <= viewport.bottom(),
+                        "group outside header on frame {frame}: {group:?} / {viewport:?}"
+                    );
+                }
+                output.textures_delta.clear();
+            }
+        }
+    }
+
     #[test]
     fn hints_follow_rebinding_and_empty_assignment() {
         let ctx = egui::Context::default();
