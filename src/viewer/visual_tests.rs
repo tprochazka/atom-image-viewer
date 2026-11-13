@@ -489,7 +489,7 @@ fn render_header_and_folder_tree_offscreen() {
             elapsed_ms: 0.0,
         }));
         for mode in ["photo-before", "gallery", "photo-after", "folders"] {
-            app.gallery.expanded = mode == "gallery";
+            app.gallery.expanded = matches!(mode, "gallery" | "folders");
             let mut tree = crate::folder_tree::FolderTree::new(ctx.clone(), policy.clone());
             tree.open = true;
             let name = format!(

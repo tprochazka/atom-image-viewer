@@ -19,3 +19,25 @@ The current matrix contains 126 cases: six Settings categories and Slideshow, Li
 Each run uses temporary settings and synthetic paths/backgrounds. Glass is disabled in this form-rendering harness. It proves neither native dialog behavior nor Windows focus, title bars, fullscreen, startup time or animation smoothness. Those require separate native or performance checks. Offscreen renders must be reported separately from native observations.
 
 The checked-in HTML preview is a selected, compressed subset of the PNGs. It includes the complete parameter/bounds manifest. No private photographs are used.
+
+To exercise Settings placement between a synthetic path box and filmstrip:
+
+```powershell
+$env:ATOMIMAGEVIEWER_VISUAL_ANCHORS = '1'
+$env:ATOMIMAGEVIEWER_VISUAL_DIR = Join-Path $PWD '.local/settings-placement'
+cargo test --locked render_settings_and_slideshow_offscreen -- --ignored --nocapture
+Remove-Item Env:ATOMIMAGEVIEWER_VISUAL_ANCHORS
+```
+
+This variant also checks raster pixels in the two 12-point gaps when the preferred band fits. Small viewports instead check the minimum useful height and expansion. Native fullscreen and window-system behavior are outside this fixture.
+
+The logical screen size accounts for both DPI and UI zoom: physical target size divided by `(DPI × zoom)`. Earlier 1.25× fixture runs used an oversized logical rectangle; those old runs did not establish the correct visible viewport for that variant.
+
+The header/drawer regression has a separate explicit test:
+
+```powershell
+$env:ATOMIMAGEVIEWER_VISUAL_DIR = Join-Path $PWD '.local/header-visual'
+cargo test --locked render_header_and_folder_tree_offscreen -- --ignored --nocapture
+```
+
+It renders photo → gallery → photo transitions and an open folder drawer using synthetic data, including a populated photo glass cache. A normal unit test separately verifies the photo texture is absent from gallery-header meshes and returns in photo view.

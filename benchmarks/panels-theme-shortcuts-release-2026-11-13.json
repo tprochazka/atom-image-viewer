@@ -83,7 +83,8 @@
     "Standard text-field navigation, mouse controls and system media-key handling remain separate from the configurable application command registry",
     "Reserved Windows combinations such as Alt+F4 are not assignable; Escape cancels shortcut recording",
     "No claim that one visual observation proves every animation frame or every possible font/DPI/window combination",
-    "The final settings-form layout was reviewed by real offscreen egui renders; live desktop input and native Windows dialogs were not re-tested after these form-only changes. Blur is disabled in this form-rendering harness; it has separate GPU and earlier native evidence."
+    "The final settings-form layout was reviewed by real offscreen egui renders; live desktop input and native Windows dialogs were not re-tested after these form-only changes. Blur is disabled in this form-rendering harness; it has separate GPU and earlier native evidence.",
+    "Historical offscreen UI zoom 1.25 variants used an oversized logical screen rectangle and did not prove the correct visible viewport. The later ui-refinement-release-2026-11-13.json records corrected DPI/zoom coordinates and pixel-gap validation. Native zoom observations in this artifact are separate."
   ],
   "offscreen_visual_review": {
     "method": "Actual egui Viewer::side_panel offscreen on DX12; no native window and no desktop input",
