@@ -888,7 +888,12 @@ impl Viewer {
                 [search_width, 30.0],
                 egui::TextEdit::singleline(&mut query).hint_text("Hledat akci nebo zkratku…"),
             );
-            ui.menu_button("...", |ui| {
+            egui::containers::menu::MenuButton::from_button(
+                egui::Button::new("...")
+                    .min_size(egui::vec2(32.0, 30.0))
+                    .wrap_mode(egui::TextWrapMode::Extend),
+            )
+            .ui(ui, |ui| {
                 if ui.button("Obnovit všechny výchozí").clicked() {
                     self.config.shortcuts.clear();
                     ui.ctx().data_mut(|d| {
@@ -899,7 +904,7 @@ impl Viewer {
                     ui.close();
                 }
             })
-            .response
+            .0
             .on_hover_text("Další možnosti zkratek");
         });
         ui.ctx()
@@ -930,23 +935,28 @@ impl Viewer {
             for action in visible {
                 let current = shortcuts::bindings(&self.config.shortcuts, &action);
                 let mut removed = None;
-                ui.horizontal_top(|ui| {
+                ui.horizontal(|ui| {
                     let label_width = (ui.available_width() * 0.40).max(65.0);
                     ui.allocate_ui_with_layout(
-                        egui::vec2(label_width, 26.0),
-                        egui::Layout::top_down(egui::Align::Min),
+                        egui::vec2(label_width, 28.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
+                            ui.set_min_width(label_width);
+                            ui.set_max_width(label_width);
                             ui.add(egui::Label::new(action.label()).wrap());
                         },
                     );
                     ui.vertical(|ui| {
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing = egui::vec2(2.0, 3.0);
+                            ui.spacing_mut().interact_size.y = 28.0;
+                            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                             for binding in &current {
                                 let name = binding.display();
                                 let response = ui.add(
                                     egui::Button::new(RichText::new(&name).strong())
-                                        .small()
+                                        .min_size(egui::vec2(0.0, 28.0))
+                                        .wrap_mode(egui::TextWrapMode::Extend)
                                         .fill(crate::theme::card(ui.ctx())),
                                 );
                                 response.widget_info(|| {
@@ -970,7 +980,11 @@ impl Viewer {
                                     });
                                 }
                                 let remove = ui
-                                    .small_button("×")
+                                    .add(
+                                        egui::Button::new("×")
+                                            .min_size(egui::vec2(24.0, 28.0))
+                                            .wrap_mode(egui::TextWrapMode::Extend),
+                                    )
                                     .on_hover_text(format!("Odebrat {name}"));
                                 remove.widget_info(|| {
                                     egui::WidgetInfo::labeled(
@@ -984,7 +998,13 @@ impl Viewer {
                                 }
                                 ui.add_space(4.0);
                             }
-                            let add = ui.small_button("+").on_hover_text("Přidat zkratku");
+                            let add = ui
+                                .add(
+                                    egui::Button::new("+")
+                                        .min_size(egui::vec2(24.0, 28.0))
+                                        .wrap_mode(egui::TextWrapMode::Extend),
+                                )
+                                .on_hover_text("Přidat zkratku");
                             add.widget_info(|| {
                                 egui::WidgetInfo::labeled(
                                     egui::Role::Button,
@@ -1005,7 +1025,12 @@ impl Viewer {
                                     )
                                 });
                             }
-                            ui.menu_button("...", |ui| {
+                            egui::containers::menu::MenuButton::from_button(
+                                egui::Button::new("...")
+                                    .min_size(egui::vec2(28.0, 28.0))
+                                    .wrap_mode(egui::TextWrapMode::Extend),
+                            )
+                            .ui(ui, |ui| {
                                 if ui.button("Obnovit výchozí zkratky").clicked() {
                                     match shortcuts::reset_action(
                                         &mut self.config.shortcuts,
@@ -1030,7 +1055,7 @@ impl Viewer {
                                     ui.close();
                                 }
                             })
-                            .response
+                            .0
                             .on_hover_text(format!("Další možnosti: {}", action.label()));
                         });
                     });
@@ -1123,6 +1148,20 @@ impl Viewer {
             ui.heading("Přehrávání");
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
+                let font = egui::TextStyle::Button.resolve(ui.style());
+                let text_width = ui
+                    .painter()
+                    .layout_no_wrap(
+                        "Automaticky".to_owned(),
+                        font.clone(),
+                        ui.visuals().text_color(),
+                    )
+                    .size()
+                    .x;
+                let segment_width = (text_width + 2.0 * ui.spacing().button_padding.x)
+                    .max(110.0)
+                    .min(ui.available_width() / 2.0);
+                let segment_height = (font.size + 2.0 * ui.spacing().button_padding.y).max(30.0);
                 let old = self.config.slideshow_mode;
                 for (mode, label) in [
                     (SlideshowMode::Manual, "Ručně"),
@@ -1136,13 +1175,14 @@ impl Viewer {
                     };
                     if ui
                         .add_sized(
-                            [110.0, 30.0],
+                            [segment_width, segment_height],
                             egui::Button::new(RichText::new(label).color(if selected {
                                 crate::theme::on_accent(ui.ctx())
                             } else {
                                 ui.visuals().text_color()
                             }))
                             .fill(fill)
+                            .wrap_mode(egui::TextWrapMode::Extend)
                             .corner_radius(0),
                         )
                         .clicked()
