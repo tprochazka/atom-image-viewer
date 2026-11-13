@@ -66,5 +66,12 @@
     "No native GUI, multimonitor/DPI transition or startup/performance claim for this batch.",
     "Offscreen tint preview does not qualify backdrop blur with a real photograph.",
     "At very large text sizes or narrow windows whole weight/order groups wrap rather than overlap; panel body scrolls."
-  ]
+  ],
+  "sidebar_preview_correction": {
+    "date": "2026-11-13",
+    "original_images_duplicated_current": true,
+    "corrected_comparison": "visual/sidebar-calm-2026-11-13/comparison-v2.html",
+    "evidence": "visual/sidebar-calm-2026-11-13/manifest.json",
+    "note": "Historical installed executable and checks above are unchanged; only prototype image export was incorrect."
+  }
 }
