@@ -638,8 +638,18 @@ impl FolderTree {
                             (width - 20.0).max(0.0),
                             (bounds.height() - 20.0).max(0.0),
                         ));
-                        let header_height =
-                            (egui::TextStyle::Button.resolve(ui.style()).size + 8.0).max(32.0);
+                        let tab_font = egui::TextStyle::Button.resolve(ui.style());
+                        let header_height = (ui
+                            .painter()
+                            .layout_no_wrap(
+                                "Oblíbené".to_owned(),
+                                tab_font,
+                                ui.visuals().text_color(),
+                            )
+                            .size()
+                            .y
+                            + 2.0 * ui.spacing().button_padding.y)
+                            .max(32.0);
                         let (header_rect, _) = ui.allocate_exact_size(
                             egui::vec2(ui.available_width(), header_height),
                             egui::Sense::hover(),
@@ -665,44 +675,88 @@ impl FolderTree {
                                     .id_salt("folder-header-scroll")
                                     .auto_shrink([false, true])
                                     .show(ui, |ui| {
-                                        ui.horizontal(|ui| {
-                                            if ui
-                                                .selectable_label(!self.show_favorites, "Složky")
-                                                .clicked()
-                                                && self.show_favorites
-                                            {
-                                                self.show_favorites = false;
-                                                self.schedule_search();
-                                            }
-                                            if ui
-                                                .selectable_label(self.show_favorites, "Oblíbené")
-                                                .clicked()
-                                                && !self.show_favorites
-                                            {
-                                                self.show_favorites = true;
-                                                self.schedule_search();
-                                            }
-                                            let keys = crate::shortcuts::bindings(
-                                                &crate::shortcuts::current(ui.ctx()),
-                                                &crate::shortcuts::Action::FolderSearch,
-                                            )
-                                            .iter()
-                                            .map(crate::shortcuts::Binding::display)
-                                            .collect::<Vec<_>>()
-                                            .join(" / ");
-                                            let search_help = if keys.is_empty() {
-                                                "Hledat složku".to_owned()
-                                            } else {
-                                                format!("Hledat složku · {keys}")
-                                            };
-                                            if Self::header_icon(ui, true, &search_help).clicked() {
-                                                self.search_open = true;
-                                                self.search_focus = true;
-                                            }
-                                            if Self::header_icon(ui, false, "Obnovit").clicked() {
-                                                self.reset();
-                                            }
-                                        });
+                                        ui.allocate_ui_with_layout(
+                                            egui::vec2(ui.available_width(), header_height),
+                                            egui::Layout::left_to_right(egui::Align::Center),
+                                            |ui| {
+                                                ui.set_min_height(header_height);
+                                                let folder = Self::tab_button(
+                                                    ui,
+                                                    !self.show_favorites,
+                                                    "Složky",
+                                                );
+                                                if folder.clicked() && self.show_favorites {
+                                                    self.show_favorites = false;
+                                                    self.schedule_search();
+                                                }
+                                                let favorite = Self::tab_button(
+                                                    ui,
+                                                    self.show_favorites,
+                                                    "Oblíbené",
+                                                );
+                                                if favorite.clicked() && !self.show_favorites {
+                                                    self.show_favorites = true;
+                                                    self.schedule_search();
+                                                }
+                                                let selected = if self.show_favorites {
+                                                    favorite.rect
+                                                } else {
+                                                    folder.rect
+                                                };
+                                                let line_y = header_rect.bottom();
+                                                if selected.bottom() < line_y {
+                                                    ui.painter().rect_filled(
+                                                        egui::Rect::from_min_max(
+                                                            egui::pos2(
+                                                                selected.left(),
+                                                                selected.bottom() - 1.0,
+                                                            ),
+                                                            egui::pos2(selected.right(), line_y),
+                                                        ),
+                                                        0.0,
+                                                        crate::theme::accent(ui.ctx()),
+                                                    );
+                                                }
+                                                let keys = crate::shortcuts::bindings(
+                                                    &crate::shortcuts::current(ui.ctx()),
+                                                    &crate::shortcuts::Action::FolderSearch,
+                                                )
+                                                .iter()
+                                                .map(crate::shortcuts::Binding::display)
+                                                .collect::<Vec<_>>()
+                                                .join(" / ");
+                                                let search_help = if keys.is_empty() {
+                                                    "Hledat složku".to_owned()
+                                                } else {
+                                                    format!("Hledat složku · {keys}")
+                                                };
+                                                let search =
+                                                    Self::header_icon(ui, true, &search_help);
+                                                if search.clicked() {
+                                                    self.search_open = true;
+                                                    self.search_focus = true;
+                                                }
+                                                let refresh =
+                                                    Self::header_icon(ui, false, "Obnovit");
+                                                if refresh.clicked() {
+                                                    self.reset();
+                                                }
+                                                #[cfg(test)]
+                                                ui.ctx().data_mut(|d| {
+                                                    d.insert_temp(
+                                                        egui::Id::unique(
+                                                            "folder-header-test-rects",
+                                                        ),
+                                                        (
+                                                            folder.rect,
+                                                            favorite.rect,
+                                                            search.rect,
+                                                            refresh.rect,
+                                                        ),
+                                                    )
+                                                });
+                                            },
+                                        );
                                     });
                             },
                         );
@@ -724,6 +778,14 @@ impl FolderTree {
                                 }
                             },
                         );
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(header_rect.left(), header_rect.bottom()),
+                                egui::pos2(header_rect.right(), header_rect.bottom()),
+                            ],
+                            egui::Stroke::new(2.0, crate::theme::accent(ui.ctx())),
+                        );
+                        ui.add_space(2.0);
                         if self.search_open {
                             ui.horizontal(|ui| {
                                 let width = (ui.available_width() - 110.0).max(20.0);
@@ -796,10 +858,7 @@ impl FolderTree {
                                     }
                                 }
                             });
-                            if ui
-                                .checkbox(&mut self.recursive, "Včetně podsložek")
-                                .changed()
-                            {
+                            if Self::recursive_checkbox(ui, &mut self.recursive).changed() {
                                 self.recursive_change = Some(self.recursive);
                             }
                         }
@@ -873,6 +932,63 @@ impl FolderTree {
         ));
         response.on_hover_text(label)
     }
+    fn tab_button(ui: &mut egui::Ui, selected: bool, title: &str) -> egui::Response {
+        let text = if selected {
+            egui::RichText::new(title).color(crate::theme::on_accent(ui.ctx()))
+        } else {
+            egui::RichText::new(title)
+        };
+        let mut button = egui::Button::new(text)
+            .selected(selected)
+            .wrap_mode(egui::TextWrapMode::Extend);
+        if selected {
+            button = button.fill(crate::theme::accent(ui.ctx()));
+        }
+        ui.add(button)
+    }
+    fn recursive_checkbox(ui: &mut egui::Ui, value: &mut bool) -> egui::Response {
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let text_height = ui
+            .painter()
+            .layout_no_wrap(
+                "Včetně podsložek".to_owned(),
+                font,
+                ui.visuals().text_color(),
+            )
+            .size()
+            .y;
+        let height = text_height.max(ui.spacing().icon_width).max(28.0);
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), height),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_height(height);
+                let checkbox = ui.add(egui::Checkbox::new(value, ""));
+                let text = ui.add(egui::Label::new("Včetně podsložek").sense(egui::Sense::click()));
+                #[cfg(test)]
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(
+                        egui::Id::unique("recursive-checkbox-test-rects"),
+                        (checkbox.rect, text.rect),
+                    )
+                });
+                checkbox.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::Role::CheckBox,
+                        ui.is_enabled(),
+                        *value,
+                        "Včetně podsložek",
+                    )
+                });
+                if text.clicked() {
+                    *value = !*value;
+                }
+                checkbox.union(text)
+            },
+        )
+        .inner
+    }
+
     fn header_icon(ui: &mut egui::Ui, search: bool, label: &str) -> egui::Response {
         let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 32.0), egui::Sense::click());
         response
@@ -1190,8 +1306,11 @@ mod tests {
         let mut tree = FolderTree::new(ctx.clone(), policy.clone());
         tree.open = true;
         let bounds = egui::Rect::from_min_max(egui::pos2(0.0, 48.0), egui::pos2(760.0, 700.0));
-        for size in [14.0, 24.0] {
+        for size in [14.0, 18.0, 24.0] {
             ctx.all_styles_mut(|style| {
+                style.spacing.button_padding = egui::vec2(12.0, 8.0);
+                style.spacing.icon_width = 20.0;
+                style.spacing.icon_width_inner = 14.0;
                 for font in style.text_styles.values_mut() {
                     font.size = size;
                 }
@@ -1219,6 +1338,30 @@ mod tests {
             assert!(
                 (close.center().x - 274.0).abs() < 0.1,
                 "font {size}: {close:?}"
+            );
+            let (folder, favorite, search, refresh) = ctx
+                .data(|d| {
+                    d.get_temp::<(egui::Rect, egui::Rect, egui::Rect, egui::Rect)>(
+                        egui::Id::unique("folder-header-test-rects"),
+                    )
+                })
+                .unwrap();
+            for rect in [folder, favorite, search, refresh] {
+                assert!(
+                    (rect.center().y - close.center().y).abs() <= 1.0,
+                    "font {size}: close {close:?} other {rect:?}"
+                );
+            }
+            let (checkbox, label) = ctx
+                .data(|d| {
+                    d.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::unique(
+                        "recursive-checkbox-test-rects",
+                    ))
+                })
+                .unwrap();
+            assert!(
+                (checkbox.center().y - label.center().y).abs() <= 1.0,
+                "font {size}: checkbox {checkbox:?} label {label:?}"
             );
         }
     }

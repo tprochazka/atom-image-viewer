@@ -11,6 +11,7 @@ fn render_settings_and_slideshow_offscreen() {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(".local/settings-visual"));
     std::fs::create_dir_all(&dir).unwrap();
+    let anchored = std::env::var("ATOMIMAGEVIEWER_VISUAL_ANCHORS").is_ok_and(|value| value == "1");
     let mut config = WgpuConfiguration::default();
     let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup else {
         panic!("new device required")
@@ -111,11 +112,13 @@ fn render_settings_and_slideshow_offscreen() {
                             data.insert_temp(egui::Id::unique("settings-category"), category)
                         });
                         let mut panel = egui::Rect::NOTHING;
+                        let mut metadata_rect = egui::Rect::NOTHING;
+                        let mut strip_rect = egui::Rect::NOTHING;
                         for _ in 0..3 {
                             let mut raw = egui::RawInput {
                                 screen_rect: Some(egui::Rect::from_min_size(
                                     egui::Pos2::ZERO,
-                                    egui::vec2(width as f32, height as f32),
+                                    egui::vec2(width as f32 / zoom, height as f32 / zoom),
                                 )),
                                 ..Default::default()
                             };
@@ -128,10 +131,36 @@ fn render_settings_and_slideshow_offscreen() {
                                 ui.painter()
                                     .rect_filled(rect, 0.0, Color32::from_rgb(48, 77, 104));
                                 ui.painter().circle_filled(
-                                    egui::pos2(width as f32 * 0.32, height as f32 * 0.5),
+                                    egui::pos2(rect.width() * 0.32, rect.height() * 0.5),
                                     150.0,
                                     Color32::from_rgb(95, 145, 130),
                                 );
+                                if anchored {
+                                    let ctx = ui.ctx();
+                                    let metadata = egui::Area::new(egui::Id::unique("fixture-metadata"))
+                                        .order(egui::Order::Middle)
+                                        .pivot(egui::Align2::RIGHT_TOP)
+                                        .fixed_pos(egui::pos2(rect.right() - 18.0, rect.top() + 76.0))
+                                        .show(ctx, |ui| {
+                                            ui.set_max_width((rect.width() * 0.55).max(160.0));
+                                            egui::Frame::new().fill(crate::theme::card(ctx)).corner_radius(12).inner_margin(10).show(ui, |ui| {
+                                                ui.add(egui::Label::new(egui::RichText::new(r"C:\Synthetic\Photos\Výběr z dovolené\Panoramata a delší názvy souborů\Ukázkový snímek krajiny.jpg").size(crate::theme::font_size(ctx, 15.0))).wrap());
+                                                ui.label(egui::RichText::new("4096 × 2731 px").size(crate::theme::font_size(ctx, 12.0)));
+                                            });
+                                        });
+                                    metadata_rect = metadata.response.rect;
+                                    strip_rect = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - crate::gallery::STRIP_HEIGHT), rect.max);
+                                    egui::Area::new(egui::Id::unique("fixture-strip")).order(egui::Order::Foreground).fixed_pos(strip_rect.min).show(ctx, |ui| {
+                                        let (area, _) = ui.allocate_exact_size(strip_rect.size(), egui::Sense::hover());
+                                        ui.painter().rect_filled(area, 0.0, Color32::from_rgb(27, 32, 39));
+                                        for i in 0..5 { let item = egui::Rect::from_min_size(area.min + egui::vec2(12.0 + i as f32 * 106.0, 12.0), egui::vec2(90.0, 80.0)); ui.painter().rect_filled(item, 4.0, Color32::from_rgb(86, 116, 125)); }
+                                    });
+                                    let pass = ctx.cumulative_pass_nr();
+                                    ctx.data_mut(|data| {
+                                        data.insert_temp(egui::Id::unique("settings-metadata-rect"), (pass, metadata_rect));
+                                        data.insert_temp(egui::Id::unique("settings-filmstrip-rect"), (pass, strip_rect));
+                                    });
+                                }
                                 panel = app.side_panel(ui.ctx());
                             });
                             for (id, deltas) in &output.textures_delta.set {
@@ -196,6 +225,29 @@ fn render_settings_and_slideshow_offscreen() {
                             && panel.bottom() <= content.bottom() + 1.0
                             && panel.right() <= content.right() + 1.0
                             && panel.left() >= content.left();
+                        let minimum = crate::theme::font_size(&ctx, 320.0);
+                        let placement_ok = if anchored && category != 6 {
+                            let top = metadata_rect.bottom() + 12.0;
+                            let bottom = strip_rect.top() - 12.0;
+                            if bottom - top >= minimum {
+                                (panel.top() - top).abs() <= 1.0
+                                    && (panel.bottom() - bottom).abs() <= 1.0
+                            } else {
+                                let safe_top = (content.top() + 72.0).min(content.bottom());
+                                let safe_bottom = (content.bottom() - 8.0).max(safe_top);
+                                let minimum_available = minimum.min(safe_bottom - safe_top);
+                                let covers_band = top > bottom
+                                    || (panel.top() <= top + 1.0 && panel.bottom() >= bottom - 1.0);
+                                panel.height() >= minimum_available - 1.0 && covers_band
+                            }
+                        } else {
+                            true
+                        };
+                        if !placement_ok {
+                            eprintln!(
+                                "Placement mismatch: width={width} font={font} category={category} dpi={dpi} zoom={zoom} panel={panel:?} metadata={metadata_rect:?} strip={strip_rect:?}"
+                            );
+                        }
                         if !inside {
                             eprintln!(
                                 "Panel overflow: width={width} dark={dark} font={font} category={category} dpi={dpi} zoom={zoom}: {panel:?}, content {content:?}"
@@ -247,6 +299,35 @@ fn render_settings_and_slideshow_offscreen() {
                                 &bytes[start..start + physical_width as usize * 4],
                             );
                         }
+                        // Check the actual raster between the panel and anchors, independently of Area rectangles.
+                        // Sample away from antialiased edges and to the right of the synthetic circle.
+                        let equal_band = anchored
+                            && category != 6
+                            && strip_rect.top() - metadata_rect.bottom() - 24.0 >= minimum;
+                        let raster_gap_ok = if equal_band {
+                            let scale = ctx.pixels_per_point();
+                            let x = ((panel.right() - 25.0) * scale).round() as usize;
+                            let is_background = |y: f32| {
+                                let y = (y * scale).round() as usize;
+                                if x >= physical_width as usize || y >= physical_height as usize {
+                                    return false;
+                                }
+                                let index = (y * physical_width as usize + x) * 4;
+                                pixels[index..index + 3]
+                                    .iter()
+                                    .zip([48u8, 77, 104])
+                                    .all(|(actual, expected)| actual.abs_diff(expected) <= 2)
+                            };
+                            is_background(metadata_rect.bottom() + 6.0)
+                                && is_background(panel.bottom() + 6.0)
+                        } else {
+                            true
+                        };
+                        if !raster_gap_ok {
+                            eprintln!(
+                                "Raster gap mismatch: width={width} font={font} category={category} dpi={dpi} zoom={zoom}"
+                            );
+                        }
                         let name = format!(
                             "{}-{}-{}-{}-dpi{}-zoom{}.png",
                             width,
@@ -274,7 +355,7 @@ fn render_settings_and_slideshow_offscreen() {
                         .unwrap();
                         drop(bytes);
                         buffer.unmap();
-                        report.push(serde_json::json!({ "file":name,"width":width,"height":height,"font":font,"dark":dark,"category":category,"panel":[panel.left(),panel.top(),panel.right(),panel.bottom()],"content_bounds":[content.left(),content.top(),content.right(),content.bottom()],"inside":inside,"dpi":dpi,"ui_zoom":zoom,"physical_width":physical_width,"physical_height":physical_height,"blur":false }));
+                        report.push(serde_json::json!({ "file":name,"width":width,"height":height,"font":font,"dark":dark,"category":category,"panel":[panel.left(),panel.top(),panel.right(),panel.bottom()],"content_bounds":[content.left(),content.top(),content.right(),content.bottom()],"inside":inside,"dpi":dpi,"ui_zoom":zoom,"physical_width":physical_width,"physical_height":physical_height,"blur":false,"anchored":anchored,"placement_ok":placement_ok,"metadata":if anchored { Some([metadata_rect.left(),metadata_rect.top(),metadata_rect.right(),metadata_rect.bottom()]) } else { None },"strip":if anchored { Some([strip_rect.left(),strip_rect.top(),strip_rect.right(),strip_rect.bottom()]) } else { None },"minimum_height":minimum,"raster_gap_ok":raster_gap_ok }));
                     }
                 }
             }
@@ -287,8 +368,318 @@ fn render_settings_and_slideshow_offscreen() {
     .unwrap();
     eprintln!("Wrote {} screenshots to {}", report.len(), dir.display());
     let violations = report.iter().filter(|case| case["inside"] == false).count();
+    let placement_violations = report
+        .iter()
+        .filter(|case| case["placement_ok"] == false)
+        .count();
     assert_eq!(
         violations, 0,
         "panel bounds violations; inspect manifest and PNGs"
     );
+    assert_eq!(
+        placement_violations, 0,
+        "panel placement violations; inspect manifest and PNGs"
+    );
+    let raster_violations = report
+        .iter()
+        .filter(|case| case["raster_gap_ok"] == false)
+        .count();
+    assert_eq!(
+        raster_violations, 0,
+        "rendered gap violations; inspect manifest and PNGs"
+    );
+}
+
+#[test]
+#[ignore = "offscreen GPU render writes header and folder artifacts"]
+fn render_header_and_folder_tree_offscreen() {
+    let out = std::env::var_os("ATOMIMAGEVIEWER_VISUAL_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(".local/header-visual"));
+    std::fs::create_dir_all(&out).unwrap();
+    let mut config = WgpuConfiguration::default();
+    let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup else {
+        panic!("new device required")
+    };
+    setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    let WgpuSetup::CreateNew(copy) = config.wgpu_setup.clone() else {
+        unreachable!()
+    };
+    let instance = wgpu::Instance::new(copy.instance_descriptor);
+    let state = pollster::block_on(RenderState::create(
+        &config,
+        &instance,
+        None,
+        RendererOptions::default(),
+    ))
+    .unwrap();
+    let mut manifest = Vec::new();
+    for (width, font, dark, zoom) in [
+        (1280u32, 14.0, false, 1.0),
+        (1280, 18.0, true, 1.0),
+        (760, 18.0, false, 1.0),
+        (760, 18.0, true, 1.25),
+    ] {
+        let height = 700u32;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Ukázkové složky");
+        std::fs::create_dir(&root).unwrap();
+        for name in ["Dovolená", "Krajina", "Rodina"] {
+            std::fs::create_dir(root.join(name)).unwrap();
+        }
+        let ctx = egui::Context::default();
+        let settings = Settings {
+            fullscreen: true,
+            glass_panels: true,
+            font_size: font,
+            ui_zoom: zoom,
+            theme_mode: if dark {
+                crate::settings::ThemeMode::Dark
+            } else {
+                crate::settings::ThemeMode::Light
+            },
+            ..Default::default()
+        };
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
+        let media = media::Worker::start(policy.clone());
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            "Offscreen test".into(),
+            None,
+            false,
+            settings,
+            policy.clone(),
+            media,
+            temp.path().join("settings.json"),
+        );
+        ctx.all_styles_mut(|style| style.animation_time = 0.0);
+        let path = root.join("synthetic.jpg");
+        let mut image = egui::ColorImage::filled([128, 128], Color32::from_rgb(185, 150, 30));
+        for y in 0..128 {
+            for x in 0..128 {
+                if (x / 16 + y / 16) % 2 == 0 {
+                    image.pixels[y * 128 + x] = Color32::from_rgb(90, 150, 90);
+                }
+            }
+        }
+        let pixels = Arc::new(image);
+        let photo_texture = ctx.load_texture(
+            "synthetic-photo",
+            (*pixels).clone(),
+            egui::TextureOptions::LINEAR,
+        );
+        app.glass_cache
+            .seed_test_texture(photo_texture.clone(), path.clone());
+        app.path = Some(path.clone());
+        app.displayed_path = Some(path);
+        app.photo = Some(Arc::new(crate::media::Photo {
+            pixels,
+            original: [width, height],
+            source_original: [width, height],
+            source_orientation: 1,
+            source_identity: crate::crop::SourceIdentity {
+                len: 0,
+                modified_ns: None,
+            },
+            applied_crop: None,
+            sidecar_warning: None,
+            sidecar_present: false,
+            metadata: Default::default(),
+            elapsed_ms: 0.0,
+        }));
+        for mode in ["photo-before", "gallery", "photo-after", "folders"] {
+            app.gallery.expanded = mode == "gallery";
+            let mut tree = crate::folder_tree::FolderTree::new(ctx.clone(), policy.clone());
+            tree.open = true;
+            let name = format!(
+                "header-{width}-{}-{}-zoom{zoom}-{mode}.png",
+                if dark { "dark" } else { "light" },
+                font as u32
+            );
+            let mut header = egui::Rect::NOTHING;
+            render_visual_frame(&ctx, &state, width, height, &out.join(&name), |ctx, ui| {
+                let rect = ctx.content_rect();
+                app.photo_viewport = rect;
+                if mode == "gallery" || mode == "folders" {
+                    ui.painter()
+                        .rect_filled(rect, 0.0, Color32::from_rgb(15, 17, 20));
+                } else {
+                    ui.painter().image(
+                        photo_texture.id(),
+                        rect,
+                        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                }
+                app.native_header(ctx, rect, true);
+                if mode == "folders" {
+                    tree.show(
+                        ctx,
+                        &policy,
+                        Some(&root),
+                        egui::Rect::from_min_max(rect.min + egui::vec2(0.0, 68.0), rect.max),
+                        true,
+                    );
+                }
+                header = ctx
+                    .memory(|memory| memory.area_rect(egui::Id::unique("native-header")))
+                    .unwrap_or(egui::Rect::NOTHING);
+            });
+            let content = ctx.content_rect();
+            assert!(
+                header.left() >= content.left()
+                    && header.right() <= content.right() + 1.0
+                    && header.top() >= content.top()
+                    && header.bottom() <= content.bottom() + 1.0,
+                "header bounds: {header:?} / {content:?}"
+            );
+            manifest.push(serde_json::json!({"file":name,"width":width,"height":height,"font":font,"dark":dark,"zoom":zoom,"mode":mode,"header":[header.left(),header.top(),header.right(),header.bottom()]}));
+        }
+    }
+    std::fs::write(
+        out.join("header-manifest.json"),
+        serde_json::to_vec_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
+    eprintln!(
+        "Wrote {} header/folder screenshots to {}",
+        manifest.len(),
+        out.display()
+    );
+}
+
+fn render_visual_frame(
+    ctx: &egui::Context,
+    state: &RenderState,
+    width: u32,
+    height: u32,
+    path: &std::path::Path,
+    mut paint: impl FnMut(&egui::Context, &mut egui::Ui),
+) {
+    let size = wgpu::Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+    };
+    let target = state.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("header-offscreen"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target.create_view(&Default::default());
+    for _ in 0..5 {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(
+                        width as f32 / ctx.zoom_factor(),
+                        height as f32 / ctx.zoom_factor(),
+                    ),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let ctx = ui.ctx().clone();
+                paint(&ctx, ui);
+            },
+        );
+        for (id, deltas) in &output.textures_delta.set {
+            for delta in deltas {
+                state
+                    .renderer
+                    .write()
+                    .update_texture(&state.device, &state.queue, *id, delta);
+            }
+        }
+        let jobs = ctx.tessellate(std::mem::take(&mut output.shapes), output.pixels_per_point);
+        let screen = ScreenDescriptor {
+            size_in_pixels: [width, height],
+            pixels_per_point: output.pixels_per_point,
+        };
+        let mut encoder = state
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let mut renderer = state.renderer.write();
+        let extra =
+            renderer.update_buffers(&state.device, &state.queue, &mut encoder, &jobs, &screen);
+        {
+            let mut pass = encoder
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("header-offscreen"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                })
+                .forget_lifetime();
+            renderer.render(&mut pass, &jobs, &screen);
+        }
+        state
+            .queue
+            .submit(extra.into_iter().chain(std::iter::once(encoder.finish())));
+        for id in &output.textures_delta.free {
+            renderer.free_texture(id);
+        }
+        output.textures_delta.clear();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let row = (width * 4).div_ceil(256) * 256;
+    let buffer = state.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("header-readback"),
+        size: u64::from(row * height),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = state
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    encoder.copy_texture_to_buffer(
+        target.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: Some(height),
+            },
+        },
+        size,
+    );
+    let submission = state.queue.submit([encoder.finish()]);
+    let (tx, rx) = mpsc::channel();
+    buffer
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |result| {
+            let _ = tx.send(result);
+        });
+    state
+        .device
+        .poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: Some(Duration::from_secs(20)),
+        })
+        .unwrap();
+    rx.recv_timeout(Duration::from_secs(20)).unwrap().unwrap();
+    let bytes = buffer.slice(..).get_mapped_range().unwrap();
+    let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height as usize {
+        let start = y * row as usize;
+        pixels.extend_from_slice(&bytes[start..start + width as usize * 4]);
+    }
+    image::save_buffer(path, &pixels, width, height, image::ColorType::Rgba8).unwrap();
+    drop(bytes);
+    buffer.unmap();
 }

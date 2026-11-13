@@ -1470,6 +1470,16 @@ impl State {
             area.fixed_pos(egui::pos2(bounds.left(), bounds.bottom() - STRIP_HEIGHT))
                 .constrain(false)
         };
+        if !full {
+            let strip = egui::Rect::from_min_max(
+                egui::pos2(bounds.left(), bounds.bottom() - STRIP_HEIGHT),
+                bounds.max,
+            );
+            let pass = ctx.cumulative_pass_nr();
+            ctx.data_mut(|d| {
+                d.insert_temp(egui::Id::unique("settings-filmstrip-rect"), (pass, strip))
+            });
+        }
         area.show(ctx, |ui| {
                 if full {
                     let alpha = self.grid_opened.map_or(1.0, |start| grid_open_alpha(start.elapsed(), reduce_motion));
@@ -1737,17 +1747,7 @@ impl State {
                                             .paint_at(ui, image_rect);
                                     } else if !self.failed_thumbnails.contains(&item.path) {
                                         let started = *self.loading_since.entry(item.path.clone()).or_insert_with(std::time::Instant::now);
-                                        let elapsed = started.elapsed();
-                                        if elapsed >= std::time::Duration::from_millis(500) {
-                                            let phase = if reduce_motion { 0.0 } else { elapsed.as_secs_f32() * 3.0 };
-                                            for dot in 0..3 {
-                                                let brightness = if reduce_motion { 110 } else { (90.0 + 55.0 * (phase - dot as f32 * 0.8).sin().mul_add(0.5, 0.5)) as u8 };
-                                                ui.painter().circle_filled(rect.center() + egui::vec2((dot as f32 - 1.0) * 8.0, 0.0), 2.0, egui::Color32::from_gray(brightness));
-                                            }
-                                            if !reduce_motion { ctx.request_repaint_after(std::time::Duration::from_millis(50)); }
-                                        } else {
-                                            ctx.request_repaint_after(std::time::Duration::from_millis(500) - elapsed);
-                                        }
+                                        crate::loading_indicator::paint(ui, rect.center(), started.elapsed(), reduce_motion);
                                     }
                                     if item.playback.as_ref().is_some_and(|pick|pick.target.offset==0) || prepared && item.index==self.virtual_origin {
                                         let label = match full {

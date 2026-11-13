@@ -328,6 +328,46 @@ fn settings_segments<T: Copy + PartialEq>(
     changed
 }
 
+fn settings_vertical_band(
+    bounds: egui::Rect,
+    metadata: Option<egui::Rect>,
+    strip: Option<egui::Rect>,
+    minimum: f32,
+) -> (f32, f32) {
+    let safe_top = (bounds.top() + 72.0).min(bounds.bottom());
+    let safe_bottom = (bounds.bottom() - 8.0).max(safe_top);
+    let top = metadata.map_or(safe_top, |r| {
+        (r.bottom() + 12.0).clamp(safe_top, safe_bottom)
+    });
+    let bottom = strip.map_or(safe_bottom, |r| {
+        (r.top() - 12.0).clamp(safe_top, safe_bottom)
+    });
+    let center = (top + bottom) * 0.5;
+    let wanted = (bottom - top).max(minimum).min(safe_bottom - safe_top);
+    let top = (center - wanted * 0.5).clamp(safe_top, safe_bottom - wanted);
+    (top, top + wanted)
+}
+fn panel_vertical_band(
+    bounds: egui::Rect,
+    settings: bool,
+    fullscreen: bool,
+    metadata: Option<egui::Rect>,
+    strip: Option<egui::Rect>,
+    minimum: f32,
+) -> (f32, f32) {
+    if settings && !fullscreen {
+        settings_vertical_band(bounds, metadata, strip, minimum)
+    } else {
+        let top = (bounds.top() + 72.0).min(bounds.bottom());
+        (top, (bounds.bottom() - 8.0).max(top))
+    }
+}
+fn current_panel_anchor(ctx: &egui::Context, key: &str) -> Option<egui::Rect> {
+    ctx.data(|d| d.get_temp::<(u64, egui::Rect)>(egui::Id::unique(key)))
+        .filter(|(pass, _)| *pass == ctx.cumulative_pass_nr())
+        .map(|(_, rect)| rect)
+}
+
 impl Viewer {
     pub(super) fn dialogs(&mut self, ctx: &egui::Context) {
         if self.dialog == Dialog::None {
@@ -603,8 +643,15 @@ impl Viewer {
         let settings = self.dialog == Dialog::Settings;
         let width =
             (if settings { 700.0_f32 } else { 550.0_f32 }).min((bounds.width() - 16.0).max(1.0));
-        let top = (bounds.top() + 72.0).min(bounds.bottom());
-        let height = (bounds.bottom() - top - 8.0).max(1.0);
+        let (top, bottom) = panel_vertical_band(
+            bounds,
+            settings,
+            self.config.fullscreen,
+            current_panel_anchor(ctx, "settings-metadata-rect"),
+            current_panel_anchor(ctx, "settings-filmstrip-rect"),
+            crate::theme::font_size(ctx, 320.0),
+        );
+        let height = (bottom - top).max(1.0);
         let mut close = false;
         let panel = egui::Area::new(egui::Id::unique("viewer-side-panel"))
             .order(egui::Order::Foreground)
@@ -1865,6 +1912,120 @@ mod panel_geometry_tests {
     }
 
     #[test]
+    fn window_settings_fit_metadata_strip_and_expand_only_when_needed() {
+        let bounds = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1280.0, 820.0));
+        let metadata = egui::Rect::from_min_max(egui::pos2(900.0, 76.0), egui::pos2(1260.0, 150.0));
+        let strip = egui::Rect::from_min_max(egui::pos2(0.0, 700.0), egui::pos2(1280.0, 820.0));
+        assert_eq!(
+            panel_vertical_band(bounds, true, false, Some(metadata), Some(strip), 320.0),
+            (162.0, 688.0)
+        );
+        assert_eq!(
+            panel_vertical_band(bounds, true, false, None, None, 320.0),
+            (72.0, 812.0)
+        );
+        assert_eq!(
+            panel_vertical_band(bounds, false, false, Some(metadata), Some(strip), 320.0),
+            (72.0, 812.0)
+        );
+        assert_eq!(
+            panel_vertical_band(bounds, true, true, Some(metadata), Some(strip), 320.0),
+            (72.0, 812.0)
+        );
+        let short_strip =
+            egui::Rect::from_min_max(egui::pos2(0.0, 350.0), egui::pos2(1280.0, 820.0));
+        assert_eq!(
+            settings_vertical_band(bounds, Some(metadata), Some(short_strip), 320.0),
+            (90.0, 410.0)
+        );
+        let small = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 250.0));
+        assert_eq!(
+            settings_vertical_band(small, Some(metadata), Some(short_strip), 500.0),
+            (72.0, 242.0)
+        );
+    }
+    #[test]
+    fn actual_settings_panel_uses_current_pass_anchors() {
+        let ctx = egui::Context::default();
+        let temp = tempfile::tempdir().unwrap();
+        let config = Settings {
+            fullscreen: false,
+            ..Default::default()
+        };
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
+        let media = media::Worker::start(policy.clone());
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            String::new(),
+            None,
+            false,
+            config,
+            policy,
+            media,
+            temp.path().join("settings.json"),
+        );
+        app.dialog = Dialog::Settings;
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 820.0));
+        let metadata = egui::Rect::from_min_max(egui::pos2(900.0, 76.0), egui::pos2(1260.0, 150.0));
+        let strip = egui::Rect::from_min_max(egui::pos2(0.0, 700.0), egui::pos2(1280.0, 820.0));
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(bounds),
+                ..Default::default()
+            },
+            |ui| {
+                let ctx = ui.ctx();
+                let pass = ctx.cumulative_pass_nr();
+                ctx.data_mut(|d| {
+                    d.insert_temp(egui::Id::unique("settings-metadata-rect"), (pass, metadata));
+                    d.insert_temp(egui::Id::unique("settings-filmstrip-rect"), (pass, strip));
+                });
+                let panel = app.side_panel(ctx);
+                assert!(
+                    (panel.top() - 162.0).abs() < 1.0 && (panel.bottom() - 688.0).abs() < 1.0,
+                    "{panel:?}"
+                );
+            },
+        );
+        output.textures_delta.clear();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(bounds),
+                ..Default::default()
+            },
+            |ui| {
+                let panel = app.side_panel(ui.ctx());
+                assert!(
+                    (panel.top() - 72.0).abs() < 1.0 && (panel.bottom() - 812.0).abs() < 1.0,
+                    "stale anchors: {panel:?}"
+                );
+            },
+        );
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn stale_panel_anchors_are_ignored() {
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(30.0, 30.0));
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let ctx = ui.ctx();
+            let pass = ctx.cumulative_pass_nr();
+            ctx.data_mut(|d| {
+                d.insert_temp(
+                    egui::Id::unique("test-anchor"),
+                    (pass.wrapping_sub(1), rect),
+                )
+            });
+            assert!(current_panel_anchor(ctx, "test-anchor").is_none());
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("test-anchor"), (pass, rect)));
+            assert_eq!(current_panel_anchor(ctx, "test-anchor"), Some(rect));
+        });
+        output.textures_delta.clear();
+    }
+
+    #[test]
     fn footer_status_does_not_overlap_button_at_large_fonts() {
         for font_size in [14.0, 18.0, 24.0] {
             for settings in [false, true] {
@@ -2118,6 +2279,8 @@ mod panel_geometry_tests {
             egui::CentralPanel::default().show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     let mut enabled = true;
+                    ui.spacing_mut().icon_width = 24.0;
+                    ui.spacing_mut().icon_width_inner = 18.0;
                     let check = ui.add_sized([26.0, 26.0], egui::Checkbox::new(&mut enabled, ""));
                     let title = source_title(
                         ui,
@@ -2143,5 +2306,6 @@ mod panel_geometry_tests {
         assert!(check.right() <= title.left() && title.right() <= menu.left());
         assert!(menu.height() <= 32.0, "menu unexpectedly wrapped: {menu:?}");
         assert!((title.center().y - menu.center().y).abs() <= 3.0);
+        assert!((title.center().y - check.center().y).abs() <= 1.0);
     }
 }

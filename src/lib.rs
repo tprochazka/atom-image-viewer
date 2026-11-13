@@ -25,6 +25,8 @@ pub mod identity;
 #[cfg(feature = "gui")]
 pub mod library;
 #[cfg(feature = "gui")]
+pub mod loading_indicator;
+#[cfg(feature = "gui")]
 pub mod media;
 #[cfg(feature = "gui")]
 pub mod media_keys;

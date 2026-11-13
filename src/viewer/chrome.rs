@@ -885,7 +885,7 @@ impl Viewer {
                         76.0
                     };
                 let y = snackbar.map_or(base_y, |n| (n.bottom() + 10.0).max(base_y));
-                egui::Area::new(egui::Id::unique("photo-full-path"))
+                let metadata = egui::Area::new(egui::Id::unique("photo-full-path"))
                     .order(egui::Order::Middle)
                     .interactable(false)
                     .pivot(egui::Align2::RIGHT_TOP)
@@ -923,6 +923,13 @@ impl Viewer {
                                 });
                             });
                     });
+                let pass = ctx.cumulative_pass_nr();
+                ctx.data_mut(|d| {
+                    d.insert_temp(
+                        egui::Id::unique("settings-metadata-rect"),
+                        (pass, metadata.response.rect),
+                    )
+                });
             }
             self.photo_dock(ctx, rect);
         }

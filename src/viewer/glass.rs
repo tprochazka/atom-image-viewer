@@ -42,6 +42,11 @@ pub(super) struct GlassCache {
 }
 
 impl GlassCache {
+    #[cfg(test)]
+    pub(super) fn seed_test_texture(&mut self, texture: egui::TextureHandle, path: PathBuf) {
+        self.texture = Some(texture);
+        self.texture_path = Some(path);
+    }
     pub(super) fn clear(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.requested = None;
@@ -264,8 +269,9 @@ impl Viewer {
     pub(super) fn glass_background(&self, ui: &egui::Ui, rect: egui::Rect) {
         let painter = ui.painter().with_clip_rect(rect);
         if self.config.glass_panels {
-            if let (Some(texture), Some(path), Some(photo)) =
-                (&self.glass_cache.texture, &self.displayed_path, &self.photo)
+            if !self.gallery.expanded
+                && let (Some(texture), Some(path), Some(photo)) =
+                    (&self.glass_cache.texture, &self.displayed_path, &self.photo)
                 && self.path.as_ref() == Some(path)
                 && self.allowed(path)
                 && self.glass_cache.texture_path.as_ref() == Some(path)
@@ -297,6 +303,79 @@ impl Viewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn photo_texture_is_absent_from_gallery_header_but_present_in_photo_view() {
+        let temp = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let config = crate::settings::Settings {
+            glass_panels: true,
+            fullscreen: true,
+            ..Default::default()
+        };
+        let policy = Arc::new(RwLock::new(crate::privacy::snapshot(
+            &config.privacy,
+            false,
+        )));
+        let media = crate::media::Worker::start(policy.clone());
+        let mut viewer = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            String::new(),
+            None,
+            false,
+            config,
+            policy,
+            media,
+            temp.path().join("settings.json"),
+        );
+        let path = temp.path().join("synthetic.png");
+        let pixels = Arc::new(egui::ColorImage::filled([8, 8], Color32::RED));
+        let texture = ctx.load_texture(
+            "test-header-photo",
+            (*pixels).clone(),
+            egui::TextureOptions::LINEAR,
+        );
+        let id = texture.id();
+        viewer.glass_cache.seed_test_texture(texture, path.clone());
+        viewer.path = Some(path.clone());
+        viewer.displayed_path = Some(path);
+        viewer.photo_viewport =
+            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        viewer.photo = Some(Arc::new(crate::media::Photo {
+            pixels,
+            original: [800, 600],
+            source_original: [800, 600],
+            source_orientation: 1,
+            source_identity: crate::crop::SourceIdentity {
+                len: 0,
+                modified_ns: None,
+            },
+            applied_crop: None,
+            sidecar_warning: None,
+            sidecar_present: false,
+            metadata: Default::default(),
+            elapsed_ms: 0.0,
+        }));
+        for (gallery, expected) in [(false, true), (true, false), (false, true)] {
+            viewer.gallery.expanded = gallery;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(viewer.photo_viewport),
+                    ..Default::default()
+                },
+                |ui| {
+                    viewer.glass_background(
+                        ui,
+                        egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(700.0, 48.0)),
+                    );
+                },
+            );
+            let jobs = ctx.tessellate(std::mem::take(&mut output.shapes), output.pixels_per_point);
+            output.textures_delta.clear();
+            let contains = jobs.iter().any(|job| matches!(&job.primitive, egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == id));
+            assert_eq!(contains, expected, "gallery={gallery}");
+        }
+    }
     #[test]
     fn cropped_uv_preserves_photo_mapping() {
         let photo = egui::Rect::from_min_max(egui::pos2(100.0, 50.0), egui::pos2(500.0, 250.0));

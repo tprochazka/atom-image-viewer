@@ -294,6 +294,22 @@ fn planned_selection_page(is_grid: bool, item: &crate::gallery::Item) -> Option<
             .is_some_and(|pick| pick.target.offset != 0))
     .then(|| item.index / crate::gallery::PAGE_SIZE * crate::gallery::PAGE_SIZE)
 }
+#[derive(Debug, PartialEq, Eq)]
+enum EmptyCanvas {
+    Welcome,
+    Loading,
+    Empty,
+}
+fn empty_canvas_state(content_requested: bool, busy: bool, photo_in_flight: bool) -> EmptyCanvas {
+    if busy || photo_in_flight {
+        EmptyCanvas::Loading
+    } else if !content_requested {
+        EmptyCanvas::Welcome
+    } else {
+        EmptyCanvas::Empty
+    }
+}
+
 fn needs_photo_request(
     current: Option<&PathBuf>,
     requested: &PathBuf,
@@ -342,6 +358,8 @@ struct Viewer {
     generation: u64,
     photo_request: u64,
     photo_in_flight: bool,
+    content_requested: bool,
+    loading_started: Option<Instant>,
     pending_prefetch: Vec<PathBuf>,
     view: Option<library::View>,
     collection_active: bool,
@@ -547,6 +565,8 @@ impl Viewer {
             generation: 0,
             photo_request: 0,
             photo_in_flight: false,
+            content_requested: path.is_some(),
+            loading_started: None,
             pending_prefetch: vec![],
             view: None,
             collection_active: false,
@@ -1314,6 +1334,18 @@ impl Viewer {
         }
     }
     fn command(&mut self, c: Command) {
+        if matches!(
+            &c,
+            Command::Open(..)
+                | Command::OpenFolder { .. }
+                | Command::Catalog { .. }
+                | Command::Mix { .. }
+                | Command::GalleryMix { .. }
+                | Command::Favorites(..)
+        ) {
+            self.content_requested = true;
+            self.loading_started = Some(Instant::now());
+        }
         self.planned_warning = None;
         if self.gallery.is_playback()
             && matches!(
@@ -1350,15 +1382,29 @@ impl Viewer {
             self.gallery_dirty = true;
             self.generation += 1;
             self.busy = true;
-            let _ = self.library.tx.send((
-                self.generation,
-                Command::GalleryGuarded(Box::new(c), std::sync::Mutex::new(ack)),
-            ));
+            if self
+                .library
+                .tx
+                .send((
+                    self.generation,
+                    Command::GalleryGuarded(Box::new(c), std::sync::Mutex::new(ack)),
+                ))
+                .is_err()
+            {
+                self.busy = false;
+                self.gallery_dirty = false;
+                self.loading_started = None;
+                self.status = "Načítání knihovny není dostupné".into();
+            }
             return;
         }
         self.generation += 1;
         self.busy = true;
-        let _ = self.library.tx.send((self.generation, c));
+        if self.library.tx.send((self.generation, c)).is_err() {
+            self.busy = false;
+            self.loading_started = None;
+            self.status = "Načítání knihovny není dostupné".into();
+        }
     }
     fn draw_crop_ui(
         &mut self,
@@ -1507,6 +1553,7 @@ impl Viewer {
             }))
             .is_ok();
         self.busy = self.photo_in_flight;
+        self.loading_started = self.photo_in_flight.then(Instant::now);
         self.gallery.invalidate();
         self.gallery_current = None;
         self.grid_seed = None;
@@ -1631,6 +1678,8 @@ impl Viewer {
         });
     }
     fn request(&mut self, p: PathBuf, next: Vec<PathBuf>) {
+        self.content_requested = true;
+        self.loading_started = Some(Instant::now());
         if self.displayed_path.as_ref() != Some(&p)
             && self.feedback.as_ref().is_some_and(|f| {
                 matches!(
@@ -1645,6 +1694,7 @@ impl Viewer {
         }
         if !self.allowed(&p) {
             self.clear();
+            self.busy = false;
             self.status = "Položka je zamčená nebo nedostupná".into();
             return;
         }
@@ -1663,6 +1713,11 @@ impl Viewer {
                 prefetch: next,
             }))
             .is_ok();
+        if !self.photo_in_flight {
+            self.busy = false;
+            self.loading_started = None;
+            self.status = "Načítání obrázku není dostupné".into();
+        }
     }
     fn clear(&mut self) {
         self.rotation = None;
@@ -1671,6 +1726,7 @@ impl Viewer {
         self.animation = None;
         self.photo_request += 1;
         self.photo_in_flight = false;
+        self.loading_started = None;
         self.pending_prefetch.clear();
         self.path = None;
         self.displayed_path = None;
@@ -1680,6 +1736,7 @@ impl Viewer {
         self.pan = Vec2::ZERO;
     }
     fn open(&mut self, p: PathBuf) {
+        self.content_requested = true;
         self.ui_collection = crate::gallery::Context::Folder;
         self.gallery.invalidate();
         self.gallery.context = crate::gallery::Context::Folder;
@@ -1745,6 +1802,7 @@ impl Viewer {
         });
     }
     fn open_catalog(&mut self, root: PathBuf, scan: bool) {
+        self.content_requested = true;
         self.ui_collection = crate::gallery::Context::Slideshow;
         self.feedback = None;
         self.delete_capture = None;
@@ -2632,6 +2690,7 @@ impl Viewer {
                 continue;
             }
             self.photo_in_flight = false;
+            self.loading_started = None;
             if r.photo.is_ok() && !self.pending_prefetch.is_empty() {
                 let _ = self.media.tx.send(media::Command::Prefetch(std::mem::take(
                     &mut self.pending_prefetch,
@@ -2747,6 +2806,9 @@ impl Viewer {
                     self.slideshow_at = Instant::now();
                 }
             }
+        }
+        if !self.busy && !self.photo_in_flight {
+            self.loading_started = None;
         }
     }
     fn navigate(&mut self, d: i64) {
@@ -3610,7 +3672,22 @@ impl eframe::App for Viewer {
                     let _=std::fs::write(path,serde_json::json!({"first_drawable_ms":self.started.elapsed().as_secs_f64()*1000.0,"position":self.view.as_ref().map(|v|v.position),"total":self.view.as_ref().map(|v|v.total)}).to_string());
                 }
             }
-        } else if !self.busy && !self.gallery.expanded {
+        } else if !self.gallery.expanded
+            && empty_canvas_state(self.content_requested, self.busy, self.photo_in_flight)
+                == EmptyCanvas::Loading
+        {
+            let started = *self.loading_started.get_or_insert_with(Instant::now);
+            crate::loading_indicator::paint(
+                ui,
+                photo_viewport.center(),
+                started.elapsed(),
+                self.config.reduce_motion,
+            );
+        } else if !self.gallery.expanded
+            && empty_canvas_state(self.content_requested, self.busy, self.photo_in_flight)
+                == EmptyCanvas::Welcome
+        {
+            self.loading_started = None;
             let c = rect.center();
             let p = ui.painter();
             p.text(
@@ -3641,6 +3718,9 @@ impl eframe::App for Viewer {
                 egui::FontId::proportional(crate::theme::font_size(&ctx, 13.0)),
                 Color32::from_gray(100),
             );
+        }
+        if !self.busy && !self.photo_in_flight {
+            self.loading_started = None;
         }
         self.paint_feedback(ui, photo_viewport);
         if self.photo.is_some()
@@ -4000,6 +4080,67 @@ mod visual_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn canceling_photo_request_clears_progress_without_returning_to_welcome() {
+        let ctx = egui::Context::default();
+        let temp = tempfile::tempdir().unwrap();
+        let settings = Settings::default();
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
+        let media = media::Worker::start(policy.clone());
+        let mut viewer = Viewer::new_in_context(
+            ctx,
+            0,
+            String::new(),
+            None,
+            false,
+            settings,
+            policy,
+            media,
+            temp.path().join("settings.json"),
+        );
+        assert_eq!(
+            empty_canvas_state(
+                viewer.content_requested,
+                viewer.busy,
+                viewer.photo_in_flight
+            ),
+            EmptyCanvas::Welcome
+        );
+        viewer.content_requested = true;
+        viewer.photo_in_flight = true;
+        viewer.busy = false;
+        viewer.loading_started = Some(Instant::now());
+        assert_eq!(
+            empty_canvas_state(
+                viewer.content_requested,
+                viewer.busy,
+                viewer.photo_in_flight
+            ),
+            EmptyCanvas::Loading
+        );
+        viewer.clear();
+        assert!(viewer.loading_started.is_none());
+        assert_eq!(
+            empty_canvas_state(
+                viewer.content_requested,
+                viewer.busy,
+                viewer.photo_in_flight
+            ),
+            EmptyCanvas::Empty
+        );
+    }
+
+    #[test]
+    fn missing_photo_distinguishes_welcome_loading_and_completed_request() {
+        assert_eq!(
+            empty_canvas_state(false, false, false),
+            EmptyCanvas::Welcome
+        );
+        assert_eq!(empty_canvas_state(true, true, false), EmptyCanvas::Loading);
+        assert_eq!(empty_canvas_state(true, false, true), EmptyCanvas::Loading);
+        assert_eq!(empty_canvas_state(true, false, false), EmptyCanvas::Empty);
+    }
+
     #[test]
     fn panel_popup_is_raised_above_panel_and_gallery() {
         let ctx = egui::Context::default();

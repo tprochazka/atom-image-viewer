@@ -200,6 +200,8 @@ impl ThemeState {
         });
         ctx.set_visuals(visuals);
         ctx.all_styles_mut(|style| {
+            style.spacing.icon_width = 20.0;
+            style.spacing.icon_width_inner = 14.0;
             style.text_styles = egui::Style::default().text_styles;
             for font in style.text_styles.values_mut() {
                 font.size *= size / 14.0;
@@ -289,6 +291,10 @@ mod tests {
         state.update(&ctx, &settings, false);
         assert_eq!(ctx.theme(), egui::Theme::Light);
         assert_eq!(font_size(&ctx, 14.0), 20.0);
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            assert_eq!(ctx.style_of(theme).spacing.icon_width, 20.0);
+            assert_eq!(ctx.style_of(theme).spacing.icon_width_inner, 14.0);
+        }
         assert_eq!(accent(&ctx), Color32::RED);
         let before = ctx.style_of(egui::Theme::Light).text_styles.clone();
         state.update(&ctx, &settings, false);
@@ -296,6 +302,11 @@ mod tests {
         settings.font_size = 99.0;
         state.update(&ctx, &settings, false);
         assert_eq!(font_size(&ctx, 14.0), 24.0);
+        assert_eq!(ctx.style_of(egui::Theme::Light).spacing.icon_width, 20.0);
+        assert_eq!(
+            ctx.style_of(egui::Theme::Light).spacing.icon_width_inner,
+            14.0
+        );
         assert!(state.worker.is_none());
     }
 }
