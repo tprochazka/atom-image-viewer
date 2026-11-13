@@ -14,6 +14,7 @@ fn render_settings_and_slideshow_offscreen() {
     let anchored = std::env::var("ATOMIMAGEVIEWER_VISUAL_ANCHORS").is_ok_and(|value| value == "1");
     let fullscreen =
         std::env::var("ATOMIMAGEVIEWER_VISUAL_FULLSCREEN").is_ok_and(|value| value == "1");
+    let shortcut_focus = std::env::var("ATOMIMAGEVIEWER_VISUAL_SHORTCUT").ok();
     let focus = std::env::var("ATOMIMAGEVIEWER_VISUAL_FOCUS").is_ok_and(|v| v == "1");
     let glass = std::env::var("ATOMIMAGEVIEWER_VISUAL_GLASS").is_ok_and(|v| v == "1");
     let mut config = WgpuConfiguration::default();
@@ -112,7 +113,10 @@ fn render_settings_and_slideshow_offscreen() {
                     });
                     let view = target.create_view(&Default::default());
                     for category in 0..7usize {
-                        if focus && category != 0 && category != 6 {
+                        if shortcut_focus.is_some() && category != 5 {
+                            continue;
+                        }
+                        if shortcut_focus.is_none() && focus && category != 0 && category != 6 {
                             continue;
                         }
                         app.dialog = if category == 6 {
@@ -123,6 +127,11 @@ fn render_settings_and_slideshow_offscreen() {
                         ctx.data_mut(|data| {
                             data.insert_temp(egui::Id::unique("settings-category"), category)
                         });
+                        if let Some(state) = &shortcut_focus
+                            && state != "normal"
+                        {
+                            super::panels::visual_shortcut_capture(&ctx, state == "captured");
+                        }
                         let mut panel = egui::Rect::NOTHING;
                         let mut metadata_rect = egui::Rect::NOTHING;
                         let mut strip_rect = egui::Rect::NOTHING;

@@ -19,6 +19,9 @@ pub(super) enum Icon {
     Rename,
     Move,
     Delete,
+    Trash,
+    Plus,
+    Reset,
     Rotate,
     Crop,
     Copy,
@@ -315,7 +318,7 @@ fn icon_button_styled(
                 stroke,
             );
         }
-        Icon::Delete => {
+        Icon::Delete | Icon::Trash => {
             p.rect_stroke(
                 egui::Rect::from_min_size(c + egui::vec2(-5.0, -4.0), egui::vec2(10.0, 11.0)),
                 1.0,
@@ -331,7 +334,17 @@ fn icon_button_styled(
                 stroke,
             );
         }
-        Icon::Rotate => {
+        Icon::Plus => {
+            p.line_segment(
+                [c + egui::vec2(-6.0, 0.0), c + egui::vec2(6.0, 0.0)],
+                stroke,
+            );
+            p.line_segment(
+                [c + egui::vec2(0.0, -6.0), c + egui::vec2(0.0, 6.0)],
+                stroke,
+            );
+        }
+        Icon::Reset | Icon::Rotate => {
             let points: Vec<_> = (0..=12)
                 .map(|i| {
                     let a = -2.5 + i as f32 * 4.7 / 12.0;
