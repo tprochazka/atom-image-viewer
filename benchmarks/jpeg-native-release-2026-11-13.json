@@ -1,0 +1,51 @@
+{
+  "cache_state": "unknown, not flushed; alternating order",
+  "full_dimensions": [
+    8192,
+    5633
+  ],
+  "median_full_ms": 2478.7181,
+  "median_preview_ms": 466.6805,
+  "preview_dimensions": [
+    3496,
+    2404
+  ],
+  "runs": [
+    {
+      "cpu_ready_ms": 466.6805,
+      "method": "native_preview",
+      "repetition": 1
+    },
+    {
+      "cpu_ready_ms": 2484.0761,
+      "method": "full_resize",
+      "repetition": 1
+    },
+    {
+      "cpu_ready_ms": 2478.7181,
+      "method": "full_resize",
+      "repetition": 2
+    },
+    {
+      "cpu_ready_ms": 468.2176,
+      "method": "native_preview",
+      "repetition": 2
+    },
+    {
+      "cpu_ready_ms": 463.1634,
+      "method": "native_preview",
+      "repetition": 3
+    },
+    {
+      "cpu_ready_ms": 2439.2277,
+      "method": "full_resize",
+      "repetition": 3
+    }
+  ],
+  "source_bytes": 52511756,
+  "source_dimensions": [
+    13984,
+    9616
+  ],
+  "timing": "CPU-side ready, excludes GPU upload and first paint"
+}

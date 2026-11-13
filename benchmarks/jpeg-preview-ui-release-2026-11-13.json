@@ -1,0 +1,61 @@
+{
+  "date": "2026-11-13",
+  "source_commit": "e3b63e4859af9b413ebbdbec8adc00356ec9261a",
+  "status": "deployed",
+  "sha256": "32E86C73F0D9A12AA42EF7A3C1BDDEB77A1312B2D8C7857F8512ADB40015BB30",
+  "deployment": {
+    "target": "%LOCALAPPDATA%/Programs/ATomSoft/ImageViewer/ATomImageViewer.exe",
+    "build_package_installed_match": true,
+    "start_menu_shortcuts": 1,
+    "icon_groups": 2,
+    "package_source_commit": "6c96065afd53a8647f60f7ecbde88c98dab68e0b",
+    "method": "Build-Release.ps1 -SkipBuild -NoStart after successful release build; normal close only if required",
+    "settings_reset": false
+  },
+  "automated": {
+    "passed": 261,
+    "failed": 0,
+    "ignored": 11,
+    "fmt": "passed",
+    "clippy": "all targets passed, warnings denied",
+    "profile": "isolated ATOMIMAGEVIEWER_CONFIG_DIR",
+    "native_desktop_test": false,
+    "no_gui": "cargo check --no-default-features --lib passed; 16 existing dead-code warnings",
+    "post_review": "Clippy and fmt rechecked on final source; release paired timing test also passed."
+  },
+  "offscreen": {
+    "header_cases": 24,
+    "gallery_cases": 6,
+    "backend": "DX12, actual egui render without desktop input",
+    "sidebar_comparison_pairs": 6,
+    "comparison": "visual/sidebar-calm-2026-11-13/comparison-v2.html",
+    "prototype_source": "aede98a",
+    "native_glass_qualified": false
+  },
+  "performance": {
+    "artifact": "jpeg-native-release-2026-11-13.json",
+    "median_full_ms": 2478.7181,
+    "median_preview_ms": 466.6805,
+    "speedup": 5.311381341195958,
+    "samples_each": 3,
+    "scope": "Optimized release CPU-side image preparation; excludes GPU upload, first paint and process startup",
+    "cache": "Unknown; not flushed, alternating method order"
+  },
+  "behavior": [
+    "Large static JPEG without crop sidecar uses WIC native reduced decode, maximum 4096 pixels per side.",
+    "Source dimensions and all EXIF orientations remain intact; file identity and privacy checked.",
+    "Higher quality loads only outside Fit; preview stays visible, pan and zoom remain unchanged; existing maximum 8192 GPU image limit remains.",
+    "A different photo clears the canvas immediately; shared loading indicator appears after 500 ms. Slow loads do not reintroduce previous image in the transition.",
+    "Joined source selector and Original (Výchozí) palette preserve existing settings.",
+    "Calmer folder-sidebar design remains isolated in the preview worktree."
+  ],
+  "limitations": [
+    "Not a cold-cache or measured onscreen latency result.",
+    "Progressive/CMYK JPEG and other WIC unsupported cases may use the existing full Rust decoding fallback; CMYK sample not verified.",
+    "Images with crop sidecars and non-JPEG formats keep the existing decoding path.",
+    "Full-quality zoom currently uses existing full decode/resize and can remain expensive; tiled full-resolution zoom is future work.",
+    "Already running filesystem/decoder I/O cannot be aborted instantly.",
+    "No native desktop interaction or real sleeping-NAS trial in this iteration."
+  ],
+  "executable_bytes": 17622016
+}
