@@ -1,5 +1,77 @@
 use super::*;
 
+use crate::shortcuts::{self, Action, Binding};
+
+#[derive(Clone)]
+struct ShortcutCapture {
+    action: Action,
+    old: Option<Binding>,
+    candidate: Option<Binding>,
+    error: Option<String>,
+}
+fn shortcut_capture_id() -> egui::Id {
+    egui::Id::unique("shortcut-capture")
+}
+fn shortcut_reset_error_id() -> egui::Id {
+    egui::Id::unique("shortcut-reset-error")
+}
+fn capture_validation(
+    settings: &Settings,
+    capture: &ShortcutCapture,
+    binding: &Binding,
+) -> Result<(), String> {
+    let mut map = settings.shortcuts.clone();
+    let mut current = shortcuts::bindings(&map, &capture.action);
+    if let Some(old) = &capture.old
+        && let Some(index) = current.iter().position(|b| b == old)
+    {
+        current.remove(index);
+    }
+    map.insert(capture.action, current);
+    shortcuts::validate_assignment(&map, capture.action, binding)
+}
+/// Consume recorder input before any application shortcut dispatch.
+pub(super) fn capture_shortcut_input(ctx: &egui::Context, settings: &Settings) -> bool {
+    let id = shortcut_capture_id();
+    let Some(mut capture) = ctx.data(|d| d.get_temp::<ShortcutCapture>(id)) else {
+        return false;
+    };
+    let events = ctx.input_mut(|input| {
+        let events = input.events.clone();
+        input
+            .events
+            .retain(|event| !matches!(event, egui::Event::Key { .. } | egui::Event::Text(_)));
+        events
+    });
+    for event in &events {
+        if let egui::Event::Key {
+            key: egui::Key::Escape,
+            pressed: true,
+            repeat: false,
+            ..
+        } = event
+        {
+            ctx.data_mut(|d| d.remove::<ShortcutCapture>(id));
+            return true;
+        }
+        if matches!(
+            event,
+            egui::Event::Key {
+                pressed: true,
+                repeat: false,
+                ..
+            }
+        ) && let Some(binding) = Binding::from_event(event)
+        {
+            capture.error = capture_validation(settings, &capture, &binding).err();
+            capture.candidate = Some(binding);
+            break;
+        }
+    }
+    ctx.data_mut(|d| d.insert_temp(id, capture));
+    true
+}
+
 impl Viewer {
     pub(super) fn dialogs(&mut self, ctx: &egui::Context) {
         if self.dialog == Dialog::None {
@@ -240,33 +312,15 @@ impl Viewer {
                     }
                     Dialog::Help => {
                         egui::Grid::new("shortcuts").striped(true).show(ui, |ui| {
-                            for (k, a) in [
-                                ("Ctrl+O / Ctrl+Shift+O", "Obrázek / složka"),
-                                ("← → / Page Up, Down", "Předchozí / další"),
-                                ("Home / End", "První / poslední"),
-                                ("0 / 1", "Fit / skutečné 1:1"),
-                                ("+ / − / kolečko / tažení", "Zoom obrázku / posun"),
-                                ("Levé / pravé tlačítko myši", "Předchozí / další fotografie"),
-                                ("Mediální předchozí / další", "Předchozí / další fotografie"),
-                                ("F / F2 / M", "Oblíbená / název / přesun"),
-                                (
-                                    "Delete / Ctrl+Z",
-                                    "Smazat / vrátit během 10 s (nedostupný koš 30 s)",
-                                ),
-                                ("Ctrl+C", "Obrázek do schránky"),
-                                ("R / Shift+R", "JPEG EXIF vpravo / vlevo"),
-                                ("Mezerník / S", "Přehrávat / indexy"),
-                                ("H / F11 / Esc", "Overlay / fullscreen / zavřít"),
-                                ("Ctrl+L", "Zamknout soukromé složky"),
-                                ("Tab / Shift+Tab / Enter", "Fokus / aktivace"),
-                            ] {
-                                ui.label(
-                                    RichText::new(k).color(crate::theme::accent_text(ui.ctx())),
-                                );
-                                ui.label(a);
+                            for action in Action::ALL {
+                                let names = shortcuts::bindings(&self.config.shortcuts, &action)
+                                    .iter().map(Binding::display).collect::<Vec<_>>().join(" / ");
+                                ui.label(RichText::new(if names.is_empty() { "—" } else { &names }).color(crate::theme::accent_text(ui.ctx())));
+                                ui.label(action.label());
                                 ui.end_row();
                             }
                         });
+                        ui.label("Myš: levé / pravé tlačítko přechází na předchozí / další fotografii; kolečko a tažení ovládají zoom a posun. Mediální tlačítka přechází na předchozí / další fotografii.");
                         ui.separator();
                         ui.label("ATomImageViewer · ATomSoft · bez záruky");
                         ui.hyperlink_to(
@@ -349,23 +403,40 @@ impl Viewer {
                                         egui::Layout::top_down(egui::Align::Min),
                                         |ui| {
                                             ui.set_width(nav_width);
-                                            for (index, title) in [
-                                                "Vzhled",
-                                                "Zobrazení",
-                                                "Pohyb",
-                                                "Soubory",
-                                                "Soukromí",
-                                            ]
-                                            .iter()
-                                            .enumerate()
-                                            {
-                                                if ui
-                                                    .selectable_label(category == index, *title)
-                                                    .clicked()
-                                                {
-                                                    category = index;
-                                                }
-                                            }
+                                            egui::ScrollArea::vertical()
+                                                .id_salt("settings-navigation")
+                                                .max_height(body_height)
+                                                .auto_shrink([false, false])
+                                                .show(ui, |ui| {
+                                                    for (index, title) in [
+                                                        "Vzhled",
+                                                        "Zobrazení",
+                                                        "Pohyb",
+                                                        "Soubory",
+                                                        "Soukromí",
+                                                        "Klávesové zkratky",
+                                                    ]
+                                                    .iter()
+                                                    .enumerate()
+                                                    {
+                                                        if ui
+                                                            .selectable_label(
+                                                                category == index,
+                                                                *title,
+                                                            )
+                                                            .clicked()
+                                                        {
+                                                            if category != index {
+                                                                ctx.data_mut(|d| {
+                                                                    d.remove::<ShortcutCapture>(
+                                                                        shortcut_capture_id(),
+                                                                    )
+                                                                });
+                                                            }
+                                                            category = index;
+                                                        }
+                                                    }
+                                                });
                                         },
                                     );
                                     ui.separator();
@@ -432,6 +503,7 @@ impl Viewer {
             self.dialog = Dialog::None;
             self.pin.clear();
             self.pin_confirm.clear();
+            ctx.data_mut(|d| d.remove::<ShortcutCapture>(shortcut_capture_id()));
             self.save();
         }
         panel.response.rect
@@ -621,7 +693,7 @@ impl Viewer {
                 {
                     self.save();
                 }
-                ui.add(egui::Label::new("Delete odstraní fotku bez dotazu. Po dobu 10 sekund ji lze vrátit tlačítkem Zpět; pak se přesune do koše, nebo smaže trvale podle této volby. Pokud koš není dostupný, trvalé smazání čeká 30 sekund.").wrap());
+                ui.add(egui::Label::new("Smazání odstraní fotku bez dotazu. Po dobu 10 sekund ji lze vrátit tlačítkem Zpět; pak se přesune do koše, nebo smaže trvale podle této volby. Pokud koš není dostupný, trvalé smazání čeká 30 sekund.").wrap());
                 if ui
                     .button("Zaregistrovat podporované formáty ve Windows")
                     .clicked()
@@ -639,6 +711,9 @@ impl Viewer {
                     self.status = e.to_string();
                 }
             });
+        }
+        if category == 5 {
+            self.shortcut_settings(ui);
         }
         if category == 4 {
             Self::panel_card(ui, |ui| {
@@ -713,7 +788,17 @@ impl Viewer {
                         };
                     }
                     *self.policy.write().unwrap() = privacy::snapshot(&self.config.privacy, true);
-                    if ui.button("Zamknout nyní · Ctrl+L").clicked() {
+                    let keys = shortcuts::bindings(&self.config.shortcuts, &Action::Lock)
+                        .iter()
+                        .map(Binding::display)
+                        .collect::<Vec<_>>()
+                        .join(" / ");
+                    let lock_label = if keys.is_empty() {
+                        "Zamknout nyní".to_owned()
+                    } else {
+                        format!("Zamknout nyní · {keys}")
+                    };
+                    if ui.button(lock_label).clicked() {
                         self.lock();
                     }
                 } else {
@@ -723,6 +808,134 @@ impl Viewer {
                     }
                 }
                 ui.small("Ochrana platí uvnitř ATomImageViewer. Nešifruje soubory ani nenahrazuje oprávnění Windows.");
+            });
+        }
+    }
+
+    fn shortcut_settings(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Klávesové zkratky");
+        ui.label("Každá akce může mít více zkratek. Při změně stiskněte kombinaci a potvrďte ji tlačítkem Použít; Escape záznam zruší.");
+        if ui.button("Obnovit všechny výchozí").clicked() {
+            self.config.shortcuts.clear();
+            ui.ctx()
+                .data_mut(|d| d.remove::<(Action, String)>(shortcut_reset_error_id()));
+            ui.ctx()
+                .data_mut(|d| d.remove::<ShortcutCapture>(shortcut_capture_id()));
+            self.save();
+        }
+        for action in Action::ALL {
+            Self::panel_card(ui, |ui| {
+                ui.label(RichText::new(action.label()).strong());
+                let current = shortcuts::bindings(&self.config.shortcuts, &action);
+                let mut removed = None;
+                for binding in &current {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(binding.display());
+                        if ui.small_button("Změnit").clicked() {
+                            ui.ctx().data_mut(|d| {
+                                d.insert_temp(
+                                    shortcut_capture_id(),
+                                    ShortcutCapture {
+                                        action,
+                                        old: Some(binding.clone()),
+                                        candidate: None,
+                                        error: None,
+                                    },
+                                )
+                            });
+                        }
+                        if ui.small_button("Odebrat").clicked() {
+                            removed = Some(binding.clone());
+                        }
+                    });
+                }
+                if let Some(binding) = removed {
+                    let mut updated = current.clone();
+                    if let Some(index) = updated.iter().position(|b| *b == binding) {
+                        updated.remove(index);
+                    }
+                    self.config.shortcuts.insert(action, updated);
+                    ui.ctx()
+                        .data_mut(|d| d.remove::<ShortcutCapture>(shortcut_capture_id()));
+                    self.save();
+                }
+                ui.horizontal_wrapped(|ui| {
+                    if ui.small_button("Přidat").clicked() {
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(
+                                shortcut_capture_id(),
+                                ShortcutCapture {
+                                    action,
+                                    old: None,
+                                    candidate: None,
+                                    error: None,
+                                },
+                            )
+                        });
+                    }
+                    if ui.small_button("Výchozí").clicked() {
+                        match shortcuts::reset_action(&mut self.config.shortcuts, action) {
+                            Ok(()) => {
+                                ui.ctx().data_mut(|d| {
+                                    d.remove::<(Action, String)>(shortcut_reset_error_id());
+                                    d.remove::<ShortcutCapture>(shortcut_capture_id());
+                                });
+                                self.save();
+                            }
+                            Err(error) => ui.ctx().data_mut(|d| {
+                                d.insert_temp(shortcut_reset_error_id(), (action, error));
+                            }),
+                        }
+                    }
+                });
+                if let Some((_, error)) = ui
+                    .ctx()
+                    .data(|d| d.get_temp::<(Action, String)>(shortcut_reset_error_id()))
+                    .filter(|(error_action, _)| *error_action == action)
+                {
+                    ui.colored_label(
+                        ui.visuals().error_fg_color,
+                        format!("Výchozí zkratky nelze obnovit: {error}"),
+                    );
+                }
+                let capture = ui
+                    .ctx()
+                    .data(|d| d.get_temp::<ShortcutCapture>(shortcut_capture_id()));
+                if let Some(capture) = capture.filter(|c| c.action == action) {
+                    ui.label(match &capture.candidate {
+                        Some(binding) => format!("Zachyceno: {}", binding.display()),
+                        None => "Stiskněte novou kombinaci…".to_owned(),
+                    });
+                    if let Some(error) = &capture.error {
+                        ui.colored_label(ui.visuals().error_fg_color, error);
+                    }
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(
+                                capture.candidate.is_some() && capture.error.is_none(),
+                                egui::Button::new("Použít"),
+                            )
+                            .clicked()
+                            && let Some(binding) = capture.candidate
+                        {
+                            let mut updated = shortcuts::bindings(&self.config.shortcuts, &action);
+                            if let Some(old) = capture.old
+                                && let Some(index) = updated.iter().position(|b| *b == old)
+                            {
+                                updated.remove(index);
+                            }
+                            updated.push(binding);
+                            self.config.shortcuts.insert(action, updated);
+                            ui.ctx()
+                                .data_mut(|d| d.remove::<ShortcutCapture>(shortcut_capture_id()));
+                            self.save();
+                        }
+                        if ui.button("Zrušit").clicked() {
+                            ui.ctx()
+                                .data_mut(|d| d.remove::<ShortcutCapture>(shortcut_capture_id()));
+                        }
+                    });
+                }
             });
         }
     }
@@ -1127,6 +1340,54 @@ fn source_direction_button(ui: &mut egui::Ui, descending: bool) -> egui::Respons
 #[cfg(test)]
 mod panel_geometry_tests {
     use super::*;
+
+    #[test]
+    fn shortcut_capture_blocks_dispatch_and_rejects_conflicts() {
+        let ctx = egui::Context::default();
+        let settings = Settings::default();
+        let capture = ShortcutCapture {
+            action: Action::Gallery,
+            old: None,
+            candidate: None,
+            error: None,
+        };
+        ctx.data_mut(|d| d.insert_temp(shortcut_capture_id(), capture));
+        let event = egui::Event::Key {
+            key: egui::Key::F11,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: vec![event],
+                ..Default::default()
+            },
+            |ui| {
+                assert!(capture_shortcut_input(ui.ctx(), &settings));
+                assert!(ui.ctx().input(|input| input.events.is_empty()));
+            },
+        );
+        output.textures_delta.clear();
+        let captured = ctx
+            .data(|d| d.get_temp::<ShortcutCapture>(shortcut_capture_id()))
+            .unwrap();
+        assert!(captured.candidate.is_some());
+        assert!(
+            captured.error.is_some(),
+            "F11 already belongs to fullscreen"
+        );
+        assert!(settings.shortcuts.is_empty());
+        let old = shortcuts::bindings(&settings.shortcuts, &Action::Fullscreen)[0].clone();
+        let edit = ShortcutCapture {
+            action: Action::Fullscreen,
+            old: Some(old.clone()),
+            candidate: None,
+            error: None,
+        };
+        assert!(capture_validation(&settings, &edit, &old).is_ok());
+    }
 
     #[test]
     fn large_text_source_header_reserves_font_height() {

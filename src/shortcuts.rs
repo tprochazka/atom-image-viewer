@@ -1,0 +1,763 @@
+//! Serializable shortcut definitions shared by the viewer and settings editor.
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Action {
+    Close,
+    Fullscreen,
+    OpenImage,
+    OpenFolder,
+    Lock,
+    FolderPanel,
+    Overlay,
+    Gallery,
+    Settings,
+    Help,
+    SlideshowSettings,
+    TogglePlayback,
+    Previous,
+    Next,
+    First,
+    Last,
+    Fit,
+    ActualSize,
+    ZoomIn,
+    ZoomOut,
+    Favorite,
+    Rename,
+    Move,
+    Delete,
+    UndoDelete,
+    Copy,
+    RotateClockwise,
+    RotateCounterclockwise,
+    Crop,
+    GalleryUp,
+    GalleryDown,
+    Activate,
+    FolderSearch,
+}
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Binding {
+    pub key: String,
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+}
+pub type Overrides = BTreeMap<Action, Vec<Binding>>;
+impl Action {
+    pub const ALL: [Action; 33] = [
+        Action::Close,
+        Action::Fullscreen,
+        Action::OpenImage,
+        Action::OpenFolder,
+        Action::Lock,
+        Action::FolderPanel,
+        Action::Overlay,
+        Action::Gallery,
+        Action::Settings,
+        Action::Help,
+        Action::SlideshowSettings,
+        Action::TogglePlayback,
+        Action::Previous,
+        Action::Next,
+        Action::First,
+        Action::Last,
+        Action::Fit,
+        Action::ActualSize,
+        Action::ZoomIn,
+        Action::ZoomOut,
+        Action::Favorite,
+        Action::Rename,
+        Action::Move,
+        Action::Delete,
+        Action::UndoDelete,
+        Action::Copy,
+        Action::RotateClockwise,
+        Action::RotateCounterclockwise,
+        Action::Crop,
+        Action::GalleryUp,
+        Action::GalleryDown,
+        Action::Activate,
+        Action::FolderSearch,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Close => "Zavřít",
+            Self::Fullscreen => "Celá obrazovka",
+            Self::OpenImage => "Otevřít obrázek",
+            Self::OpenFolder => "Otevřít složku",
+            Self::Lock => "Zamknout",
+            Self::FolderPanel => "Panel složek",
+            Self::Overlay => "Skrýt ovládání",
+            Self::Gallery => "Galerie",
+            Self::Settings => "Nastavení",
+            Self::Help => "Nápověda",
+            Self::SlideshowSettings => "Nastavení prezentace",
+            Self::TogglePlayback => "Přehrát / pozastavit",
+            Self::Previous => "Předchozí",
+            Self::Next => "Další",
+            Self::First => "První",
+            Self::Last => "Poslední",
+            Self::Fit => "Přizpůsobit",
+            Self::ActualSize => "Skutečná velikost",
+            Self::ZoomIn => "Přiblížit",
+            Self::ZoomOut => "Oddálit",
+            Self::Favorite => "Oblíbené",
+            Self::Rename => "Přejmenovat",
+            Self::Move => "Přesunout",
+            Self::Delete => "Smazat",
+            Self::UndoDelete => "Vrátit smazání",
+            Self::Copy => "Kopírovat",
+            Self::RotateClockwise => "Otočit doprava",
+            Self::RotateCounterclockwise => "Otočit doleva",
+            Self::Crop => "Oříznout",
+            Self::GalleryUp => "Galerie nahoru",
+            Self::GalleryDown => "Galerie dolů",
+            Self::Activate => "Potvrdit",
+            Self::FolderSearch => "Hledat složku",
+        }
+    }
+    pub fn default_bindings(self) -> Vec<Binding> {
+        match self {
+            Self::Close => vec![Binding {
+                key: "Escape".into(),
+                ctrl: false,
+                shift: false,
+                alt: false,
+            }],
+            Self::Fullscreen => vec![Binding {
+                key: "F11".into(),
+                ctrl: false,
+                shift: false,
+                alt: false,
+            }],
+            Self::OpenImage => vec![Binding {
+                key: "O".into(),
+                ctrl: true,
+                shift: false,
+                alt: false,
+            }],
+            Self::OpenFolder => vec![Binding {
+                key: "O".into(),
+                ctrl: true,
+                shift: true,
+                alt: false,
+            }],
+            Self::Lock => vec![Binding {
+                key: "L".into(),
+                ctrl: true,
+                shift: false,
+                alt: false,
+            }],
+            Self::FolderPanel => vec![
+                Binding {
+                    key: "B".into(),
+                    ctrl: true,
+                    shift: false,
+                    alt: false,
+                },
+                Binding {
+                    key: "F4".into(),
+                    ctrl: false,
+                    shift: false,
+                    alt: false,
+                },
+            ],
+            Self::Overlay => vec![Binding {
+                key: "H".into(),
+                ctrl: false,
+                shift: false,
+                alt: false,
+            }],
+            Self::Gallery => vec![Binding {
+                key: "G".into(),
+                ctrl: false,
+                shift: false,
+                alt: false,
+            }],
+            Self::Settings => vec![Binding {
+                key: "Comma".into(),
+                ctrl: true,
+                shift: false,
+                alt: false,
+            }],
+            Self::Help => vec![Binding {
+                key: "F1".into(),
+                ctrl: false,
+                shift: false,
+                alt: false,
+            }],
+            Self::SlideshowSettings => vec![Binding {
+                key: "S".into(),
+                ctrl: false,
+                shift: false,
+                alt: false,
+            }],
+            Self::TogglePlayback => vec![Binding {
+                key: "Space".into(),
+                ctrl: false,
+                shift: false,
+                alt: false,
+            }],
+            Self::Previous => vec![
+                Binding {
+                    key: "Left".into(),
+                    ctrl: false,
+                    shift: false,
+                    alt: false,
+                },
+                Binding {
+                    key: "PageUp".into(),
+                    ctrl: false,
+                    shift: false,
+                    alt: false,
+                },
+            ],
+            Self::Next => vec![
+                Binding {
+                    key: "Right".into(),
+                    ctrl: false,
+                    shift: false,
+                    alt: false,
+                },
+                Binding {
+                    key: "PageDown".into(),
+                    ctrl: false,
+                    shift: false,
+                    alt: false,
+                },
+            ],
+            Self::First => vec![Binding {
+                key: "Home".into(),
+                ctrl: false,
+                shift: false,
+                alt: false,
+            }],
+            Self::Last => vec![Binding {
+                key: "End".into(),
+                ctrl: false,
+                shift: false,
+                alt: false,
+            }],
+            Self::Fit => vec![Binding {
+                key: "0".into(),
+                ctrl: false,
+                shift: false,
+                alt: false,
+            }],
+            Self::ActualSize => vec![Binding {
+                key: "1".into(),
+                ctrl: false,
+                shift: false,
+                alt: false,
+            }],
+            Self::ZoomIn => vec![Binding {
+                key: "Plus".into(),
+                ctrl: false,
+                shift: false,
+                alt: false,
+            }],
+            Self::ZoomOut => vec![Binding {
+                key: "Minus".into(),
+                ctrl: false,
+                shift: false,
+                alt: false,
+            }],
+            Self::Favorite => vec![Binding {
+                key: "F".into(),
+                ctrl: false,
+                shift: false,
+                alt: false,
+            }],
+            Self::Rename => vec![Binding {
+                key: "F2".into(),
+                ctrl: false,
+                shift: false,
+                alt: false,
+            }],
+            Self::Move => vec![Binding {
+                key: "M".into(),
+                ctrl: false,
+                shift: false,
+                alt: false,
+            }],
+            Self::Delete => vec![Binding {
+                key: "Delete".into(),
+                ctrl: false,
+                shift: false,
+                alt: false,
+            }],
+            Self::UndoDelete => vec![Binding {
+                key: "Z".into(),
+                ctrl: true,
+                shift: false,
+                alt: false,
+            }],
+            Self::Copy => vec![Binding {
+                key: "C".into(),
+                ctrl: true,
+                shift: false,
+                alt: false,
+            }],
+            Self::RotateClockwise => vec![Binding {
+                key: "R".into(),
+                ctrl: false,
+                shift: false,
+                alt: false,
+            }],
+            Self::RotateCounterclockwise => vec![Binding {
+                key: "R".into(),
+                ctrl: false,
+                shift: true,
+                alt: false,
+            }],
+            Self::Crop => vec![Binding {
+                key: "C".into(),
+                ctrl: false,
+                shift: false,
+                alt: false,
+            }],
+            Self::GalleryUp => vec![Binding {
+                key: "Up".into(),
+                ctrl: false,
+                shift: false,
+                alt: false,
+            }],
+            Self::GalleryDown => vec![Binding {
+                key: "Down".into(),
+                ctrl: false,
+                shift: false,
+                alt: false,
+            }],
+            Self::Activate => vec![Binding {
+                key: "Enter".into(),
+                ctrl: false,
+                shift: false,
+                alt: false,
+            }],
+            Self::FolderSearch => vec![Binding {
+                key: "Slash".into(),
+                ctrl: false,
+                shift: false,
+                alt: false,
+            }],
+        }
+    }
+}
+pub fn default_bindings(action: Action) -> Vec<Binding> {
+    action.default_bindings()
+}
+pub fn bindings(map: &Overrides, action: &Action) -> Vec<Binding> {
+    map.get(action)
+        .cloned()
+        .unwrap_or_else(|| action.default_bindings())
+}
+/// Restoring one action must not steal a default key reassigned to another.
+pub fn reset_action(map: &mut Overrides, action: Action) -> Result<(), String> {
+    let mut proposed = map.clone();
+    proposed.insert(action, Vec::new());
+    for binding in action.default_bindings() {
+        validate_assignment(&proposed, action, &binding)?;
+        proposed.get_mut(&action).unwrap().push(binding);
+    }
+    map.remove(&action);
+    Ok(())
+}
+impl Binding {
+    pub fn display(&self) -> String {
+        let key = match self.key.as_str() {
+            "Comma" => ",",
+            "Plus" => "+",
+            "Minus" => "−",
+            "Slash" => "/",
+            "Left" => "Vlevo",
+            "Right" => "Vpravo",
+            "Up" => "Nahoru",
+            "Down" => "Dolů",
+            "Space" => "Mezerník",
+            other => other,
+        };
+        let mut parts = Vec::new();
+        if self.ctrl {
+            parts.push("Ctrl");
+        }
+        if self.shift {
+            parts.push("Shift");
+        }
+        if self.alt {
+            parts.push("Alt");
+        }
+        parts.push(key);
+        parts.join("+")
+    }
+    #[cfg(feature = "gui")]
+    pub fn from_event(event: &eframe::egui::Event) -> Option<Self> {
+        from_event(event)
+    }
+}
+#[cfg(feature = "gui")]
+fn canonical_key(name: &str) -> Option<String> {
+    use eframe::egui::Key;
+    let key = Key::from_name(name)?;
+    if matches!(
+        key,
+        Key::ShiftLeft
+            | Key::ShiftRight
+            | Key::ControlLeft
+            | Key::ControlRight
+            | Key::AltLeft
+            | Key::AltRight
+            | Key::SuperLeft
+            | Key::SuperRight
+    ) {
+        return None;
+    }
+    Some(key.name().to_owned())
+}
+#[cfg(not(feature = "gui"))]
+fn canonical_key(name: &str) -> Option<String> {
+    let known = [
+        "Escape",
+        "Tab",
+        "Backspace",
+        "Enter",
+        "Insert",
+        "Delete",
+        "Home",
+        "End",
+        "PageUp",
+        "PageDown",
+        "Space",
+        "Comma",
+        "Plus",
+        "Minus",
+        "Slash",
+        "Left",
+        "Right",
+        "Up",
+        "Down",
+        "Period",
+        "Equals",
+        "Semicolon",
+        "Backslash",
+        "Quote",
+    ];
+    (known.contains(&name)
+        || (name.len() == 1 && name.as_bytes()[0].is_ascii_uppercase())
+        || (name.len() == 1 && name.as_bytes()[0].is_ascii_digit())
+        || name
+            .strip_prefix('F')
+            .and_then(|n| n.parse::<u8>().ok())
+            .is_some_and(|n| (1..=35).contains(&n)))
+    .then(|| name.to_owned())
+}
+fn normalized(binding: &Binding) -> Option<Binding> {
+    let key = canonical_key(&binding.key)?;
+    Some(Binding {
+        shift: if key == "Plus" || key == "Minus" {
+            false
+        } else {
+            binding.shift
+        },
+        key,
+        ctrl: binding.ctrl,
+        alt: binding.alt,
+    })
+}
+pub fn validate_assignment(
+    map: &Overrides,
+    action: Action,
+    candidate: &Binding,
+) -> Result<(), String> {
+    let binding =
+        normalized(candidate).ok_or_else(|| "Neplatná nebo nepodporovaná klávesa".to_owned())?;
+    if binding.key == "F4" && binding.alt {
+        return Err("Alt+F4 je vyhrazeno systému".into());
+    }
+    for other in Action::ALL {
+        if bindings(map, &other)
+            .iter()
+            .filter_map(normalized)
+            .any(|existing| existing == binding)
+        {
+            return Err(if other == action {
+                format!("Zkratka už je přiřazena: {}", other.label())
+            } else {
+                format!("Zkratku používá: {}", other.label())
+            });
+        }
+    }
+    Ok(())
+}
+#[cfg(feature = "gui")]
+pub fn from_event(event: &eframe::egui::Event) -> Option<Binding> {
+    use eframe::egui::{Event, Key};
+    let Event::Key {
+        key,
+        pressed: true,
+        modifiers,
+        ..
+    } = event
+    else {
+        return None;
+    };
+    if modifiers.mac_cmd
+        || matches!(
+            key,
+            Key::ShiftLeft
+                | Key::ShiftRight
+                | Key::ControlLeft
+                | Key::ControlRight
+                | Key::AltLeft
+                | Key::AltRight
+                | Key::SuperLeft
+                | Key::SuperRight
+        )
+    {
+        return None;
+    }
+    normalized(&Binding {
+        key: key.name().to_owned(),
+        ctrl: modifiers.ctrl || modifiers.command,
+        shift: modifiers.shift,
+        alt: modifiers.alt,
+    })
+}
+#[cfg(feature = "gui")]
+pub fn publish(ctx: &eframe::egui::Context, overrides: &Overrides) {
+    ctx.data_mut(|data| {
+        data.insert_temp(
+            eframe::egui::Id::unique("shortcut-overrides"),
+            overrides.clone(),
+        )
+    });
+}
+#[cfg(feature = "gui")]
+pub fn current(ctx: &eframe::egui::Context) -> Overrides {
+    ctx.data_mut(|data| data.get_temp::<Overrides>(eframe::egui::Id::unique("shortcut-overrides")))
+        .unwrap_or_default()
+}
+#[cfg(feature = "gui")]
+pub fn consume(
+    ctx: &eframe::egui::Context,
+    map: &Overrides,
+    action: Action,
+    allow_repeat: bool,
+) -> bool {
+    let available: Vec<_> = bindings(map, &action)
+        .iter()
+        .filter_map(normalized)
+        .collect();
+    ctx.input_mut(|input| {
+        let index = input.events.iter().position(|event| {
+            if let eframe::egui::Event::Key { repeat: true, .. } = event
+                && !allow_repeat
+            {
+                return false;
+            }
+            from_event(event).is_some_and(|binding| available.contains(&binding))
+        });
+        if let Some(index) = index {
+            input.events.remove(index);
+            true
+        } else {
+            false
+        }
+    })
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn restoring_defaults_cannot_steal_a_reassigned_key() {
+        let mut map = Overrides::new();
+        map.insert(Action::Crop, vec![]);
+        map.insert(Action::FolderPanel, Action::Crop.default_bindings());
+        let before = map.clone();
+        assert!(reset_action(&mut map, Action::Crop).is_err());
+        assert_eq!(map, before);
+        map.remove(&Action::FolderPanel);
+        reset_action(&mut map, Action::Crop).unwrap();
+        assert!(!map.contains_key(&Action::Crop));
+    }
+    #[test]
+    fn defaults_are_unique_and_include_all_alternatives() {
+        let mut seen = Vec::new();
+        for action in Action::ALL {
+            for binding in action.default_bindings() {
+                let binding = normalized(&binding).unwrap();
+                assert!(
+                    !seen.contains(&binding),
+                    "duplicate default: {action:?} {binding:?}"
+                );
+                seen.push(binding);
+            }
+        }
+        assert_eq!(Action::FolderPanel.default_bindings().len(), 2);
+        assert_eq!(Action::Previous.default_bindings().len(), 2);
+        assert_eq!(Action::Next.default_bindings().len(), 2);
+    }
+    #[test]
+    fn conflicts_disabled_overrides_and_settings_migration_round_trip() {
+        let mut settings: crate::settings::Settings = serde_json::from_str("{}").unwrap();
+        assert!(settings.shortcuts.is_empty());
+        let f4 = Action::FolderPanel.default_bindings()[1].clone();
+        assert!(
+            validate_assignment(&settings.shortcuts, Action::Help, &f4)
+                .unwrap_err()
+                .contains("Panel složek")
+        );
+        assert!(validate_assignment(&settings.shortcuts, Action::FolderPanel, &f4).is_err());
+        let alt_f4 = Binding {
+            alt: true,
+            ..f4.clone()
+        };
+        assert!(validate_assignment(&settings.shortcuts, Action::Help, &alt_f4).is_err());
+        assert!(
+            validate_assignment(
+                &settings.shortcuts,
+                Action::Help,
+                &Binding {
+                    key: "badkey".into(),
+                    ..Binding::default()
+                }
+            )
+            .is_err()
+        );
+        settings.shortcuts.insert(Action::FolderPanel, vec![]);
+        assert!(bindings(&settings.shortcuts, &Action::FolderPanel).is_empty());
+        assert!(validate_assignment(&settings.shortcuts, Action::Help, &f4).is_ok());
+        settings.shortcuts.insert(
+            Action::Help,
+            vec![
+                f4.clone(),
+                Binding {
+                    key: "F9".into(),
+                    ..Binding::default()
+                },
+            ],
+        );
+        let restored: crate::settings::Settings =
+            serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert_eq!(restored.shortcuts, settings.shortcuts);
+        assert!(bindings(&restored.shortcuts, &Action::FolderPanel).is_empty());
+        assert_eq!(bindings(&restored.shortcuts, &Action::Help).len(), 2);
+    }
+    #[cfg(feature = "gui")]
+    #[test]
+    fn event_normalizes_modifiers_and_consumes_exact_matches_only() {
+        use eframe::egui::{self, Event, Key, Modifiers};
+        let event = |key, modifiers, repeat| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat,
+            modifiers,
+        };
+        let plus = event(
+            Key::Plus,
+            Modifiers {
+                shift: true,
+                ..Modifiers::NONE
+            },
+            false,
+        );
+        assert_eq!(
+            from_event(&plus),
+            from_event(&event(Key::Plus, Modifiers::NONE, false))
+        );
+        assert_eq!(
+            from_event(&event(
+                Key::Minus,
+                Modifiers {
+                    shift: true,
+                    ..Modifiers::NONE
+                },
+                false
+            )),
+            from_event(&event(Key::Minus, Modifiers::NONE, false))
+        );
+        assert_eq!(
+            from_event(&event(
+                Key::O,
+                Modifiers {
+                    command: true,
+                    ..Modifiers::NONE
+                },
+                false
+            ))
+            .unwrap(),
+            Action::OpenImage.default_bindings()[0]
+        );
+        assert!(from_event(&event(Key::SuperLeft, Modifiers::NONE, false)).is_none());
+        assert!(
+            from_event(&event(
+                Key::A,
+                Modifiers {
+                    mac_cmd: true,
+                    command: true,
+                    ..Modifiers::NONE
+                },
+                false
+            ))
+            .is_none()
+        );
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: vec![
+                    event(
+                        Key::O,
+                        Modifiers {
+                            ctrl: true,
+                            shift: true,
+                            command: true,
+                            ..Modifiers::NONE
+                        },
+                        false,
+                    ),
+                    event(
+                        Key::O,
+                        Modifiers {
+                            ctrl: true,
+                            command: true,
+                            ..Modifiers::NONE
+                        },
+                        true,
+                    ),
+                    Event::Text("/".into()),
+                ],
+                ..Default::default()
+            },
+            |ui| {
+                assert!(!consume(
+                    ui.ctx(),
+                    &Overrides::new(),
+                    Action::OpenImage,
+                    false
+                ));
+                assert!(consume(
+                    ui.ctx(),
+                    &Overrides::new(),
+                    Action::OpenFolder,
+                    false
+                ));
+                assert!(consume(
+                    ui.ctx(),
+                    &Overrides::new(),
+                    Action::OpenImage,
+                    true
+                ));
+                assert!(ui.input(|i| {
+                    i.events
+                        .iter()
+                        .any(|event| matches!(event, Event::Text(s) if s == "/"))
+                }));
+            },
+        );
+        output.textures_delta.clear();
+    }
+}

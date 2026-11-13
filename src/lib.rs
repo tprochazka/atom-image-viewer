@@ -39,6 +39,7 @@ pub mod open_with;
 pub mod path_display;
 pub mod privacy;
 pub mod settings;
+pub mod shortcuts;
 pub mod slideshow;
 pub mod slideshow_options;
 #[cfg(feature = "gui")]

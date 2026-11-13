@@ -87,6 +87,7 @@ pub struct Settings {
     pub base_color: [u8; 3],
     #[serde(deserialize_with = "deserialize_font_size")]
     pub font_size: f32,
+    pub shortcuts: crate::shortcuts::Overrides,
     pub animate_opening: bool,
     pub transition_style: crate::motion::TransitionStyle,
     pub transition_ms: u32,
@@ -118,6 +119,7 @@ impl Default for Settings {
             palette_source: PaletteSource::System,
             base_color: [40, 170, 180],
             font_size: 14.0,
+            shortcuts: Default::default(),
             animate_opening: true,
             transition_style: Default::default(),
             transition_ms: 250,

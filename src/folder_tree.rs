@@ -582,12 +582,22 @@ impl FolderTree {
             }
         }
         if self.open && !ctx.text_edit_focused() {
-            let shortcut = ctx.input(|i| {
-                i.key_pressed(egui::Key::Slash)
-                    || i.events
+            let shortcuts = crate::shortcuts::current(ctx);
+            let text_slash_enabled =
+                crate::shortcuts::bindings(&shortcuts, &crate::shortcuts::Action::FolderSearch)
+                    .iter()
+                    .any(|b| b.key == "Slash" && !b.ctrl && !b.shift && !b.alt);
+            let shortcut = crate::shortcuts::consume(
+                ctx,
+                &shortcuts,
+                crate::shortcuts::Action::FolderSearch,
+                false,
+            ) || text_slash_enabled
+                && ctx.input(|i| {
+                    i.events
                         .iter()
-                        .any(|event| matches!(event, egui::Event::Text(text) if text == "/"))
-            });
+                        .any(|event| matches!(event,egui::Event::Text(text) if text=="/"))
+                });
             if shortcut {
                 ctx.input_mut(|i| {
                     i.events
@@ -672,9 +682,20 @@ impl FolderTree {
                                                 self.show_favorites = true;
                                                 self.schedule_search();
                                             }
-                                            if Self::header_icon(ui, true, "Hledat složku · /")
-                                                .clicked()
-                                            {
+                                            let keys = crate::shortcuts::bindings(
+                                                &crate::shortcuts::current(ui.ctx()),
+                                                &crate::shortcuts::Action::FolderSearch,
+                                            )
+                                            .iter()
+                                            .map(crate::shortcuts::Binding::display)
+                                            .collect::<Vec<_>>()
+                                            .join(" / ");
+                                            let search_help = if keys.is_empty() {
+                                                "Hledat složku".to_owned()
+                                            } else {
+                                                format!("Hledat složku · {keys}")
+                                            };
+                                            if Self::header_icon(ui, true, &search_help).clicked() {
                                                 self.search_open = true;
                                                 self.search_focus = true;
                                             }

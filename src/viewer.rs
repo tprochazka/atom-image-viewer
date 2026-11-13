@@ -814,27 +814,6 @@ impl Viewer {
         };
         egui::Rect::from_center_size(viewport.center() + pan, native * factor)
     }
-    fn keyboard_zoom_factor(event: &egui::Event) -> Option<f32> {
-        if let egui::Event::Key {
-            key,
-            pressed: true,
-            modifiers,
-            ..
-        } = event
-            && !modifiers.ctrl
-            && !modifiers.alt
-            && !modifiers.command
-            && !modifiers.mac_cmd
-        {
-            match key {
-                egui::Key::Plus => Some(1.2),
-                egui::Key::Minus => Some(1.0 / 1.2),
-                _ => None,
-            }
-        } else {
-            None
-        }
-    }
     #[allow(clippy::too_many_arguments)]
     fn paint_layer(
         painter: &egui::Painter,
@@ -3004,14 +2983,63 @@ impl Viewer {
         self.save();
     }
     fn keyboard(&mut self, ctx: &egui::Context) {
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::L)) {
+        use crate::shortcuts::{self, Action};
+        shortcuts::publish(ctx, &self.config.shortcuts);
+        if panels::capture_shortcut_input(ctx, &self.config) {
+            return;
+        }
+        macro_rules! key {
+            ($action:ident) => {
+                shortcuts::consume(ctx, &self.config.shortcuts, Action::$action, false)
+            };
+        }
+        macro_rules! repeated {
+            ($action:ident) => {
+                shortcuts::consume(ctx, &self.config.shortcuts, Action::$action, true)
+            };
+        }
+        if key!(Lock) {
             self.lock();
             return;
         }
+        if key!(Fullscreen) {
+            self.set_fullscreen(ctx, !self.config.fullscreen);
+        }
+        if key!(Close) {
+            if self.gallery.has_open_folder_tree() && self.crop_session.is_none() {
+                self.gallery.close_folder_tree();
+            } else {
+                self.save();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            return;
+        }
+        if self.crop_session.is_some() {
+            if key!(Crop) {
+                self.cancel_crop(true);
+            }
+            return;
+        }
+        if key!(OpenFolder) {
+            self.pick(true, false);
+            return;
+        }
+        if key!(OpenImage) {
+            self.pick(false, false);
+            return;
+        }
+        if key!(Settings) {
+            self.dialog = Dialog::Settings;
+            self.overlay = true;
+            return;
+        }
+        if key!(Help) {
+            self.dialog = Dialog::Help;
+            return;
+        }
         if self.dialog == Dialog::None
-            && self.crop_session.is_none()
             && self.ui_collection == crate::gallery::Context::Folder
-            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::B))
+            && key!(FolderPanel)
         {
             let was_expanded = self.gallery.expanded;
             self.overlay = true;
@@ -3021,84 +3049,47 @@ impl Viewer {
             }
             return;
         }
-        if self.crop_session.is_some() {
-            if ctx.input(|i| i.key_pressed(egui::Key::F11)) {
-                self.set_fullscreen(ctx, !self.config.fullscreen);
-            }
-            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-                self.save();
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::C)) {
-                self.cancel_crop(true);
-            }
+        if !matches!(self.dialog, Dialog::None | Dialog::Slideshow)
+            || ctx.text_edit_focused()
+            || self.ui_keyboard_focus
+                && ctx.egui_wants_keyboard_input()
+                && !(self.gallery.expanded && self.gallery.has_item_focus())
+        {
             return;
         }
-        if ctx.input_mut(|i| {
-            i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::O)
-        }) {
-            self.pick(true, false);
-        } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::O)) {
-            self.pick(false, false);
-        }
-        if ctx.input(|i| i.key_pressed(egui::Key::F11)) {
-            self.set_fullscreen(ctx, !self.config.fullscreen);
-        }
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && self.gallery.has_open_folder_tree() {
-            self.gallery.close_folder_tree();
+        if key!(SlideshowSettings) {
+            self.dialog = Dialog::Slideshow;
             return;
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.save();
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        if key!(Gallery) {
+            if self.gallery.expanded {
+                self.cancel_grid_selection();
+                self.gallery.expanded = false;
+            } else {
+                self.gallery_expand();
+            }
             return;
         }
         if self.gallery.expanded {
-            if !matches!(self.dialog, Dialog::None | Dialog::Slideshow)
-                || ctx.text_edit_focused()
-                || self.ui_keyboard_focus && ctx.egui_wants_keyboard_input()
-            {
-                return;
+            while repeated!(ZoomIn) {
+                self.gallery.zoom_grid(1.2);
             }
-            let zoom_steps = ctx.input_mut(|i| {
-                let mut steps = Vec::new();
-                i.events.retain(|event| {
-                    if let Some(factor) = Self::keyboard_zoom_factor(event) {
-                        steps.push(factor);
-                        false
-                    } else {
-                        true
-                    }
-                });
-                steps
-            });
-            for step in zoom_steps {
-                self.gallery.zoom_grid(step);
+            while repeated!(ZoomOut) {
+                self.gallery.zoom_grid(1.0 / 1.2);
             }
-            if ctx.input(|i| i.key_pressed(egui::Key::G)) {
-                self.cancel_grid_selection();
-                self.gallery.expanded = false;
-                return;
-            }
-            if let Some(item) = self.gallery.key(ctx) {
+            if let Some(item) = self.gallery.key_with_shortcuts(ctx, &self.config.shortcuts) {
                 self.request_gallery_select(item);
             }
             return;
         }
-        if !matches!(self.dialog, Dialog::None | Dialog::Slideshow)
-            || ctx.text_edit_focused()
-            || self.ui_keyboard_focus && ctx.egui_wants_keyboard_input()
-        {
-            return;
-        }
-        let key = |k| ctx.input(|i| i.key_pressed(k));
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::C)) {
+        if key!(Copy) {
             self.copy_photo();
         }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::C)) {
+        if key!(Crop) {
             self.begin_crop();
             return;
         }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Z))
+        if key!(UndoDelete)
             && !self.delete_pending
             && let Some(notice) = self
                 .delete_notices
@@ -3114,63 +3105,49 @@ impl Viewer {
             self.delete_pending = true;
             self.undo_generation = Some(self.generation);
         }
-        if ctx.input(|i| {
-            i.events.iter().any(|e| {
-                matches!(
-                    e,
-                    egui::Event::Key {
-                        key: egui::Key::Delete,
-                        pressed: true,
-                        repeat: false,
-                        ..
-                    }
-                )
-            })
-        }) {
+        if key!(Delete) {
             self.delete_photo();
         }
-        if key(egui::Key::ArrowRight) || key(egui::Key::PageDown) {
-            self.navigate(1)
+        if repeated!(Next) {
+            self.navigate(1);
         }
-        if key(egui::Key::ArrowLeft) || key(egui::Key::PageUp) {
-            self.navigate(-1)
+        if repeated!(Previous) {
+            self.navigate(-1);
         }
-        if key(egui::Key::Home) {
+        if key!(First) {
             self.command(Command::Jump(0));
         }
-        if key(egui::Key::End) {
+        if key!(Last) {
             self.command(Command::Jump(u64::MAX));
         }
-        if key(egui::Key::H) {
+        if key!(Overlay) {
             self.overlay = !self.overlay;
         }
-        if key(egui::Key::G) {
-            self.gallery_expand();
-        }
-        if key(egui::Key::F) {
+        if key!(Favorite) {
             self.star();
         }
-        if key(egui::Key::R) {
-            self.rotate(!ctx.input(|i| i.modifiers.shift));
+        if key!(RotateClockwise) {
+            self.rotate(true);
         }
-        if key(egui::Key::F2) {
+        if key!(RotateCounterclockwise) {
+            self.rotate(false);
+        }
+        if key!(Rename) {
             self.rename_dialog();
         }
-        if key(egui::Key::M) {
+        if key!(Move) {
             self.dialog = Dialog::Move;
         }
-        if key(egui::Key::S) {
-            self.dialog = Dialog::Slideshow;
-        }
-        if key(egui::Key::Space) {
+        if key!(TogglePlayback) {
             self.set_playing(!self.playing);
         }
-        let zoom_steps = ctx.input(|i| {
-            i.events
-                .iter()
-                .filter_map(Self::keyboard_zoom_factor)
-                .collect::<Vec<_>>()
-        });
+        let mut zoom_steps = Vec::new();
+        while repeated!(ZoomIn) {
+            zoom_steps.push(1.2);
+        }
+        while repeated!(ZoomOut) {
+            zoom_steps.push(1.0 / 1.2);
+        }
         if !zoom_steps.is_empty()
             && let (Some(_), Some(photo)) = (&self.texture, &self.photo)
         {
@@ -3186,19 +3163,16 @@ impl Viewer {
             self.finish_transition();
             self.fit = false;
         }
-        if key(egui::Key::Num0) {
+        if key!(Fit) {
             self.finish_transition();
             self.fit = true;
             self.pan = Vec2::ZERO;
         }
-        if key(egui::Key::Num1) {
+        if key!(ActualSize) {
             self.finish_transition();
             self.fit = false;
             self.zoom = 1.0;
             self.pan = Vec2::ZERO;
-        }
-        if key(egui::Key::F1) {
-            self.dialog = Dialog::Help;
         }
     }
     fn tick_animation(&mut self) {
@@ -4009,6 +3983,80 @@ impl Drop for Viewer {
 mod tests {
     use super::*;
     #[test]
+    fn configured_shortcuts_dispatch_and_folder_panel_has_both_defaults() {
+        use crate::shortcuts::{Action, Binding};
+        let temp = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut config = Settings {
+            fullscreen: false,
+            ..Settings::default()
+        };
+        config.shortcuts.insert(
+            Action::Fullscreen,
+            vec![Binding {
+                key: "F10".into(),
+                ..Binding::default()
+            }],
+        );
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
+        let media = media::Worker::start(policy.clone());
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            String::new(),
+            None,
+            false,
+            config,
+            policy,
+            media,
+            temp.path().join("settings.json"),
+        );
+        let press = |app: &mut Viewer, key, modifiers| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 820.0),
+                    )),
+                    events: vec![
+                        egui::Event::Key {
+                            key,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers,
+                        },
+                        egui::Event::Key {
+                            key,
+                            physical_key: None,
+                            pressed: false,
+                            repeat: false,
+                            modifiers,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |ui| app.keyboard(ui.ctx()),
+            );
+            out.textures_delta.clear();
+        };
+        press(&mut app, egui::Key::F4, egui::Modifiers::NONE);
+        assert!(app.gallery.expanded && app.gallery.has_open_folder_tree());
+        press(&mut app, egui::Key::F4, egui::Modifiers::NONE);
+        assert!(!app.gallery.has_open_folder_tree());
+        press(&mut app, egui::Key::B, egui::Modifiers::CTRL);
+        assert!(app.gallery.has_open_folder_tree());
+        press(&mut app, egui::Key::F11, egui::Modifiers::NONE);
+        assert!(
+            !app.config.fullscreen,
+            "removed default F11 must not dispatch"
+        );
+        press(&mut app, egui::Key::F10, egui::Modifiers::NONE);
+        assert!(app.config.fullscreen);
+        assert!(temp.path().join("settings.json").exists());
+    }
+
+    #[test]
     fn native_side_panels_stay_below_header_and_inside_window() {
         for (width, height) in [(1280.0, 820.0), (760.0, 520.0), (1920.0, 1080.0)] {
             let temp = tempfile::tempdir().unwrap();
@@ -4042,7 +4090,7 @@ mod tests {
                 media,
                 temp.path().join("profile/settings.json"),
             );
-            for (dialog, category) in (0usize..5)
+            for (dialog, category) in (0usize..6)
                 .map(|c| (Dialog::Settings, c))
                 .chain(std::iter::once((Dialog::Slideshow, 0)))
             {
@@ -4513,62 +4561,6 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    #[test]
-    fn keyboard_zoom_accepts_repeats_and_shift_but_not_shortcuts_or_equals() {
-        let event = |key, modifiers, pressed, repeat| egui::Event::Key {
-            key,
-            physical_key: None,
-            pressed,
-            repeat,
-            modifiers,
-        };
-        assert_eq!(
-            Viewer::keyboard_zoom_factor(&event(
-                egui::Key::Plus,
-                egui::Modifiers::SHIFT,
-                true,
-                true
-            )),
-            Some(1.2)
-        );
-        assert_eq!(
-            Viewer::keyboard_zoom_factor(&event(
-                egui::Key::Minus,
-                egui::Modifiers::NONE,
-                true,
-                false
-            )),
-            Some(1.0 / 1.2)
-        );
-        for modifiers in [
-            egui::Modifiers::CTRL,
-            egui::Modifiers::ALT,
-            egui::Modifiers::COMMAND,
-        ] {
-            assert_eq!(
-                Viewer::keyboard_zoom_factor(&event(egui::Key::Plus, modifiers, true, false)),
-                None
-            );
-        }
-        assert_eq!(
-            Viewer::keyboard_zoom_factor(&event(
-                egui::Key::Equals,
-                egui::Modifiers::NONE,
-                true,
-                false
-            )),
-            None
-        );
-        assert_eq!(
-            Viewer::keyboard_zoom_factor(&event(
-                egui::Key::Plus,
-                egui::Modifiers::NONE,
-                false,
-                false
-            )),
-            None
-        );
-    }
     #[test]
     fn crossfade_does_not_dim_identical_images_in_the_overlap() {
         for progress in [0.0, 0.1, 0.5, 0.9, 1.0] {

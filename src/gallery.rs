@@ -1089,18 +1089,29 @@ impl State {
         }
     }
     pub fn key(&mut self, ctx: &egui::Context) -> Option<Item> {
+        self.key_with_shortcuts(ctx, &crate::shortcuts::Overrides::default())
+    }
+    pub fn has_item_focus(&self) -> bool {
+        self.item_focused
+    }
+    pub fn key_with_shortcuts(
+        &mut self,
+        ctx: &egui::Context,
+        shortcuts: &crate::shortcuts::Overrides,
+    ) -> Option<Item> {
+        use crate::shortcuts::{Action, consume};
         if !self.expanded || !self.item_focused || self.playback_pending {
             return None;
         }
         let Some(page) = &self.page else { return None };
         let mut index = self.selection.unwrap_or(0);
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft)) {
+        if consume(ctx, shortcuts, Action::Previous, true) {
             index = index.saturating_sub(1);
         }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)) {
+        if consume(ctx, shortcuts, Action::Next, true) {
             index = index.saturating_add(1).min(page.total.saturating_sub(1));
         }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)) {
+        if consume(ctx, shortcuts, Action::GalleryUp, true) {
             if index < self.columns {
                 self.toolbar_focus = true;
                 self.item_focused = false;
@@ -1108,7 +1119,7 @@ impl State {
             }
             index = index.saturating_sub(self.columns);
         }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)) {
+        if consume(ctx, shortcuts, Action::GalleryDown, true) {
             index = index
                 .saturating_add(self.columns)
                 .min(page.total.saturating_sub(1));
@@ -1118,7 +1129,7 @@ impl State {
             self.selection = Some(index);
             self.focus_selection = true;
         }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+        if consume(ctx, shortcuts, Action::Activate, false) {
             return page.items.iter().find(|item| item.index == index).cloned();
         }
         None
@@ -1265,6 +1276,19 @@ impl State {
         );
         let width = 10.0 + reveal * 24.0;
         let tree_open = self.expanded && self.folder_tree.as_ref().is_some_and(|tree| tree.open);
+        let shortcut_label = crate::shortcuts::bindings(
+            &crate::shortcuts::current(ctx),
+            &crate::shortcuts::Action::FolderPanel,
+        )
+        .iter()
+        .map(crate::shortcuts::Binding::display)
+        .collect::<Vec<_>>()
+        .join(" / ");
+        let panel_help = if shortcut_label.is_empty() {
+            "Strom složek".to_owned()
+        } else {
+            format!("Strom složek · {shortcut_label}")
+        };
         egui::Area::new(egui::Id::unique("folder-edge"))
             .order(egui::Order::Foreground)
             .constrain(false)
@@ -1276,7 +1300,7 @@ impl State {
                 let (rect, response) =
                     ui.allocate_exact_size(egui::vec2(width, 96.0), egui::Sense::click_and_drag());
                 response.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::Role::Button, true, "Strom složek · Ctrl+B")
+                    egui::WidgetInfo::labeled(egui::Role::Button, true, &panel_help)
                 });
                 ui.painter().rect_filled(
                     rect,
@@ -1309,9 +1333,9 @@ impl State {
                     );
                 }
                 let response = response.on_hover_text(if tree_open {
-                    "Tažením změnit šířku · Ctrl+B"
+                    format!("Tažením změnit šířku · {shortcut_label}")
                 } else {
-                    "Složky a oblíbené složky · Ctrl+B"
+                    panel_help
                 });
                 if tree_open {
                     if response.hovered() || response.dragged() {
@@ -1947,6 +1971,87 @@ fn strip_target(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gallery_navigation_and_activation_use_configured_shortcuts() {
+        use crate::shortcuts::{Action, Binding, Overrides};
+        let ctx = egui::Context::default();
+        let mut map = Overrides::new();
+        map.insert(
+            Action::Next,
+            vec![Binding {
+                key: "N".into(),
+                ctrl: true,
+                ..Binding::default()
+            }],
+        );
+        map.insert(
+            Action::Activate,
+            vec![Binding {
+                key: "F8".into(),
+                ..Binding::default()
+            }],
+        );
+        let mut state = State {
+            expanded: true,
+            item_focused: true,
+            selection: Some(0),
+            columns: 3,
+            page: Some(Page {
+                generation: 0,
+                start: 0,
+                total: 3,
+                current: Some(0),
+                unavailable: 0,
+                items: (0..3)
+                    .map(|index| Item {
+                        index,
+                        path: PathBuf::from(format!("{index}.jpg")),
+                        root: None,
+                        source_position: index,
+                        playback: None,
+                    })
+                    .collect(),
+            }),
+            ..State::default()
+        };
+        let mut press = |key, modifiers| {
+            let mut chosen = None;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    events: vec![
+                        egui::Event::Key {
+                            key,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers,
+                        },
+                        egui::Event::Key {
+                            key,
+                            physical_key: None,
+                            pressed: false,
+                            repeat: false,
+                            modifiers,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |ui| chosen = state.key_with_shortcuts(ui.ctx(), &map),
+            );
+            out.textures_delta.clear();
+            (state.selection, chosen.map(|p| p.index))
+        };
+        assert_eq!(
+            press(egui::Key::ArrowRight, egui::Modifiers::NONE),
+            (Some(0), None)
+        );
+        assert_eq!(press(egui::Key::N, egui::Modifiers::CTRL), (Some(1), None));
+        assert_eq!(
+            press(egui::Key::F8, egui::Modifiers::NONE),
+            (Some(1), Some(1))
+        );
+    }
 
     #[test]
     fn hidden_folder_drawer_does_not_intercept_other_modes() {

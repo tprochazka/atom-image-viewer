@@ -27,6 +27,40 @@ pub(super) enum Icon {
     Ascending,
     Descending,
 }
+fn shortcut_hint(ctx: &egui::Context, text: &str, action: crate::shortcuts::Action) -> String {
+    let base = text.split(" · ").next().unwrap_or(text);
+    let names = crate::shortcuts::bindings(&crate::shortcuts::current(ctx), &action)
+        .iter()
+        .map(crate::shortcuts::Binding::display)
+        .collect::<Vec<_>>()
+        .join(" / ");
+    if names.is_empty() {
+        base.to_owned()
+    } else {
+        format!("{base} · {names}")
+    }
+}
+fn icon_action(icon: &Icon, label: &str) -> Option<crate::shortcuts::Action> {
+    use crate::shortcuts::Action;
+    match icon {
+        Icon::Grid => Some(Action::Gallery),
+        Icon::Fullscreen => Some(Action::Fullscreen),
+        Icon::Sliders => Some(Action::Settings),
+        Icon::Star if label.is_empty() => Some(Action::Favorite),
+        Icon::Play | Icon::Pause => Some(Action::TogglePlayback),
+        Icon::Previous => Some(Action::Previous),
+        Icon::Next => Some(Action::Next),
+        Icon::ZoomIn => Some(Action::ZoomIn),
+        Icon::ZoomOut => Some(Action::ZoomOut),
+        Icon::Rename => Some(Action::Rename),
+        Icon::Move => Some(Action::Move),
+        Icon::Delete => Some(Action::Delete),
+        Icon::Rotate => Some(Action::RotateClockwise),
+        Icon::Crop => Some(Action::Crop),
+        Icon::Copy => Some(Action::Copy),
+        _ => None,
+    }
+}
 pub(super) fn icon_button(
     ui: &mut egui::Ui,
     icon: Icon,
@@ -34,6 +68,10 @@ pub(super) fn icon_button(
     help: &str,
     selected: bool,
 ) -> egui::Response {
+    let help = icon_action(&icon, label).map_or_else(
+        || help.to_owned(),
+        |action| shortcut_hint(ui.ctx(), help, action),
+    );
     let font = egui::FontId::proportional(crate::theme::font_size(ui.ctx(), 13.0));
     let text =
         ui.painter()
@@ -48,7 +86,7 @@ pub(super) fn icon_button(
         egui::vec2(width, (font.size + 8.0).max(32.0)),
         egui::Sense::click(),
     );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), help));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &help));
     let visuals = ui.style().interact(&response);
     ui.painter().rect_filled(
         rect,
@@ -396,8 +434,13 @@ enum CaptionIcon {
 }
 
 fn caption_button(ui: &mut egui::Ui, icon: CaptionIcon, help: &str) -> egui::Response {
+    let help = if matches!(icon, CaptionIcon::Close) {
+        shortcut_hint(ui.ctx(), help, crate::shortcuts::Action::Close)
+    } else {
+        help.to_owned()
+    };
     let (rect, response) = ui.allocate_exact_size(egui::vec2(46.0, 36.0), egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), help));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &help));
     if response.hovered() || response.is_pointer_button_down_on() || response.has_focus() {
         let fill = if matches!(icon, CaptionIcon::Close) {
             Color32::from_rgb(196, 43, 28)
@@ -674,30 +717,60 @@ impl Viewer {
                                             self.dialog = Dialog::Settings;
                                         }
                                         ui.menu_button("•••", |ui| {
-                                            if ui.button("Otevřít obrázek… · Ctrl+O").clicked()
+                                            if ui
+                                                .button(shortcut_hint(
+                                                    ui.ctx(),
+                                                    "Otevřít obrázek…",
+                                                    crate::shortcuts::Action::OpenImage,
+                                                ))
+                                                .clicked()
                                             {
                                                 self.pick(false, false);
                                                 ui.close();
                                             }
-                                            if ui.button("Otevřít složku… · Ctrl+Shift+O").clicked()
+                                            if ui
+                                                .button(shortcut_hint(
+                                                    ui.ctx(),
+                                                    "Otevřít složku…",
+                                                    crate::shortcuts::Action::OpenFolder,
+                                                ))
+                                                .clicked()
                                             {
                                                 self.pick(true, false);
                                                 ui.close();
                                             }
                                             ui.separator();
-                                            if ui.button("Nastavení").clicked() {
+                                            if ui
+                                                .button(shortcut_hint(
+                                                    ui.ctx(),
+                                                    "Nastavení",
+                                                    crate::shortcuts::Action::Settings,
+                                                ))
+                                                .clicked()
+                                            {
                                                 self.dialog = Dialog::Settings;
                                                 ui.close();
                                             }
-                                            if ui.button("Ovládání · F1").clicked() {
+                                            if ui
+                                                .button(shortcut_hint(
+                                                    ui.ctx(),
+                                                    "Ovládání",
+                                                    crate::shortcuts::Action::Help,
+                                                ))
+                                                .clicked()
+                                            {
                                                 self.dialog = Dialog::Help;
                                                 ui.close();
                                             }
                                             if ui
                                                 .button(if self.unlocked {
-                                                    "Zamknout · Ctrl+L"
+                                                    shortcut_hint(
+                                                        ui.ctx(),
+                                                        "Zamknout",
+                                                        crate::shortcuts::Action::Lock,
+                                                    )
                                                 } else {
-                                                    "Odemknout…"
+                                                    "Odemknout…".to_owned()
                                                 })
                                                 .clicked()
                                             {
@@ -708,7 +781,14 @@ impl Viewer {
                                                 }
                                                 ui.close();
                                             }
-                                            if ui.button("Skrýt ovládání · H").clicked() {
+                                            if ui
+                                                .button(shortcut_hint(
+                                                    ui.ctx(),
+                                                    "Skrýt ovládání",
+                                                    crate::shortcuts::Action::Overlay,
+                                                ))
+                                                .clicked()
+                                            {
                                                 self.overlay = false;
                                                 ui.close();
                                             }
@@ -1221,5 +1301,35 @@ impl Viewer {
                 }
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod shortcut_hint_tests {
+    use super::*;
+    #[test]
+    fn hints_follow_rebinding_and_empty_assignment() {
+        let ctx = egui::Context::default();
+        let mut map = crate::shortcuts::Overrides::new();
+        map.insert(
+            crate::shortcuts::Action::Gallery,
+            vec![crate::shortcuts::Binding {
+                key: "F6".into(),
+                ctrl: true,
+                shift: false,
+                alt: false,
+            }],
+        );
+        crate::shortcuts::publish(&ctx, &map);
+        assert_eq!(
+            shortcut_hint(&ctx, "Galerie · G", crate::shortcuts::Action::Gallery),
+            "Galerie · Ctrl+F6"
+        );
+        map.insert(crate::shortcuts::Action::Gallery, vec![]);
+        crate::shortcuts::publish(&ctx, &map);
+        assert_eq!(
+            shortcut_hint(&ctx, "Galerie · G", crate::shortcuts::Action::Gallery),
+            "Galerie"
+        );
     }
 }
