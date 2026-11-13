@@ -623,17 +623,22 @@ impl MixedSlideshow {
             if !allowed(policy, &root) || mix.sources.iter().any(|s| s.root == root) {
                 continue;
             }
-            let Ok(db) = Catalog::open_read_only_at(&root, &root.join(".lumenview.sqlite")) else {
+            let Ok(mut db) = Catalog::open_read_only_at(&root, &root.join(".lumenview.sqlite"))
+            else {
                 continue;
             };
+            let mut last = load_cursor(&root);
             if let Some(order) = spec.order.catalog_order() {
-                anyhow::ensure!(
-                    db.stored_order()? == Some((order, spec.descending)),
-                    "Pořadí indexu se připravuje; zkuste náhled znovu po dokončení řazení."
-                );
+                let previous = last.map(|pos| db.get(pos)).transpose()?.flatten();
+                db.preview_order(order, spec.descending)?;
+                last = previous
+                    .as_ref()
+                    .map(|path| db.position_of(path))
+                    .transpose()?
+                    .flatten();
             }
             mix.sources.push(Source {
-                last: load_cursor(&root),
+                last,
                 root,
                 db,
                 weight: spec.weight.min(10_000),
@@ -1763,13 +1768,20 @@ mod tests {
         let policy = policy();
         for root in &roots {
             Catalog::build(root, false, |_| {}, &AtomicBool::new(false)).unwrap();
+            // Setup must also work when the persisted index order differs from
+            // the recipe (for example an index created by an earlier build).
+            Catalog::open(root)
+                .unwrap()
+                .reorder(CatalogOrder::Name, true)
+                .unwrap();
             save_cursor(root, 1).unwrap();
         }
         let specs: Vec<_> = roots
             .iter()
-            .map(|root| SlideshowSource {
+            .enumerate()
+            .map(|(i, root)| SlideshowSource {
                 root: root.clone(),
-                weight: 50,
+                weight: if i == 0 { 60 } else { 40 },
                 ..Default::default()
             })
             .collect();

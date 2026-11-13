@@ -652,6 +652,24 @@ impl Catalog {
     pub fn stored_order(&self) -> Result<Option<(CatalogOrder, bool)>> {
         read_order(&self.conn)
     }
+    /// A connection-local ordering projection for setup previews. SQLite's
+    /// temporary table shadows main.ordering for get/position_of, leaving the
+    /// source database and its random keys untouched. TEMP spills to disk.
+    pub(crate) fn preview_order(&mut self, order: CatalogOrder, descending: bool) -> Result<()> {
+        if self.stored_order()? == Some((order, descending)) {
+            return Ok(());
+        }
+        self.conn.execute_batch("PRAGMA temp_store=FILE; PRAGMA temp.cache_size=-2048; CREATE TEMP TABLE ordering(position INTEGER PRIMARY KEY, entry_id INTEGER NOT NULL);")?;
+        if order == CatalogOrder::Favorites {
+            self.conn.execute_batch("INSERT INTO temp.ordering SELECT row_number() OVER (ORDER BY e.favorite DESC, p.position)-1,e.id FROM main.entries e JOIN main.ordering p ON p.entry_id=e.id;")?;
+        } else {
+            let dir = if descending { "DESC" } else { "ASC" };
+            self.conn.execute_batch(&format!("INSERT INTO temp.ordering SELECT row_number() OVER (ORDER BY {} {dir}, id)-1,id FROM main.entries;",order.field()))?;
+        }
+        self.conn
+            .execute_batch("CREATE INDEX temp.preview_order_entry ON ordering(entry_id);")?;
+        Ok(())
+    }
     /// Apply a sort mode only when needed, preserving a resumed position on a no-op.
     pub fn ensure_order(&mut self, order: CatalogOrder, descending: bool) -> Result<bool> {
         if self.stored_order()? == Some((order, descending)) {

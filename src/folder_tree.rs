@@ -80,7 +80,8 @@ impl FolderTree {
                 let mut failed = false;
                 // Never hold the policy lock during filesystem resolution.
                 let snapshot = policy.read().ok().map(|p| p.clone());
-                let allowed = snapshot.as_ref().is_some_and(|p| p.allows(&path));
+                let allowed = snapshot.as_ref().is_some_and(|p| p.allows(&path))
+                    && (kind == JobKind::Listing || path.is_dir());
                 let entries = if allowed && kind == JobKind::Listing {
                     match std::fs::read_dir(&path) {
                         Ok(entries) => Some(entries),

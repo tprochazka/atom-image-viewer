@@ -314,6 +314,7 @@ impl Viewer {
                         ui.set_max_height((height - 28.0).max(1.0));
                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                         ui.horizontal(|ui| {
+                            ui.set_min_height(32.0);
                             ui.heading(if settings { "Nastavení" } else { "Prezentace" });
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -716,7 +717,9 @@ impl Viewer {
             let current = active_root
                 .as_ref()
                 .is_some_and(|root| same_folder(root, &source.root));
-            let ready = rows[i].as_ref().is_some_and(|row| row.total.is_some());
+            let ready = rows[i]
+                .as_ref()
+                .is_some_and(|row| row.total.is_some_and(|n| n > 0));
             let stripe_color = if !source.enabled {
                 egui::Color32::from_rgb(199, 85, 85)
             } else if !ready {
@@ -756,7 +759,7 @@ impl Viewer {
                                     ui.close();
                                 }
                             });
-                            ui.add(egui::Label::new(RichText::new(display_path(&source.root)).strong()).wrap());
+                            ui.add(egui::Label::new(RichText::new(display_path(&source.root)).strong()).halign(egui::Align::Min).wrap());
                         });
                     });
                     if current { ui.label(RichText::new("Zdroj aktuální fotografie").color(GOLD)); }
