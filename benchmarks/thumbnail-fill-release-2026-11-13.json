@@ -1,0 +1,16 @@
+{
+  "date": "2026-11-13",
+  "binary_commit": "1c50f5a",
+  "sha256": "3A46D4C686208073B3D30AD577107EF78DDB60B4E2D9E13B2375680A8AD0BF48",
+  "built_package_installed_match": true,
+  "start_menu_verified": true,
+  "validation": [
+    "6 cílených testů thumbnail geometrie/serializace prošlo.",
+    "Clippy all-targets -D warnings, fmt a diff check prošly.",
+    "Běžný profil se během kontrol nezměnil."
+  ],
+  "change": "Uložená volba Vyplnit náhledy ořezem: GPU UV crop, portrét nahoře, ostatní symetricky. Platí pro grid i pás, výchozí vypnuto.",
+  "limitations": [
+    "Nativní vizuální ověření neproběhlo."
+  ]
+}
