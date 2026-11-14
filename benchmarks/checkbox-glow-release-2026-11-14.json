@@ -1,5 +1,5 @@
 {
-  "status": "pending",
+  "status": "deployed",
   "source_commit": "77722ab",
   "automated_checks": {
     "rust_passed": 283,
@@ -31,12 +31,18 @@
     ],
     "synthetic_images": true,
     "visually_inspected_zoom": [
-      1.0
+      1.0,
+      1.5
     ]
   },
   "native_gui": "not verified",
   "performance": "not measured",
   "deployment": {
-    "build_package_installed_match": false
-  }
+    "build_package_installed_match": true,
+    "start_menu_verified": true,
+    "icon_resources_verified": true,
+    "verified_at": "2026-11-14T03:47:00.1792613+01:00"
+  },
+  "sha256": "2208E1FA038C116318D0BD18676D89E9F15110093DB78C6E47329B94CDF1904A",
+  "preview_commit": "21203a6"
 }
