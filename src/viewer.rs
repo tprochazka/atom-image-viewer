@@ -352,7 +352,7 @@ struct Viewer {
     backdrop: backdrop::Backdrop,
     photo_viewport: egui::Rect,
     ui_collection: crate::gallery::Context,
-    hover_until: Instant,
+    hover_panels: chrome::HoverPanels,
     ui_keyboard_focus: bool,
     dock_rect: Option<egui::Rect>,
     settings_warning: bool,
@@ -561,7 +561,7 @@ impl Viewer {
             backdrop: backdrop::Backdrop::default(),
             photo_viewport: egui::Rect::NOTHING,
             ui_collection: crate::gallery::Context::Folder,
-            hover_until: Instant::now(),
+            hover_panels: chrome::HoverPanels::default(),
             ui_keyboard_focus: false,
             dock_rect: None,
             settings_warning: false,
@@ -3468,7 +3468,7 @@ impl eframe::App for Viewer {
                 self.gallery.set_source(source);
             }
         }
-        if (self.overlay || self.gallery.expanded) && self.gallery.sync_policy(&self.policy) {
+        if self.bottom_controls_visible() && self.gallery.sync_policy(&self.policy) {
             self.grid_seed = None;
             let context = if self.gallery.context == crate::gallery::Context::Playback {
                 crate::gallery::Context::Folder
@@ -3477,7 +3477,7 @@ impl eframe::App for Viewer {
             };
             self.gallery_reset(context);
         }
-        if (self.overlay || self.gallery.expanded) && self.gallery_current != self.path {
+        if self.bottom_controls_visible() && self.gallery_current != self.path {
             self.grid_seed = None;
             let changed_folder = self.gallery_current.as_ref().and_then(|p| p.parent())
                 != self.path.as_ref().and_then(|p| p.parent());
@@ -3494,7 +3494,7 @@ impl eframe::App for Viewer {
             }
         }
         let playback_active = playback_preview_needed(
-            self.overlay,
+            self.bottom_controls_visible(),
             self.gallery.expanded,
             self.collection_active,
             self.view.as_ref().is_some_and(|v| v.catalog),
@@ -3716,7 +3716,7 @@ impl eframe::App for Viewer {
             &ctx,
             &self.config,
             self.transition.is_none()
-                && (self.overlay
+                && (self.any_controls_visible()
                     || self.gallery.expanded
                     || !self.config.fullscreen
                     || self.path.is_none()
@@ -3779,7 +3779,7 @@ impl eframe::App for Viewer {
             self.config.glass_panels
                 && glass_allowed.is_some()
                 && self.first_drawn
-                && self.overlay
+                && self.any_controls_visible()
                 && !self.gallery.expanded
                 && self.transition.is_none(),
         );
@@ -3933,9 +3933,7 @@ impl eframe::App for Viewer {
                     });
                 });
         }
-        if self.crop_session.is_none()
-            && (self.overlay || self.gallery.expanded || self.dialog != Dialog::None)
-        {
+        if self.crop_session.is_none() && self.any_controls_visible() {
             self.toolbar(&ctx, canvas_rect, snackbar)
         } else if self.crop_session.is_none()
             && (self.dialog != Dialog::None || self.restore_button_ready(&ctx))
@@ -3964,13 +3962,13 @@ impl eframe::App for Viewer {
                 });
         }
         if !self.config.fullscreen
-            && !self.overlay
+            && !self.any_controls_visible()
             && !self.gallery.expanded
             && self.dialog == Dialog::None
         {
             self.native_header(&ctx, canvas_rect, false);
         }
-        if (self.overlay || self.gallery.expanded)
+        if self.bottom_controls_visible()
             && self.crop_session.is_none()
             && matches!(
                 self.dialog,

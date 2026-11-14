@@ -2,6 +2,39 @@ use super::*;
 
 pub(super) const HEADER: f32 = 48.0;
 
+#[derive(Default)]
+pub(super) struct HoverPanels {
+    top: bool,
+    bottom: bool,
+    top_until: f64,
+    bottom_until: f64,
+}
+
+impl HoverPanels {
+    fn update(
+        &mut self,
+        rect: egui::Rect,
+        pointer: Option<egui::Pos2>,
+        over_dock: bool,
+        keep_focused: bool,
+        now: f64,
+    ) {
+        let inside = pointer.filter(|p| rect.contains(*p));
+        let top = inside.is_some_and(|p| p.y <= rect.top() + if self.top { 84.0 } else { 32.0 });
+        let bottom = over_dock
+            || inside
+                .is_some_and(|p| p.y >= rect.bottom() - if self.bottom { 240.0 } else { 32.0 });
+        if top || keep_focused && self.top {
+            self.top_until = now + 0.65;
+        }
+        if bottom || keep_focused && self.bottom {
+            self.bottom_until = now + 0.65;
+        }
+        self.top = now < self.top_until;
+        self.bottom = now < self.bottom_until;
+    }
+}
+
 pub(super) enum Icon {
     Play,
     Pause,
@@ -610,11 +643,6 @@ impl Viewer {
         }
     }
     pub(super) fn update_hover_panels(&mut self, ctx: &egui::Context, rect: egui::Rect) {
-        let edge = ctx.input(|i| {
-            i.pointer
-                .hover_pos()
-                .is_some_and(|p| p.y < rect.top() + 64.0 || p.y > rect.bottom() - 230.0)
-        });
         if ctx.input(|i| i.pointer.any_pressed()) {
             self.ui_keyboard_focus = false;
         }
@@ -622,6 +650,7 @@ impl Viewer {
             self.ui_keyboard_focus = true;
         }
         if !self.config.auto_reveal_panels || self.crop_session.is_some() {
+            self.hover_panels = HoverPanels::default();
             return;
         }
         let focused = ctx.text_edit_focused()
@@ -631,20 +660,34 @@ impl Viewer {
                 .hover_pos()
                 .is_some_and(|p| self.dock_rect.is_some_and(|r| r.contains(p)))
         });
-        if edge
-            || over_dock
-            || focused
-            || self.dialog != Dialog::None
-            || self.gallery.expanded
-            || egui::Popup::is_any_open(ctx)
-        {
-            self.overlay = true;
-            self.hover_until = Instant::now() + Duration::from_millis(850);
-        } else if Instant::now() > self.hover_until {
-            self.overlay = false;
-        } else {
-            ctx.request_repaint_after(self.hover_until.saturating_duration_since(Instant::now()));
+        let now = ctx.input(|i| i.time);
+        self.hover_panels.update(
+            rect,
+            ctx.input(|i| i.pointer.hover_pos()),
+            over_dock && self.hover_panels.bottom,
+            focused || egui::Popup::is_any_open(ctx),
+            now,
+        );
+        for deadline in [self.hover_panels.top_until, self.hover_panels.bottom_until] {
+            if deadline > now {
+                ctx.request_repaint_after(Duration::from_secs_f64(deadline - now));
+            }
         }
+    }
+    pub(super) fn top_controls_visible(&self) -> bool {
+        self.overlay
+            || self.gallery.expanded
+            || self.dialog != Dialog::None
+            || self.hover_panels.top
+    }
+    pub(super) fn bottom_controls_visible(&self) -> bool {
+        self.overlay
+            || self.gallery.expanded
+            || self.dialog != Dialog::None
+            || self.hover_panels.bottom
+    }
+    pub(super) fn any_controls_visible(&self) -> bool {
+        self.top_controls_visible() || self.bottom_controls_visible()
     }
     pub(super) fn native_header(&mut self, ctx: &egui::Context, rect: egui::Rect, controls: bool) {
         if self.config.fullscreen && !controls {
@@ -972,9 +1015,11 @@ impl Viewer {
         rect: egui::Rect,
         snackbar: Option<egui::Rect>,
     ) {
-        self.native_header(ctx, rect, true);
+        self.native_header(ctx, rect, self.top_controls_visible());
         if !self.gallery.expanded {
-            if let Some(path) = self.displayed_path.clone().filter(|p| self.allowed(p)) {
+            if self.top_controls_visible()
+                && let Some(path) = self.displayed_path.clone().filter(|p| self.allowed(p))
+            {
                 let max_text_width = ((rect.width() * 0.55).max(160.0) - 20.0).max(1.0);
                 let painter = ctx.debug_painter();
                 let path_text = display_path(&path);
@@ -1061,7 +1106,9 @@ impl Viewer {
                     )
                 });
             }
-            self.photo_dock(ctx, rect);
+            if self.bottom_controls_visible() {
+                self.photo_dock(ctx, rect);
+            }
         }
     }
     fn photo_dock(&mut self, ctx: &egui::Context, rect: egui::Rect) {
@@ -1444,6 +1491,104 @@ impl Viewer {
 #[cfg(test)]
 mod shortcut_hint_tests {
     use super::*;
+    #[test]
+    fn hover_edges_reveal_independent_panels_with_exit_grace() {
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
+        let mut hover = HoverPanels::default();
+        hover.update(rect, Some(egui::pos2(400.0, 350.0)), false, false, 1.0);
+        assert!(!hover.top && !hover.bottom);
+        hover.update(rect, Some(egui::pos2(400.0, 12.0)), false, false, 2.0);
+        assert!(hover.top && !hover.bottom);
+        hover.update(rect, Some(egui::pos2(400.0, 60.0)), false, false, 2.5);
+        assert!(
+            hover.top && !hover.bottom,
+            "header remains usable after edge entry"
+        );
+        hover.update(rect, None, false, false, 3.2);
+        assert!(!hover.top && !hover.bottom);
+        hover.update(rect, Some(egui::pos2(400.0, 690.0)), false, false, 4.0);
+        assert!(!hover.top && hover.bottom);
+        hover.update(rect, Some(egui::pos2(400.0, 490.0)), false, false, 4.4);
+        assert!(
+            hover.bottom,
+            "moving into filmstrip/dock must keep it usable"
+        );
+        hover.update(rect, None, false, true, 5.2);
+        assert!(
+            hover.bottom,
+            "an open popup keeps its originating panel alive"
+        );
+        hover.update(rect, None, false, false, 6.0);
+        assert!(!hover.top && !hover.bottom);
+    }
+
+    #[test]
+    fn h_pins_hover_controls_until_pressed_again_and_disabling_auto_clears_hover() {
+        let temp = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let config = Settings {
+            auto_reveal_panels: true,
+            ..Default::default()
+        };
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
+        let media = media::Worker::start(policy.clone());
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            String::new(),
+            None,
+            false,
+            config,
+            policy,
+            media,
+            temp.path().join("settings.json"),
+        );
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
+        let run = |app: &mut Viewer, time, position, h| {
+            let mut events = vec![egui::Event::PointerMoved(position)];
+            if h {
+                for pressed in [true, false] {
+                    events.push(egui::Event::Key {
+                        key: egui::Key::H,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                }
+            }
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    app.keyboard(ui.ctx());
+                    app.update_hover_panels(ui.ctx(), rect);
+                },
+            );
+            output.textures_delta.clear();
+        };
+        run(&mut app, 1.0, egui::pos2(500.0, 12.0), false);
+        assert!(app.top_controls_visible() && !app.bottom_controls_visible());
+        assert!(
+            !app.overlay,
+            "hover must not change the persistent H toggle"
+        );
+        run(&mut app, 2.0, egui::pos2(500.0, 350.0), true);
+        run(&mut app, 20.0, egui::pos2(500.0, 350.0), false);
+        assert!(app.overlay && app.top_controls_visible() && app.bottom_controls_visible());
+        run(&mut app, 21.0, egui::pos2(500.0, 350.0), true);
+        assert!(!app.any_controls_visible());
+        run(&mut app, 22.0, egui::pos2(500.0, 690.0), false);
+        assert!(!app.top_controls_visible() && app.bottom_controls_visible());
+        app.config.auto_reveal_panels = false;
+        run(&mut app, 22.1, egui::pos2(500.0, 690.0), false);
+        assert!(!app.any_controls_visible());
+    }
+
     #[test]
     fn startup_header_group_remains_bounded_on_first_control_frames() {
         for fullscreen in [false, true] {
