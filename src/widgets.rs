@@ -1,0 +1,151 @@
+use eframe::egui::{self, IntoAtoms, Response, Ui};
+
+/// Keep the native checkbox's interaction and accessibility, while styling only this control.
+pub fn checkbox<'a>(ui: &mut Ui, value: &'a mut bool, label: impl IntoAtoms<'a>) -> Response {
+    styled(ui, value, label, None)
+}
+
+pub fn checkbox_sized<'a>(
+    ui: &mut Ui,
+    value: &'a mut bool,
+    label: impl IntoAtoms<'a>,
+    size: impl Into<egui::Vec2>,
+) -> Response {
+    styled(ui, value, label, Some(size.into()))
+}
+
+fn styled<'a>(
+    ui: &mut Ui,
+    value: &'a mut bool,
+    label: impl IntoAtoms<'a>,
+    size: Option<egui::Vec2>,
+) -> Response {
+    let checked = *value;
+    ui.scope(|ui| {
+        let text = ui.visuals().text_color();
+        let accent = crate::theme::accent(ui.ctx());
+        let on_accent = crate::theme::on_accent(ui.ctx());
+        let visuals = ui.visuals_mut();
+        // Checkbox's default style derives both text and checkmark from fg_stroke.
+        visuals.override_text_color = Some(text);
+        let widgets = &mut visuals.widgets;
+        for (visual, width) in [
+            (&mut widgets.inactive, 1.0),
+            (&mut widgets.hovered, 2.0),
+            (&mut widgets.active, 2.5),
+        ] {
+            visual.bg_fill = if checked { accent } else { visual.bg_fill };
+            visual.bg_stroke = egui::Stroke::new(width, text);
+            visual.fg_stroke = egui::Stroke::new(2.2, if checked { on_accent } else { text });
+        }
+        ui.spacing_mut().icon_width = 20.0;
+        ui.spacing_mut().icon_width_inner = 13.0;
+        let widget = egui::Checkbox::new(value, label);
+        if let Some(size) = size {
+            ui.add_sized(size, widget)
+        } else {
+            ui.add(widget)
+        }
+    })
+    .inner
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::{PaletteSource, Settings, ThemeMode};
+
+    #[test]
+    fn checkbox_mouse_and_space_toggle_native_widget() {
+        let ctx = egui::Context::default();
+        let mut checked = false;
+        let rect = std::cell::Cell::new(egui::Rect::NOTHING);
+        let mut frame = |events, focus: bool| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let response = checkbox(ui, &mut checked, "Test");
+                    rect.set(response.rect);
+                    if focus {
+                        response.request_focus();
+                    }
+                },
+            );
+            out.textures_delta.clear();
+        };
+        frame(vec![], false);
+        let pos = rect.get().center();
+        let pointer = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![egui::Event::PointerMoved(pos), pointer(true)], false);
+        frame(vec![pointer(false)], false);
+        drop(frame);
+        assert!(checked);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            checkbox(ui, &mut checked, "Test").request_focus();
+        });
+        out.textures_delta.clear();
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Space,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            },
+            |ui| {
+                checkbox(ui, &mut checked, "Test");
+            },
+        );
+        out.textures_delta.clear();
+        assert!(!checked);
+    }
+
+    #[test]
+    fn checked_shapes_use_accent_and_contrasting_check_for_palettes() {
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            for (source, color) in [
+                (PaletteSource::Original, [29, 71, 78]),
+                (PaletteSource::Custom, [0, 0, 0]),
+                (PaletteSource::Custom, [255, 255, 255]),
+            ] {
+                let ctx = egui::Context::default();
+                let mut theme = crate::theme::ThemeState::default();
+                theme.update(
+                    &ctx,
+                    &Settings {
+                        theme_mode: mode,
+                        palette_source: source,
+                        base_color: color,
+                        ..Settings::default()
+                    },
+                    false,
+                );
+                let mut checked = true;
+                let mut output = ctx.run_ui(Default::default(), |ui| {
+                    checkbox(ui, &mut checked, "Label");
+                });
+                let accent = crate::theme::accent(&ctx);
+                let check = crate::theme::on_accent(&ctx);
+                assert!(
+                    output
+                        .shapes
+                        .iter()
+                        .any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == accent))
+                );
+                assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Path(p) if p.stroke.color == egui::epaint::ColorMode::Solid(check) && p.stroke.width >= 2.0)));
+                output.textures_delta.clear();
+            }
+        }
+    }
+}

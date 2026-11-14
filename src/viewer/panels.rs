@@ -275,28 +275,7 @@ pub(super) fn settings_slider(
     slider.changed() || number.changed()
 }
 fn settings_checkbox(ui: &mut egui::Ui, value: &mut bool, label: &str) -> egui::Response {
-    ui.scope(|ui| {
-        let track = control_track_color(ui);
-        let luminance =
-            0.2126 * track.r() as f32 + 0.7152 * track.g() as f32 + 0.0722 * track.b() as f32;
-        let check = if luminance > 128.0 {
-            egui::Color32::BLACK
-        } else {
-            egui::Color32::WHITE
-        };
-        let widgets = &mut ui.visuals_mut().widgets;
-        for visual in [
-            &mut widgets.inactive,
-            &mut widgets.hovered,
-            &mut widgets.active,
-        ] {
-            visual.bg_fill = track;
-            visual.bg_stroke.color = track;
-            visual.fg_stroke.color = check;
-        }
-        ui.checkbox(value, label)
-    })
-    .inner
+    crate::widgets::checkbox(ui, value, label)
 }
 fn settings_segments<T: Copy + PartialEq>(
     ui: &mut egui::Ui,
@@ -1765,7 +1744,7 @@ impl Viewer {
                             let contrast = ui.visuals().text_color();
                             ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::new(1.5, contrast);
                             ui.visuals_mut().selection.bg_fill = crate::theme::accent(ui.ctx());
-                            ui.add_sized([26.0, header_height], egui::Checkbox::new(&mut source.enabled, ""))
+                            crate::widgets::checkbox_sized(ui, &mut source.enabled, "", [26.0, header_height])
                         }).inner.on_hover_text("Zapnout nebo vypnout zdroj").changed();
                         let full_path = display_path(&source.root);
                         let name = source.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| full_path.clone());
@@ -1887,7 +1866,8 @@ impl Viewer {
         if total == 0 {
             ui.label("Zaškrtněte alespoň jednu složku a nastavte jí nenulovou váhu.");
         }
-        ui.checkbox(
+        crate::widgets::checkbox(
+            ui,
             &mut self.include_exif,
             "Nový sken: číst EXIF data pořízení (pomalejší)",
         );
@@ -2679,7 +2659,7 @@ mod panel_geometry_tests {
                     let mut enabled = true;
                     ui.spacing_mut().icon_width = 24.0;
                     ui.spacing_mut().icon_width_inner = 18.0;
-                    let check = ui.add_sized([26.0, 26.0], egui::Checkbox::new(&mut enabled, ""));
+                    let check = crate::widgets::checkbox_sized(ui, &mut enabled, "", [26.0, 26.0]);
                     let title = source_title(
                         ui,
                         &"Long folder name ".repeat(30),

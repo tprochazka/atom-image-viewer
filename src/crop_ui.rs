@@ -309,8 +309,8 @@ impl State {
                 if ui.button("Zrušit").clicked() {
                     action = Action::Cancel;
                 }
-                ui.checkbox(&mut self.snap, "Přichytávat");
-                ui.checkbox(&mut self.loupe, "Lupa");
+                crate::widgets::checkbox(ui, &mut self.snap, "Přichytávat");
+                crate::widgets::checkbox(ui, &mut self.loupe, "Lupa");
                 egui::ComboBox::from_id_salt("crop-keyboard-handle")
                     .selected_text(handle_label(self.selected))
                     .show_ui(ui, |ui| {

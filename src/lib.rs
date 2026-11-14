@@ -67,3 +67,6 @@ pub mod folder_tree;
 
 #[cfg(feature = "gui")]
 mod wheel_navigation;
+
+#[cfg(feature = "gui")]
+pub mod widgets;

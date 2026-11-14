@@ -1897,7 +1897,7 @@ impl State {
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         ui.add_space(GRID_PADDING + ui.spacing().scroll.allocated_width());
                                         let response = if folder_mode {
-                                            let response = ui.checkbox(&mut self.folder_recursive, format!("Včetně podsložek ({})", page.total));
+                                            let response = crate::widgets::checkbox(ui, &mut self.folder_recursive, format!("Včetně podsložek ({})", page.total));
                                             if response.changed() {
                                                 self.recursive_change = Some(self.folder_recursive);
                                             }
