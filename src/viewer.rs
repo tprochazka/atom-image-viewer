@@ -1624,7 +1624,15 @@ impl Viewer {
             .unwrap_or(available_width)
             .min(available_width);
         let panel = egui::Rect::from_min_size(
-            viewport.min + egui::vec2(12.0, 12.0),
+            viewport.min
+                + egui::vec2(
+                    12.0,
+                    if self.config.fullscreen {
+                        12.0
+                    } else {
+                        chrome::HEADER + 12.0
+                    },
+                ),
             egui::vec2(panel_width, panel_height),
         );
         egui::Area::new(egui::Id::unique("crop-controls"))
@@ -4261,7 +4269,7 @@ impl eframe::App for Viewer {
                 });
         }
         if !self.config.fullscreen
-            && !self.controls_painting()
+            && (!self.controls_painting() || self.crop_session.is_some())
             && !self.gallery.expanded
             && self.dialog == Dialog::None
         {

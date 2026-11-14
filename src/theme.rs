@@ -250,7 +250,10 @@ impl ThemeState {
 fn read_system() -> Option<SystemColors> {
     use windows::{
         UI::ViewManagement::{UIColorType, UISettings},
-        Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize},
+        Win32::System::WinRT::{
+            IActivationFactory, RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize,
+        },
+        core::Interface,
     };
     unsafe {
         RoInitialize(RO_INIT_MULTITHREADED).ok()?;
@@ -264,7 +267,11 @@ fn read_system() -> Option<SystemColors> {
         }
     }
     let _apartment = Apartment;
-    let ui = UISettings::new().ok()?;
+    // UISettings::new caches an agile factory globally. This short-lived worker
+    // apartment can be torn down between reads, invalidating that cached pointer.
+    // Own an uncached factory and release both interfaces before RoUninitialize.
+    let factory = windows::core::factory::<UISettings, IActivationFactory>().ok()?;
+    let ui: UISettings = unsafe { factory.ActivateInstance() }.ok()?.cast().ok()?;
     let bg = ui.GetColorValue(UIColorType::Background).ok()?;
     let fg = ui.GetColorValue(UIColorType::Foreground).ok()?;
     let accent = ui.GetColorValue(UIColorType::Accent).ok()?;
@@ -282,6 +289,20 @@ fn read_system() -> Option<SystemColors> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "queries native Windows colors across repeated background WinRT apartments"]
+    fn native_colors_survive_repeated_worker_apartments() {
+        for _ in 0..12 {
+            std::thread::spawn(|| {
+                for _ in 0..4 {
+                    assert!(read_system().is_some());
+                }
+            })
+            .join()
+            .unwrap();
+        }
+    }
     #[test]
     fn palette_text_contrast_covers_extreme_colors() {
         for dark in [false, true] {
