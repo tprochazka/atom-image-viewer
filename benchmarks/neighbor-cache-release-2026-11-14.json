@@ -1,0 +1,51 @@
+{
+  "status": "deployed",
+  "source_commit": "cc157f9f2674afa0786e22d8b08235a528ffff78",
+  "sha256": "F08584AD45BF505032DF1E11C299BAB5D0481DD92881A4620A5FC710579C3310",
+  "automated_checks": {
+    "pipeline": "passed",
+    "rustfmt": "passed",
+    "strict_clippy": "passed",
+    "rust_passed": 315,
+    "rust_ignored": 20,
+    "python_passed": 15
+  },
+  "cache": {
+    "photo_cpu_bytes": 201326592,
+    "photo_items": 3,
+    "single_oversized_photo_exception": true,
+    "foreground_decoder_threads": 1,
+    "lazy_photo_prefetch_threads": 1,
+    "max_pending_unique_neighbors": 2,
+    "local_thumbnail_threads_max": 4,
+    "separate_network_thumbnail_threads": 1,
+    "hidden_strip_controls_created": false,
+    "hidden_strip_begins": "after photo readiness and opening transition",
+    "cache_hit_still_requires": "source and sidecar validation; GPU upload",
+    "private_favorites": "hidden prewarm does not initiate collection-wide privacy resolution"
+  },
+  "focused_checks": [
+    "blocked prefetch does not block foreground",
+    "prefetch hints bounded and deduplicated",
+    "neighbor cache invalidation and privacy",
+    "local thumbnail workers share queue without duplicate loads",
+    "blocked network thumbnail lane does not delay local work",
+    "hidden strip bounded neighborhood priority",
+    "hidden strip avoids whole private favorites verification",
+    "favorites neighbors wrap and deduplicate"
+  ],
+  "deployment": {
+    "build_package_installed_match": true,
+    "start_menu_verified": true,
+    "icon_resources_verified": true,
+    "verified_at": "2026-11-14T23:02:46.1910205+01:00"
+  },
+  "native_gui": "not observed in this change",
+  "performance": "unmeasured; no new matched quiet-machine comparison",
+  "previous_executable_preserved": ".local/performance-reference/2026-11-14-neighbor-cache-225032",
+  "scrollbar_track": {
+    "transparency_percent": 80,
+    "handle_unchanged": true,
+    "opaque_panels_setting_respected": true
+  }
+}
