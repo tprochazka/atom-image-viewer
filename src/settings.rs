@@ -98,6 +98,8 @@ pub struct Settings {
     pub thumbnail_cache_mib: u32,
     pub glass_panels: bool,
     pub auto_reveal_panels: bool,
+    pub controls_hint_learned: bool,
+    pub show_controls_button: bool,
     pub bottom_action_labels: bool,
     pub move_folders: Vec<PathBuf>,
     pub open_with_recent: Vec<String>,
@@ -133,6 +135,8 @@ impl Default for Settings {
             thumbnail_cache_mib: 256,
             glass_panels: true,
             auto_reveal_panels: true,
+            controls_hint_learned: false,
+            show_controls_button: true,
             bottom_action_labels: false,
             move_folders: vec![],
             open_with_recent: vec![],
@@ -544,12 +548,16 @@ mod tests {
         let legacy: super::Settings = serde_json::from_str(r#"{"ui_zoom":1.2}"#).unwrap();
         assert!(legacy.glass_panels);
         assert!(legacy.auto_reveal_panels);
+        assert!(!legacy.controls_hint_learned);
+        assert!(legacy.show_controls_button);
         assert!(!legacy.bottom_action_labels);
         assert!(legacy.thumbnail_cache_auto);
         assert_eq!(legacy.thumbnail_cache_mib, 256);
         let settings = super::Settings {
             glass_panels: false,
             auto_reveal_panels: false,
+            controls_hint_learned: true,
+            show_controls_button: false,
             bottom_action_labels: true,
             thumbnail_cache_auto: false,
             thumbnail_cache_mib: 512,
@@ -559,6 +567,8 @@ mod tests {
             serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
         assert!(!restored.glass_panels);
         assert!(!restored.auto_reveal_panels);
+        assert!(restored.controls_hint_learned);
+        assert!(!restored.show_controls_button);
         assert!(restored.bottom_action_labels);
         assert!(!restored.thumbnail_cache_auto);
         assert_eq!(restored.thumbnail_cache_mib, 512);

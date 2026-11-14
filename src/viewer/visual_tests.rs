@@ -5,6 +5,83 @@ use eframe::egui_wgpu::{
 use std::time::Duration;
 
 #[test]
+#[ignore = "offscreen controls onboarding and manual button renders"]
+fn render_controls_hint_offscreen() {
+    let out = PathBuf::from(".local/control-hint-visual");
+    std::fs::create_dir_all(&out).unwrap();
+    let config = WgpuConfiguration::default();
+    let WgpuSetup::CreateNew(setup) = config.wgpu_setup.clone() else {
+        unreachable!()
+    };
+    let instance = wgpu::Instance::new(setup.instance_descriptor);
+    let renderer = pollster::block_on(RenderState::create(
+        &config,
+        &instance,
+        None,
+        RendererOptions::default(),
+    ))
+    .unwrap();
+    for auto in [false, true] {
+        for dark in [false, true] {
+            for font in [14.0, 24.0] {
+                let ctx = egui::Context::default();
+                let settings = Settings {
+                    auto_reveal_panels: auto,
+                    font_size: font,
+                    glass_panels: false,
+                    theme_mode: if dark {
+                        crate::settings::ThemeMode::Dark
+                    } else {
+                        crate::settings::ThemeMode::Light
+                    },
+                    ..Default::default()
+                };
+                let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
+                let media = media::Worker::start(policy.clone());
+                let temp = tempfile::tempdir().unwrap();
+                let mut app = Viewer::new_in_context(
+                    ctx.clone(),
+                    0,
+                    String::new(),
+                    None,
+                    false,
+                    settings,
+                    policy,
+                    media,
+                    temp.path().join("settings.json"),
+                );
+                render_visual_frame(
+                    &ctx,
+                    &renderer,
+                    760,
+                    420,
+                    &out.join(format!(
+                        "hint-{}-{}-{font}.png",
+                        if auto { "intro" } else { "manual" },
+                        if dark { "dark" } else { "light" }
+                    )),
+                    |ctx, ui| {
+                        ui.painter().rect_filled(
+                            ctx.content_rect(),
+                            0,
+                            Color32::from_rgb(30, 55, 70),
+                        );
+                        app.controls_restore_button(ctx, 0.0);
+                    },
+                );
+                let bounds = ctx
+                    .memory(|m| m.area_rect(egui::Id::unique("restore-ui")))
+                    .unwrap();
+                assert!(
+                    bounds.left() >= 0.0 && bounds.right() <= 760.0 && bounds.bottom() <= 420.0,
+                    "{bounds:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 #[ignore = "offscreen crop controls in dark/light themes and small/large windows"]
 fn render_crop_controls_offscreen() {
     let out = PathBuf::from(".local/input-count-crop-visual");

@@ -1048,7 +1048,24 @@ impl Viewer {
                     "Zobrazovat panely najetím myši k okrajům",
                 )
                 .changed();
-                ui.label("H přepíná trvalé zobrazení obou panelů. Jinak se při této volbě objeví horní nebo dolní panely po najetí k příslušnému okraji.");
+                let keys = shortcuts::bindings(&self.config.shortcuts, &Action::Overlay)
+                    .iter()
+                    .map(Binding::display)
+                    .collect::<Vec<_>>()
+                    .join(" / ");
+                if keys.is_empty() {
+                    ui.label("Pro přepínání trvalého zobrazení panelů není přiřazena klávesová zkratka. Při této volbě se horní nebo dolní panel objeví po najetí k příslušnému okraji.");
+                } else {
+                    ui.label(format!("{keys} přepíná trvalé zobrazení obou panelů. Při této volbě se horní nebo dolní panel objeví po najetí k příslušnému okraji."));
+                }
+                if !self.config.auto_reveal_panels {
+                    changed |= settings_checkbox(
+                        ui,
+                        &mut self.config.show_controls_button,
+                        "Zobrazovat tlačítko Ovládání",
+                    )
+                    .changed();
+                }
                 changed |= settings_checkbox(
                     ui,
                     &mut self.config.bottom_action_labels,

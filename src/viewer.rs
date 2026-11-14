@@ -726,7 +726,7 @@ impl Viewer {
                 ctx.request_repaint_after(remaining);
                 return false;
             }
-        } else if self.busy || self.photo.is_some() {
+        } else if self.busy || self.photo_in_flight || self.photo.is_some() {
             return false;
         }
         true
@@ -3610,6 +3610,9 @@ impl Viewer {
         }
         if key!(Overlay) {
             self.overlay = !self.overlay;
+            if self.overlay {
+                self.acknowledge_controls_hint();
+            }
         }
         if key!(Favorite) {
             self.star();
@@ -4342,34 +4345,8 @@ impl eframe::App for Viewer {
         }
         if self.crop_session.is_none() && self.controls_painting() {
             self.toolbar(&ctx, canvas_rect, snackbar)
-        } else if self.crop_session.is_none()
-            && !self.config.auto_reveal_panels
-            && (self.dialog != Dialog::None || self.restore_button_ready(&ctx))
-        {
-            if !self.restore_marked {
-                crate::startup_profile::mark("first_ui_restore_paint");
-                self.restore_marked = true;
-            }
-            egui::Area::new(egui::Id::unique("restore-ui"))
-                .anchor(
-                    egui::Align2::LEFT_TOP,
-                    [
-                        16.0,
-                        (if self.config.fullscreen {
-                            16.0_f32
-                        } else {
-                            64.0_f32
-                        })
-                        .max(below_snackbar),
-                    ],
-                )
-                .show(&ctx, |ui| {
-                    ui.spacing_mut().button_padding = egui::vec2(3.0, 3.0);
-                    ui.spacing_mut().interact_size.y = 0.0;
-                    if ui.button(RichText::new("Ovládání · H").small()).clicked() {
-                        self.overlay = true;
-                    }
-                });
+        } else if self.crop_session.is_none() {
+            self.controls_restore_button(&ctx, below_snackbar);
         }
         if !self.config.fullscreen
             && (!self.controls_painting() || self.crop_session.is_some())

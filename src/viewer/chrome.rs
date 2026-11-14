@@ -78,6 +78,33 @@ fn shortcut_hint(ctx: &egui::Context, text: &str, action: crate::shortcuts::Acti
         format!("{base} · {names}")
     }
 }
+fn controls_restore_text(settings: &Settings, introductory: bool) -> String {
+    let names = crate::shortcuts::bindings(&settings.shortcuts, &crate::shortcuts::Action::Overlay)
+        .iter()
+        .map(crate::shortcuts::Binding::display)
+        .collect::<Vec<_>>()
+        .join(" / ");
+    if introductory {
+        let mut text =
+            "Pro zobrazení ovládání najeďte myší k hornímu nebo dolnímu okraji obrazovky"
+                .to_owned();
+        if !names.is_empty() {
+            text.push_str(&format!(" nebo stiskněte {names}"));
+        }
+        text
+    } else if names.is_empty() {
+        "Ovládání".into()
+    } else {
+        format!("Ovládání · {names}")
+    }
+}
+fn controls_restore_kind(settings: &Settings) -> Option<bool> {
+    if settings.auto_reveal_panels {
+        (!settings.controls_hint_learned).then_some(true)
+    } else {
+        settings.show_controls_button.then_some(false)
+    }
+}
 fn icon_action(icon: &Icon, label: &str) -> Option<crate::shortcuts::Action> {
     use crate::shortcuts::Action;
     match icon {
@@ -576,6 +603,65 @@ fn fullscreen_header_width(ctx: &egui::Context, rect: egui::Rect) -> f32 {
 }
 
 impl Viewer {
+    pub(super) fn acknowledge_controls_hint(&mut self) {
+        if !self.config.controls_hint_learned {
+            self.config.controls_hint_learned = true;
+            self.save();
+        }
+    }
+
+    pub(super) fn controls_restore_button(&mut self, ctx: &egui::Context, below_snackbar: f32) {
+        let Some(introductory) = controls_restore_kind(&self.config) else {
+            return;
+        };
+        if (introductory && self.photo_in_flight)
+            || !(self.dialog != Dialog::None || self.restore_button_ready(ctx))
+        {
+            return;
+        }
+        if !self.restore_marked {
+            crate::startup_profile::mark("first_ui_restore_paint");
+            self.restore_marked = true;
+        }
+        let text = controls_restore_text(&self.config, introductory);
+        egui::Area::new(egui::Id::unique("restore-ui"))
+            .anchor(
+                egui::Align2::LEFT_TOP,
+                [
+                    16.0,
+                    (if self.config.fullscreen {
+                        16.0_f32
+                    } else {
+                        64.0_f32
+                    })
+                    .max(below_snackbar),
+                ],
+            )
+            .show(ctx, |ui| {
+                ui.set_max_width((ctx.content_rect().width() - 32.0).clamp(100.0, 620.0));
+                ui.spacing_mut().button_padding = egui::vec2(3.0, 3.0);
+                ui.spacing_mut().interact_size.y = 0.0;
+                let label = if introductory {
+                    RichText::new(text)
+                } else {
+                    RichText::new(text).small()
+                };
+                let response = ui.add(egui::Button::new(label).wrap());
+                if response.clicked() {
+                    self.overlay = true;
+                    self.acknowledge_controls_hint();
+                }
+                if !self.config.auto_reveal_panels {
+                    response.context_menu(|ui| {
+                        if ui.button("Skrýt").clicked() {
+                            self.config.show_controls_button = false;
+                            self.save();
+                            ui.close();
+                        }
+                    });
+                }
+            });
+    }
     pub(super) fn choose_collection(&mut self, context: crate::gallery::Context) {
         self.ui_collection = context;
         self.playing = false;
@@ -672,6 +758,19 @@ impl Viewer {
                 focused || egui::Popup::is_any_open(ctx),
                 now,
             );
+            if !self.config.controls_hint_learned
+                && !self.photo_in_flight
+                && self.dialog == Dialog::None
+                && !self.gallery.expanded
+                && self.restore_button_ready(ctx)
+                && ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| {
+                    rect.contains(p)
+                        && ((p.y <= rect.top() + 32.0 && self.hover_panels.top)
+                            || (p.y >= rect.bottom() - 32.0 && self.hover_panels.bottom))
+                })
+            {
+                self.acknowledge_controls_hint();
+            }
             for deadline in [self.hover_panels.top_until, self.hover_panels.bottom_until] {
                 if deadline > now {
                     ctx.request_repaint_after(Duration::from_secs_f64(deadline - now));
@@ -1668,6 +1767,210 @@ impl Viewer {
 #[cfg(test)]
 mod shortcut_hint_tests {
     use super::*;
+    fn hint_viewer(config: Settings, path: PathBuf) -> (egui::Context, Viewer) {
+        let ctx = egui::Context::default();
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
+        let media = media::Worker::start(policy.clone());
+        let app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            String::new(),
+            None,
+            false,
+            config,
+            policy,
+            media,
+            path,
+        );
+        (ctx, app)
+    }
+    #[test]
+    fn controls_onboarding_uses_actual_bindings_and_manual_visibility_is_independent() {
+        let mut config = Settings::default();
+        assert_eq!(controls_restore_kind(&config), Some(true));
+        config.shortcuts.insert(
+            crate::shortcuts::Action::Overlay,
+            vec![crate::shortcuts::Binding {
+                key: "F8".into(),
+                ctrl: true,
+                ..Default::default()
+            }],
+        );
+        assert!(controls_restore_text(&config, true).ends_with("nebo stiskněte Ctrl+F8"));
+        assert_eq!(controls_restore_text(&config, false), "Ovládání · Ctrl+F8");
+        config
+            .shortcuts
+            .insert(crate::shortcuts::Action::Overlay, vec![]);
+        assert!(!controls_restore_text(&config, true).contains("stiskněte"));
+        config.controls_hint_learned = true;
+        assert_eq!(controls_restore_kind(&config), None);
+        config.auto_reveal_panels = false;
+        assert_eq!(controls_restore_kind(&config), Some(false));
+        config.show_controls_button = false;
+        assert_eq!(controls_restore_kind(&config), None);
+        config.auto_reveal_panels = true;
+        assert_eq!(controls_restore_kind(&config), None);
+    }
+    #[test]
+    fn controls_onboarding_hover_is_persisted_once_and_survives_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let (ctx, mut app) = hint_viewer(Settings::default(), path.clone());
+        app.photo_in_flight = true;
+        assert!(
+            !app.restore_button_ready(&ctx),
+            "first photo has priority over onboarding"
+        );
+        app.photo_in_flight = false;
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
+        app.first_photo_at = Some(Instant::now() - Duration::from_secs(1));
+        for (time, pos, loading, expected) in [
+            (1.0, egui::pos2(500.0, 12.0), true, false),
+            (2.0, egui::pos2(500.0, 350.0), false, false),
+            (3.0, egui::pos2(500.0, 12.0), false, true),
+        ] {
+            app.photo_in_flight = loading;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    time: Some(time),
+                    events: vec![egui::Event::PointerMoved(pos)],
+                    ..Default::default()
+                },
+                |ui| app.update_hover_panels(ui.ctx(), rect),
+            );
+            output.textures_delta.clear();
+            assert_eq!(app.config.controls_hint_learned, expected);
+        }
+        let saved = std::fs::read(&path).unwrap();
+        let restored: Settings = serde_json::from_slice(&saved).unwrap();
+        assert!(restored.controls_hint_learned);
+        assert_eq!(controls_restore_kind(&restored), None);
+        app.config.ui_zoom = 1.3;
+        app.acknowledge_controls_hint();
+        assert_eq!(
+            std::fs::read(path).unwrap(),
+            saved,
+            "discovered state must not save on every frame"
+        );
+    }
+    #[test]
+    fn controls_onboarding_acknowledges_rebound_shortcut_not_old_h() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = Settings::default();
+        config.shortcuts.insert(
+            crate::shortcuts::Action::Overlay,
+            vec![crate::shortcuts::Binding {
+                key: "F8".into(),
+                ..Default::default()
+            }],
+        );
+        let path = dir.path().join("settings.json");
+        let (ctx, mut app) = hint_viewer(config, path.clone());
+        for (key, expected) in [(egui::Key::H, false), (egui::Key::F8, true)] {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events: vec![egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                    ..Default::default()
+                },
+                |ui| app.keyboard(ui.ctx()),
+            );
+            output.textures_delta.clear();
+            assert_eq!(app.config.controls_hint_learned, expected);
+        }
+        let restored: Settings = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert!(restored.controls_hint_learned);
+    }
+    #[test]
+    fn controls_manual_button_context_menu_hides_and_persists() {
+        fn hide_text(shape: &egui::Shape) -> Option<egui::Pos2> {
+            match shape {
+                egui::Shape::Text(text) if text.galley.text() == "Skrýt" => {
+                    Some(text.pos + text.galley.size() * 0.5)
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(hide_text),
+                _ => None,
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let (ctx, mut app) = hint_viewer(
+            Settings {
+                auto_reveal_panels: false,
+                ..Default::default()
+            },
+            path.clone(),
+        );
+        let mut time = 0.0;
+        let mut run = |app: &mut Viewer, events| {
+            time += 0.1;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000.0, 700.0),
+                    )),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.controls_restore_button(ui.ctx(), 0.0),
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let button = |pos, button, pressed| egui::Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        run(&mut app, vec![]);
+        run(&mut app, vec![]);
+        let position = ctx
+            .memory(|m| m.area_rect(egui::Id::unique("restore-ui")))
+            .unwrap()
+            .center();
+        run(&mut app, vec![egui::Event::PointerMoved(position)]);
+        run(
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(position),
+                button(position, egui::PointerButton::Secondary, true),
+            ],
+        );
+        run(
+            &mut app,
+            vec![button(position, egui::PointerButton::Secondary, false)],
+        );
+        let output = run(&mut app, vec![]);
+        let hide = output
+            .shapes
+            .iter()
+            .find_map(|s| hide_text(&s.shape))
+            .expect("manual button context menu missing");
+        run(
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(hide),
+                button(hide, egui::PointerButton::Primary, true),
+            ],
+        );
+        run(
+            &mut app,
+            vec![button(hide, egui::PointerButton::Primary, false)],
+        );
+        assert!(!app.config.show_controls_button);
+        assert_eq!(controls_restore_kind(&app.config), None);
+        let saved: Settings = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert!(!saved.show_controls_button);
+    }
     #[test]
     fn labeled_dock_stays_inside_narrow_window_in_one_row() {
         for width in [760.0, 1280.0] {
