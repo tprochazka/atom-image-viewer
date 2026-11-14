@@ -1,0 +1,42 @@
+{
+  "status": "pending",
+  "source_commit": "77722ab",
+  "automated_checks": {
+    "rust_passed": 283,
+    "rust_ignored": 16,
+    "python_passed": 15,
+    "pipeline": "passed",
+    "rustfmt": "passed",
+    "strict_clippy": "passed"
+  },
+  "offscreen_gpu_preview": {
+    "passed": true,
+    "ui_zoom": [
+      1.0,
+      1.5
+    ],
+    "card_sizes_points": [
+      [
+        96,
+        72
+      ],
+      [
+        160,
+        120
+      ],
+      [
+        240,
+        180
+      ]
+    ],
+    "synthetic_images": true,
+    "visually_inspected_zoom": [
+      1.0
+    ]
+  },
+  "native_gui": "not verified",
+  "performance": "not measured",
+  "deployment": {
+    "build_package_installed_match": false
+  }
+}
