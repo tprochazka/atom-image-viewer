@@ -996,7 +996,7 @@ impl Viewer {
                     "Zobrazovat panely najetím myši k okrajům",
                 )
                 .changed();
-                ui.label("Klávesou H panely připnete nebo skryjete. Při zapnuté volbě se skryté panely objeví také po najetí k okraji.");
+                ui.label("H přepíná trvalé zobrazení obou panelů. Jinak se při této volbě objeví horní nebo dolní panely po najetí k příslušnému okraji.");
                 changed |= settings_checkbox(
                     ui,
                     &mut self.config.bottom_action_labels,
