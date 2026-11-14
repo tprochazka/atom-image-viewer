@@ -1,0 +1,28 @@
+{
+  "status": "pending",
+  "source_commit": "dd00d5e",
+  "automated_checks": {
+    "pipeline": "passed",
+    "rust_passed": 283,
+    "rust_ignored": 15,
+    "python_passed": 15,
+    "rustfmt": "passed",
+    "strict_clippy": "passed",
+    "offline_checks": "passed"
+  },
+  "visual_evidence": {
+    "system_gallery_gpu_renders_passed": 6,
+    "original_gallery_gpu_renders_passed": 6,
+    "settings_slideshow_focus_gpu_renders_passed": 12,
+    "inspected": [
+      "benchmarks/visual/adaptive-cache-2026-11-14/gallery-original.png",
+      "benchmarks/visual/adaptive-cache-2026-11-14/settings-cache.png"
+    ]
+  },
+  "windows_api_probe": "passed in test process; not evidence of native viewer GPU usage",
+  "native_gui": "not verified",
+  "performance_benchmark": "not measured",
+  "deployment": {
+    "build_package_installed_match": false
+  }
+}
