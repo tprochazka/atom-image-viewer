@@ -609,6 +609,7 @@ pub struct State {
     strip_rect: Option<egui::Rect>,
     strip_id: Option<egui::Id>,
     strip_hovered: bool,
+    strip_leave_deadline: Option<std::time::Instant>,
     strip_shift: i64,
     strip_snap: bool,
 }
@@ -761,6 +762,7 @@ impl Default for State {
             strip_rect: None,
             strip_id: None,
             strip_hovered: false,
+            strip_leave_deadline: None,
             strip_shift: 0,
             strip_snap: false,
         }
@@ -804,6 +806,7 @@ impl State {
         self.strip_offset = 0.0;
         self.strip_rect = None;
         self.strip_hovered = false;
+        self.strip_leave_deadline = None;
         self.strip_shift = 0;
         self.strip_snap = false;
         self.playback_pending = false;
@@ -2230,8 +2233,11 @@ impl State {
                             let hovered = self.strip_rect.is_some_and(|rect| {
                                 ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| rect.contains(p)))
                             });
-                            let left_strip = self.strip_hovered && !hovered;
-                            self.strip_hovered = hovered;
+                            let now = std::time::Instant::now();
+                            let (left_strip, remaining) = strip_leave_recenter(
+                                &mut self.strip_hovered, &mut self.strip_leave_deadline, hovered, now,
+                            );
+                            if let Some(remaining) = remaining { ctx.request_repaint_after(remaining); }
                             if hovered && ctx.input(|i| i.smooth_scroll_delta != egui::Vec2::ZERO || i.pointer.any_down()) {
                                 self.strip_target_offset = None;
                                 self.strip_velocity = 0.0;
@@ -2610,6 +2616,29 @@ fn thumbnail_alpha(elapsed: std::time::Duration, reduce_motion: bool) -> f32 {
         1.0
     } else {
         (elapsed.as_secs_f32() / 0.20).clamp(0.0, 1.0)
+    }
+}
+
+// Recenter two seconds after leaving, unless the pointer returns first.
+fn strip_leave_recenter(
+    was_hovered: &mut bool,
+    deadline: &mut Option<std::time::Instant>,
+    hovered: bool,
+    now: std::time::Instant,
+) -> (bool, Option<std::time::Duration>) {
+    if hovered {
+        *deadline = None;
+    } else if *was_hovered {
+        *deadline = Some(now + std::time::Duration::from_secs(2));
+    }
+    *was_hovered = hovered;
+    match *deadline {
+        Some(end) if now >= end => {
+            *deadline = None;
+            (true, None)
+        }
+        Some(end) => (false, Some(end.duration_since(now))),
+        None => (false, None),
     }
 }
 
@@ -4116,6 +4145,72 @@ mod tests {
         frame(&mut state, Some(egui::Key::ArrowRight));
         assert_eq!(state.selection, Some(21));
     }
+    #[test]
+    fn strip_leave_recenters_after_two_seconds_and_return_cancels() {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let mut hovered = true;
+        let mut deadline = None;
+        assert_eq!(
+            strip_leave_recenter(&mut hovered, &mut deadline, false, start),
+            (false, Some(Duration::from_secs(2)))
+        );
+        assert_eq!(
+            strip_leave_recenter(
+                &mut hovered,
+                &mut deadline,
+                false,
+                start + Duration::from_millis(1999)
+            ),
+            (false, Some(Duration::from_millis(1)))
+        );
+        let (recenter, remaining) = strip_leave_recenter(
+            &mut hovered,
+            &mut deadline,
+            false,
+            start + Duration::from_secs(2),
+        );
+        assert!(recenter);
+        assert_eq!(remaining, None);
+        assert_eq!(
+            strip_target(2440.0, Some(25), 50, 122.0, 112.0, 1220.0, false, recenter),
+            25.0 * 122.0 + 112.0 / 2.0 - 1220.0 / 2.0
+        );
+        assert_eq!(
+            strip_leave_recenter(
+                &mut hovered,
+                &mut deadline,
+                true,
+                start + Duration::from_secs(3)
+            ),
+            (false, None)
+        );
+        strip_leave_recenter(
+            &mut hovered,
+            &mut deadline,
+            false,
+            start + Duration::from_secs(4),
+        );
+        assert_eq!(
+            strip_leave_recenter(
+                &mut hovered,
+                &mut deadline,
+                true,
+                start + Duration::from_secs(5)
+            ),
+            (false, None)
+        );
+        assert_eq!(
+            strip_leave_recenter(
+                &mut hovered,
+                &mut deadline,
+                true,
+                start + Duration::from_secs(7)
+            ),
+            (false, None)
+        );
+    }
+
     #[test]
     fn strip_offsets_stay_clamped_and_hover_keeps_middle_stationary() {
         let (step, cell, width, total) = (122.0, 112.0, 1220.0, 50);

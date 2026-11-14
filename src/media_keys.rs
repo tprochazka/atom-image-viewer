@@ -19,6 +19,24 @@ pub(crate) struct NativeHorizontalWheel {
     pub shift: bool,
 }
 
+fn parse_native_shortcut(
+    key: usize,
+    lparam: isize,
+    ctrl: bool,
+    shift: bool,
+    alt: bool,
+) -> Option<crate::shortcuts::NativeShortcut> {
+    (key == 0x6a).then(|| crate::shortcuts::NativeShortcut {
+        binding: crate::shortcuts::Binding {
+            key: "NumMultiply".into(),
+            ctrl,
+            shift,
+            alt,
+        },
+        repeat: lparam as usize & (1 << 30) != 0,
+    })
+}
+
 // GET_APPCOMMAND_LPARAM masks out the device and key state bits.
 fn parse_command(lparam: isize) -> Option<MediaCommand> {
     match ((lparam as usize >> 16) & 0x0fff) as u16 {
@@ -61,11 +79,15 @@ mod platform {
     use windows::Win32::{
         Foundation::{HWND, LPARAM, LRESULT, WPARAM},
         UI::{
-            Input::KeyboardAndMouse::{GetFocus, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey},
+            Input::KeyboardAndMouse::{
+                GetFocus, GetKeyState, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_CONTROL,
+                VK_MENU, VK_SHIFT,
+            },
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
                 GetForegroundWindow, WM_ACTIVATE, WM_APPCOMMAND, WM_HOTKEY, WM_KEYDOWN,
                 WM_KILLFOCUS, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_NCDESTROY, WM_SETFOCUS,
+                WM_SYSKEYDOWN,
             },
         },
     };
@@ -106,6 +128,7 @@ mod platform {
     struct State {
         sender: Sender<MediaCommand>,
         wheel_sender: Sender<NativeHorizontalWheel>,
+        shortcut_sender: Sender<crate::shortcuts::NativeShortcut>,
         context: egui::Context,
         attached: Cell<bool>,
         registration_attempted: Cell<bool>,
@@ -121,6 +144,7 @@ mod platform {
         state: Option<Box<State>>,
         receiver: Receiver<MediaCommand>,
         wheel_receiver: Receiver<NativeHorizontalWheel>,
+        shortcut_receiver: Receiver<crate::shortcuts::NativeShortcut>,
         _ui_thread: PhantomData<Rc<()>>,
     }
 
@@ -128,9 +152,11 @@ mod platform {
         pub fn install(hwnd: isize, context: egui::Context) -> Self {
             let (sender, receiver) = mpsc::channel();
             let (wheel_sender, wheel_receiver) = mpsc::channel();
+            let (shortcut_sender, shortcut_receiver) = mpsc::channel();
             let state = Box::new(State {
                 sender,
                 wheel_sender,
+                shortcut_sender,
                 context,
                 attached: Cell::new(false),
                 registration_attempted: Cell::new(false),
@@ -153,6 +179,7 @@ mod platform {
                 state: Some(state),
                 receiver,
                 wheel_receiver,
+                shortcut_receiver,
                 _ui_thread: PhantomData,
             }
         }
@@ -182,6 +209,10 @@ mod platform {
 
         pub(crate) fn poll_wheel(&self) -> Option<NativeHorizontalWheel> {
             self.wheel_receiver.try_recv().ok()
+        }
+
+        pub(crate) fn poll_native_shortcut(&self) -> Option<crate::shortcuts::NativeShortcut> {
+            self.shortcut_receiver.try_recv().ok()
         }
     }
 
@@ -250,6 +281,19 @@ mod platform {
         let state = unsafe { &*(data as *const State) };
         #[cfg(test)]
         state.messages.set(state.messages.get() + 1);
+        if (message == WM_KEYDOWN || message == WM_SYSKEYDOWN)
+            && unsafe { GetForegroundWindow() } == hwnd
+            && let Some(event) = parse_native_shortcut(
+                wparam.0,
+                lparam.0,
+                unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0,
+                unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0,
+                unsafe { GetKeyState(VK_MENU.0 as i32) } < 0,
+            )
+        {
+            let _ = state.shortcut_sender.send(event);
+            state.context.request_repaint();
+        }
         if message == WM_MOUSEHWHEEL || message == WM_MOUSEWHEEL {
             crate::input_trace::record(format_args!(
                 "native wheel axis={} delta={} foreground={}",
@@ -451,6 +495,9 @@ mod platform {
         pub(crate) fn poll_wheel(&self) -> Option<NativeHorizontalWheel> {
             None
         }
+        pub(crate) fn poll_native_shortcut(&self) -> Option<crate::shortcuts::NativeShortcut> {
+            None
+        }
     }
 }
 
@@ -459,6 +506,22 @@ pub use platform::MediaKeys;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_native_multiply_with_modifiers_and_repeat() {
+        assert!(parse_native_shortcut(0x27, 0, false, false, false).is_none());
+        let event = parse_native_shortcut(0x6a, 1 << 30, true, false, true).unwrap();
+        assert_eq!(event.binding.key, "NumMultiply");
+        assert!(event.binding.ctrl);
+        assert!(!event.binding.shift);
+        assert!(event.binding.alt);
+        assert!(event.repeat);
+        assert!(
+            !parse_native_shortcut(0x6a, 0, false, true, false)
+                .unwrap()
+                .repeat
+        );
+    }
 
     #[test]
     fn parses_media_commands_and_ignores_other_commands() {

@@ -56,6 +56,15 @@ impl Default for State {
     }
 }
 impl State {
+    pub(crate) fn handle_at(&self, image: Rect, pointer: Pos2) -> bool {
+        handle_positions(to_screen(self.rect, image))
+            .iter()
+            .any(|(_, position)| position.distance(pointer) <= 12.0)
+    }
+    #[cfg(test)]
+    pub(crate) fn test_bounds(&self, original: [u32; 2]) -> crate::crop::Bounds {
+        pixel_bounds(self.rect, original)
+    }
     pub fn set_reset_available(&mut self, available: bool) {
         self.existing_crop = available;
     }
@@ -126,10 +135,19 @@ impl State {
         if original.contains(&0) || image_rect.width() <= 0.0 || image_rect.height() <= 0.0 {
             return;
         }
+        if saving {
+            self.active = None;
+            self.drag_origin = None;
+            self.drag_pointer_origin = None;
+            self.fine_anchor = None;
+            self.hold = HoldState::default();
+            self.snap_x = None;
+            self.snap_y = None;
+        }
         let screen = to_screen(self.rect, image_rect);
         let handles = handle_positions(screen);
         let response = ui.interact(
-            image_rect,
+            image_rect.expand(12.0).intersect(ui.clip_rect()),
             ui.scope_id().with("crop-image"),
             Sense::click_and_drag(),
         );
@@ -141,7 +159,10 @@ impl State {
                 .iter()
                 .find(|(_, p)| p.distance(pos) <= 12.0)
                 .map(|(h, _)| *h)
-                .or_else(|| screen.contains(pos).then_some(Handle::Move));
+                .or_else(|| {
+                    (screen.contains(pos) && ui.input(|i| i.modifiers.shift))
+                        .then_some(Handle::Move)
+                });
             if let Some(h) = self.active {
                 self.selected = h;
                 self.drag_origin = Some(self.rect);
@@ -317,8 +338,12 @@ impl State {
                 if ui.button("Zrušit").clicked() {
                     action = Action::Cancel;
                 }
+                ui.add_space(16.0);
+                ui.separator();
+                ui.add_space(8.0);
                 crate::widgets::checkbox(ui, &mut self.snap, "Přichytávat");
                 crate::widgets::checkbox(ui, &mut self.loupe, "Lupa");
+                ui.add_space(16.0);
                 egui::ComboBox::from_id_salt("crop-keyboard-handle")
                     .selected_text(handle_label(self.selected))
                     .show_ui(ui, |ui| {
@@ -358,21 +383,22 @@ impl State {
         }
         action
     }
-    pub fn details(&self, ui: &mut egui::Ui, original: [u32; 2], preview: [usize; 2]) {
-        ui.label("Uložit ořez zachová originál beze změny.");
+    pub fn coordinates(&self, original: [u32; 2]) -> String {
         let b = pixel_bounds(self.rect, original);
-        if self.fine_anchor.is_some() {
-            ui.label("Přesné doladění · 1 px");
-        } else if self.active.is_some() && (self.snap_x.is_some() || self.snap_y.is_some()) {
-            ui.label("Přichyceno · podržte pro přesné doladění");
-        }
-        ui.label(format!(
+        format!(
             "Výřez: x={} y={}  {} × {} px",
             crate::number_format::integer(u64::from(b.x)),
             crate::number_format::integer(u64::from(b.y)),
             crate::number_format::integer(u64::from(b.width)),
             crate::number_format::integer(u64::from(b.height))
-        ));
+        )
+    }
+    pub fn details(&self, ui: &mut egui::Ui, original: [u32; 2], preview: [usize; 2]) {
+        if self.fine_anchor.is_some() {
+            ui.label("Přesné doladění · 1 px");
+        } else if self.active.is_some() && (self.snap_x.is_some() || self.snap_y.is_some()) {
+            ui.label("Přichyceno · podržte pro přesné doladění");
+        }
         if preview[0] < original[0] as usize || preview[1] < original[1] as usize {
             ui.label(format!(
                 "Náhled {} × {}; ukládá se z originálu",
@@ -716,7 +742,9 @@ mod tests {
             let mut state = State::new();
             state.snap = false;
             let image = Rect::from_min_size(Pos2::new(100.0, 200.0), Vec2::new(600.0, 400.0));
-            let origin = Pos2::new(x, 201.0);
+            // The initial crop touches the image border, so the upper half of
+            // each visible handle lies outside the image itself.
+            let origin = Pos2::new(x, 195.0);
             let moved = origin + Vec2::new(0.0, 50.0);
             let button = |pos, pressed| egui::Event::PointerButton {
                 pos,

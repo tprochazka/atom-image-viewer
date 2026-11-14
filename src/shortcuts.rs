@@ -242,12 +242,16 @@ impl Action {
                 shift: false,
                 alt: false,
             }],
-            Self::Fit => vec![Binding {
-                key: "0".into(),
-                ctrl: false,
-                shift: false,
-                alt: false,
-            }],
+            Self::Fit => vec![
+                Binding {
+                    key: "0".into(),
+                    ..Binding::default()
+                },
+                Binding {
+                    key: "NumMultiply".into(),
+                    ..Binding::default()
+                },
+            ],
             Self::ActualSize => vec![Binding {
                 key: "1".into(),
                 ctrl: false,
@@ -369,6 +373,7 @@ pub fn reset_action(map: &mut Overrides, action: Action) -> Result<(), String> {
 impl Binding {
     pub fn display(&self) -> String {
         let key = match self.key.as_str() {
+            "NumMultiply" => "Num *",
             "Comma" => ",",
             "Plus" => "+",
             "Minus" => "−",
@@ -401,6 +406,9 @@ impl Binding {
 #[cfg(feature = "gui")]
 fn canonical_key(name: &str) -> Option<String> {
     use eframe::egui::Key;
+    if name == "NumMultiply" {
+        return Some(name.to_owned());
+    }
     let key = Key::from_name(name)?;
     if matches!(
         key,
@@ -420,6 +428,7 @@ fn canonical_key(name: &str) -> Option<String> {
 #[cfg(not(feature = "gui"))]
 fn canonical_key(name: &str) -> Option<String> {
     let known = [
+        "NumMultiply",
         "Escape",
         "Tab",
         "Backspace",
@@ -526,6 +535,33 @@ pub fn from_event(event: &eframe::egui::Event) -> Option<Binding> {
         alt: modifiers.alt,
     })
 }
+/// Native keys absent from egui's key enum, forwarded once per UI frame.
+#[cfg(feature = "gui")]
+#[derive(Clone, Debug)]
+pub(crate) struct NativeShortcut {
+    pub binding: Binding,
+    pub repeat: bool,
+}
+
+#[cfg(feature = "gui")]
+fn native_id() -> eframe::egui::Id {
+    eframe::egui::Id::unique("native-shortcut-events")
+}
+
+#[cfg(feature = "gui")]
+pub(crate) fn publish_native(ctx: &eframe::egui::Context, events: Vec<NativeShortcut>) {
+    ctx.data_mut(|data| data.insert_temp(native_id(), events));
+}
+
+#[cfg(feature = "gui")]
+pub(crate) fn take_native_capture(ctx: &eframe::egui::Context) -> Option<Binding> {
+    ctx.data_mut(|data| {
+        let events = data.get_temp_mut_or_default::<Vec<NativeShortcut>>(native_id());
+        events.retain(|event| !event.repeat);
+        (!events.is_empty()).then(|| events.remove(0).binding)
+    })
+}
+
 #[cfg(feature = "gui")]
 pub fn publish(ctx: &eframe::egui::Context, overrides: &Overrides) {
     ctx.data_mut(|data| {
@@ -551,6 +587,22 @@ pub fn consume(
         .iter()
         .filter_map(normalized)
         .collect();
+    let native = ctx.data_mut(|data| {
+        let events = data.get_temp_mut_or_default::<Vec<NativeShortcut>>(native_id());
+        let index = events.iter().position(|event| {
+            (allow_repeat || !event.repeat)
+                && normalized(&event.binding).is_some_and(|binding| available.contains(&binding))
+        });
+        if let Some(index) = index {
+            events.remove(index);
+            true
+        } else {
+            false
+        }
+    });
+    if native {
+        return true;
+    }
     ctx.input_mut(|input| {
         let index = input.events.iter().position(|event| {
             if let eframe::egui::Event::Key { repeat: true, .. } = event
@@ -571,6 +623,66 @@ pub fn consume(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn num_multiply_is_editable_and_conflicts_with_fit() {
+        let key = Binding {
+            key: "NumMultiply".into(),
+            ..Binding::default()
+        };
+        assert_eq!(key.display(), "Num *");
+        assert!(Action::Fit.default_bindings().contains(&key));
+        assert!(validate_assignment(&Overrides::new(), Action::Help, &key).is_err());
+        let mut overrides = Overrides::new();
+        overrides.insert(Action::Fit, vec![]);
+        assert!(validate_assignment(&overrides, Action::Help, &key).is_ok());
+        assert_eq!(
+            serde_json::from_str::<Binding>(&serde_json::to_string(&key).unwrap()).unwrap(),
+            key
+        );
+    }
+
+    #[cfg(feature = "gui")]
+    #[test]
+    fn native_shortcut_consumption_respects_modifiers_repeat_and_overrides() {
+        let ctx = eframe::egui::Context::default();
+        let key = Binding {
+            key: "NumMultiply".into(),
+            ..Binding::default()
+        };
+        let repeated = NativeShortcut {
+            binding: key.clone(),
+            repeat: true,
+        };
+        publish_native(&ctx, vec![repeated.clone()]);
+        assert_eq!(take_native_capture(&ctx), None);
+        publish_native(&ctx, vec![repeated]);
+        assert!(!consume(&ctx, &Overrides::new(), Action::Fit, false));
+        assert!(consume(&ctx, &Overrides::new(), Action::Fit, true));
+        let modified = Binding {
+            ctrl: true,
+            ..key.clone()
+        };
+        let mut overrides = Overrides::new();
+        overrides.insert(Action::Fit, vec![modified.clone()]);
+        publish_native(
+            &ctx,
+            vec![NativeShortcut {
+                binding: key,
+                repeat: false,
+            }],
+        );
+        assert!(!consume(&ctx, &overrides, Action::Fit, false));
+        publish_native(
+            &ctx,
+            vec![NativeShortcut {
+                binding: modified.clone(),
+                repeat: false,
+            }],
+        );
+        assert_eq!(take_native_capture(&ctx), Some(modified));
+        assert!(!consume(&ctx, &overrides, Action::Fit, false));
+    }
+
     #[test]
     fn restoring_defaults_cannot_steal_a_reassigned_key() {
         let mut map = Overrides::new();

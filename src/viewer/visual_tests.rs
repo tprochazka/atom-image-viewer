@@ -134,6 +134,128 @@ fn render_crop_controls_offscreen() {
                             "crop controls overlap the title bar"
                         );
                     }
+                    let rendered = image::open(out.join(format!(
+                        "crop-{}-{font}-{height}{}.png",
+                        if dark { "dark" } else { "light" },
+                        if fullscreen { "" } else { "-windowed" }
+                    )))
+                    .unwrap()
+                    .to_rgba8();
+                    let photo_pixels = rendered
+                        .pixels()
+                        .filter(|p| {
+                            p[2] > p[0].saturating_add(30) && p[1] > p[0].saturating_add(20)
+                        })
+                        .count();
+                    assert!(
+                        photo_pixels > 1000,
+                        "photo missing from crop render: fit={} zoom={} pan={:?} viewport={:?}",
+                        app.fit,
+                        app.zoom,
+                        app.pan,
+                        app.photo_viewport
+                    );
+                    // Exercise the actual Viewer hierarchy, not an isolated
+                    // crop widget: upper half of each full-image top handle.
+                    for fraction in [0.0, 0.5, 1.0] {
+                        app.crop_session.as_mut().unwrap().state =
+                            Some(crate::crop_ui::State::new());
+                        let image = Viewer::photo_rect(
+                            app.photo_viewport,
+                            [1080, 2400],
+                            ctx.pixels_per_point(),
+                            app.fit,
+                            app.zoom,
+                            app.pan,
+                        );
+                        let start =
+                            egui::pos2(egui::lerp(image.x_range(), fraction), image.top() - 4.0);
+                        let end = start + egui::vec2(0.0, image.height() * 0.25);
+                        let button = |pos, pressed| egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        };
+                        for events in [
+                            vec![egui::Event::PointerMoved(start)],
+                            vec![button(start, true)],
+                            vec![egui::Event::PointerMoved(end)],
+                            vec![button(end, false)],
+                        ] {
+                            let input = egui::RawInput {
+                                screen_rect: Some(egui::Rect::from_min_size(
+                                    egui::Pos2::ZERO,
+                                    egui::vec2(1280.0, height as f32),
+                                )),
+                                time: Some(ctx.input(|i| i.time) + 0.1),
+                                events,
+                                ..Default::default()
+                            };
+                            let mut output =
+                                ctx.run_ui(input, |ui| eframe::App::ui(&mut app, ui, &mut frame));
+                            output.textures_delta.clear();
+                        }
+                        let bounds = app
+                            .crop_session
+                            .as_ref()
+                            .unwrap()
+                            .state
+                            .as_ref()
+                            .unwrap()
+                            .test_bounds([1080, 2400]);
+                        assert!(
+                            bounds.y > 0,
+                            "Viewer top handle failed: fraction={fraction} font={font} fullscreen={fullscreen}"
+                        );
+                    }
+                    for button in [egui::PointerButton::Primary, egui::PointerButton::Middle] {
+                        app.pan = Vec2::ZERO;
+                        Viewer::reset_crop_pan(&ctx);
+                        app.crop_session.as_mut().unwrap().state =
+                            Some(crate::crop_ui::State::new());
+                        let start = app.photo_viewport.center();
+                        let end = start + egui::vec2(25.0, 15.0);
+                        let press = |pos, pressed| egui::Event::PointerButton {
+                            pos,
+                            button,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        };
+                        for events in [
+                            vec![egui::Event::PointerMoved(start)],
+                            vec![press(start, true)],
+                            vec![egui::Event::PointerMoved(end)],
+                            vec![press(end, false)],
+                        ] {
+                            let mut output = ctx.run_ui(
+                                egui::RawInput {
+                                    screen_rect: Some(egui::Rect::from_min_size(
+                                        egui::Pos2::ZERO,
+                                        egui::vec2(1280.0, height as f32),
+                                    )),
+                                    time: Some(ctx.input(|i| i.time) + 0.1),
+                                    events,
+                                    ..Default::default()
+                                },
+                                |ui| eframe::App::ui(&mut app, ui, &mut frame),
+                            );
+                            output.textures_delta.clear();
+                        }
+                        assert_eq!(app.pan, egui::vec2(25.0, 15.0), "crop pan: {button:?}");
+                        let bounds = app
+                            .crop_session
+                            .as_ref()
+                            .unwrap()
+                            .state
+                            .as_ref()
+                            .unwrap()
+                            .test_bounds([1080, 2400]);
+                        assert_eq!(
+                            (bounds.x, bounds.y, bounds.width, bounds.height),
+                            (0, 0, 1080, 2400)
+                        );
+                    }
                 }
             }
         }

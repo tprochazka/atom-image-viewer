@@ -102,6 +102,13 @@ pub(super) fn capture_shortcut_input(ctx: &egui::Context, settings: &Settings) -
             break;
         }
     }
+    if capture.armed
+        && let Some(binding) = crate::shortcuts::take_native_capture(ctx)
+    {
+        capture.error = capture_validation(settings, &capture, &binding).err();
+        capture.armed = false;
+        capture.candidate = Some(binding);
+    }
     ctx.data_mut(|d| d.insert_temp(id, capture));
     true
 }
