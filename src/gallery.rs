@@ -476,7 +476,12 @@ fn glow_candidate(
 
 fn glow_ring_alpha(alpha: f32, distance: f32) -> u8 {
     let t = (distance / 14.0).clamp(0.0, 1.0);
-    (alpha * 155.0 * (1.0 - t * t).powi(3)).round() as u8
+    (alpha * 155.0 * (1.0 - t).powi(3)).round() as u8
+}
+
+#[cfg(test)]
+pub(crate) fn visual_card_glow(rect: egui::Rect) -> egui::Shape {
+    card_glow(rect, 1.0)
 }
 
 /// Adjacent bands share vertices: no gaps between strokes, no abrupt outer edge.
@@ -3704,8 +3709,12 @@ mod tests {
         assert!(glow.slots.len() <= 2);
         assert!(glow_ring_alpha(1.0, 1.0) > glow_ring_alpha(1.0, 8.0));
         assert_eq!(glow_ring_alpha(0.0, 1.0), 0);
-        assert!(glow_ring_alpha(1.0, 1.0) >= 130);
-        assert!(glow_ring_alpha(1.0, 10.0) > 10);
+        assert!(glow_ring_alpha(1.0, 1.0) >= 120);
+        assert!(glow_ring_alpha(1.0, 10.0) > 0);
+        assert!(
+            glow_ring_alpha(1.0, 0.0) - glow_ring_alpha(1.0, 2.0)
+                > glow_ring_alpha(1.0, 10.0) - glow_ring_alpha(1.0, 12.0)
+        );
         assert_eq!(glow_ring_alpha(1.0, 14.0), 0);
         let mut reduced = GlowState::default();
         reduced.advance(Some((a.clone(), ra)), p, 1.0, 0.01, true);

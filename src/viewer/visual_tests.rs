@@ -5,6 +5,114 @@ use eframe::egui_wgpu::{
 use std::time::Duration;
 
 #[test]
+#[ignore = "offscreen GPU preview of checkbox styling and nonlinear glow at three card sizes"]
+fn render_checkbox_and_nonlinear_glow_preview() {
+    let out = PathBuf::from(".local/nonlinear-glow-preview");
+    std::fs::create_dir_all(&out).unwrap();
+    let mut config = WgpuConfiguration::default();
+    let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup else {
+        unreachable!()
+    };
+    setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    let WgpuSetup::CreateNew(copy) = config.wgpu_setup.clone() else {
+        unreachable!()
+    };
+    let instance = wgpu::Instance::new(copy.instance_descriptor);
+    let renderer = pollster::block_on(RenderState::create(
+        &config,
+        &instance,
+        None,
+        RendererOptions::default(),
+    ))
+    .unwrap();
+    for zoom in [1.0, 1.5] {
+        let ctx = egui::Context::default();
+        let mut theme = crate::theme::ThemeState::default();
+        theme.update(
+            &ctx,
+            &Settings {
+                theme_mode: crate::settings::ThemeMode::Dark,
+                palette_source: crate::settings::PaletteSource::Original,
+                font_size: 16.0,
+                ui_zoom: zoom,
+                ..Default::default()
+            },
+            false,
+        );
+        let pixels: Vec<_> = (0..128 * 128)
+            .map(|i| {
+                let x = (i % 128) as u8;
+                let y = (i / 128) as u8;
+                egui::Color32::from_rgb(35 + x, 40 + y, 120 + x / 2)
+            })
+            .collect();
+        let texture = ctx.load_texture(
+            "preview",
+            egui::ColorImage::new([128, 128], pixels),
+            Default::default(),
+        );
+        render_visual_frame(
+            &ctx,
+            &renderer,
+            (900.0 * zoom) as u32,
+            (400.0 * zoom) as u32,
+            &out.join(format!("glow-cards-zoom{zoom}.png")),
+            |ctx, ui| {
+                let painter = ui.painter();
+                painter.rect_filled(ctx.content_rect(), 0, egui::Color32::BLACK);
+                painter.text(
+                    egui::pos2(32.0, 30.0),
+                    egui::Align2::LEFT_CENTER,
+                    "Nelineární glow · rychlý úbytek u hrany, jemný dozvuk",
+                    egui::FontId::proportional(20.0),
+                    egui::Color32::WHITE,
+                );
+                ui.scope_builder(
+                    egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(
+                        egui::pos2(32.0, 58.0),
+                        egui::vec2(600.0, 36.0),
+                    )),
+                    |ui| {
+                        ui.horizontal(|ui| {
+                            crate::widgets::checkbox(
+                                ui,
+                                &mut true,
+                                "Včetně podsložek (13 souborů)",
+                            );
+                            ui.add_space(28.0);
+                            crate::widgets::checkbox(ui, &mut false, "Vypnuto");
+                        });
+                    },
+                );
+                for (x, size) in [(48.0, 96.0), (230.0, 160.0), (500.0, 240.0)] {
+                    let rect = egui::Rect::from_min_size(
+                        egui::pos2(x, 130.0),
+                        egui::vec2(size, size * 0.75),
+                    );
+                    ui.painter().add(crate::gallery::visual_card_glow(rect));
+                    egui::Image::new((texture.id(), rect.size()))
+                        .corner_radius(10.0)
+                        .paint_at(ui, rect);
+                    ui.painter().rect_stroke(
+                        rect,
+                        10.0,
+                        egui::Stroke::new(1.0, egui::Color32::WHITE),
+                        egui::StrokeKind::Inside,
+                    );
+                    ui.painter().text(
+                        egui::pos2(rect.center().x, rect.bottom() + 32.0),
+                        egui::Align2::CENTER_CENTER,
+                        format!("{} × {} bodů", size as u32, (size * 0.75) as u32),
+                        egui::FontId::proportional(16.0),
+                        egui::Color32::WHITE,
+                    );
+                }
+            },
+        );
+    }
+}
+
+#[test]
 #[ignore = "offscreen GPU render writes visual artifacts"]
 fn render_settings_and_slideshow_offscreen() {
     let dir = std::env::var_os("ATOMIMAGEVIEWER_VISUAL_DIR")

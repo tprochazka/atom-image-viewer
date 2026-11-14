@@ -23,8 +23,8 @@ fn styled<'a>(
     let checked = *value;
     ui.scope(|ui| {
         let text = ui.visuals().text_color();
-        let accent = crate::theme::accent(ui.ctx());
-        let on_accent = crate::theme::on_accent(ui.ctx());
+        let check = crate::theme::accent_text(ui.ctx());
+        let fill = crate::theme::card(ui.ctx());
         let visuals = ui.visuals_mut();
         // Checkbox's default style derives both text and checkmark from fg_stroke.
         visuals.override_text_color = Some(text);
@@ -34,12 +34,13 @@ fn styled<'a>(
             (&mut widgets.hovered, 2.0),
             (&mut widgets.active, 2.5),
         ] {
-            visual.bg_fill = if checked { accent } else { visual.bg_fill };
+            visual.bg_fill = fill;
             visual.bg_stroke = egui::Stroke::new(width, text);
-            visual.fg_stroke = egui::Stroke::new(2.2, if checked { on_accent } else { text });
+            visual.fg_stroke = egui::Stroke::new(2.2, if checked { check } else { text });
         }
         ui.spacing_mut().icon_width = ui.spacing().icon_width.max(20.0);
         ui.spacing_mut().icon_width_inner = ui.spacing().icon_width_inner.max(14.0);
+        ui.spacing_mut().icon_spacing = ui.spacing().icon_spacing.max(8.0);
         let widget = egui::Checkbox::new(value, label);
         if let Some(size) = size {
             ui.add_sized(size, widget)
@@ -112,7 +113,7 @@ mod tests {
     }
 
     #[test]
-    fn checked_shapes_use_accent_and_contrasting_check_for_palettes() {
+    fn checked_shapes_use_neutral_fill_and_readable_accent_check_for_palettes() {
         for mode in [ThemeMode::Dark, ThemeMode::Light] {
             for (source, color) in [
                 (PaletteSource::Original, [29, 71, 78]),
@@ -135,13 +136,13 @@ mod tests {
                 let mut output = ctx.run_ui(Default::default(), |ui| {
                     checkbox(ui, &mut checked, "Label");
                 });
-                let accent = crate::theme::accent(&ctx);
-                let check = crate::theme::on_accent(&ctx);
+                let fill = crate::theme::card(&ctx);
+                let check = crate::theme::accent_text(&ctx);
                 assert!(
                     output
                         .shapes
                         .iter()
-                        .any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == accent))
+                        .any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == fill))
                 );
                 assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Path(p) if p.stroke.color == egui::epaint::ColorMode::Solid(check) && p.stroke.width >= 2.0)));
                 output.textures_delta.clear();
