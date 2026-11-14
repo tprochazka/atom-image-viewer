@@ -61,7 +61,7 @@ impl Viewer {
             )
         });
         let eligible = pointer.is_some_and(|pos| {
-            viewport.contains(pos)
+            ui.max_rect().contains(pos)
                 && ctx
                     .layer_id_at(pos)
                     .is_none_or(|layer| layer.order != egui::Order::Foreground)

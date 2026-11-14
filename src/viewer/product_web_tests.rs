@@ -3,38 +3,101 @@ use super::*;
 use eframe::egui_wgpu::{RenderState, RendererOptions, WgpuConfiguration, WgpuSetup};
 use std::path::Path;
 
-// This deliberately reads only a dedicated, freely licensed demo collection. The
-// viewer's settings and all writable state live under a temporary directory.
+// Only explicitly active manifest entries may be captured. Other files under
+// the user's demo directory are neither read as images nor modified.
 fn demo_images(root: &Path) -> Vec<PathBuf> {
-    fn visit(dir: &Path, files: &mut Vec<PathBuf>) {
-        let mut entries: Vec<_> = std::fs::read_dir(dir)
-            .expect("demo directory")
-            .map(Result::unwrap)
-            .collect();
-        entries.sort_by_key(|entry| entry.file_name());
-        for entry in entries {
-            let ty = entry.file_type().unwrap();
-            if ty.is_dir() {
-                visit(&entry.path(), files);
-            } else if ty.is_file()
-                && entry
-                    .path()
-                    .extension()
-                    .and_then(|s| s.to_str())
-                    .is_some_and(|s| {
-                        matches!(
-                            s.to_ascii_lowercase().as_str(),
-                            "jpg" | "jpeg" | "png" | "webp"
-                        )
-                    })
-            {
-                files.push(entry.path());
+    #[cfg(windows)]
+    use std::os::windows::process::CommandExt;
+    use std::path::Component;
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let mut command = std::process::Command::new("python");
+    command
+        .arg(repo.join("scripts/update_product_web.py"))
+        .arg("--check-photos")
+        .arg("--demo-root")
+        .arg(root);
+    #[cfg(windows)]
+    command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    assert!(
+        command.status().expect("photo preflight").success(),
+        "photo preflight failed"
+    );
+    let root = root.canonicalize().expect("demo root");
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(repo.join("web/data/demo-photos.json")).unwrap())
+            .unwrap();
+    let mut categories: Vec<Vec<PathBuf>> = manifest["categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|category| {
+            category["photos"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|p| p["status"] == "active")
+                .map(|photo| {
+                    let name = photo["demoPath"].as_str().expect("active photo demoPath");
+                    assert!(
+                        !name.contains('\\') && !name.contains(':'),
+                        "invalid photo path"
+                    );
+                    let relative = Path::new(name);
+                    assert!(
+                        relative
+                            .components()
+                            .all(|c| matches!(c, Component::Normal(_))),
+                        "unsafe photo path"
+                    );
+                    let path = root
+                        .join(relative)
+                        .canonicalize()
+                        .expect("active photo missing");
+                    assert!(path.starts_with(&root), "photo path escapes demo root");
+                    path
+                })
+                .collect()
+        })
+        .collect();
+    let mut result = Vec::new();
+    loop {
+        let mut added = false;
+        for group in &mut categories {
+            if !group.is_empty() {
+                result.push(group.remove(0));
+                added = true;
             }
         }
+        if !added {
+            break;
+        }
     }
-    let mut files = Vec::new();
-    visit(root, &mut files);
-    files
+    result
+}
+
+fn thumbnail_cache(paths: &[PathBuf]) -> std::collections::HashMap<PathBuf, Arc<egui::ColorImage>> {
+    use image::ImageDecoder;
+    paths
+        .iter()
+        .take(96)
+        .map(|path| {
+            let mut decoder = image::ImageReader::open(path)
+                .unwrap()
+                .with_guessed_format()
+                .unwrap()
+                .into_decoder()
+                .unwrap();
+            let orientation = decoder.orientation().unwrap();
+            let mut image = image::DynamicImage::from_decoder(decoder).unwrap();
+            image.apply_orientation(orientation);
+            let image = image.thumbnail(512, 512).to_rgba8();
+            let pixels = Arc::new(egui::ColorImage::from_rgba_unmultiplied(
+                [image.width() as usize, image.height() as usize],
+                image.as_raw(),
+            ));
+            (path.clone(), pixels)
+        })
+        .collect()
 }
 
 fn set_photo(app: &mut Viewer, ctx: &egui::Context, path: &Path) {
@@ -44,10 +107,7 @@ fn set_photo(app: &mut Viewer, ctx: &egui::Context, path: &Path) {
         [original[0] as usize, original[1] as usize],
         image.as_raw(),
     ));
-    let identity = crate::crop::SourceIdentity {
-        len: std::fs::metadata(path).unwrap().len(),
-        modified_ns: None,
-    };
+    let identity = crate::crop::source_identity(path).expect("photo identity");
     app.texture = Some(ctx.load_texture("web-photo", pixels.clone(), egui::TextureOptions::LINEAR));
     app.photo = Some(Arc::new(crate::media::Photo {
         pixels: pixels.clone(),
@@ -78,7 +138,9 @@ fn render_product_web_screenshots() {
     let out = std::env::var_os("ATOMIMAGEVIEWER_WEB_SCREENSHOTS")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(".local/product-web-raw"));
+    let root = root.canonicalize().expect("demo root");
     let photos = demo_images(&root);
+    let thumbnails = thumbnail_cache(&photos);
     assert!(
         photos.len() >= 12,
         "demo collection must contain at least 12 images"
@@ -136,7 +198,7 @@ fn render_product_web_screenshots() {
         let ctx = egui::Context::default();
         let settings = Settings {
             fullscreen: scene.starts_with("fullscreen"),
-            glass_panels: false,
+            glass_panels: true,
             reduce_motion: true,
             animate_opening: false,
             controls_hint_learned: true,
@@ -174,6 +236,7 @@ fn render_product_web_screenshots() {
             media,
             temp.path().join("settings.json"),
         );
+        app.backdrop.set_state(Some(renderer.clone()));
         ctx.all_styles_mut(|style| style.animation_time = 0.0);
         let photo = if scene == "fullscreen-portrait" {
             &portrait
@@ -199,7 +262,8 @@ fn render_product_web_screenshots() {
             &ctx,
             policy,
             root.clone(),
-            photos.iter().take(96).cloned().collect(),
+            photos.clone(),
+            &thumbnails,
             expanded,
             scene == "folder-grid",
         );
@@ -244,6 +308,25 @@ fn render_product_web_screenshots() {
         }
         let filename = format!("{scene}.png");
         let mut frame = eframe::Frame::_new_kittest();
+        let requires_cpu = matches!(scene, "photo-strip" | "crop");
+        let requires_gpu = matches!(scene, "slideshow-mix" | "settings-dark" | "settings-light");
+        let warm = temp.path().join("warmup.png");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            render_visual_frame(&ctx, &renderer, 1440, 900, &warm, |_ctx, ui| {
+                eframe::App::ui(&mut app, ui, &mut frame);
+            });
+            if (!requires_cpu || app.glass_cache.ready_for(photo))
+                && (!requires_gpu || app.backdrop.texture().is_some())
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "glass did not become ready: {scene}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
         render_visual_frame(
             &ctx,
             &renderer,
@@ -258,7 +341,28 @@ fn render_product_web_screenshots() {
             app.photo.is_some(),
             "photo must survive viewer rendering: {scene}"
         );
-        manifest.push(serde_json::json!({ "file": filename, "scene": scene, "theme": if dark {"dark"} else {"light"}, "width": 1440, "height": 900, "photo": photo.strip_prefix(&root).unwrap().to_string_lossy() }));
+        if scene == "crop" {
+            let (background, coordinates) = ctx.data(|data| {
+                (
+                    data.get_temp::<egui::Rect>(egui::Id::unique("test-crop-background"))
+                        .unwrap(),
+                    data.get_temp::<egui::Rect>(egui::Id::unique("test-crop-coordinates"))
+                        .unwrap(),
+                )
+            });
+            assert!(
+                background.shrink(5.0).contains_rect(coordinates),
+                "real-photo crop coordinates overflow"
+            );
+            let header = ctx
+                .memory(|m| m.area_rect(egui::Id::unique("native-header")))
+                .unwrap();
+            assert!(
+                header.contains_rect(background),
+                "real-photo crop controls must be in title bar"
+            );
+        }
+        manifest.push(serde_json::json!({ "file": filename, "scene": scene, "theme": if dark {"dark"} else {"light"}, "width": 1440, "height": 900, "photo": photo.strip_prefix(&root).unwrap().to_string_lossy(), "glass": true, "cpuBlurVerified": app.glass_cache.ready_for(photo), "gpuBlurVerified": app.backdrop.texture().is_some() }));
     }
     std::fs::write(
         out.join("manifest.json"),

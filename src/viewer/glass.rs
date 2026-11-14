@@ -43,6 +43,10 @@ pub(super) struct GlassCache {
 
 impl GlassCache {
     #[cfg(test)]
+    pub(super) fn ready_for(&self, path: &Path) -> bool {
+        self.texture.is_some() && self.texture_path.as_deref() == Some(path)
+    }
+    #[cfg(test)]
     pub(super) fn seed_test_texture(&mut self, texture: egui::TextureHandle, path: PathBuf) {
         self.texture = Some(texture);
         self.texture_path = Some(path);
@@ -285,7 +289,12 @@ impl Viewer {
                     self.zoom,
                     self.pan,
                 );
-                let clip = rect.intersect(self.photo_viewport).intersect(image_rect);
+                let canvas = if self.crop_session.is_some() {
+                    ui.ctx().content_rect()
+                } else {
+                    self.photo_viewport
+                };
+                let clip = rect.intersect(canvas).intersect(image_rect);
                 if clip.is_positive() {
                     egui::Image::from_texture(texture)
                         .uv(image_uv(image_rect, clip))

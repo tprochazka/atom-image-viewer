@@ -1880,7 +1880,6 @@ impl Viewer {
                 .inner_margin(egui::Margin { left: 24, right: 18, top: 16, bottom: 16 })
                 .show(ui, |ui| {
                     ui.set_width((ui.available_width() - 1.0).max(1.0));
-                    ui.set_min_height(154.0);
                     ui.spacing_mut().item_spacing = egui::vec2(12.0, 10.0);
                     ui.horizontal(|ui| {
                         let header_height = source_header_height(ui);
@@ -1925,12 +1924,12 @@ impl Viewer {
                         Some(_) => "Index není připravený nebo dostupný".into(),
                         None => "Zjišťování počtu fotografií…".into(),
                     }};
+                    let status = if current { format!("Aktuální zdroj · {status}") } else { status };
                     ui.add(egui::Label::new(status).truncate());
                     let fraction = rows[i].as_ref().and_then(|row| row.total.map(|count| {
                         if count == 0 { 0.0 } else { row.position as f32 / count as f32 }
                     })).unwrap_or(0.0);
                     ui.add(egui::ProgressBar::new(fraction).desired_width(ui.available_width()).desired_height(5.0));
-                    ui.add(egui::Label::new(if current { RichText::new("Zdroj aktuální fotografie").color(ui.visuals().text_color()) } else { RichText::new(" ") }).truncate());
                     let scale = (egui::TextStyle::Button.resolve(ui.style()).size / 14.0).max(1.0);
                     let row_height = (32.0 * scale).max(32.0);
                     ui.horizontal_wrapped(|ui| {

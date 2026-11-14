@@ -620,10 +620,10 @@ impl State {
         policy: Arc<RwLock<PrivacySnapshot>>,
         root: PathBuf,
         paths: Vec<PathBuf>,
+        thumbnails: &std::collections::HashMap<PathBuf, Arc<egui::ColorImage>>,
         expanded: bool,
         tree_open: bool,
     ) -> Self {
-        use image::ImageDecoder;
         let identity = policy.read().ok().map(|p| (p.unlocked, p.folders.clone()));
         let paths = Arc::new(paths);
         let items = paths
@@ -639,26 +639,16 @@ impl State {
             .collect();
         let mut textures = std::collections::HashMap::new();
         let mut sizes = std::collections::HashMap::new();
-        for (n, path) in paths.iter().enumerate() {
-            let mut decoder = image::ImageReader::open(path)
-                .unwrap()
-                .with_guessed_format()
-                .unwrap()
-                .into_decoder()
-                .unwrap();
-            let orientation = decoder.orientation().unwrap();
-            let mut image = image::DynamicImage::from_decoder(decoder).unwrap();
-            image.apply_orientation(orientation);
-            let image = image.thumbnail(512, 512).to_rgba8();
-            let pixels = egui::ColorImage::from_rgba_unmultiplied(
-                [image.width() as usize, image.height() as usize],
-                image.as_raw(),
-            );
+        for (n, path) in paths
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| thumbnails.contains_key(*p))
+        {
             textures.insert(
                 path.clone(),
                 ctx.load_texture(
                     format!("product-thumb-{n}"),
-                    pixels,
+                    thumbnails[path].clone(),
                     egui::TextureOptions::LINEAR,
                 ),
             );

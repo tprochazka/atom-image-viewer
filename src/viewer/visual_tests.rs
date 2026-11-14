@@ -207,10 +207,26 @@ fn render_crop_controls_offscreen() {
                             .memory(|memory| memory.area_rect(egui::Id::unique("native-header")))
                             .unwrap();
                         assert!(
-                            toolbar.top() >= title.bottom(),
-                            "crop controls overlap the title bar"
+                            title.contains_rect(toolbar),
+                            "windowed crop controls must be inside the title bar: {toolbar:?} / {title:?}"
+                        );
+                        assert!(
+                            toolbar.right() <= title.right() - 140.0,
+                            "crop must leave room for native caption buttons"
                         );
                     }
+                    let (background, coordinates) = ctx.data(|data| {
+                        (
+                            data.get_temp::<egui::Rect>(egui::Id::unique("test-crop-background"))
+                                .unwrap(),
+                            data.get_temp::<egui::Rect>(egui::Id::unique("test-crop-coordinates"))
+                                .unwrap(),
+                        )
+                    });
+                    assert!(
+                        background.shrink(5.0).contains_rect(coordinates),
+                        "crop coordinates exceed background padding: {coordinates:?} / {background:?}"
+                    );
                     let rendered = image::open(out.join(format!(
                         "crop-{}-{font}-{height}{}.png",
                         if dark { "dark" } else { "light" },
@@ -331,6 +347,33 @@ fn render_crop_controls_offscreen() {
                         assert_eq!(
                             (bounds.x, bounds.y, bounds.width, bounds.height),
                             (0, 0, 1080, 2400)
+                        );
+                    }
+                    app.fit = false;
+                    app.zoom = 2.0;
+                    app.pan = Vec2::ZERO;
+                    app.crop_session.as_mut().unwrap().state = Some(crate::crop_ui::State::new());
+                    let canvas_file = out.join(format!(
+                        "crop-canvas-{dark}-{font}-{height}-{fullscreen}.png"
+                    ));
+                    render_visual_frame(&ctx, &renderer, 1280, height, &canvas_file, |_, ui| {
+                        eframe::App::ui(&mut app, ui, &mut frame)
+                    });
+                    let image = image::open(canvas_file).unwrap().to_rgba8();
+                    let top = ctx
+                        .data(|data| {
+                            data.get_temp::<egui::Rect>(egui::Id::unique("test-crop-background"))
+                                .unwrap()
+                        })
+                        .bottom()
+                        .ceil() as u32
+                        + 4;
+                    for (x, y) in [(640, top), (640, height - 4), (4, height / 2)] {
+                        let pixel = image.get_pixel(x, y);
+                        assert!(
+                            pixel[2] > pixel[0].saturating_add(30)
+                                && pixel[1] > pixel[0].saturating_add(20),
+                            "crop photo clipped at ({x},{y}) in {fullscreen}/{font}: {pixel:?}"
                         );
                     }
                 }
@@ -1116,6 +1159,7 @@ pub(super) fn render_visual_frame(
         view_formats: &[],
     });
     let view = target.create_view(&Default::default());
+    let base_time = ctx.input(|input| input.time);
     for frame in 0..5 {
         let mut output = ctx.run_ui(
             egui::RawInput {
@@ -1126,7 +1170,7 @@ pub(super) fn render_visual_frame(
                         height as f32 / ctx.zoom_factor(),
                     ),
                 )),
-                time: Some(frame as f64 * 0.1),
+                time: Some(base_time + frame as f64 * 0.1),
                 ..Default::default()
             },
             |ui| {

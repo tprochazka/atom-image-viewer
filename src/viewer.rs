@@ -957,6 +957,40 @@ impl Viewer {
             Color32::from_white_alpha(alpha)
         }
     }
+    fn paint_crop_photo(&self, ui: &egui::Ui, viewport: egui::Rect) -> bool {
+        if !self
+            .displayed_path
+            .as_ref()
+            .is_some_and(|path| self.allowed(path))
+        {
+            return false;
+        }
+        let Some((texture, photo)) = self.texture.as_ref().zip(self.photo.as_ref()) else {
+            return false;
+        };
+        let image = Self::photo_rect(
+            viewport,
+            photo.original,
+            ui.ctx().pixels_per_point(),
+            self.fit,
+            self.zoom,
+            self.pan,
+        );
+        // The fitting rectangle reserves room for tools, but moving or zooming
+        // must not clip the photo to that initial rectangle.
+        Self::paint_layer(
+            ui.painter(),
+            ui.max_rect(),
+            texture,
+            image,
+            1.0,
+            1.0,
+            0.0,
+            false,
+            false,
+        );
+        true
+    }
     fn paint_pending_photo(&self, ui: &egui::Ui, viewport: egui::Rect) -> bool {
         // A fast navigation must keep its outgoing frame continuous until the
         // incoming texture is ready. Painting black here and then reusing this
@@ -1068,6 +1102,9 @@ impl Viewer {
     }
     #[cfg(feature = "motion-benchmark")]
     fn paint_photo(&self, ui: &egui::Ui, viewport: egui::Rect) -> bool {
+        if self.crop_session.is_some() {
+            return self.paint_crop_photo(ui, viewport);
+        }
         if let Some(painted) = self.paint_rotation(ui, viewport) {
             return painted;
         }
@@ -1201,6 +1238,9 @@ impl Viewer {
     }
     #[cfg(not(feature = "motion-benchmark"))]
     fn paint_photo(&self, ui: &egui::Ui, viewport: egui::Rect) -> bool {
+        if self.crop_session.is_some() {
+            return self.paint_crop_photo(ui, viewport);
+        }
         if let Some(painted) = self.paint_rotation(ui, viewport) {
             return painted;
         }
@@ -1608,7 +1648,6 @@ impl Viewer {
             );
             let moving_view = self.crop_pan_active(ui.ctx());
             ui.scope(|ui| {
-                ui.set_clip_rect(photo_viewport.expand(12.0).intersect(ui.clip_rect()));
                 state.show(
                     ui,
                     texture.id(),
@@ -1623,7 +1662,18 @@ impl Viewer {
             ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y;
         let panel_height =
             chrome::HEADER.max(control_height.max(ui.spacing().interact_size.y) + 12.0);
-        let available_width = (viewport.width() - 24.0).max(1.0);
+        let title_slot = (!self.config.fullscreen)
+            .then(|| {
+                ui.ctx().data(|data| {
+                    data.get_temp::<(u64, egui::Rect)>(egui::Id::unique("crop-title-slot"))
+                })
+            })
+            .flatten()
+            .filter(|(pass, _)| *pass == ui.ctx().cumulative_pass_nr())
+            .map(|(_, rect)| rect);
+        let available_width =
+            title_slot.map_or((viewport.width() - 24.0).max(1.0), |slot| slot.width());
+        let panel_height = title_slot.map_or(panel_height, |slot| slot.height());
         let help_width = (available_width * 0.24)
             .clamp(180.0, 320.0)
             .min(available_width);
@@ -1635,15 +1685,20 @@ impl Viewer {
             .unwrap_or(toolbar_width)
             .min(toolbar_width);
         let panel = egui::Rect::from_min_size(
-            viewport.min + egui::vec2(12.0, 12.0),
+            title_slot.map_or(viewport.min + egui::vec2(12.0, 12.0), |slot| slot.min),
             egui::vec2(panel_width, panel_height),
         );
+        #[cfg(test)]
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(egui::Id::unique("test-crop-background"), panel));
         egui::Area::new(egui::Id::unique("crop-controls"))
             .fade_in(false)
             .order(egui::Order::Foreground)
             .fixed_pos(panel.min)
             .show(ui.ctx(), |ui| {
-                self.glass_background(ui, panel);
+                if title_slot.is_none() {
+                    self.glass_background(ui, panel);
+                }
                 egui::Frame::new().inner_margin(6).show(ui, |ui| {
                     ui.set_min_size(panel.size() - egui::vec2(12.0, 12.0));
                     let coordinates = session
@@ -1651,21 +1706,27 @@ impl Viewer {
                         .as_ref()
                         .map(|state| state.coordinates(session.original));
                     let font = egui::TextStyle::Button.resolve(ui.style());
-                    let coordinates_width = coordinates.as_ref().map_or(0.0, |text| {
-                        ui.painter()
-                            .layout_no_wrap(text.clone(), font.clone(), Color32::LIGHT_GRAY)
-                            .size()
-                            .x
-                            + 20.0
-                    });
-                    let controls_width = (panel.width() - 12.0 - coordinates_width).max(100.0);
+                    let coordinates_width = coordinates
+                        .as_ref()
+                        .map_or(0.0, |text| {
+                            ui.painter()
+                                .layout_no_wrap(text.clone(), font.clone(), Color32::LIGHT_GRAY)
+                                .size()
+                                .x
+                        })
+                        .min(((panel.width() - 12.0).max(0.0) * 0.45).max(1.0));
+                    let gap = if coordinates.is_some() { 20.0 } else { 0.0 };
+                    let controls_width = (panel.width() - 12.0 - coordinates_width - gap).max(1.0);
                     let content_width = ui
                         .horizontal(|ui| {
+                            let standard_spacing = ui.spacing().item_spacing.x;
+                            ui.spacing_mut().item_spacing.x = 0.0;
                             let controls = egui::ScrollArea::horizontal()
                                 .id_salt("crop-controls-scroll")
                                 .max_width(controls_width)
                                 .max_height(panel_height - 12.0)
                                 .show(ui, |ui| {
+                                    ui.spacing_mut().item_spacing.x = standard_spacing;
                                     if let Some(state) = &mut session.state {
                                         action =
                                             state.controls(ui, session.original, session.saving);
@@ -1680,13 +1741,26 @@ impl Viewer {
                                     }
                                 });
                             if let Some(text) = coordinates {
-                                ui.add_space(20.0);
-                                ui.add(
-                                    egui::Label::new(RichText::new(text).font(font))
-                                        .selectable(false),
-                                );
+                                ui.add_space(gap);
+                                let coordinates_response = ui
+                                    .add_sized(
+                                        egui::vec2(coordinates_width, panel_height - 12.0),
+                                        egui::Label::new(RichText::new(&text).font(font))
+                                            .truncate()
+                                            .selectable(false),
+                                    )
+                                    .on_hover_text(text);
+                                #[cfg(test)]
+                                ui.ctx().data_mut(|data| {
+                                    data.insert_temp(
+                                        egui::Id::unique("test-crop-coordinates"),
+                                        coordinates_response.rect,
+                                    )
+                                });
+                                #[cfg(not(test))]
+                                let _ = coordinates_response;
                             }
-                            controls.content_size.x + coordinates_width
+                            controls.content_size.x + coordinates_width + gap
                         })
                         .inner;
                     let desired = (content_width + 12.0).min(toolbar_width).max(1.0);
@@ -1703,7 +1777,7 @@ impl Viewer {
             .interactable(false)
             .fixed_pos(egui::pos2(
                 viewport.right() - help_width - 12.0,
-                if panel.right() + 16.0 <= viewport.right() - help_width - 12.0 {
+                if title_slot.is_none() && panel.right() + 16.0 <= viewport.right() - help_width - 12.0 {
                     panel.top()
                 } else {
                     panel.bottom() + 8.0
@@ -4063,7 +4137,7 @@ impl eframe::App for Viewer {
             canvas_rect
         } else {
             egui::Rect::from_min_max(
-                canvas_rect.min + egui::vec2(0.0, chrome::HEADER),
+                canvas_rect.min + egui::vec2(0.0, self.window_header_height(&ctx)),
                 canvas_rect.max
                     - egui::vec2(
                         0.0,
@@ -4080,7 +4154,12 @@ impl eframe::App for Viewer {
                 + 2.0 * ui.spacing().button_padding.y;
             let panel_height =
                 chrome::HEADER.max(control_height.max(ui.spacing().interact_size.y) + 12.0);
-            let top = (12.0 + panel_height + 16.0).min((rect.height() - 40.0).max(0.0));
+            let top = (if self.config.fullscreen {
+                12.0 + panel_height + 16.0
+            } else {
+                16.0
+            })
+            .min((rect.height() - 40.0).max(0.0));
             egui::Rect::from_min_max(
                 rect.min + egui::vec2(16.0, top),
                 rect.max - egui::vec2(16.0, 24.0),
@@ -4104,7 +4183,7 @@ impl eframe::App for Viewer {
             self.config.glass_panels
                 && glass_allowed.is_some()
                 && self.first_drawn
-                && self.controls_painting()
+                && (self.controls_painting() || self.crop_session.is_some())
                 && !self.gallery.expanded
                 && self.transition.is_none(),
         );
@@ -4316,6 +4395,9 @@ impl eframe::App for Viewer {
         {
             self.navigate(direction);
         }
+        if !self.config.fullscreen && self.crop_session.is_some() && self.dialog == Dialog::None {
+            self.native_header(&ctx, canvas_rect, false);
+        }
         self.draw_crop_ui(ui, rect, photo_viewport);
         let snackbar = self.delete_snackbar(&ctx);
         let below_snackbar = snackbar.map_or(0.0, |notice| {
@@ -4349,7 +4431,8 @@ impl eframe::App for Viewer {
             self.controls_restore_button(&ctx, below_snackbar);
         }
         if !self.config.fullscreen
-            && (!self.controls_painting() || self.crop_session.is_some())
+            && !self.controls_painting()
+            && self.crop_session.is_none()
             && !self.gallery.expanded
             && self.dialog == Dialog::None
         {

@@ -603,6 +603,18 @@ fn fullscreen_header_width(ctx: &egui::Context, rect: egui::Rect) -> f32 {
 }
 
 impl Viewer {
+    pub(super) fn window_header_height(&self, ctx: &egui::Context) -> f32 {
+        if self.crop_session.is_none() || self.config.fullscreen {
+            return HEADER;
+        }
+        let style = ctx.global_style();
+        let font = egui::TextStyle::Button.resolve(&style);
+        let row =
+            ctx.fonts_mut(|fonts| fonts.row_height(&font)) + 2.0 * style.spacing.button_padding.y;
+        HEADER
+            .max(row.max(style.spacing.interact_size.y) + 12.0)
+            .ceil()
+    }
     pub(super) fn acknowledge_controls_hint(&mut self) {
         if !self.config.controls_hint_learned {
             self.config.controls_hint_learned = true;
@@ -843,7 +855,7 @@ impl Viewer {
                 } else {
                     rect.width()
                 },
-                HEADER,
+                self.window_header_height(ctx),
             ),
         );
         let alpha = if full { self.top_controls_alpha() } else { 1.0 };
@@ -887,6 +899,23 @@ impl Viewer {
                                                 .size(crate::theme::font_size(ui.ctx(), 12.0)),
                                         );
                                         ui.add_space(8.0);
+                                        if self.crop_session.is_some() {
+                                            let left = ui.next_widget_position().x;
+                                            let right = (header.right() - 156.0).max(left + 1.0);
+                                            let pass = ctx.cumulative_pass_nr();
+                                            ctx.data_mut(|data| {
+                                                data.insert_temp(
+                                                    egui::Id::unique("crop-title-slot"),
+                                                    (
+                                                        pass,
+                                                        egui::Rect::from_min_max(
+                                                            egui::pos2(left, header.top()),
+                                                            egui::pos2(right, header.bottom()),
+                                                        ),
+                                                    ),
+                                                )
+                                            });
+                                        }
                                     }
                                     #[cfg(test)]
                                     ctx.data_mut(|data| {
