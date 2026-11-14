@@ -96,6 +96,7 @@ pub struct Settings {
     pub thumbnail_fill: bool,
     pub glass_panels: bool,
     pub auto_reveal_panels: bool,
+    pub bottom_action_labels: bool,
     pub move_folders: Vec<PathBuf>,
     pub open_with_recent: Vec<String>,
     pub slideshow_roots: Vec<PathBuf>,
@@ -128,6 +129,7 @@ impl Default for Settings {
             thumbnail_fill: false,
             glass_panels: true,
             auto_reveal_panels: false,
+            bottom_action_labels: false,
             move_folders: vec![],
             open_with_recent: vec![],
             slideshow_roots: vec![],
@@ -538,15 +540,18 @@ mod tests {
         let legacy: super::Settings = serde_json::from_str(r#"{"ui_zoom":1.2}"#).unwrap();
         assert!(legacy.glass_panels);
         assert!(!legacy.auto_reveal_panels);
+        assert!(!legacy.bottom_action_labels);
         let settings = super::Settings {
             glass_panels: false,
             auto_reveal_panels: true,
+            bottom_action_labels: true,
             ..Default::default()
         };
         let restored: super::Settings =
             serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
         assert!(!restored.glass_panels);
         assert!(restored.auto_reveal_panels);
+        assert!(restored.bottom_action_labels);
     }
 
     #[test]

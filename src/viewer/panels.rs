@@ -317,8 +317,13 @@ fn settings_segments<T: Copy + PartialEq>(
         + ui.spacing().button_padding.x * 2.0;
     let height = (font.size + ui.spacing().button_padding.y * 2.0).max(32.0);
     let width = width.min(((ui.available_width() - 8.0) / options.len() as f32).max(1.0));
-    let track = ui.visuals().widgets.inactive.bg_fill;
-    let selected_fill = ui.visuals().widgets.active.bg_fill;
+    let track = crate::theme::surface(ui.ctx());
+    let accent = crate::theme::accent(ui.ctx());
+    let selected_fill = egui::Color32::from_rgb(
+        ((track.r() as u16 * 4 + accent.r() as u16) / 5) as u8,
+        ((track.g() as u16 * 4 + accent.g() as u16) / 5) as u8,
+        ((track.b() as u16 * 4 + accent.b() as u16) / 5) as u8,
+    );
     egui::Frame::new()
         .fill(track)
         .corner_radius(9)
@@ -328,26 +333,27 @@ fn settings_segments<T: Copy + PartialEq>(
                 ui.spacing_mut().item_spacing.x = 0.0;
                 for (option, label) in options {
                     let selected = *value == *option;
-                    if ui
-                        .add_sized(
-                            [width, height],
-                            egui::Button::new(*label)
-                                .fill(if selected {
-                                    selected_fill
-                                } else {
-                                    egui::Color32::TRANSPARENT
-                                })
-                                .stroke(if selected {
-                                    ui.visuals().widgets.active.bg_stroke
-                                } else {
-                                    egui::Stroke::NONE
-                                })
-                                .corner_radius(7)
-                                .wrap_mode(egui::TextWrapMode::Extend),
-                        )
-                        .clicked()
-                        && !selected
-                    {
+                    let response = ui.add_sized(
+                        [width, height],
+                        egui::Button::new(*label)
+                            .fill(if selected {
+                                selected_fill
+                            } else {
+                                egui::Color32::TRANSPARENT
+                            })
+                            .stroke(egui::Stroke::NONE)
+                            .corner_radius(7)
+                            .wrap_mode(egui::TextWrapMode::Extend),
+                    );
+                    if response.has_focus() {
+                        ui.painter().rect_stroke(
+                            response.rect.shrink(1.0),
+                            7.0,
+                            egui::Stroke::new(1.5, crate::theme::accent_text(ui.ctx())),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    if response.clicked() && !selected {
                         *value = *option;
                         changed = true;
                     }
@@ -756,7 +762,7 @@ impl Viewer {
                 if settings {
                     let category_id = egui::Id::unique("settings-category");
                     let mut category = ctx.data(|d| d.get_temp::<usize>(category_id).unwrap_or(0));
-                    let nav_width = 150.0_f32.min((body_rect.width() * 0.3).max(1.0));
+                    let nav_width = 180.0_f32.min((body_rect.width() * 0.35).max(1.0));
                     let body_width = (body_rect.width() - nav_width - 20.0).max(1.0);
                     body.allocate_ui_with_layout(
                         body_rect.size(),
@@ -778,9 +784,8 @@ impl Viewer {
                                                     ui.set_max_width((nav_width - 16.0).max(1.0));
                                                     ui.set_width((nav_width - 16.0).max(1.0));
                                                     for (index, title) in [
-                                                        "Vzhled",
-                                                        "Zobrazení",
-                                                        "Pohyb",
+                                                        "Vzhled a ovládání",
+                                                        "Animace",
                                                         "Soubory",
                                                         "Soukromí",
                                                         "Zkratky",
@@ -845,7 +850,9 @@ impl Viewer {
             });
         // The gallery and transport dock are also foreground Areas. Their
         // creation/click order must never cover this panel or intercept its footer.
-        ctx.move_to_top(panel.response.layer_id);
+        if !egui::Popup::is_any_open(ctx) {
+            ctx.move_to_top(panel.response.layer_id);
+        }
         if close {
             self.dialog = Dialog::None;
             self.pin.clear();
@@ -909,26 +916,54 @@ impl Viewer {
                 );
                 ui.add_space(8.0);
                 ui.label("Barva rozhraní");
-                changed |= settings_segments(
-                    ui,
-                    &mut self.config.palette_source,
-                    &[
-                        (crate::settings::PaletteSource::Original, "Výchozí"),
-                        (crate::settings::PaletteSource::System, "Systémová"),
-                        (crate::settings::PaletteSource::Custom, "Vlastní"),
-                    ],
-                );
-                if self.config.palette_source == crate::settings::PaletteSource::Custom {
-                    ui.label("Vlastní barva");
+                ui.horizontal(|ui| {
+                    let custom =
+                        self.config.palette_source == crate::settings::PaletteSource::Custom;
+                    let segment_width =
+                        (ui.available_width() - if custom { 48.0 } else { 0.0 }).max(1.0);
                     changed |= ui
                         .scope(|ui| {
-                            ui.spacing_mut().interact_size.y =
-                                (egui::TextStyle::Button.resolve(ui.style()).size + 8.0).max(32.0);
-                            ui.color_edit_button_srgb(&mut self.config.base_color)
+                            ui.set_max_width(segment_width);
+                            settings_segments(
+                                ui,
+                                &mut self.config.palette_source,
+                                &[
+                                    (crate::settings::PaletteSource::Original, "Výchozí"),
+                                    (crate::settings::PaletteSource::System, "Systémová"),
+                                    (crate::settings::PaletteSource::Custom, "Vlastní"),
+                                ],
+                            )
                         })
-                        .inner
-                        .changed();
-                }
+                        .inner;
+                    if self.config.palette_source == crate::settings::PaletteSource::Custom {
+                        changed |= ui
+                            .scope(|ui| {
+                                ui.spacing_mut().interact_size.y =
+                                    (egui::TextStyle::Button.resolve(ui.style()).size + 8.0)
+                                        .max(32.0);
+                                let popup_id = ui.auto_id_with("popup");
+                                let response = ui
+                                    .color_edit_button_srgb(&mut self.config.base_color)
+                                    .on_hover_text("Vlastní barva");
+                                if egui::Popup::is_id_open(ui.ctx(), popup_id) {
+                                    ui.ctx().move_to_top(egui::LayerId::new(
+                                        egui::Order::Foreground,
+                                        popup_id,
+                                    ));
+                                }
+                                #[cfg(test)]
+                                ui.ctx().data_mut(|d| {
+                                    d.insert_temp(
+                                        egui::Id::unique("test-color-swatch"),
+                                        response.rect,
+                                    )
+                                });
+                                response
+                            })
+                            .inner
+                            .changed();
+                    }
+                });
                 if changed {
                     self.save();
                 }
@@ -940,34 +975,38 @@ impl Viewer {
                     self.config.font_size = font as f32;
                     self.save();
                 }
-                ui.small("Mění velikost textu.");
+                ui.label("Mění velikost textu.");
                 ui.add_space(8.0);
                 let mut zoom = self.config.ui_zoom as f64 * 100.0;
                 if settings_slider(ui, "Zoom celého rozhraní", &mut zoom, 65.0..=250.0, "%", 0) {
                     self.config.ui_zoom = (zoom / 100.0) as f32;
                     self.save();
                 }
-                ui.small("Mění velikost celého rozhraní a doplňuje systémové DPI Windows.");
+                ui.label("Mění velikost celého rozhraní a doplňuje systémové DPI Windows.");
             });
             Self::settings_card(ui, |ui| {
                 ui.heading("Panely");
                 let mut changed =
-                    settings_checkbox(ui, &mut self.config.glass_panels, "Skleněné panely")
-                        .on_hover_text("Průsvitné pozadí panelů")
+                    settings_checkbox(ui, &mut self.config.glass_panels, "Průhledné panely")
                         .changed();
+                ui.label("Zapne průhlednost a rozostření pozadí panelů.");
                 changed |= settings_checkbox(
                     ui,
                     &mut self.config.auto_reveal_panels,
-                    "Automaticky zobrazovat panely",
+                    "Zobrazovat panely najetím myši k okrajům",
                 )
-                .on_hover_text("Zobrazit ovládání při přiblížení ukazatele")
+                .changed();
+                ui.label("Klávesou H panely připnete nebo skryjete. Při zapnuté volbě se skryté panely objeví také po najetí k okraji.");
+                changed |= settings_checkbox(
+                    ui,
+                    &mut self.config.bottom_action_labels,
+                    "Popisky tlačítek spodního panelu",
+                )
                 .changed();
                 if changed {
                     self.save();
                 }
             });
-        }
-        if category == 1 {
             Self::settings_card(ui, |ui| {
                 ui.heading("Vykreslování");
                 let old_renderer = self.config.renderer;
@@ -987,7 +1026,7 @@ impl Viewer {
                 if self.config.renderer != old_renderer {
                     self.save();
                 }
-                ui.small("Změna se projeví po restartování aplikace.");
+                ui.label("Změna se projeví po restartování aplikace.");
                 ui.label(format!("Aktuální adaptér: {}", self.renderer_info));
             });
             Self::settings_card(ui, |ui| {
@@ -1001,12 +1040,12 @@ impl Viewer {
                 {
                     self.save();
                 }
-                ui.small("Platí pro mřížku i pás náhledů. Ořez mění pouze zobrazení, původní fotografie zůstávají beze změny.");
+                ui.label("Platí pro mřížku i pás náhledů. Ořez mění pouze zobrazení, původní fotografie zůstávají beze změny.");
             });
         }
-        if category == 2 {
+        if category == 1 {
             Self::settings_card(ui, |ui| {
-                ui.heading("Pohyb a animace");
+                ui.heading("Animace");
                 let mut motion_changed = settings_checkbox(
                     ui,
                     &mut self.config.animate_opening,
@@ -1052,7 +1091,7 @@ impl Viewer {
                 }
             });
         }
-        if category == 3 {
+        if category == 2 {
             Self::settings_card(ui, |ui| {
                 ui.heading("Soubory a mazání");
                 if settings_checkbox(
@@ -1067,7 +1106,7 @@ impl Viewer {
                 ui.add(egui::Label::new("Smazání odstraní fotku bez dotazu. Po dobu 10 sekund ji lze vrátit tlačítkem Zpět; pak se přesune do koše, nebo smaže trvale podle této volby. Pokud koš není dostupný, trvalé smazání čeká 30 sekund.").wrap());
                 ui.add_space(8.0);
                 ui.label(RichText::new("Windows a výchozí aplikace").strong());
-                ui.small("Zaregistrujte podporované formáty; výchozí aplikaci vyberete v nastavení Windows.");
+                ui.label("Zaregistrujte podporované formáty; výchozí aplikaci vyberete v nastavení Windows.");
                 if ui.button("Zaregistrovat formáty").clicked() {
                     self.status = match crate::windows::register() {
                         Ok(()) => {
@@ -1083,10 +1122,10 @@ impl Viewer {
                 }
             });
         }
-        if category == 5 {
+        if category == 4 {
             self.shortcut_settings(ui);
         }
-        if category == 4 {
+        if category == 3 {
             Self::settings_card(ui, |ui| {
                 ui.heading("Soukromí");
                 if self.config.privacy.pin_hash.is_none() {
@@ -1184,7 +1223,7 @@ impl Viewer {
                         self.dialog = Dialog::Unlock;
                     }
                 }
-                ui.small("Ochrana platí uvnitř ATomImageViewer. Nešifruje soubory ani nenahrazuje oprávnění Windows.");
+                ui.label("Ochrana platí uvnitř ATomImageViewer. Nešifruje soubory ani nenahrazuje oprávnění Windows.");
             });
         }
     }
@@ -1859,15 +1898,22 @@ impl Viewer {
 }
 
 fn navigation_button(ui: &mut egui::Ui, selected: bool, title: &str) -> egui::Response {
+    let galley = ui.painter().layout(
+        title.to_owned(),
+        egui::TextStyle::Button.resolve(ui.style()),
+        ui.visuals().text_color(),
+        (ui.available_width() - 24.0).max(1.0),
+    );
     let response = ui.add_sized(
-        [ui.available_width(), 34.0],
+        [ui.available_width(), (galley.size().y + 12.0).max(34.0)],
         egui::Button::selectable(selected, ""),
     );
-    ui.painter().text(
-        egui::pos2(response.rect.left() + 12.0, response.rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        title,
-        egui::TextStyle::Button.resolve(ui.style()),
+    ui.painter().galley(
+        egui::pos2(
+            response.rect.left() + 12.0,
+            response.rect.center().y - galley.size().y / 2.0,
+        ),
+        galley,
         ui.visuals().text_color(),
     );
     response.widget_info(|| {
@@ -2114,6 +2160,96 @@ mod panel_geometry_tests {
             (72.0, 242.0)
         );
     }
+    #[test]
+    fn custom_color_popup_can_be_reopened() {
+        let ctx = egui::Context::default();
+        let temp = tempfile::tempdir().unwrap();
+        let config = Settings {
+            palette_source: crate::settings::PaletteSource::Custom,
+            ..Default::default()
+        };
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
+        let media = media::Worker::start(policy.clone());
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            String::new(),
+            None,
+            false,
+            config,
+            policy,
+            media,
+            temp.path().join("settings.json"),
+        );
+        app.dialog = Dialog::Settings;
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 820.0));
+        let mut frame = |events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    app.side_panel(ui.ctx());
+                },
+            );
+            output.textures_delta.clear();
+        };
+        frame(vec![]);
+        frame(vec![]);
+        let swatch = ctx
+            .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("test-color-swatch")))
+            .unwrap()
+            .center();
+        let click = |pos| {
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        };
+        frame(click(swatch));
+        assert!(egui::Popup::is_any_open(&ctx), "first open");
+        frame(vec![]);
+        frame(click(swatch + egui::vec2(-100.0, 90.0)));
+        let first: Settings =
+            serde_json::from_slice(&std::fs::read(temp.path().join("settings.json")).unwrap())
+                .unwrap();
+        frame(vec![]);
+        frame(click(egui::pos2(400.0, 400.0)));
+        assert!(!egui::Popup::is_any_open(&ctx), "outside click closes");
+        frame(vec![]);
+        frame(click(swatch));
+        assert!(egui::Popup::is_any_open(&ctx), "second open");
+        frame(vec![]);
+        frame(click(swatch + egui::vec2(-150.0, 120.0)));
+        drop(frame);
+        assert_ne!(
+            app.config.base_color,
+            [40, 170, 180],
+            "picker changes the color"
+        );
+        let saved: Settings =
+            serde_json::from_slice(&std::fs::read(temp.path().join("settings.json")).unwrap())
+                .unwrap();
+        assert_eq!(saved.base_color, app.config.base_color);
+        assert_ne!(
+            saved.base_color, first.base_color,
+            "second interaction changes the color"
+        );
+    }
+
     #[test]
     fn actual_settings_panel_uses_current_pass_anchors() {
         let ctx = egui::Context::default();

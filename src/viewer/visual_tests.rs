@@ -112,14 +112,14 @@ fn render_settings_and_slideshow_offscreen() {
                         view_formats: &[],
                     });
                     let view = target.create_view(&Default::default());
-                    for category in 0..7usize {
-                        if shortcut_focus.is_some() && category != 5 {
+                    for category in 0..6usize {
+                        if shortcut_focus.is_some() && category != 4 {
                             continue;
                         }
-                        if shortcut_focus.is_none() && focus && category != 0 && category != 6 {
+                        if shortcut_focus.is_none() && focus && category != 0 && category != 5 {
                             continue;
                         }
-                        app.dialog = if category == 6 {
+                        app.dialog = if category == 5 {
                             Dialog::Slideshow
                         } else {
                             Dialog::Settings
@@ -356,8 +356,7 @@ fn render_settings_and_slideshow_offscreen() {
                             font,
                             [
                                 "vzhled",
-                                "zobrazeni",
-                                "pohyb",
+                                "animace",
                                 "soubory",
                                 "soukromi",
                                 "zkratky",
