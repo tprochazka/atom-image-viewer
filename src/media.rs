@@ -4,7 +4,7 @@ use image::{ImageDecoder, ImageReader};
 use std::{
     io::BufReader,
     path::{Path, PathBuf},
-    sync::{Arc, RwLock, mpsc},
+    sync::{Arc, Mutex, RwLock, mpsc},
     time::Instant,
 };
 
@@ -265,32 +265,161 @@ struct Cached {
     stamp: CacheStamp,
     photo: Arc<Photo>,
 }
+const CACHE_BYTES: usize = 192 * 1024 * 1024;
+
+#[derive(Default)]
+struct Cache {
+    entries: Vec<Cached>,
+    generation: u64,
+}
+impl Cache {
+    fn advance(&mut self, clear: bool) -> u64 {
+        self.generation = self.generation.wrapping_add(1);
+        if clear {
+            self.entries.clear();
+        }
+        self.generation
+    }
+    fn insert(&mut self, item: Cached, foreground: bool) {
+        self.entries.retain(|c| c.path != item.path);
+        let index = if foreground || self.entries.is_empty() {
+            0
+        } else {
+            1
+        };
+        self.entries.insert(index, item);
+        while self.entries.len() > 3
+            || self
+                .entries
+                .iter()
+                .map(|c| c.photo.pixels.pixels.len() * 4)
+                .sum::<usize>()
+                > CACHE_BYTES
+        {
+            if self.entries.len() <= 1 {
+                break;
+            }
+            self.entries.pop();
+        }
+    }
+}
+#[cfg(test)]
+type PrefetchTestHook = (PathBuf, mpsc::Sender<()>, mpsc::Receiver<()>);
+#[cfg(test)]
+static PREFETCH_TEST_HOOK: std::sync::OnceLock<Mutex<Option<PrefetchTestHook>>> =
+    std::sync::OnceLock::new();
+
 fn prefetch_one(
     path: PathBuf,
+    generation: u64,
     policy: &RwLock<crate::privacy::PrivacySnapshot>,
-    cache: &mut Vec<Cached>,
+    cache: &Mutex<Cache>,
 ) {
+    if !cache.lock().is_ok_and(|c| c.generation == generation) {
+        return;
+    }
+    let path = path.canonicalize().unwrap_or(path);
     if !policy.read().is_ok_and(|p| p.allows(&path)) {
         return;
     }
-    let stamp = cache_stamp(&path).ok();
-    if stamp
-        .as_ref()
-        .is_some_and(|v| cache.iter().any(|c| c.path == path && c.stamp == *v))
+    let Some(before) = cache_stamp(&path).ok() else {
+        return;
+    };
+    if cache.lock().is_ok_and(|c| {
+        c.generation != generation
+            || c.entries
+                .iter()
+                .any(|entry| entry.path == path && entry.stamp == before)
+    }) {
+        return;
+    }
+    #[cfg(test)]
+    {
+        let hook = PREFETCH_TEST_HOOK.get_or_init(|| Mutex::new(None));
+        let mut guard = hook.lock().unwrap();
+        let hook = if guard.as_ref().is_some_and(|h| h.0 == path) {
+            guard.take()
+        } else {
+            None
+        };
+        drop(guard);
+        if let Some((_, entered, release)) = hook {
+            let _ = entered.send(());
+            let _ = release.recv_timeout(std::time::Duration::from_secs(10));
+        }
+    }
+    let Ok(photo) = load(&path, u64::MAX, true, false, false, policy) else {
+        return;
+    };
+    if !policy.read().is_ok_and(|p| p.allows(&path))
+        || cache_stamp(&path).ok().as_ref() != Some(&before)
     {
         return;
     }
-    if let (Some(before), Ok(photo)) = (stamp, load(&path, u64::MAX, true, false, false, policy))
-        && policy.read().is_ok_and(|p| p.allows(&path))
-        && cache_stamp(&path).ok().as_ref() == Some(&before)
+    if let Ok(mut cache) = cache.lock()
+        && cache.generation == generation
     {
-        cache.retain(|c| c.path != path);
-        cache.push(Cached {
-            path,
-            stamp: before,
-            photo: Arc::new(photo),
-        });
+        cache.insert(
+            Cached {
+                path,
+                stamp: before,
+                photo: Arc::new(photo),
+            },
+            false,
+        );
     }
+}
+type PrefetchJob = (u64, Vec<PathBuf>);
+struct PrefetchQueue {
+    wake: mpsc::SyncSender<()>,
+    latest: Arc<Mutex<Option<PrefetchJob>>>,
+}
+fn bounded_prefetch_paths(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut unique = Vec::with_capacity(2);
+    for path in paths {
+        if !unique.contains(&path) {
+            unique.push(path);
+            if unique.len() == 2 {
+                break;
+            }
+        }
+    }
+    unique
+}
+fn schedule_prefetch(
+    sender: &mut Option<PrefetchQueue>,
+    generation: u64,
+    paths: Vec<PathBuf>,
+    cache: &Arc<Mutex<Cache>>,
+    policy: &Arc<RwLock<crate::privacy::PrivacySnapshot>>,
+) {
+    let paths = bounded_prefetch_paths(paths);
+    if paths.is_empty() {
+        return;
+    }
+    let sender = sender.get_or_insert_with(|| {
+        let (tx, rx) = mpsc::sync_channel::<()>(1);
+        let latest = Arc::new(Mutex::new(None::<PrefetchJob>));
+        let worker_latest = latest.clone();
+        let cache = cache.clone();
+        let policy = policy.clone();
+        std::thread::Builder::new()
+            .name("photo-prefetch".into())
+            .spawn(move || {
+                while rx.recv().is_ok() {
+                    let job = worker_latest.lock().expect("prefetch queue").take();
+                    if let Some((generation, paths)) = job {
+                        for path in paths {
+                            prefetch_one(path, generation, &policy, &cache);
+                        }
+                    }
+                }
+            })
+            .expect("photo prefetch worker");
+        PrefetchQueue { wake: tx, latest }
+    });
+    *sender.latest.lock().expect("prefetch queue") = Some((generation, paths));
+    let _ = sender.wake.try_send(());
 }
 impl Worker {
     pub fn new(ctx: egui::Context, policy: Arc<RwLock<crate::privacy::PrivacySnapshot>>) -> Self {
@@ -306,11 +435,10 @@ impl Worker {
         std::thread::Builder::new()
             .name("photo-decoder".into())
             .spawn(move || {
-                let mut cache: Vec<Cached> = vec![];
-                let mut pending = None;
-                while let Some(mut command) = pending.take().or_else(|| requests.recv().ok()) {
+                let cache = Arc::new(Mutex::new(Cache::default()));
+                let mut prefetch_tx: Option<PrefetchQueue> = None;
+                while let Ok(mut command) = requests.recv() {
                     while let Ok(new) = requests.try_recv() {
-                        // A prefetch hint must never replace an image load.
                         command = coalesce(command, new);
                     }
                     let (request, original_mode, fresh, high_quality) = match command {
@@ -319,29 +447,13 @@ impl Worker {
                         Command::LoadHighQuality(r) => (Some(r), false, false, true),
                         Command::LoadFresh(r) => (Some(r), false, true, false),
                         Command::Prefetch(paths) => {
-                            for path in paths {
-                                if let Ok(new) = requests.try_recv() {
-                                    pending = Some(new);
-                                    break;
-                                }
-                                prefetch_one(path, &policy, &mut cache);
-                                while cache.len() > 3
-                                    || cache
-                                        .iter()
-                                        .map(|c| c.photo.pixels.pixels.len() * 4)
-                                        .sum::<usize>()
-                                        > 192 * 1024 * 1024
-                                {
-                                    if cache.len() <= 1 {
-                                        break;
-                                    }
-                                    cache.pop();
-                                }
-                            }
+                            let generation = cache.lock().expect("cache").advance(false);
+                            schedule_prefetch(&mut prefetch_tx, generation, paths, &cache, &policy);
                             continue;
                         }
                     };
-                    let prefetch = if let Some(mut request) = request {
+                    if let Some(mut request) = request {
+                        let generation = cache.lock().expect("cache").advance(fresh);
                         let allowed = {
                             let _s = crate::startup_profile::span_request(
                                 "requested_path_resolve_and_policy",
@@ -351,7 +463,7 @@ impl Worker {
                             policy.read().is_ok_and(|p| p.allows(&request.path))
                         };
                         if !allowed {
-                            cache.clear();
+                            cache.lock().expect("cache").advance(true);
                             continue;
                         }
                         let before = cache_stamp(&request.path).ok();
@@ -359,6 +471,9 @@ impl Worker {
                             None
                         } else {
                             cache
+                                .lock()
+                                .expect("cache")
+                                .entries
                                 .iter()
                                 .find(|c| {
                                     c.path == request.path
@@ -383,34 +498,21 @@ impl Worker {
                             .map_err(|e| e.to_string())
                         });
                         if !policy.read().is_ok_and(|p| p.allows(&request.path)) {
-                            cache.clear();
+                            cache.lock().expect("cache").advance(true);
                             continue;
                         }
                         if !original_mode
                             && let (Ok(p), Some(stamp)) = (&photo, before)
                             && cache_stamp(&request.path).ok().as_ref() == Some(&stamp)
                         {
-                            cache.retain(|c| c.path != request.path);
-                            cache.insert(
-                                0,
+                            cache.lock().expect("cache").insert(
                                 Cached {
                                     path: request.path.clone(),
                                     stamp,
                                     photo: p.clone(),
                                 },
+                                true,
                             );
-                        }
-                        while cache.len() > 3
-                            || cache
-                                .iter()
-                                .map(|c| c.photo.pixels.pixels.len() * 4)
-                                .sum::<usize>()
-                                > 192 * 1024 * 1024
-                        {
-                            if cache.len() <= 1 {
-                                break;
-                            }
-                            cache.pop();
                         }
                         crate::startup_profile::mark_request(
                             "photo_ready_channel_send",
@@ -431,28 +533,13 @@ impl Worker {
                         {
                             ctx.request_repaint();
                         }
-                        request.prefetch
-                    } else {
-                        unreachable!()
-                    };
-                    for path in prefetch {
-                        if let Ok(new) = requests.try_recv() {
-                            pending = Some(new);
-                            break;
-                        }
-                        prefetch_one(path, &policy, &mut cache);
-                        while cache.len() > 3
-                            || cache
-                                .iter()
-                                .map(|c| c.photo.pixels.pixels.len() * 4)
-                                .sum::<usize>()
-                                > 192 * 1024 * 1024
-                        {
-                            if cache.len() <= 1 {
-                                break;
-                            }
-                            cache.pop();
-                        }
+                        schedule_prefetch(
+                            &mut prefetch_tx,
+                            generation,
+                            request.prefetch,
+                            &cache,
+                            &policy,
+                        );
                     }
                 }
             })
@@ -507,6 +594,102 @@ mod tests {
             coalesce(Command::LoadFresh(req(9)), Command::LoadOriginal(req(10))),
             Command::LoadOriginal(Request { id: 10, .. })
         ));
+    }
+
+    #[test]
+    fn prefetch_hints_are_bounded_and_deduplicated() {
+        let paths = ["next", "next", "previous", "other"]
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        assert_eq!(
+            bounded_prefetch_paths(paths),
+            vec![PathBuf::from("next"), PathBuf::from("previous")]
+        );
+    }
+
+    #[test]
+    fn blocked_prefetch_does_not_block_foreground() {
+        let dir = tempfile::tempdir().unwrap();
+        let neighbor = dir.path().join("neighbor.png");
+        let foreground = dir.path().join("foreground.png");
+        let image = image::RgbaImage::from_pixel(2, 2, image::Rgba([1, 2, 3, 255]));
+        image.save(&neighbor).unwrap();
+        image.save(&foreground).unwrap();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        *PREFETCH_TEST_HOOK
+            .get_or_init(|| Mutex::new(None))
+            .lock()
+            .unwrap() = Some((neighbor.canonicalize().unwrap(), entered_tx, release_rx));
+        let policy = Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+            folders: vec![],
+            unlocked: false,
+        }));
+        let worker = Worker::start(policy);
+        worker.tx.send(Command::Prefetch(vec![neighbor])).unwrap();
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        worker
+            .tx
+            .send(Command::Load(Request {
+                id: 42,
+                path: foreground,
+                prefetch: vec![],
+            }))
+            .unwrap();
+        let ready = worker.rx.recv_timeout(Duration::from_secs(5));
+        // Release even if the assertion fails, so the background thread never leaks.
+        drop(release_tx);
+        let ready = ready.expect("foreground blocked behind prefetch");
+        assert_eq!(ready.id, 42);
+        assert!(ready.photo.is_ok());
+    }
+
+    #[test]
+    fn prefetch_retains_neighbors_and_respects_invalidation_and_privacy() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths: Vec<_> = (0..4)
+            .map(|i| {
+                let path = dir.path().join(format!("{i}.png"));
+                image::RgbaImage::from_pixel(2, 2, image::Rgba([i, 0, 0, 255]))
+                    .save(&path)
+                    .unwrap();
+                path.canonicalize().unwrap()
+            })
+            .collect();
+        let policy = RwLock::new(crate::privacy::PrivacySnapshot {
+            folders: vec![],
+            unlocked: false,
+        });
+        let cache = Mutex::new(Cache::default());
+        let stamp = cache_stamp(&paths[0]).unwrap();
+        let photo = Arc::new(load(&paths[0], 1, false, false, false, &policy).unwrap());
+        cache.lock().unwrap().insert(
+            Cached {
+                path: paths[0].clone(),
+                stamp,
+                photo,
+            },
+            true,
+        );
+        prefetch_one(paths[1].clone(), 0, &policy, &cache);
+        prefetch_one(paths[2].clone(), 0, &policy, &cache);
+        assert_eq!(cache.lock().unwrap().entries.len(), 3);
+        prefetch_one(paths[3].clone(), 0, &policy, &cache);
+        let c = cache.lock().unwrap();
+        assert_eq!(c.entries.len(), 3);
+        assert!(c.entries.iter().any(|entry| entry.path == paths[0]));
+        assert!(c.entries.iter().any(|entry| entry.path == paths[3]));
+        drop(c);
+        cache.lock().unwrap().advance(true);
+        prefetch_one(paths[1].clone(), 0, &policy, &cache);
+        assert!(cache.lock().unwrap().entries.is_empty());
+        *policy.write().unwrap() = crate::privacy::PrivacySnapshot {
+            folders: vec![dir.path().canonicalize().unwrap()],
+            unlocked: false,
+        };
+        prefetch_one(paths[1].clone(), 1, &policy, &cache);
+        assert!(cache.lock().unwrap().entries.is_empty());
     }
 
     #[test]

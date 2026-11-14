@@ -1861,6 +1861,83 @@ impl State {
             }
         }
     }
+    /// Warm a bounded strip neighborhood without creating interactive UI controls.
+    pub fn prewarm_strip(
+        &mut self,
+        ctx: &egui::Context,
+        policy: &Arc<RwLock<PrivacySnapshot>>,
+        current: Option<PathBuf>,
+        width: f32,
+    ) {
+        self.advance_favorites_verification(ctx, policy);
+        self.poll(ctx, policy);
+        if self.source.is_none() {
+            return;
+        }
+        if self.page.is_none() {
+            self.fetch(ctx, policy, self.virtual_origin, 1, current.clone());
+        }
+        let Some(page) = self.page.as_ref() else {
+            return;
+        };
+        if self.recenter_current
+            && current
+                .as_ref()
+                .is_some_and(|path| !page.items.iter().any(|item| &item.path == path))
+        {
+            let start = page.start;
+            self.fetch(ctx, policy, start, 1, current);
+            return;
+        }
+        let center = current
+            .as_ref()
+            .and_then(|path| {
+                page.items
+                    .iter()
+                    .find(|item| &item.path == path)
+                    .map(|item| item.index)
+            })
+            .or(page.current)
+            .unwrap_or(self.virtual_origin);
+        let visible = ((width.max(0.0) / 122.0).ceil() as u64).clamp(1, 128);
+        let first = center.saturating_sub(visible / 2 + 16);
+        let last = center.saturating_add(visible / 2 + 17);
+        let size = (112.0 * ctx.pixels_per_point()).ceil().clamp(1.0, 512.0) as u32;
+        let mut items: Vec<_> = page
+            .items
+            .iter()
+            .filter(|item| {
+                item.index >= first && item.index < last && !self.tombstones.contains(&item.path)
+            })
+            .collect();
+        items.sort_by_key(|item| (item.index.abs_diff(center), item.index < center));
+        let mut batch = Vec::new();
+        for item in items {
+            if !batch.iter().any(|(path, _)| path == &item.path) {
+                batch.push((item.path.clone(), size));
+            }
+        }
+        let start = first / PAGE_SIZE * PAGE_SIZE;
+        let pages = last
+            .saturating_sub(start)
+            .div_ceil(PAGE_SIZE)
+            .clamp(1, MAX_PAGES);
+        self.fetch(ctx, policy, start, pages, current);
+        let changed = batch != self.thumb_batch;
+        if changed {
+            self.loading_since
+                .retain(|path, _| batch.iter().any(|(p, _)| p == path));
+            self.failed_thumbnails.clear();
+            self.thumb_batch = batch;
+        }
+        self.poll_thumbnails(ctx);
+        if changed {
+            let missing = self.missing_thumbnails();
+            self.thumbnails
+                .get_or_insert_with(|| crate::thumbnails::Worker::new(ctx.clone(), policy.clone()))
+                .request(self.generation, missing);
+        }
+    }
     #[allow(clippy::too_many_arguments)] // Explicit viewport and presentation controls share one bounded renderer.
     pub fn show(
         &mut self,
@@ -2332,6 +2409,27 @@ impl State {
                                     let pixels =
                                         (cell.max_elem() * ctx.pixels_per_point()).ceil() as u32;
                                     batch.push((item.path.clone(), pixels.clamp(1, 512)));
+                                }
+                                // Keep a small neighborhood warm after the visible strip. The
+                                // page is already in memory; this never scans the filesystem.
+                                if !full {
+                                    let pixels = (cell.max_elem() * ctx.pixels_per_point()).ceil() as u32;
+                                    let mut nearby: Vec<_> = page.items.iter()
+                                        .filter(|item| !self.tombstones.contains(&item.path)
+                                            && (item.index < first || item.index >= last)
+                                            && item.index >= first.saturating_sub(16)
+                                            && item.index < last.saturating_add(16))
+                                        .collect();
+                                    nearby.sort_by_key(|item| {
+                                        if item.index >= last { (item.index - last, 0) }
+                                        else { (first - item.index - 1, 1) }
+                                    });
+                                    for item in nearby {
+                                        if batch.len() >= MAX_VISIBLE_THUMBNAILS { break; }
+                                        if !batch.iter().any(|(path, _)| path == &item.path) {
+                                            batch.push((item.path.clone(), pixels.clamp(1, 512)));
+                                        }
+                                    }
                                 }
                                 for slot in &mut self.glow.slots {
                                     if let Some((_, rect)) = visible_glow.iter().find(|(key, _)| *key == slot.key) { slot.rect = *rect; }
@@ -4282,6 +4380,49 @@ mod tests {
             "settled movement: {total_physical_delta}"
         );
     }
+    #[test]
+    fn hidden_strip_prewarms_a_bounded_neighborhood_in_priority_order() {
+        let ctx = egui::Context::default();
+        let policy = Arc::new(unlocked());
+        let paths: Vec<_> = (0..100)
+            .map(|i| PathBuf::from(format!("photo-{i}.jpg")))
+            .collect();
+        let mut state = State {
+            source: Some(Source::Paths(Arc::new(paths.clone()))),
+            requested: Some((0, 1)),
+            page: Some(Page {
+                generation: 0,
+                start: 0,
+                total: 100,
+                current: Some(50),
+                unavailable: 0,
+                items: paths
+                    .iter()
+                    .enumerate()
+                    .map(|(i, path)| Item {
+                        index: i as u64,
+                        path: path.clone(),
+                        root: None,
+                        source_position: i as u64,
+                        playback: None,
+                    })
+                    .collect(),
+            }),
+            ..Default::default()
+        };
+        state.prewarm_strip(&ctx, &policy, Some(paths[50].clone()), 610.0);
+        assert_eq!(state.thumb_batch[0].0, paths[50]);
+        assert_eq!(state.thumb_batch[1].0, paths[51]);
+        assert_eq!(state.thumb_batch[2].0, paths[49]);
+        assert!(state.thumb_batch.len() <= 39);
+        assert!(
+            state
+                .thumb_batch
+                .iter()
+                .all(|(path, size)| paths[32..69].contains(path) && *size == 112)
+        );
+    }
+
     #[test]
     fn playback_window_keeps_textures_and_aligns_current_and_offsets() {
         use crate::slideshow::{PlaybackPreview, PreviewPhoto};

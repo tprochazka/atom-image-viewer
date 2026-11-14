@@ -24,7 +24,7 @@ pub struct Ready {
 struct Batch {
     generation: u64,
     epoch: u64,
-    items: Vec<(PathBuf, u32)>,
+    items: VecDeque<(PathBuf, u32)>,
 }
 impl Batch {
     fn new(generation: u64, epoch: u64, items: Vec<(PathBuf, u32)>) -> Self {
@@ -66,7 +66,10 @@ impl Worker {
     pub fn request(&mut self, generation: u64, items: Vec<(PathBuf, u32)>) {
         if !self.started && !items.is_empty() {
             self.started = true;
-            for lane in 0..2 {
+            let local_workers = thread::available_parallelism()
+                .map_or(2, usize::from)
+                .clamp(1, 4);
+            for lane in (0..local_workers).map(|_| 0).chain(std::iter::once(1)) {
                 let shared = self.shared.clone();
                 let policy = self.policy.clone();
                 let ctx = self.ctx.clone();
@@ -146,85 +149,71 @@ fn run_lane<C, L>(
     #[cfg(windows)]
     let _apartment = shell::Apartment::new();
     loop {
-        let batch = {
+        let (generation, epoch, path, size) = {
             let Ok(mut s) = shared.0.lock() else { return };
-            while s.batches[lane].is_none() && !s.stopped {
+            loop {
+                if s.stopped {
+                    return;
+                }
+                if let Some(batch) = s.batches[lane].as_mut() {
+                    if let Some((path, size)) = batch.items.pop_front() {
+                        break (batch.generation, batch.epoch, path, size);
+                    }
+                    s.batches[lane] = None;
+                }
                 let Ok(next) = shared.1.wait(s) else { return };
                 s = next;
             }
-            if s.stopped {
-                return;
-            }
-            s.batches[lane].take().unwrap()
         };
-        for (path, size) in batch.items {
-            if shared.0.lock().map_or(true, |s| {
-                s.stopped
-                    || s.generation != batch.generation
-                    || s.epoch != batch.epoch
-                    || s.batches[lane].is_some()
-            }) {
-                break;
-            }
-            let snapshot = match policy.read() {
-                Ok(p) => p.clone(),
-                Err(_) => continue,
-            };
-            if !snapshot.allows(&path) {
-                continue;
-            }
-            // Even unlocked private items never go through Shell, which can persist its cache.
-            let mut locked = snapshot.clone();
-            locked.unlocked = false;
-            let private_or_unknown = !locked.allows(&path);
-            debug_assert_eq!(classify(&path), lane == 1);
-            let image = loader(&path, size, private_or_unknown, &policy)
-                .map(Arc::new)
-                .map_err(|e| e.to_string());
-            let current = match policy.read() {
-                Ok(p) => p.clone(),
-                Err(_) => continue,
-            };
-            if current.unlocked != snapshot.unlocked
-                || current.folders != snapshot.folders
-                || !current.allows(&path)
-            {
-                continue;
-            }
-            let Ok(mut s) = shared.0.lock() else { return };
-            if s.stopped
-                || s.generation != batch.generation
-                || s.epoch != batch.epoch
-                || s.batches[lane].is_some()
-            {
-                break;
-            }
-            while s.results[lane].len() >= MAX_READY
-                && !s.stopped
-                && s.generation == batch.generation
-                && s.epoch == batch.epoch
-                && s.batches[lane].is_none()
-            {
-                let Ok(next) = shared.1.wait(s) else { return };
-                s = next;
-            }
-            if s.stopped
-                || s.generation != batch.generation
-                || s.epoch != batch.epoch
-                || s.batches[lane].is_some()
-            {
-                break;
-            }
-            s.results[lane].push_back(Ready {
-                generation: batch.generation,
-                path,
-                size,
-                image,
-                policy: current,
-            });
-            drop(s);
-            ctx.request_repaint();
+        let snapshot = match policy.read() {
+            Ok(p) => p.clone(),
+            Err(_) => continue,
+        };
+        if !snapshot.allows(&path) {
+            continue;
         }
+        // Even unlocked private items never go through Shell, which can persist its cache.
+        let mut locked = snapshot.clone();
+        locked.unlocked = false;
+        let private_or_unknown = !locked.allows(&path);
+        debug_assert_eq!(classify(&path), lane == 1);
+        let image = loader(&path, size, private_or_unknown, &policy)
+            .map(Arc::new)
+            .map_err(|e| e.to_string());
+        let current = match policy.read() {
+            Ok(p) => p.clone(),
+            Err(_) => continue,
+        };
+        if current.unlocked != snapshot.unlocked
+            || current.folders != snapshot.folders
+            || !current.allows(&path)
+        {
+            continue;
+        }
+        let Ok(mut s) = shared.0.lock() else { return };
+        if s.stopped || s.generation != generation || s.epoch != epoch {
+            continue;
+        }
+        while s.results[lane].len() >= MAX_READY
+            && !s.stopped
+            && s.generation == generation
+            && s.epoch == epoch
+        {
+            let Ok(next) = shared.1.wait(s) else { return };
+            s = next;
+        }
+        if s.stopped || s.generation != generation || s.epoch != epoch {
+            continue;
+        }
+        s.results[lane].push_back(Ready {
+            generation,
+            path,
+            size,
+            image,
+            policy: current,
+        });
+        drop(s);
+        ctx.request_repaint();
     }
 }
 
@@ -602,6 +591,70 @@ mod tests {
         assert!(!is_network_path(&local));
         assert!(is_network_path(Path::new(r"\\?\UNC\fake\share\photo.jpg")));
         assert!(is_network_path(Path::new(r"\\fake\share\photo.jpg")));
+    }
+
+    #[test]
+    fn local_workers_share_priority_queue_without_duplicate_loads() {
+        use std::{sync::mpsc, time::Duration};
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            folders: vec![],
+            unlocked: true,
+        }));
+        let shared = Arc::new((Mutex::new(State::default()), Condvar::new()));
+        {
+            let mut state = shared.0.lock().unwrap();
+            state.generation = 1;
+            state.batches[0] = Some(Batch::new(
+                1,
+                0,
+                vec![
+                    ("first".into(), 8),
+                    ("second".into(), 8),
+                    ("third".into(), 8),
+                ],
+            ));
+        }
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let release_rx = Arc::new(Mutex::new(release_rx));
+        let mut workers = Vec::new();
+        for _ in 0..2 {
+            let shared = shared.clone();
+            let policy = policy.clone();
+            let entered_tx = entered_tx.clone();
+            let release_rx = release_rx.clone();
+            workers.push(thread::spawn(move || {
+                run_lane(
+                    shared,
+                    policy,
+                    egui::Context::default(),
+                    0,
+                    |_| false,
+                    move |path, _, _, _| {
+                        entered_tx.send(path.to_path_buf()).unwrap();
+                        release_rx.lock().unwrap().recv().unwrap();
+                        Ok(ColorImage::from_rgba_unmultiplied([1, 1], &[1, 2, 3, 255]))
+                    },
+                )
+            }));
+        }
+        let first = entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let second = entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_ne!(first, second);
+        assert!([first, second].contains(&PathBuf::from("first")));
+        release_tx.send(()).unwrap();
+        let third = entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(third, PathBuf::from("third"));
+        release_tx.send(()).unwrap();
+        release_tx.send(()).unwrap();
+        {
+            let mut state = shared.0.lock().unwrap();
+            state.stopped = true;
+            shared.1.notify_all();
+        }
+        for worker in workers {
+            worker.join().unwrap();
+        }
     }
 
     #[test]

@@ -539,16 +539,24 @@ impl Session {
             .filter(|p| allowed(policy, p)))
         };
         let path = get(pos)?;
-        // Favorites may contain offline paths. Do not synchronously resolve
-        // adjacent items merely to prefetch the selected photo.
-        let next = if root.as_os_str().is_empty() {
-            vec![]
-        } else {
-            [pos.saturating_add(1), pos.saturating_sub(1)]
-                .into_iter()
-                .filter_map(|i| get(i).ok().flatten())
-                .collect()
-        };
+        // Hints are untrusted: the decoder validates privacy and source identity.
+        // In particular, do not resolve offline favorites on this actor merely
+        // to warm their cache. Wrap exactly like Next/Previous navigation.
+        let mut next = Vec::new();
+        if total > 1 {
+            for i in [(pos + 1) % total, (pos + total - 1) % total] {
+                let candidate = match self {
+                    Self::Folder { entries, .. } => entries.get(i as usize).map(|e| e.path.clone()),
+                    Self::Index { db, .. } => db.get(i).ok().flatten(),
+                    _ => None,
+                };
+                if let Some(candidate) = candidate
+                    && !next.contains(&candidate)
+                {
+                    next.push(candidate);
+                }
+            }
+        }
         Ok(View {
             playback_warning: None,
             source_progress: match self {
@@ -1840,6 +1848,45 @@ impl Worker {
 mod preview_tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn offline_favorites_prefetch_both_neighbors_with_wrap() {
+        let policy = RwLock::new(crate::privacy::snapshot(
+            &crate::privacy::PrivacyConfig::default(),
+            false,
+        ));
+        for count in [1, 2, 3] {
+            for pos in 0..count {
+                let entries = (0..count)
+                    .map(|i| Entry {
+                        path: PathBuf::from(format!("offline-{i}.jpg")),
+                        name: i.to_string(),
+                        modified: 0,
+                        created: 0,
+                        exif: None,
+                        size: 0,
+                    })
+                    .collect();
+                let view = Session::Folder {
+                    root: PathBuf::new(),
+                    entries,
+                    pos,
+                }
+                .view(&policy)
+                .unwrap();
+                let mut expected = Vec::new();
+                if count > 1 {
+                    for i in [(pos + 1) % count, (pos + count - 1) % count] {
+                        let path = PathBuf::from(format!("offline-{i}.jpg"));
+                        if !expected.contains(&path) {
+                            expected.push(path);
+                        }
+                    }
+                }
+                assert_eq!(view.next, expected);
+            }
+        }
+    }
 
     #[test]
     fn index_preview_truncates_locked_candidate_scan_without_writing_cursor() {

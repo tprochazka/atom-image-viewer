@@ -3675,7 +3675,17 @@ impl eframe::App for Viewer {
                 self.gallery.set_source(source);
             }
         }
-        if self.bottom_controls_visible() && self.gallery.sync_policy(&self.policy) {
+        // Background cache work begins only after the first photograph and its
+        // opening transition are ready. It never registers hidden controls.
+        let prewarm_strip = self.photo.is_some()
+            && !self.photo_in_flight
+            && self.transition.is_none()
+            && self.crop_session.is_none()
+            && !self.busy
+            && !self.gallery_dirty;
+        if (self.bottom_controls_visible() || prewarm_strip)
+            && self.gallery.sync_policy(&self.policy)
+        {
             self.grid_seed = None;
             let context = if self.gallery.context == crate::gallery::Context::Playback {
                 crate::gallery::Context::Folder
@@ -3684,7 +3694,7 @@ impl eframe::App for Viewer {
             };
             self.gallery_reset(context);
         }
-        if self.bottom_controls_visible() && self.gallery_current != self.path {
+        if (self.bottom_controls_visible() || prewarm_strip) && self.gallery_current != self.path {
             self.grid_seed = None;
             let changed_folder = self.gallery_current.as_ref().and_then(|p| p.parent())
                 != self.path.as_ref().and_then(|p| p.parent());
@@ -3694,14 +3704,20 @@ impl eframe::App for Viewer {
                 self.gallery_reset(crate::gallery::Context::Folder);
             } else if self.collection_active && !self.gallery.expanded {
                 // Playback source is refreshed from the library actor below; preserve textures.
-            } else if changed_folder && self.gallery.context == crate::gallery::Context::Folder {
+            } else if (changed_folder || self.gallery.source.is_none())
+                && self.gallery.context == crate::gallery::Context::Folder
+            {
                 self.gallery_reset(self.gallery.context);
             } else {
                 self.gallery.set_current(self.path.as_ref());
             }
         }
         let playback_active = playback_preview_needed(
-            self.bottom_controls_visible(),
+            self.bottom_controls_visible()
+                || (self.photo.is_some()
+                    && !self.photo_in_flight
+                    && self.transition.is_none()
+                    && self.crop_session.is_none()),
             self.gallery.expanded,
             self.collection_active,
             self.view.as_ref().is_some_and(|v| v.catalog),
@@ -3768,12 +3784,24 @@ impl eframe::App for Viewer {
                     continue;
                 }
                 match reply.result {
-                    Ok(snapshot) => apply_playback_preview(
-                        &mut self.gallery,
-                        &mut self.grid_seed,
-                        snapshot,
-                        reply.version,
-                    ),
+                    Ok(snapshot) => {
+                        // The planner's actual weighted order, without advancing
+                        // any source cursor. The decoder checks every hint again.
+                        let neighbors = [1, -1]
+                            .into_iter()
+                            .filter_map(|offset| {
+                                snapshot.photos.iter().find(|p| p.offset == offset)
+                            })
+                            .map(|p| p.path.clone())
+                            .collect();
+                        let _ = self.media.tx.send(media::Command::Prefetch(neighbors));
+                        apply_playback_preview(
+                            &mut self.gallery,
+                            &mut self.grid_seed,
+                            snapshot,
+                            reply.version,
+                        );
+                    }
                     Err(error) => self.status = error,
                 }
             } else if self
@@ -3787,6 +3815,14 @@ impl eframe::App for Viewer {
         if !playback_active && self.gallery.is_playback() && !self.gallery.is_playback_grid() {
             self.playback_request = None;
             self.gallery_reset(self.gallery.context);
+        }
+        if prewarm_strip && !self.bottom_controls_visible() && !self.gallery.expanded {
+            self.gallery.prewarm_strip(
+                &ctx,
+                &self.policy,
+                self.path.clone(),
+                ctx.content_rect().width(),
+            );
         }
         while let Ok(reply) = self.library.playback_grid_rx.try_recv() {
             if reply.origin != self.gallery.virtual_origin() {
