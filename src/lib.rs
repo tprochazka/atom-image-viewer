@@ -64,3 +64,6 @@ pub mod thumbnails;
 
 #[cfg(feature = "gui")]
 pub mod folder_tree;
+
+#[cfg(feature = "gui")]
+mod wheel_navigation;
