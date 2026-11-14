@@ -550,6 +550,8 @@ pub struct State {
     grid_opened: Option<std::time::Instant>,
     texture_sizes: std::collections::HashMap<PathBuf, u32>,
     texture_arrivals: std::collections::HashMap<PathBuf, std::time::Instant>,
+    texture_recency: std::collections::HashMap<PathBuf, u64>,
+    texture_clock: u64,
     glow: GlowState,
     selection_frame: Option<egui::Rect>,
     selection_content_origin: Option<(bool, egui::Pos2)>,
@@ -695,6 +697,8 @@ impl Default for State {
             grid_opened: None,
             texture_sizes: Default::default(),
             texture_arrivals: Default::default(),
+            texture_recency: Default::default(),
+            texture_clock: 0,
             glow: GlowState::default(),
             selection_frame: None,
             selection_content_origin: None,
@@ -729,9 +733,7 @@ impl State {
         if let Some(page) = &mut self.page {
             page.items.retain(|item| &item.path != path);
         }
-        self.textures.remove(path);
-        self.texture_sizes.remove(path);
-        self.texture_arrivals.remove(path);
+        self.remove_texture(path);
         self.loading_since.remove(path);
         self.failed_thumbnails.remove(path);
         self.thumb_batch.retain(|(p, _)| p != path);
@@ -776,9 +778,7 @@ impl State {
         self.grid_offset = 0.0;
         self.center = true;
         self.thumb_batch.clear();
-        self.textures.clear();
-        self.texture_sizes.clear();
-        self.texture_arrivals.clear();
+        self.clear_textures();
         self.loading_since.clear();
         self.failed_thumbnails.clear();
         self.glow = GlowState::default();
@@ -908,9 +908,7 @@ impl State {
         self.center = true;
         self.focus_selection = true;
         self.thumb_batch.clear();
-        self.textures.clear();
-        self.texture_sizes.clear();
-        self.texture_arrivals.clear();
+        self.clear_textures();
         self.loading_since.clear();
         self.failed_thumbnails.clear();
         self.glow = GlowState::default();
@@ -991,9 +989,7 @@ impl State {
         self.playback_pending = true;
         self.grid_truncated = true;
         self.page = None;
-        self.textures.clear();
-        self.texture_sizes.clear();
-        self.texture_arrivals.clear();
+        self.clear_textures();
         self.loading_since.clear();
         self.failed_thumbnails.clear();
         self.glow = GlowState::default();
@@ -1186,7 +1182,7 @@ impl State {
         }));
         self.requested = Some(request);
     }
-    pub fn poll(&mut self, ctx: &egui::Context, policy: &Arc<RwLock<PrivacySnapshot>>) {
+    pub fn poll(&mut self, _ctx: &egui::Context, policy: &Arc<RwLock<PrivacySnapshot>>) {
         if let Some(worker) = &self.worker {
             while let Ok(reply) = worker.rx.try_recv() {
                 if reply.generation != self.generation || reply.revision != self.revision {
@@ -1209,50 +1205,124 @@ impl State {
                 }
             }
         }
-        if let Some(t) = &mut self.thumbnails {
-            while let Some(r) = t.poll() {
-                if r.generation == self.generation
-                    && self.thumb_batch.iter().any(|(p, _)| p == &r.path)
-                {
-                    let image = match r.image {
-                        Ok(image) => image,
-                        Err(_) => {
-                            self.loading_since.remove(&r.path);
-                            self.failed_thumbnails.insert(r.path);
-                            continue;
-                        }
-                    };
-                    self.loading_since.remove(&r.path);
+        // Merely compare snapshots in the UI; all path checks are on workers.
+        let _ = policy;
+    }
+    fn remove_texture(&mut self, path: &PathBuf) {
+        self.textures.remove(path);
+        self.texture_sizes.remove(path);
+        self.texture_arrivals.remove(path);
+        self.texture_recency.remove(path);
+    }
+
+    fn clear_textures(&mut self) {
+        self.textures.clear();
+        self.texture_sizes.clear();
+        self.texture_arrivals.clear();
+        self.texture_recency.clear();
+        self.texture_clock = 0;
+    }
+
+    fn touch_texture(&mut self, path: &PathBuf) {
+        if self.textures.contains_key(path) {
+            self.texture_clock = self.texture_clock.saturating_add(1);
+            self.texture_recency
+                .insert(path.clone(), self.texture_clock);
+        }
+    }
+
+    fn admit_texture(
+        &mut self,
+        ctx: &egui::Context,
+        path: PathBuf,
+        size: u32,
+        image: &egui::ColorImage,
+    ) -> bool {
+        let bytes = image.pixels.len().saturating_mul(4);
+        let old = self
+            .textures
+            .get(&path)
+            .map_or(0, |t| t.size()[0] * t.size()[1] * 4);
+        let mut used: usize = self
+            .textures
+            .values()
+            .map(|t| t.size()[0] * t.size()[1] * 4)
+            .sum();
+        let evictable: usize = self
+            .textures
+            .iter()
+            .filter(|(p, _)| {
+                **p != path && !self.thumb_batch.iter().any(|(active, _)| active == *p)
+            })
+            .map(|(_, t)| t.size()[0] * t.size()[1] * 4)
+            .sum();
+        if used
+            .saturating_sub(old)
+            .saturating_sub(evictable)
+            .saturating_add(bytes)
+            > TEXTURE_BUDGET
+        {
+            return false;
+        }
+        while used.saturating_sub(old).saturating_add(bytes) > TEXTURE_BUDGET {
+            let victim = self
+                .textures
+                .keys()
+                .filter(|p| **p != path && !self.thumb_batch.iter().any(|(active, _)| active == *p))
+                .min_by_key(|p| self.texture_recency.get(*p).copied().unwrap_or(0))
+                .cloned();
+            let Some(victim) = victim else { return false };
+            used -= self.textures[&victim].size()[0] * self.textures[&victim].size()[1] * 4;
+            self.remove_texture(&victim);
+        }
+        let tex = ctx.load_texture(
+            format!("gallery-{}-{}", self.generation, self.texture_clock),
+            image.clone(),
+            egui::TextureOptions::LINEAR,
+        );
+        self.texture_arrivals
+            .entry(path.clone())
+            .or_insert_with(std::time::Instant::now);
+        self.texture_sizes.insert(path.clone(), size);
+        self.textures.insert(path.clone(), tex);
+        self.touch_texture(&path);
+        true
+    }
+
+    fn missing_thumbnails(&self) -> Vec<(PathBuf, u32)> {
+        self.thumb_batch
+            .iter()
+            .filter(|(path, size)| {
+                !self.failed_thumbnails.contains(path)
+                    && self
+                        .texture_sizes
+                        .get(path)
+                        .is_none_or(|cached| cached < size)
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn poll_thumbnails(&mut self, ctx: &egui::Context) {
+        while let Some(r) = self.thumbnails.as_mut().and_then(|t| t.poll()) {
+            if r.generation != self.generation
+                || !self.thumb_batch.iter().any(|(p, _)| p == &r.path)
+            {
+                continue;
+            }
+            self.loading_since.remove(&r.path);
+            match r.image {
+                Ok(image) => {
                     self.failed_thumbnails.remove(&r.path);
-                    let used: usize = self
-                        .textures
-                        .values()
-                        .map(|t| t.size()[0] * t.size()[1] * 4)
-                        .sum();
-                    let old = self
-                        .textures
-                        .get(&r.path)
-                        .map_or(0, |t| t.size()[0] * t.size()[1] * 4);
-                    if used.saturating_sub(old) + image.pixels.len() * 4 > TEXTURE_BUDGET {
+                    if !self.admit_texture(ctx, r.path.clone(), r.size, &image) {
                         self.failed_thumbnails.insert(r.path);
-                        continue;
                     }
-                    let tex = ctx.load_texture(
-                        format!("gallery-{}-{}", self.generation, self.textures.len()),
-                        (*image).clone(),
-                        egui::TextureOptions::LINEAR,
-                    );
-                    if !self.textures.contains_key(&r.path) {
-                        self.texture_arrivals
-                            .insert(r.path.clone(), std::time::Instant::now());
-                    }
-                    self.texture_sizes.insert(r.path.clone(), r.size);
-                    self.textures.insert(r.path, tex);
+                }
+                Err(_) => {
+                    self.failed_thumbnails.insert(r.path);
                 }
             }
         }
-        // Merely compare snapshots in the UI; all path checks are on workers.
-        let _ = policy;
     }
     pub fn zoom_grid(&mut self, factor: f32) {
         if !self.expanded || !factor.is_finite() || factor <= 0.0 {
@@ -2157,28 +2227,21 @@ impl State {
             ));
         }
         self.fetch(ctx, policy, viewport.0, viewport.1, current);
-        if batch != self.thumb_batch {
-            self.textures
-                .retain(|path, _| batch.iter().any(|(p, _)| p == path));
-            self.texture_sizes
-                .retain(|path, _| batch.iter().any(|(p, _)| p == path));
-            self.texture_arrivals
-                .retain(|path, _| batch.iter().any(|(p, _)| p == path));
+        let changed = batch != self.thumb_batch;
+        if changed {
             self.loading_since
                 .retain(|path, _| batch.iter().any(|(p, _)| p == path));
-            self.failed_thumbnails
-                .retain(|path| batch.iter().any(|(p, _)| p == path));
-            self.thumb_batch = batch.clone();
-            let missing = batch
-                .into_iter()
-                .filter(|(path, size)| {
-                    !self.failed_thumbnails.contains(path)
-                        && self
-                            .texture_sizes
-                            .get(path)
-                            .is_none_or(|cached| cached < size)
-                })
-                .collect();
+            self.failed_thumbnails.clear();
+            self.thumb_batch = batch;
+        }
+        // Mark the current viewport before admitting replies, so visible textures cannot
+        // become victims when a grid/strip transition changes the active batch.
+        for (path, _) in self.thumb_batch.clone() {
+            self.touch_texture(&path);
+        }
+        self.poll_thumbnails(ctx);
+        if changed {
+            let missing = self.missing_thumbnails();
             self.thumbnails
                 .get_or_insert_with(|| crate::thumbnails::Worker::new(ctx.clone(), policy.clone()))
                 .request(self.generation, missing);
@@ -3927,6 +3990,58 @@ mod tests {
         assert_eq!(state.selection, Some(1));
         assert!(state.center);
     }
+    #[test]
+    fn thumbnail_lru_preserves_revisited_textures_and_evicts_hidden_oldest() {
+        let ctx = egui::Context::default();
+        let mut state = State::default();
+        let image = egui::ColorImage::filled([2048, 2048], egui::Color32::WHITE);
+        let paths: Vec<_> = (0..7).map(|i| PathBuf::from(format!("{i}.jpg"))).collect();
+        for path in &paths[..6] {
+            assert!(state.admit_texture(&ctx, path.clone(), 512, &image));
+        }
+        let original = state.textures[&paths[0]].id();
+        // Grid -> strip -> grid: a cached texture is still available with the same ID.
+        state.thumb_batch = vec![(paths[1].clone(), 512)];
+        state.touch_texture(&paths[1]);
+        state.thumb_batch = vec![(paths[0].clone(), 512)];
+        state.touch_texture(&paths[0]);
+        assert_eq!(state.textures[&paths[0]].id(), original);
+        assert!(state.missing_thumbnails().is_empty());
+        assert!(state.admit_texture(&ctx, paths[6].clone(), 512, &image));
+        assert!(!state.textures.contains_key(&paths[2]));
+        assert!(state.textures.contains_key(&paths[0]));
+        assert!(state.textures.contains_key(&paths[1]));
+        assert!(!state.texture_sizes.contains_key(&paths[2]));
+        assert!(!state.texture_arrivals.contains_key(&paths[2]));
+        assert!(!state.texture_recency.contains_key(&paths[2]));
+        state.stage_deleted(&paths[0]);
+        assert!(!state.textures.contains_key(&paths[0]));
+        assert!(!state.texture_recency.contains_key(&paths[0]));
+        state.invalidate();
+        assert!(state.textures.is_empty());
+        assert!(state.texture_sizes.is_empty());
+        assert!(state.texture_arrivals.is_empty());
+        assert!(state.texture_recency.is_empty());
+    }
+
+    #[test]
+    fn thumbnail_admission_keeps_active_entries_and_does_not_evict_on_failure() {
+        let ctx = egui::Context::default();
+        let mut state = State::default();
+        let image = egui::ColorImage::filled([2048, 2048], egui::Color32::WHITE);
+        let paths: Vec<_> = (0..7).map(|i| PathBuf::from(format!("{i}.jpg"))).collect();
+        for path in &paths[..6] {
+            assert!(state.admit_texture(&ctx, path.clone(), 512, &image));
+        }
+        state.thumb_batch = paths[..6].iter().cloned().map(|p| (p, 512)).collect();
+        assert!(!state.admit_texture(&ctx, paths[6].clone(), 512, &image));
+        assert_eq!(state.textures.len(), 6);
+        state.thumb_batch.pop();
+        assert!(state.admit_texture(&ctx, paths[6].clone(), 512, &image));
+        assert!(!state.textures.contains_key(&paths[5]));
+        assert!(!state.failed_thumbnails.contains(&paths[6]));
+    }
+
     #[test]
     fn stale_replies_are_discarded_and_current_change_keeps_textures() {
         let ctx = egui::Context::default();
