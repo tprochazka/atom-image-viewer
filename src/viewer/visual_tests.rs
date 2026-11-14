@@ -16,6 +16,7 @@ fn render_settings_and_slideshow_offscreen() {
         std::env::var("ATOMIMAGEVIEWER_VISUAL_FULLSCREEN").is_ok_and(|value| value == "1");
     let shortcut_focus = std::env::var("ATOMIMAGEVIEWER_VISUAL_SHORTCUT").ok();
     let focus = std::env::var("ATOMIMAGEVIEWER_VISUAL_FOCUS").is_ok_and(|v| v == "1");
+    let cache_view = std::env::var("ATOMIMAGEVIEWER_VISUAL_CACHE").is_ok_and(|v| v == "1");
     let glass = std::env::var("ATOMIMAGEVIEWER_VISUAL_GLASS").is_ok_and(|v| v == "1");
     let mut config = WgpuConfiguration::default();
     let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup else {
@@ -35,7 +36,9 @@ fn render_settings_and_slideshow_offscreen() {
     .expect("offscreen GPU");
     eprintln!("Offscreen adapter: {:?}", state.adapter.get_info());
     let mut report = Vec::new();
-    let sizes = if focus {
+    let sizes = if cache_view {
+        vec![(1280u32, 1800u32)]
+    } else if focus {
         vec![(1280u32, 1200u32)]
     } else {
         vec![(1280u32, 820u32), (760, 520)]
@@ -64,6 +67,7 @@ fn render_settings_and_slideshow_offscreen() {
                         palette_source: crate::settings::PaletteSource::Custom,
                         font_size: font as f32,
                         ui_zoom: zoom,
+                        thumbnail_cache_auto: !cache_view,
                         slideshow_sources: vec![
                             crate::settings::SlideshowSource {
                                 root: PathBuf::from(
@@ -749,6 +753,7 @@ fn render_gallery_with_drawer_offscreen() {
         let settings = Settings {
             fullscreen: true,
             font_size: font,
+            palette_source: crate::settings::PaletteSource::Original,
             ui_zoom: 1.25,
             theme_mode: if dark {
                 crate::settings::ThemeMode::Dark
@@ -772,6 +777,7 @@ fn render_gallery_with_drawer_offscreen() {
         );
         ctx.all_styles_mut(|style| style.animation_time = 0.0);
         app.gallery = crate::gallery::State::visual_fixture(&ctx, policy.clone(), root.clone());
+        app.gallery.set_folder_options(Some(root.clone()), true);
         let name = format!(
             "gallery-{}-{}-zoom1.25.png",
             font as u32,
@@ -809,9 +815,12 @@ fn render_gallery_with_drawer_offscreen() {
             count.bottom() <= grid.top(),
             "count {count:?} grid {grid:?}"
         );
+        let last_card = ctx
+            .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("gallery-last-column-test-rect")))
+            .unwrap();
         assert!(
-            (grid.right() - 22.0 - count.right()).abs() < 1.0,
-            "count {count:?} grid {grid:?}"
+            (last_card.right() - count.right()).abs() < 1.0,
+            "count {count:?} last card {last_card:?}"
         );
         assert!(glow, "focused card glow missing");
     }

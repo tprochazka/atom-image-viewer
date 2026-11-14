@@ -11,6 +11,28 @@ pub const STRIP_HEIGHT: f32 = 120.0;
 const GRID_PADDING: f32 = 22.0;
 const MAX_VISIBLE_THUMBNAILS: usize = 512;
 const TEXTURE_BUDGET: usize = 96 * 1024 * 1024;
+const CACHE_ADAPTER_ID: &str = "thumbnail-cache-adapter";
+
+fn grid_columns(width: f32, scale: f32, scrollbar: f32) -> u64 {
+    (((width - 2.0 * GRID_PADDING - scrollbar).max(0.0) / (165.0 * scale)).floor() as u64)
+        .clamp(1, 128)
+}
+
+fn grid_cards_right(left: f32, width: f32, scale: f32, scrollbar: f32, total: u64) -> f32 {
+    let columns = grid_columns(width, scale, scrollbar).min(total.max(1));
+    left + GRID_PADDING + (columns - 1) as f32 * 165.0 * scale + 155.0 * scale
+}
+
+fn file_count(count: u64) -> String {
+    format!(
+        "{count} {}",
+        match count {
+            1 => "soubor",
+            2..=4 => "soubory",
+            _ => "souborů",
+        }
+    )
+}
 #[derive(Clone)]
 pub enum Source {
     Paths(Arc<Vec<PathBuf>>),
@@ -552,6 +574,9 @@ pub struct State {
     texture_arrivals: std::collections::HashMap<PathBuf, std::time::Instant>,
     texture_recency: std::collections::HashMap<PathBuf, u64>,
     texture_clock: u64,
+    cache_monitor: crate::memory_budget::Monitor,
+    cache_budget: usize,
+    cache_manual_limit: Option<usize>,
     glow: GlowState,
     selection_frame: Option<egui::Rect>,
     selection_content_origin: Option<(bool, egui::Pos2)>,
@@ -699,6 +724,9 @@ impl Default for State {
             texture_arrivals: Default::default(),
             texture_recency: Default::default(),
             texture_clock: 0,
+            cache_monitor: Default::default(),
+            cache_budget: TEXTURE_BUDGET,
+            cache_manual_limit: None,
             glow: GlowState::default(),
             selection_frame: None,
             selection_content_origin: None,
@@ -1238,6 +1266,58 @@ impl State {
             }
         }
     }
+    pub fn set_cache_preferences(&mut self, automatic: bool, mib: u32) {
+        self.cache_manual_limit =
+            (!automatic).then_some(mib.clamp(32, 2048) as usize * 1024 * 1024);
+        if let Some(limit) = self.cache_manual_limit {
+            self.cache_budget = self.cache_budget.min(limit);
+        }
+    }
+
+    pub fn set_cache_adapter(ctx: &egui::Context, vendor: u32, device: u32) {
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique(CACHE_ADAPTER_ID), (vendor, device)));
+    }
+
+    fn cache_used_bytes(&self) -> usize {
+        self.textures
+            .values()
+            .map(|t| t.size()[0] * t.size()[1] * 4)
+            .sum()
+    }
+
+    pub(crate) fn cache_stats(
+        &self,
+    ) -> (usize, usize, usize, Option<crate::memory_budget::Snapshot>) {
+        (
+            self.textures.len(),
+            self.cache_used_bytes(),
+            self.cache_budget,
+            self.cache_monitor.last_snapshot,
+        )
+    }
+
+    pub fn maintain_cache(&mut self, ctx: &egui::Context, visible: bool) {
+        if self.textures.is_empty() && !(visible && self.source.is_some()) {
+            return;
+        }
+        let mut used = self.cache_used_bytes();
+        let adapter =
+            ctx.data(|data| data.get_temp::<(u32, u32)>(egui::Id::unique(CACHE_ADAPTER_ID)));
+        self.cache_budget = self
+            .cache_monitor
+            .update(ctx, adapter, used, self.cache_manual_limit);
+        while used > self.cache_budget {
+            let victim = self
+                .textures
+                .keys()
+                .filter(|path| !visible || !self.thumb_batch.iter().any(|(p, _)| p == *path))
+                .min_by_key(|path| self.texture_recency.get(*path).copied().unwrap_or(0))
+                .cloned();
+            let Some(victim) = victim else { break };
+            used -= self.textures[&victim].size()[0] * self.textures[&victim].size()[1] * 4;
+            self.remove_texture(&victim);
+        }
+    }
 
     fn admit_texture(
         &mut self,
@@ -1256,7 +1336,7 @@ impl State {
             .values()
             .map(|t| t.size()[0] * t.size()[1] * 4)
             .sum();
-        if used.saturating_sub(old).saturating_add(bytes) > TEXTURE_BUDGET {
+        if used.saturating_sub(old).saturating_add(bytes) > self.cache_budget {
             let evictable: usize = self
                 .textures
                 .iter()
@@ -1269,12 +1349,12 @@ impl State {
                 .saturating_sub(old)
                 .saturating_sub(evictable)
                 .saturating_add(bytes)
-                > TEXTURE_BUDGET
+                > self.cache_budget
             {
                 return false;
             }
         }
-        while used.saturating_sub(old).saturating_add(bytes) > TEXTURE_BUDGET {
+        while used.saturating_sub(old).saturating_add(bytes) > self.cache_budget {
             let victim = self
                 .textures
                 .keys()
@@ -1874,6 +1954,8 @@ impl State {
                             egui::Sense::click(),
                         );
                         if full {
+                        let cards_right = grid_cards_right(ui.max_rect().left(), ui.available_width(), self.grid_scale,
+                            ui.spacing().scroll.allocated_width(), self.page.as_ref().map_or(0, |p| p.total));
                         ui.horizontal(|ui| {
                             ui.add_space(GRID_PADDING);
                             let playback = self.is_playback() && (!full || self.playback_grid);
@@ -1895,15 +1977,16 @@ impl State {
                                 }
                                 {
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        ui.add_space(GRID_PADDING + ui.spacing().scroll.allocated_width());
+                                        ui.add_space((ui.max_rect().right() - cards_right).max(0.0));
+                                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                                         let response = if folder_mode {
-                                            let response = crate::widgets::checkbox(ui, &mut self.folder_recursive, format!("Včetně podsložek ({})", page.total));
+                                            let response = crate::widgets::checkbox(ui, &mut self.folder_recursive, format!("Včetně podsložek ({})", file_count(page.total)));
                                             if response.changed() {
                                                 self.recursive_change = Some(self.folder_recursive);
                                             }
                                             response
                                         } else {
-                                            ui.label(format!("{} položek", page.total))
+                                            ui.label(file_count(page.total))
                                         };
                                         #[cfg(test)]
                                         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("gallery-count-test-rect"), response.rect));
@@ -1931,7 +2014,7 @@ impl State {
                         let total = page.total;
                         let padding=if full {GRID_PADDING} else {8.0};
                         let columns = if full {
-                            (((ui.available_width() - 2.0*padding - ui.spacing().scroll.allocated_width()).max(0.0) / (165.0 * self.grid_scale)).floor() as u64).clamp(1, 128)
+                            grid_columns(ui.available_width(), self.grid_scale, ui.spacing().scroll.allocated_width())
                         } else {
                             total.max(1)
                         };
@@ -2092,6 +2175,10 @@ impl State {
                                         all.min + egui::vec2(padding+x as f32 * step.x, padding+y as f32 * step.y),
                                         cell,
                                     );
+                                    #[cfg(test)]
+                                    if full && x + 1 == columns.min(total.max(1)) {
+                                        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("gallery-last-column-test-rect"), rect));
+                                    }
                                     let description = format!(
                                         "{}\n{}",
                                         item.path.file_name().unwrap_or_default().to_string_lossy(),
@@ -4323,5 +4410,80 @@ mod tests {
             std::env::var_os("ATOM_THUMB_PROBE_OUTPUT").expect("explicit output path required");
         std::fs::write(out, serde_json::to_vec_pretty(&result).unwrap()).unwrap();
         println!("{}", serde_json::to_string(&result).unwrap());
+    }
+    #[test]
+    fn file_count_wording_and_header_align_with_actual_last_column() {
+        assert_eq!(file_count(1), "1 soubor");
+        assert_eq!(file_count(4), "4 soubory");
+        assert_eq!(file_count(13), "13 souborů");
+        for (width, scale, total) in [
+            (800.0, 1.0, 1),
+            (800.0, 1.0, 13),
+            (1280.0, 1.25, 131432),
+            (3840.0, 1.0, 131432),
+        ] {
+            let ctx = egui::Context::default();
+            let policy = Arc::new(unlocked());
+            let mut state = State::visual_fixture(&ctx, policy.clone(), PathBuf::from("synthetic"));
+            state.folder_tree.as_mut().unwrap().open = false;
+            state.grid_scale = scale;
+            state.page.as_mut().unwrap().total = total;
+            let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 700.0));
+            for _ in 0..3 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(bounds),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        state.show(ui.ctx(), &policy, None, true, false, bounds, false);
+                    },
+                );
+                output.textures_delta.clear();
+            }
+            let (header, card) = ctx.data(|d| {
+                (
+                    d.get_temp::<egui::Rect>(egui::Id::unique("gallery-count-test-rect"))
+                        .unwrap(),
+                    d.get_temp::<egui::Rect>(egui::Id::unique("gallery-last-column-test-rect"))
+                        .unwrap(),
+                )
+            });
+            assert!(
+                (header.right() - card.right()).abs() <= 1.0,
+                "width {width}: header {header:?}, card {card:?}"
+            );
+            assert!(header.bottom() <= state.grid_rect.unwrap().top());
+        }
+    }
+
+    #[test]
+    fn cache_monitor_is_lazy_and_a_smaller_limit_trims_hidden_entries() {
+        let ctx = egui::Context::default();
+        let mut state = State::default();
+        state.maintain_cache(&ctx, false);
+        assert!(
+            !state.cache_monitor.is_started(),
+            "opening a photo must not start memory queries"
+        );
+        state.set_cache_preferences(false, 32);
+        state.maintain_cache(&ctx, false);
+        assert_eq!(state.cache_budget, 32 * 1024 * 1024);
+        assert!(!state.cache_monitor.is_started());
+        state = State::default();
+        let pixels = egui::ColorImage::filled([2048, 2048], egui::Color32::WHITE);
+        let paths: Vec<_> = (0..4).map(|n| PathBuf::from(format!("{n}.png"))).collect();
+        for path in &paths {
+            assert!(state.admit_texture(&ctx, path.clone(), 512, &pixels));
+        }
+        state.thumb_batch = vec![(paths[0].clone(), 512), (paths[1].clone(), 512)];
+        state.set_cache_preferences(false, 32);
+        state.maintain_cache(&ctx, true);
+        assert_eq!(state.cache_budget, 32 * 1024 * 1024);
+        assert_eq!(state.textures.len(), 2);
+        assert!(state.textures.contains_key(&paths[0]) && state.textures.contains_key(&paths[1]));
+        assert_eq!(state.cache_used_bytes(), state.cache_budget);
+        state.invalidate();
+        assert!(state.textures.is_empty());
     }
 }

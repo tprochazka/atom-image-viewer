@@ -510,6 +510,10 @@ impl Viewer {
             Settings::path(),
         );
         viewer.backdrop.set_state(cc.wgpu_render_state.clone());
+        if let Some(state) = &cc.wgpu_render_state {
+            let info = state.adapter.get_info();
+            crate::gallery::State::set_cache_adapter(&cc.egui_ctx, info.vendor, info.device);
+        }
         viewer
     }
     #[allow(clippy::too_many_arguments)]
@@ -3810,6 +3814,12 @@ impl eframe::App for Viewer {
         }
         let canvas_rect = ui.max_rect();
         self.update_hover_panels(&ctx, canvas_rect);
+        self.gallery.set_cache_preferences(
+            self.config.thumbnail_cache_auto,
+            self.config.thumbnail_cache_mib,
+        );
+        self.gallery
+            .maintain_cache(&ctx, self.bottom_controls_visible());
         let rect = if self.config.fullscreen {
             canvas_rect
         } else {

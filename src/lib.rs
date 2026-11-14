@@ -36,6 +36,8 @@ pub mod loading_indicator;
 pub mod media;
 #[cfg(feature = "gui")]
 pub mod media_keys;
+#[cfg(feature = "gui")]
+mod memory_budget;
 pub mod metadata;
 pub mod motion;
 #[cfg(feature = "motion-benchmark")]

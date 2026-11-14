@@ -38,8 +38,8 @@ fn styled<'a>(
             visual.bg_stroke = egui::Stroke::new(width, text);
             visual.fg_stroke = egui::Stroke::new(2.2, if checked { on_accent } else { text });
         }
-        ui.spacing_mut().icon_width = 20.0;
-        ui.spacing_mut().icon_width_inner = 13.0;
+        ui.spacing_mut().icon_width = ui.spacing().icon_width.max(20.0);
+        ui.spacing_mut().icon_width_inner = ui.spacing().icon_width_inner.max(14.0);
         let widget = egui::Checkbox::new(value, label);
         if let Some(size) = size {
             ui.add_sized(size, widget)

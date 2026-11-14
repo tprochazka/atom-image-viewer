@@ -1021,6 +1021,50 @@ impl Viewer {
                 }
                 ui.label("Platí pro mřížku i pás náhledů. Ořez mění pouze zobrazení, původní fotografie zůstávají beze změny.");
             });
+            Self::settings_card(ui, |ui| {
+                ui.heading("Paměť náhledů");
+                let mut changed = settings_segments(
+                    ui,
+                    &mut self.config.thumbnail_cache_auto,
+                    &[(true, "Automaticky"), (false, "Vlastní limit")],
+                );
+                if !self.config.thumbnail_cache_auto {
+                    let mut limit = self.config.thumbnail_cache_mib.clamp(32, 2048) as f64;
+                    if settings_slider(ui, "Horní limit", &mut limit, 32.0..=2048.0, "MiB", 0) {
+                        self.config.thumbnail_cache_mib = limit.round() as u32;
+                        changed = true;
+                    }
+                }
+                if changed {
+                    self.save();
+                }
+                ui.label("Automaticky obvykle 96–512 MiB podle dostupné RAM a grafické paměti. Vlastní limit je strop; při nedostatku paměti se může snížit. Cache se plní až při prohlížení.");
+                let (count, used, limit, snapshot) = self.gallery.cache_stats();
+                ui.label(format!(
+                    "Použito {:.1} / {:.0} MiB · {}",
+                    used as f64 / 1048576.0,
+                    limit as f64 / 1048576.0,
+                    match count {
+                        1 => "1 náhled".to_owned(),
+                        2..=4 => format!("{count} náhledy"),
+                        _ => format!("{count} náhledů"),
+                    }
+                ));
+                if let Some(sample) = snapshot {
+                    if sample.sampled_at.elapsed() <= Duration::from_secs(10) {
+                        ui.label(format!(
+                            "Volná RAM: {:.1} z {:.1} GiB",
+                            sample.available_ram as f64 / 1073741824.0,
+                            sample.total_ram as f64 / 1073741824.0
+                        ));
+                        if sample.gpu.is_none() {
+                            ui.label("Rozpočet GPU není dostupný; používá se opatrnější strop nejvýše 256 MiB.");
+                        }
+                    } else {
+                        ui.label("Údaje o dostupné paměti se aktualizují…");
+                    }
+                }
+            });
         }
         if category == 1 {
             Self::settings_card(ui, |ui| {

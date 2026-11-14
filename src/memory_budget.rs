@@ -50,6 +50,10 @@ impl Default for Monitor {
 }
 
 impl Monitor {
+    #[cfg(test)]
+    pub(crate) fn is_started(&self) -> bool {
+        self.worker.is_some()
+    }
     pub fn update(
         &mut self,
         ctx: &eframe::egui::Context,
@@ -74,7 +78,8 @@ impl Monitor {
         }
         // Apply a changed manual cap immediately, without allowing growth between samples.
         self.budget = choose_budget(
-            self.last_snapshot,
+            self.last_snapshot
+                .filter(|s| s.sampled_at.elapsed() <= Duration::from_secs(10)),
             cache_used,
             manual_limit,
             self.budget,
@@ -108,6 +113,11 @@ fn choose_budget(
     let critical = available < 1024 * MIB || s.memory_load > 90;
     let mut target = if critical {
         (available / 32).clamp(MIN_BUDGET, BASE_BUDGET)
+    } else if let Some(limit) = manual {
+        // Manual is an upper bound, not a reservation. Keep RAM headroom too.
+        limit
+            .clamp(MIN_BUDGET, 2048 * MIB)
+            .min((available / 8).max(MIN_BUDGET))
     } else {
         (available / 32).clamp(BASE_BUDGET, 512 * MIB)
     };
@@ -257,6 +267,10 @@ mod tests {
             MIN_BUDGET
         );
         assert_eq!(choose_budget(None, 0, None, BASE_BUDGET, true), BASE_BUDGET);
+        assert_eq!(
+            choose_budget(large, 0, Some(1024 * MIB), 1024 * MIB, true),
+            1024 * MIB
+        );
         assert_eq!(
             choose_budget(large, 0, None, BASE_BUDGET, false),
             BASE_BUDGET

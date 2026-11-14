@@ -94,6 +94,8 @@ pub struct Settings {
     pub transition_ms: u32,
     pub reduce_motion: bool,
     pub thumbnail_fill: bool,
+    pub thumbnail_cache_auto: bool,
+    pub thumbnail_cache_mib: u32,
     pub glass_panels: bool,
     pub auto_reveal_panels: bool,
     pub bottom_action_labels: bool,
@@ -127,6 +129,8 @@ impl Default for Settings {
             transition_ms: 250,
             reduce_motion: false,
             thumbnail_fill: false,
+            thumbnail_cache_auto: true,
+            thumbnail_cache_mib: 256,
             glass_panels: true,
             auto_reveal_panels: false,
             bottom_action_labels: false,
@@ -541,10 +545,14 @@ mod tests {
         assert!(legacy.glass_panels);
         assert!(!legacy.auto_reveal_panels);
         assert!(!legacy.bottom_action_labels);
+        assert!(legacy.thumbnail_cache_auto);
+        assert_eq!(legacy.thumbnail_cache_mib, 256);
         let settings = super::Settings {
             glass_panels: false,
             auto_reveal_panels: true,
             bottom_action_labels: true,
+            thumbnail_cache_auto: false,
+            thumbnail_cache_mib: 512,
             ..Default::default()
         };
         let restored: super::Settings =
@@ -552,6 +560,8 @@ mod tests {
         assert!(!restored.glass_panels);
         assert!(restored.auto_reveal_panels);
         assert!(restored.bottom_action_labels);
+        assert!(!restored.thumbnail_cache_auto);
+        assert_eq!(restored.thumbnail_cache_mib, 512);
     }
 
     #[test]
