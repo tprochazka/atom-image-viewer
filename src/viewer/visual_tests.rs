@@ -912,3 +912,64 @@ fn render_opening_fade_stages_offscreen() {
     );
     assert_eq!(values[2], 255);
 }
+
+#[test]
+#[ignore = "offscreen GPU transition capture for synthetic landscape/portrait evidence"]
+fn capture_landscape_portrait_fadezoom_sequence() {
+    let out = std::env::var_os("ATOMIMAGEVIEWER_TRANSITION_VIDEO_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(".local/transition-video"));
+    std::fs::create_dir_all(&out).unwrap();
+    let mut config = WgpuConfiguration::default();
+    let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup else { unreachable!() };
+    setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    let WgpuSetup::CreateNew(copy) = config.wgpu_setup.clone() else { unreachable!() };
+    let instance = wgpu::Instance::new(copy.instance_descriptor);
+    let renderer = pollster::block_on(RenderState::create(&config, &instance, None, RendererOptions::default())).unwrap();
+    eprintln!("Offscreen adapter: {:?}", renderer.adapter.get_info());
+    let temp = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let settings = Settings { fullscreen: true, reduce_motion: false, transition_ms: 500, transition_style: TransitionStyle::FadeZoom, ..Default::default() };
+    let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
+    let media = media::Worker::start(policy.clone());
+    let mut app = Viewer::new_in_context(ctx.clone(), 0, String::new(), None, false, settings, policy, media, temp.path().join("settings.json"));
+    let landscape_pixels = Arc::new(egui::ColorImage::new([160, 90], (0..160*90).map(|i| { let x=i%160; let y=i/160; Color32::from_rgb((x*255/159) as u8, (y*255/89) as u8, 32) }).collect()));
+    let portrait_pixels = Arc::new(egui::ColorImage::new([90, 160], (0..90*160).map(|i| { let x=i%90; let y=i/90; Color32::from_rgb(20, (x*255/89) as u8, (y*255/159) as u8) }).collect()));
+    let landscape = ctx.load_texture("synthetic-landscape", landscape_pixels.clone(), egui::TextureOptions::LINEAR);
+    let old_path = temp.path().join("synthetic-landscape.png");
+    let new_path = temp.path().join("synthetic-portrait.png");
+    let landscape_photo = Arc::new(media::Photo { pixels: landscape_pixels, reduced_preview: false, original: [1600,900], source_original: [1600,900], source_orientation:1, source_identity: crate::crop::SourceIdentity { len:0, modified_ns:None }, applied_crop:None, sidecar_warning:None, sidecar_present:false, metadata:Default::default(), elapsed_ms:0.0 });
+    app.texture = Some(landscape);
+    app.displayed_pixels = Some(landscape_photo.pixels.clone());
+    app.photo = Some(landscape_photo);
+    app.path = Some(old_path.clone());
+    app.displayed_path = Some(old_path);
+    let (command_tx, commands) = std::sync::mpsc::channel();
+    app.media.tx = command_tx;
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    app.media.rx = ready_rx;
+    app.request(new_path.clone(), vec![]);
+    let media::Command::Load(request) = commands.try_recv().unwrap() else { panic!("expected controlled media load") };
+    assert_eq!(request.path, new_path);
+    let portrait_photo = Arc::new(media::Photo { pixels: portrait_pixels.clone(), reduced_preview: false, original: [900,1600], source_original: [900,1600], source_orientation:1, source_identity: crate::crop::SourceIdentity { len:0, modified_ns:None }, applied_crop:None, sidecar_warning:None, sidecar_present:false, metadata:Default::default(), elapsed_ms:0.0 });
+    let mut frame = eframe::Frame::_new_kittest();
+    macro_rules! capture_ui {
+        ($name:expr, $age:expr) => {{
+            app.loading_started = Some(std::time::Instant::now() - Duration::from_millis($age));
+            let path = out.join($name);
+            render_visual_frame(&ctx, &renderer, 1280, 720, &path, |_ctx, ui| eframe::App::ui(&mut app, ui, &mut frame));
+        }};
+    }
+    // Hold the actual request unresolved and render five real App::ui frames. Each frame resets
+    // loading_started to a controlled age (<150ms), so capture/GPU readback time does not alter
+    // the delayed-result branch under examination.
+    for i in 0..5 { capture_ui!(format!("frame-{i:03}.png"), 50); }
+    ready_tx.send(media::Ready { id: request.id, path: request.path, photo: Ok(portrait_photo) }).unwrap();
+    capture_ui!("frame-005.png", 50);
+    assert_eq!(app.displayed_path.as_ref(), Some(&new_path));
+    for i in 1..=25 {
+        if let Some(t) = app.transition.as_mut() { t.elapsed = Duration::from_millis(i * 20); t.last_frame = Some(ctx.cumulative_frame_nr() + 100); }
+        capture_ui!(format!("frame-{:03}.png", i + 5), 50);
+    }
+    std::fs::write(out.join("PROVENANCE.txt"), "Synthetic 1600x900 landscape and 900x1600 portrait gradients. Offscreen DX12 WGPU frames render the complete eframe::App::ui. The test seeds the landscape as displayed, invokes Viewer::request(portrait), holds the real media channel result while capturing five waiting UI frames, then sends a fake successful Ready for the portrait. loading_started is reset to a controlled 50ms age before every capture to select the existing <150ms fast-result path despite GPU readback time. FadeZoom is captured at 20ms elapsed increments. This is an offscreen app render, not a native-window or desktop capture.\n").unwrap();
+}
