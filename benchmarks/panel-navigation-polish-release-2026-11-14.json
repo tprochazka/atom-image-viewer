@@ -1,0 +1,46 @@
+{
+  "status": "pending",
+  "source_commit": "cfa5f78eab8e435aa77e49be766cf257642ab165",
+  "automated_checks": {
+    "pipeline": "passed",
+    "rust_passed": 298,
+    "rust_ignored": 17,
+    "python_passed": 15,
+    "rustfmt": "passed",
+    "strict_clippy": "passed"
+  },
+  "checks": {
+    "escape": "panel then application, including open folder sidebar; typed X remains text",
+    "hover": "symmetric fade, default on, explicit saved false preserved, H hint hidden when automatic",
+    "hint_padding": "3 points on every side",
+    "slideshow_reset": "two-source UI-worker integration preserves photo while resetting, prepared preview equals fresh start",
+    "slideshow_labels": "one-based positions, full path with middle ellipsis, body sized like buttons, explanations removed",
+    "checkboxes": "uniform 22-point box, 12-point colored tick, dark fill and gray border",
+    "gallery_geometry": "same 30-point header and 10-point padding in all four contexts, no initial drawer jump",
+    "gallery_focus": "header focus then G/arrows/G/G/arrows integration",
+    "filmstrip": "unrelated preview/grid coordinates snap once, contiguous steps retain springs",
+    "media_keys": "native VK_MEDIA handling plus existing APPCOMMAND, held-key repeats filtered",
+    "horizontal_wheel": "native HWHEEL fallback, paired and delayed-copy synthetic tests, modifiers and UI restrictions retained",
+    "activation_caption": "WM_NCACTIVATE forwards focus with lParam=-1; exact real-world cause and efficacy unverified",
+    "shuffle_feedback": "per-root command tracking clears on matching success/error including stale generations; unobscured gallery dots",
+    "panel_anchor": "metadata reservation persists while open and updates for resize/DPI/font/layout"
+  },
+  "offscreen_gpu": {
+    "gallery_cases": 6,
+    "settings_slideshow_cases": 12,
+    "pending_shuffle": "passed",
+    "inspected": [
+      "gallery.png",
+      "slideshow.png",
+      "shuffle.png"
+    ],
+    "synthetic": true
+  },
+  "native_gui": "not verified; no desktop control or focus switching used",
+  "physical_input_hardware": "not verified; native fallback cannot fix a driver that emits no HWHEEL",
+  "input_trace": "opt-in ATOMIMAGEVIEWER_INPUT_TRACE, up to 200 records; synchronous diagnostic IO can affect timing",
+  "performance": "not measured; preserved prior executable and dependencies before editing",
+  "deployment": {
+    "build_package_installed_match": false
+  }
+}
