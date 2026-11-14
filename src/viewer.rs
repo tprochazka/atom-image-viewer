@@ -1346,7 +1346,7 @@ impl Viewer {
                 _ => false,
             };
         if reusable {
-            self.gallery.set_current(self.path.as_ref());
+            self.gallery.reopen_current(self.path.as_ref());
             return;
         }
         if planned {

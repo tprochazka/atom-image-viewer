@@ -1048,6 +1048,10 @@ impl State {
             self.recenter_current = true;
         }
     }
+    pub fn reopen_current(&mut self, path: Option<&PathBuf>) {
+        self.set_current(path);
+        self.focus_selection = true;
+    }
     pub fn favorites_snapshot(&self) -> Option<Vec<PathBuf>> {
         match &self.source {
             Some(Source::Favorites(paths) | Source::VerifiedFavorites(paths)) => Some(
@@ -1226,8 +1230,12 @@ impl State {
     fn touch_texture(&mut self, path: &PathBuf) {
         if self.textures.contains_key(path) {
             self.texture_clock = self.texture_clock.saturating_add(1);
-            self.texture_recency
-                .insert(path.clone(), self.texture_clock);
+            if let Some(stamp) = self.texture_recency.get_mut(path) {
+                *stamp = self.texture_clock;
+            } else {
+                self.texture_recency
+                    .insert(path.clone(), self.texture_clock);
+            }
         }
     }
 
@@ -1248,21 +1256,23 @@ impl State {
             .values()
             .map(|t| t.size()[0] * t.size()[1] * 4)
             .sum();
-        let evictable: usize = self
-            .textures
-            .iter()
-            .filter(|(p, _)| {
-                **p != path && !self.thumb_batch.iter().any(|(active, _)| active == *p)
-            })
-            .map(|(_, t)| t.size()[0] * t.size()[1] * 4)
-            .sum();
-        if used
-            .saturating_sub(old)
-            .saturating_sub(evictable)
-            .saturating_add(bytes)
-            > TEXTURE_BUDGET
-        {
-            return false;
+        if used.saturating_sub(old).saturating_add(bytes) > TEXTURE_BUDGET {
+            let evictable: usize = self
+                .textures
+                .iter()
+                .filter(|(p, _)| {
+                    **p != path && !self.thumb_batch.iter().any(|(active, _)| active == *p)
+                })
+                .map(|(_, t)| t.size()[0] * t.size()[1] * 4)
+                .sum();
+            if used
+                .saturating_sub(old)
+                .saturating_sub(evictable)
+                .saturating_add(bytes)
+                > TEXTURE_BUDGET
+            {
+                return false;
+            }
         }
         while used.saturating_sub(old).saturating_add(bytes) > TEXTURE_BUDGET {
             let victim = self
@@ -2236,8 +2246,11 @@ impl State {
         }
         // Mark the current viewport before admitting replies, so visible textures cannot
         // become victims when a grid/strip transition changes the active batch.
-        for (path, _) in self.thumb_batch.clone() {
-            self.touch_texture(&path);
+        for (path, _) in &self.thumb_batch {
+            if let Some(stamp) = self.texture_recency.get_mut(path) {
+                self.texture_clock = self.texture_clock.saturating_add(1);
+                *stamp = self.texture_clock;
+            }
         }
         self.poll_thumbnails(ctx);
         if changed {
