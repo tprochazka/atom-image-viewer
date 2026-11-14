@@ -1,5 +1,5 @@
 {
-  "status": "pending",
+  "status": "deployed",
   "source_commit": "dd00d5e",
   "automated_checks": {
     "pipeline": "passed",
@@ -23,6 +23,10 @@
   "native_gui": "not verified",
   "performance_benchmark": "not measured",
   "deployment": {
-    "build_package_installed_match": false
-  }
+    "build_package_installed_match": true,
+    "start_menu_verified": true,
+    "icon_resources_verified": true,
+    "verified_at": "2026-11-14T03:21:39.5071244+01:00"
+  },
+  "sha256": "8E4C68E55B5D567F353E472075A90B20C32DF1169834E243C3A2558C3E4F2F0F"
 }
