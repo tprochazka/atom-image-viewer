@@ -130,7 +130,7 @@ impl Default for Settings {
             transition_style: Default::default(),
             transition_ms: 250,
             reduce_motion: false,
-            thumbnail_fill: false,
+            thumbnail_fill: true,
             thumbnail_cache_auto: true,
             thumbnail_cache_mib: 256,
             glass_panels: true,
@@ -575,21 +575,21 @@ mod tests {
     }
 
     #[test]
-    fn thumbnail_fill_defaults_off_and_round_trips() {
+    fn thumbnail_fill_defaults_on_and_can_be_disabled() {
         use super::Settings;
-        assert!(!Settings::default().thumbnail_fill);
+        assert!(Settings::default().thumbnail_fill);
         assert!(
-            !serde_json::from_str::<Settings>(r#"{"ui_zoom":1.2}"#)
+            serde_json::from_str::<Settings>(r#"{"ui_zoom":1.2}"#)
                 .unwrap()
                 .thumbnail_fill
         );
         let settings = Settings {
-            thumbnail_fill: true,
+            thumbnail_fill: false,
             ..Default::default()
         };
         let json = serde_json::to_string(&settings).unwrap();
         assert!(
-            serde_json::from_str::<Settings>(&json)
+            !serde_json::from_str::<Settings>(&json)
                 .unwrap()
                 .thumbnail_fill
         );
