@@ -1598,6 +1598,51 @@ impl Viewer {
 mod shortcut_hint_tests {
     use super::*;
     #[test]
+    fn labeled_dock_stays_inside_narrow_window_in_one_row() {
+        for width in [760.0, 1280.0] {
+            let temp = tempfile::tempdir().unwrap();
+            let ctx = egui::Context::default();
+            let config = Settings {
+                bottom_action_labels: true,
+                ..Default::default()
+            };
+            let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
+            let media = media::Worker::start(policy.clone());
+            let mut app = Viewer::new_in_context(
+                ctx.clone(),
+                0,
+                String::new(),
+                None,
+                false,
+                config,
+                policy,
+                media,
+                temp.path().join("settings.json"),
+            );
+            let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 720.0));
+            for _ in 0..3 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(bounds),
+                        ..Default::default()
+                    },
+                    |ui| app.photo_dock(ui.ctx(), bounds),
+                );
+                output.textures_delta.clear();
+            }
+            let dock = app.dock_rect.unwrap();
+            assert!(
+                dock.left() >= bounds.left() && dock.right() <= bounds.right(),
+                "{dock:?}"
+            );
+            assert!(
+                dock.height() <= 64.0,
+                "dock must stay a single row: {dock:?}"
+            );
+        }
+    }
+
+    #[test]
     fn hover_edges_reveal_independent_panels_with_exit_grace() {
         let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
         let mut hover = HoverPanels::default();

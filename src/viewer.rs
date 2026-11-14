@@ -3785,6 +3785,29 @@ impl eframe::App for Viewer {
         );
         ui.painter().rect_filled(canvas_rect, 0, Color32::BLACK);
         let r = ui.allocate_rect(rect, egui::Sense::click_and_drag());
+        let wheel_eligible = r.hovered()
+            && self.photo.is_some()
+            && !self.gallery.expanded
+            && self.crop_session.is_none()
+            && self.dialog == Dialog::None
+            && !ctx.text_edit_focused()
+            && !egui::Popup::is_any_open(&ctx);
+        let horizontal_gesture = wheel_eligible
+            && ctx.input(|i| {
+                i.events.iter().any(|event| {
+                    matches!(event,
+                egui::Event::MouseWheel { delta, modifiers, .. }
+                    if delta.x.abs() > delta.y.abs() && !modifiers.any())
+                })
+            });
+        if let Some(direction) = crate::wheel_navigation::step(&ctx, wheel_eligible) {
+            self.navigate(i64::from(direction));
+        }
+        if horizontal_gesture {
+            // One gesture has one purpose; a diagonal horizontal swipe must not
+            // also zoom the new image through egui's precomputed smooth Y.
+            ctx.input_mut(|input| input.smooth_scroll_delta = Vec2::ZERO);
+        }
         if !self.gallery.expanded
             && self.crop_session.is_none()
             && self.dialog == Dialog::None
