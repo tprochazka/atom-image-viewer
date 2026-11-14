@@ -1,0 +1,56 @@
+{
+  "status": "deployed",
+  "source_commit": "13431332c41a58f3288a3222b85996d9afd2293d",
+  "sha256": "66BDA2B1DEF7D3F4AF7E5709AE6F3A45C7CFD310AD3C8336A8CBB593AB212777",
+  "automated_checks": {
+    "pipeline": "passed",
+    "rustfmt": "passed",
+    "strict_clippy": "passed",
+    "rust_passed": 325,
+    "rust_ignored": 21,
+    "python_passed": 15
+  },
+  "focused_checks": [
+    "legacy settings and round-trip compatibility",
+    "dynamic rebound and unassigned shortcut text",
+    "edge discovery persisted once and survives reload",
+    "rebound shortcut discovers controls; old H does not",
+    "real egui context menu hide persists preference",
+    "first photo and pending later photo load defer onboarding"
+  ],
+  "offscreen_gpu": {
+    "cases": 8,
+    "themes": [
+      "dark",
+      "light"
+    ],
+    "font_sizes": [
+      14,
+      24
+    ],
+    "modes": [
+      "introductory",
+      "manual"
+    ],
+    "viewport": [
+      760,
+      420
+    ],
+    "bounds_verified": true,
+    "renderer": "offscreen wgpu; not a native viewer performance measurement"
+  },
+  "deployment": {
+    "build_package_installed_match": true,
+    "start_menu_verified": true,
+    "icon_resources_verified": true,
+    "verified_at": "2026-11-15T00:04:40.7163026+01:00"
+  },
+  "native_gui": "physical window, keyboard and mouse interaction not newly observed",
+  "performance": "unmeasured; no new matched quiet-machine comparison",
+  "previous_executable_preserved": ".local/performance-reference/2026-11-14-control-hint-235139",
+  "screenshots": [
+    "visual/control-hint-2026-11-14/intro-dark.png",
+    "visual/control-hint-2026-11-14/intro-light-large-font.png",
+    "visual/control-hint-2026-11-14/manual-dark.png"
+  ]
+}
