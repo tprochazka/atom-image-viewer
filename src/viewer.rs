@@ -934,6 +934,46 @@ impl Viewer {
             Color32::from_white_alpha(alpha)
         }
     }
+    fn paint_pending_photo(&self, ui: &egui::Ui, viewport: egui::Rect) -> bool {
+        // A fast navigation must keep its outgoing frame continuous until the
+        // incoming texture is ready. Painting black here and then reusing this
+        // frame as the fade's old layer made it visibly disappear and return.
+        if !self.photo_in_flight
+            || !self
+                .loading_started
+                .is_some_and(|started| started.elapsed() < Duration::from_millis(150))
+        {
+            return false;
+        }
+        let Some(previous) = self
+            .pending_previous
+            .as_ref()
+            .filter(|p| self.allowed(&p.path))
+        else {
+            return false;
+        };
+        let rect = Self::photo_rect(
+            viewport,
+            previous.original,
+            ui.ctx().pixels_per_point(),
+            previous.fit,
+            previous.zoom,
+            previous.pan,
+        );
+        Self::paint_layer(
+            ui.painter(),
+            viewport,
+            &previous.texture,
+            rect,
+            1.0,
+            1.0,
+            0.0,
+            false,
+            false,
+        );
+        ui.ctx().request_repaint_after(Duration::from_millis(16));
+        true
+    }
     fn paint_rotation(&self, ui: &egui::Ui, viewport: egui::Rect) -> Option<bool> {
         let rotation = self.rotation.as_ref()?;
         let frame = &rotation.frame;
@@ -3866,6 +3906,9 @@ impl eframe::App for Viewer {
                     let _=std::fs::write(path,serde_json::json!({"first_drawable_ms":self.started.elapsed().as_secs_f64()*1000.0,"position":self.view.as_ref().map(|v|v.position),"total":self.view.as_ref().map(|v|v.total)}).to_string());
                 }
             }
+        } else if !self.gallery.expanded && self.paint_pending_photo(ui, photo_viewport) {
+            // A gallery pick explicitly clears this pending frame, so it still
+            // opens from black. Slow loads stop holding it after 150 ms.
         } else if !self.gallery.expanded
             && empty_canvas_state(self.content_requested, self.busy, self.photo_in_flight)
                 == EmptyCanvas::Loading
@@ -4414,7 +4457,7 @@ mod tests {
     }
 
     #[test]
-    fn different_photo_request_clears_canvas_until_ready() {
+    fn different_photo_request_detaches_current_decode_until_ready() {
         let (temp, mut viewer, commands, _) = quality_fixture();
         set_fixture_photo(&mut viewer, temp.path().join("old.jpg"));
         viewer.request(temp.path().join("new.jpg"), vec![]);
@@ -4430,6 +4473,44 @@ mod tests {
                 viewer.photo_in_flight
             ),
             EmptyCanvas::Loading
+        );
+    }
+
+    #[test]
+    fn quick_navigation_keeps_old_frame_continuous_but_slow_and_grid_loads_do_not() {
+        let (temp, mut viewer, commands, _) = quality_fixture();
+        set_fixture_photo(&mut viewer, temp.path().join("old.jpg"));
+        viewer.request(temp.path().join("new.jpg"), vec![]);
+        assert!(commands.try_recv().is_ok());
+        let ctx = viewer.ctx.clone();
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let paint = |viewer: &Viewer| {
+            let mut painted = false;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    ..Default::default()
+                },
+                |ui| painted = viewer.paint_pending_photo(ui, bounds),
+            );
+            output.textures_delta.clear();
+            painted
+        };
+        viewer.loading_started = Some(Instant::now());
+        assert!(
+            paint(&viewer),
+            "fast load holds the outgoing frame instead of flashing black"
+        );
+        viewer.loading_started = Some(Instant::now() - Duration::from_millis(200));
+        assert!(
+            !paint(&viewer),
+            "slow load must expose the black loading canvas"
+        );
+        viewer.clear();
+        viewer.request(temp.path().join("grid-pick.jpg"), vec![]);
+        assert!(
+            !paint(&viewer),
+            "a gallery pick must never expose a previous photo"
         );
     }
 
