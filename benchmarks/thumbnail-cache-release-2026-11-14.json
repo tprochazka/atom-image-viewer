@@ -1,6 +1,6 @@
 {
   "date": "2026-11-14",
-  "status": "checks_passed_building",
+  "status": "deployed",
   "application_code_commit": "c153c0e",
   "changes": [
     "Bounded 96 MiB thumbnail texture LRU retains recently visible grid and filmstrip entries",
@@ -33,6 +33,16 @@
     "No new external-file-change watcher was introduced; explicit refresh/open and existing mutation paths invalidate the cache"
   ],
   "deployment": {
-    "build_package_installed_match": false
-  }
+    "build_package_installed_match": true,
+    "verified_at": "2026-11-14T02:36:14.4882773+01:00",
+    "sha256": "1dae16036de9854e442034c1171dd11baf4ed6ee2c48d7400fb43bba216d33fe",
+    "executable_bytes": 17618432,
+    "icon_groups": 2,
+    "start_menu_shortcuts": 1,
+    "package_commit": "7ff562c137864c6a98cd3a139c4c06a69babac96",
+    "normal_viewer_closures": 0,
+    "settings_reset": false,
+    "viewer_restarted": false
+  },
+  "sha256": "1dae16036de9854e442034c1171dd11baf4ed6ee2c48d7400fb43bba216d33fe"
 }
