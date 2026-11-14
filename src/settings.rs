@@ -132,7 +132,7 @@ impl Default for Settings {
             thumbnail_cache_auto: true,
             thumbnail_cache_mib: 256,
             glass_panels: true,
-            auto_reveal_panels: false,
+            auto_reveal_panels: true,
             bottom_action_labels: false,
             move_folders: vec![],
             open_with_recent: vec![],
@@ -543,13 +543,13 @@ mod tests {
     fn panel_settings_default_for_legacy_and_round_trip() {
         let legacy: super::Settings = serde_json::from_str(r#"{"ui_zoom":1.2}"#).unwrap();
         assert!(legacy.glass_panels);
-        assert!(!legacy.auto_reveal_panels);
+        assert!(legacy.auto_reveal_panels);
         assert!(!legacy.bottom_action_labels);
         assert!(legacy.thumbnail_cache_auto);
         assert_eq!(legacy.thumbnail_cache_mib, 256);
         let settings = super::Settings {
             glass_panels: false,
-            auto_reveal_panels: true,
+            auto_reveal_panels: false,
             bottom_action_labels: true,
             thumbnail_cache_auto: false,
             thumbnail_cache_mib: 512,
@@ -558,7 +558,7 @@ mod tests {
         let restored: super::Settings =
             serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
         assert!(!restored.glass_panels);
-        assert!(restored.auto_reveal_panels);
+        assert!(!restored.auto_reveal_panels);
         assert!(restored.bottom_action_labels);
         assert!(!restored.thumbnail_cache_auto);
         assert_eq!(restored.thumbnail_cache_mib, 512);

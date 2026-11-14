@@ -92,6 +92,7 @@ pub enum Command {
         favorites: Vec<PathBuf>,
     },
     Mix {
+        fresh: bool,
         sources: Vec<SlideshowSource>,
         exif: bool,
         favorites: Vec<PathBuf>,
@@ -1318,6 +1319,7 @@ impl Worker {
                         _ => None,
                     };
                     let gallery_mix = gallery_target.is_some();
+                    let fresh_mix = matches!(&command, Command::Mix { fresh: true, .. });
                     let command_kind = match &command {
                         Command::StageDelete(..) => 0,
                         Command::UndoDelete(..) => 1,
@@ -1574,6 +1576,7 @@ impl Worker {
                                 session = Session::Index { root, db, pos };
                             }
                             Command::Mix {
+                                fresh: _,
                                 mut sources,
                                 exif,
                                 favorites,
@@ -1603,7 +1606,7 @@ impl Worker {
                                     scan_progress.store(n, Ordering::Relaxed);
                                     ctx.request_repaint();
                                 };
-                                if let Session::Mixed(mixed) = &mut session {
+                                if let Session::Mixed(mixed) = &mut session && !fresh_mix {
                                     mixed.update_configured(
                                         sources, exif, &favorites, &policy, &cancelled, progress,
                                     )?;
@@ -2115,6 +2118,7 @@ mod preview_tests {
             .send((
                 1,
                 Command::Mix {
+                    fresh: false,
                     sources,
                     exif: false,
                     favorites: vec![],

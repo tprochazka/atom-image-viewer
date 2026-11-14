@@ -33,6 +33,7 @@ fn shutdown_rollback_can_repair_the_active_index_before_library_exit() -> anyhow
     library.tx.send((
         1,
         library::Command::Mix {
+            fresh: false,
             sources: vec![SlideshowSource {
                 root: root.clone(),
                 ..Default::default()

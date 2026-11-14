@@ -9,6 +9,44 @@ struct WheelState {
     last_step: Option<f64>,
 }
 
+/// Use the native message only when the integration did not deliver a horizontal
+/// egui event in this pass. The original Windows message is always forwarded.
+pub(crate) fn add_native_fallback(
+    ctx: &egui::Context,
+    eligible: bool,
+    native: impl IntoIterator<Item = crate::media_keys::NativeHorizontalWheel>,
+) {
+    if !eligible {
+        return;
+    }
+    ctx.input_mut(|input| {
+        if input
+            .events
+            .iter()
+            .any(|event| matches!(event, Event::MouseWheel { delta, .. } if delta.x != 0.0))
+        {
+            return;
+        }
+        for wheel in native {
+            if wheel.delta == 0 {
+                continue;
+            }
+            let mut modifiers = input.modifiers;
+            modifiers.ctrl |= wheel.ctrl;
+            modifiers.shift |= wheel.shift;
+            input.events.push(Event::MouseWheel {
+                unit: MouseWheelUnit::Line,
+                // Matches winit's Windows WM_MOUSEHWHEEL sign convention.
+                delta: egui::vec2(-(wheel.delta as f32) / 120.0, 0.0),
+                modifiers,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+            });
+            crate::input_trace::record(format_args!("native wheel fallback delta={}", wheel.delta));
+        }
+    });
+}
+
 /// Converts raw, predominantly horizontal wheel input into at most one image step.
 /// Positive X moves content right, revealing the previous image; negative X reveals
 /// the next. Point deltas accumulate, while line/page events count as one tick.
@@ -160,5 +198,104 @@ mod tests {
         assert_eq!(result, None);
         assert_eq!(remaining, vec![ev.clone()]);
         assert_eq!(frame(&ctx, 1.3, vec![ev], true).0, None);
+    }
+
+    #[test]
+    fn native_fallback_deduplicates_and_respects_eligibility_and_modifiers() {
+        use crate::media_keys::NativeHorizontalWheel;
+        let ctx = egui::Context::default();
+        let native = |delta, ctrl, shift| NativeHorizontalWheel { delta, ctrl, shift };
+        let run = |time, events, eligible, wheel, modifiers| {
+            ctx.begin_pass(RawInput {
+                time: Some(time),
+                events,
+                ..Default::default()
+            });
+            ctx.input_mut(|input| input.modifiers = modifiers);
+            add_native_fallback(&ctx, eligible, [wheel]);
+            let result = step(&ctx, eligible);
+            let remaining = ctx.input(|input| input.events.clone());
+            let mut output = ctx.end_pass();
+            output.textures_delta.clear();
+            (result, remaining)
+        };
+        assert_eq!(
+            run(
+                1.0,
+                vec![],
+                true,
+                native(120, false, false),
+                Modifiers::NONE
+            )
+            .0,
+            Some(1)
+        );
+        assert_eq!(
+            frame(
+                &ctx,
+                1.05,
+                vec![wheel(MouseWheelUnit::Line, -1.0, 0.0, Modifiers::NONE)],
+                true,
+            )
+            .0,
+            None,
+            "a delayed egui copy inside the cooldown must not navigate again"
+        );
+        let (result, events) = run(
+            1.2,
+            vec![wheel(MouseWheelUnit::Line, -1.0, 0.0, Modifiers::NONE)],
+            true,
+            native(120, false, false),
+            Modifiers::NONE,
+        );
+        assert_eq!(result, Some(1));
+        assert_eq!(
+            events.len(),
+            1,
+            "native and egui events must not be duplicated"
+        );
+        assert_eq!(
+            run(
+                1.4,
+                vec![],
+                false,
+                native(120, false, false),
+                Modifiers::NONE
+            ),
+            (None, vec![])
+        );
+        assert_eq!(
+            run(
+                1.6,
+                vec![],
+                true,
+                native(-120, false, false),
+                Modifiers::NONE
+            )
+            .0,
+            Some(-1)
+        );
+        assert_eq!(
+            run(1.8, vec![], true, native(120, true, false), Modifiers::NONE).0,
+            None
+        );
+        assert_eq!(
+            run(2.0, vec![], true, native(120, false, true), Modifiers::NONE).0,
+            None
+        );
+        assert_eq!(
+            run(
+                2.2,
+                vec![],
+                true,
+                native(120, false, false),
+                Modifiers {
+                    alt: true,
+                    ..Modifiers::NONE
+                }
+            )
+            .0,
+            None
+        );
     }
 }

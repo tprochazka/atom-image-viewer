@@ -381,6 +381,7 @@ struct Viewer {
     ctx: egui::Context,
     hwnd: isize,
     media_keys: MediaKeys,
+    _window_chrome: crate::window_chrome::WindowChrome,
     generation: u64,
     photo_request: u64,
     photo_in_flight: bool,
@@ -411,6 +412,7 @@ struct Viewer {
     crop_notice: Option<String>,
     sidecar_notice: Option<(String, Instant)>,
     source_progress: Vec<SourceProgress>,
+    pending_shuffles: Vec<(PathBuf, u64)>,
     source_progress_token: u64,
     progress_dialog_open: bool,
     path: Option<PathBuf>,
@@ -599,6 +601,7 @@ impl Viewer {
                 let _s = crate::startup_profile::span("media_keys_install");
                 MediaKeys::install(hwnd, ctx.clone())
             },
+            _window_chrome: crate::window_chrome::WindowChrome::install(hwnd),
             generation: 0,
             photo_request: 0,
             photo_in_flight: false,
@@ -629,6 +632,7 @@ impl Viewer {
             crop_notice: None,
             sidecar_notice: None,
             source_progress: Vec::new(),
+            pending_shuffles: Vec::new(),
             source_progress_token: 0,
             progress_dialog_open: false,
             path: None,
@@ -2090,6 +2094,7 @@ impl Viewer {
                 self.status = "Vyberte alespoň jednu povolenou složku s nenulovou vahou".into();
             }
             self.command(Command::Mix {
+                fresh: false,
                 sources,
                 exif: self.include_exif,
                 favorites: self.config.favorites.clone(),
@@ -2112,6 +2117,7 @@ impl Viewer {
         self.slideshow_at = Instant::now();
         self.status = "Otevírání indexů…".into();
         self.command(Command::Mix {
+            fresh: true,
             sources,
             exif: self.include_exif,
             favorites: self.config.favorites.clone(),
@@ -2146,6 +2152,7 @@ impl Viewer {
     fn source_order(&mut self, source: SlideshowSource, reshuffle: bool) {
         if self.allowed(&source.root) {
             self.slideshow_at = Instant::now();
+            let root = source.root.clone();
             self.command(Command::SourceOrder {
                 root: source.root,
                 order: source.order,
@@ -2154,6 +2161,9 @@ impl Viewer {
                 exif: self.include_exif,
                 favorites: self.config.favorites.clone(),
             });
+            if reshuffle && self.busy {
+                self.pending_shuffles.push((root, self.generation));
+            }
             self.refresh_source_progress();
         }
     }
@@ -2190,6 +2200,13 @@ impl Viewer {
     fn reset_source_position(&mut self, root: PathBuf) {
         if self.allowed(&root) {
             self.slideshow_at = Instant::now();
+            if self.ui_collection == crate::gallery::Context::Slideshow {
+                self.playing = false;
+                self.collection_active = false;
+                self.gallery.context = crate::gallery::Context::Slideshow;
+                self.grid_seed = None;
+                self.playback_request = None;
+            }
             self.command(Command::ResetSource(root));
             self.refresh_source_progress();
         }
@@ -2854,6 +2871,7 @@ impl Viewer {
             }
         }
         while let Ok(r) = self.library.rx.try_recv() {
+            self.pending_shuffles.retain(|(_, id)| *id != r.id);
             if r.id != self.generation {
                 continue;
             }
@@ -3267,6 +3285,13 @@ impl Viewer {
         if panels::capture_shortcut_input(ctx, &self.config) {
             return;
         }
+        // The two side panels close before the viewer, even while their text fields have focus.
+        if matches!(self.dialog, Dialog::Settings | Dialog::Slideshow)
+            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.dialog = Dialog::None;
+            return;
+        }
         // Text entry (including shortcut search) owns keys while focused. A user
         // may have rebound even a global action to an ordinary typing key.
         if ctx.text_edit_focused() {
@@ -3290,7 +3315,9 @@ impl Viewer {
             self.set_fullscreen(ctx, !self.config.fullscreen);
         }
         if key!(Close) {
-            if self.gallery.has_open_folder_tree() && self.crop_session.is_none() {
+            if matches!(self.dialog, Dialog::Settings | Dialog::Slideshow) {
+                self.dialog = Dialog::None;
+            } else if self.gallery.has_open_folder_tree() && self.crop_session.is_none() {
                 self.gallery.close_folder_tree();
             } else {
                 self.save();
@@ -3333,6 +3360,16 @@ impl Viewer {
             }
             return;
         }
+        // Gallery switches modes even if a header control owns keyboard focus.
+        if matches!(self.dialog, Dialog::None | Dialog::Slideshow) && key!(Gallery) {
+            if self.gallery.expanded {
+                self.cancel_grid_selection();
+                self.gallery.expanded = false;
+            } else {
+                self.gallery_expand();
+            }
+            return;
+        }
         if !matches!(self.dialog, Dialog::None | Dialog::Slideshow)
             || ctx.text_edit_focused()
             || self.ui_keyboard_focus
@@ -3343,15 +3380,6 @@ impl Viewer {
         }
         if key!(SlideshowSettings) {
             self.dialog = Dialog::Slideshow;
-            return;
-        }
-        if key!(Gallery) {
-            if self.gallery.expanded {
-                self.cancel_grid_selection();
-                self.gallery.expanded = false;
-            } else {
-                self.gallery_expand();
-            }
             return;
         }
         if self.gallery.expanded {
@@ -3857,19 +3885,36 @@ impl eframe::App for Viewer {
             self.config.glass_panels
                 && glass_allowed.is_some()
                 && self.first_drawn
-                && self.any_controls_visible()
+                && self.controls_painting()
                 && !self.gallery.expanded
                 && self.transition.is_none(),
         );
         ui.painter().rect_filled(canvas_rect, 0, Color32::BLACK);
         let r = ui.allocate_rect(rect, egui::Sense::click_and_drag());
+        let text_focused = ctx.text_edit_focused();
+        let popup_open = egui::Popup::is_any_open(&ctx);
         let wheel_eligible = r.hovered()
             && self.photo.is_some()
             && !self.gallery.expanded
             && self.crop_session.is_none()
             && self.dialog == Dialog::None
-            && !ctx.text_edit_focused()
-            && !egui::Popup::is_any_open(&ctx);
+            && !text_focused
+            && !popup_open;
+        let native_wheel = std::iter::from_fn(|| self.media_keys.poll_wheel()).collect::<Vec<_>>();
+        crate::wheel_navigation::add_native_fallback(&ctx, wheel_eligible, native_wheel);
+        ctx.input(|input| {
+            for event in &input.events {
+                if let egui::Event::MouseWheel { unit, delta, modifiers, .. } = event {
+                    crate::input_trace::record(format_args!(
+                        "egui wheel unit={unit:?} x={} y={} modifiers={modifiers:?} hovered={} contains_pointer={} photo={} expanded={} crop={} dialog_none={} text_focus={} popup={} eligible={} view_total={}",
+                        delta.x, delta.y, r.hovered(), r.contains_pointer(), self.photo.is_some(),
+                        self.gallery.expanded, self.crop_session.is_some(), self.dialog == Dialog::None,
+                        text_focused, popup_open, wheel_eligible,
+                        self.view.as_ref().map_or(0, |view| view.total),
+                    ));
+                }
+            }
+        });
         let horizontal_gesture = wheel_eligible
             && ctx.input(|i| {
                 i.events.iter().any(|event| {
@@ -3879,6 +3924,7 @@ impl eframe::App for Viewer {
                 })
             });
         if let Some(direction) = crate::wheel_navigation::step(&ctx, wheel_eligible) {
+            crate::input_trace::record(format_args!("wheel navigation direction={direction}"));
             self.navigate(i64::from(direction));
         }
         if horizontal_gesture {
@@ -3994,6 +4040,44 @@ impl eframe::App for Viewer {
                 Color32::from_gray(100),
             );
         }
+        if self.gallery.expanded
+            && self.gallery_dirty
+            && self.busy
+            && self.gallery.context != crate::gallery::Context::Folder
+        {
+            let started = *self.loading_started.get_or_insert_with(Instant::now);
+            let top = canvas_rect.top()
+                + if self.config.fullscreen {
+                    68.0
+                } else {
+                    chrome::HEADER
+                };
+            let mut center_x = canvas_rect.center().x;
+            if matches!(self.dialog, Dialog::Settings | Dialog::Slideshow) {
+                let width = (if self.dialog == Dialog::Settings {
+                    700.0_f32
+                } else {
+                    650.0_f32
+                })
+                .min((canvas_rect.width() - 16.0).max(1.0));
+                let expected_left = canvas_rect.right() - width - 8.0;
+                let panel_left = ctx
+                    .memory(|memory| memory.area_rect(egui::Id::unique("viewer-side-panel")))
+                    .filter(|panel| (panel.left() - expected_left).abs() < 1.0)
+                    .map_or(expected_left, |panel| panel.left());
+                let uncovered = panel_left - canvas_rect.left();
+                if panel_left <= center_x && uncovered >= 120.0 {
+                    center_x = canvas_rect.left() + uncovered * 0.5;
+                }
+            }
+            let center = egui::pos2(center_x, (top + canvas_rect.bottom()) * 0.5);
+            crate::loading_indicator::paint(
+                ui,
+                center,
+                started.elapsed(),
+                self.config.reduce_motion,
+            );
+        }
         if !self.busy && !self.photo_in_flight {
             self.loading_started = None;
         }
@@ -4037,9 +4121,10 @@ impl eframe::App for Viewer {
                     });
                 });
         }
-        if self.crop_session.is_none() && self.any_controls_visible() {
+        if self.crop_session.is_none() && self.controls_painting() {
             self.toolbar(&ctx, canvas_rect, snackbar)
         } else if self.crop_session.is_none()
+            && !self.config.auto_reveal_panels
             && (self.dialog != Dialog::None || self.restore_button_ready(&ctx))
         {
             if !self.restore_marked {
@@ -4060,19 +4145,21 @@ impl eframe::App for Viewer {
                     ],
                 )
                 .show(&ctx, |ui| {
-                    if ui.small_button("Ovládání · H").clicked() {
+                    ui.spacing_mut().button_padding = egui::vec2(3.0, 3.0);
+                    ui.spacing_mut().interact_size.y = 0.0;
+                    if ui.button(RichText::new("Ovládání · H").small()).clicked() {
                         self.overlay = true;
                     }
                 });
         }
         if !self.config.fullscreen
-            && !self.any_controls_visible()
+            && !self.controls_painting()
             && !self.gallery.expanded
             && self.dialog == Dialog::None
         {
             self.native_header(&ctx, canvas_rect, false);
         }
-        if self.bottom_controls_visible()
+        if self.bottom_controls_alpha() > 0.0
             && self.crop_session.is_none()
             && matches!(
                 self.dialog,
@@ -4095,6 +4182,8 @@ impl eframe::App for Viewer {
             let previous_grid_origin = self.gallery.virtual_origin();
             self.gallery
                 .set_favorite_folders(self.config.favorite_folders.clone());
+            self.gallery
+                .set_chrome_opacity(self.bottom_controls_alpha());
             let (item, context) = self.gallery.show(
                 &ctx,
                 &self.policy,
@@ -4495,6 +4584,84 @@ mod tests {
     }
 
     #[test]
+    fn gallery_shortcut_reclaims_focus_after_header_navigation() {
+        let (_temp, mut app, _, _) = quality_fixture();
+        let ctx = app.ctx.clone();
+        let paths = Arc::new(vec![PathBuf::from("a.jpg"), PathBuf::from("b.jpg")]);
+        app.path = Some(paths[0].clone());
+        app.gallery.context = crate::gallery::Context::Favorites;
+        app.gallery.sync_policy(&app.policy);
+        app.gallery
+            .set_source(crate::gallery::Source::Favorites(paths));
+        let frame = |app: &mut Viewer, key: Option<egui::Key>, focus_header: bool| {
+            let events = key
+                .map(|key| {
+                    [true, false]
+                        .into_iter()
+                        .map(|pressed| egui::Event::Key {
+                            key,
+                            physical_key: None,
+                            pressed,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1024.0, 768.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let header = ui.button("Header");
+                    if focus_header {
+                        header.request_focus();
+                    }
+                    app.update_hover_panels(ui.ctx(), ui.ctx().content_rect());
+                    app.keyboard(ui.ctx());
+                    app.gallery.show(
+                        ui.ctx(),
+                        &app.policy,
+                        app.path.clone(),
+                        true,
+                        false,
+                        ui.ctx().content_rect(),
+                        false,
+                    );
+                },
+            );
+            output.textures_delta.clear();
+        };
+        frame(&mut app, Some(egui::Key::Tab), true);
+        assert!(app.ui_keyboard_focus);
+        frame(&mut app, Some(egui::Key::G), false);
+        assert!(
+            app.gallery.expanded,
+            "G should open the gallery from header focus"
+        );
+        for _ in 0..3 {
+            frame(&mut app, None, false);
+        }
+        assert!(app.gallery.has_item_focus());
+        frame(&mut app, Some(egui::Key::ArrowRight), false);
+        assert_eq!(app.gallery.selection, Some(1));
+        frame(&mut app, Some(egui::Key::G), false);
+        assert!(!app.gallery.expanded);
+        frame(&mut app, Some(egui::Key::G), false);
+        for _ in 0..3 {
+            frame(&mut app, None, false);
+        }
+        assert!(app.gallery.expanded && app.gallery.has_item_focus());
+        frame(&mut app, Some(egui::Key::ArrowRight), false);
+        assert_eq!(app.gallery.selection, Some(1));
+    }
+
+    #[test]
     fn gallery_reopening_reuses_folder_snapshot_until_root_or_policy_changes() {
         let (temp, mut viewer, _, _) = quality_fixture();
         let root = temp.path().to_path_buf();
@@ -4702,6 +4869,158 @@ mod tests {
         assert_eq!(viewer.status, "quality failed");
         viewer.request_high_quality_if_needed();
         assert!(commands.try_recv().is_err());
+    }
+
+    #[test]
+    fn shuffle_status_tracks_each_reply_even_if_stale_or_failed() {
+        let temp = tempfile::tempdir().unwrap();
+        let policy = Arc::new(RwLock::new(privacy::PrivacySnapshot {
+            folders: vec![],
+            unlocked: false,
+        }));
+        let media = media::Worker::start(policy.clone());
+        let mut viewer = Viewer::new_in_context(
+            egui::Context::default(),
+            0,
+            String::new(),
+            None,
+            false,
+            Settings::default(),
+            policy,
+            media,
+            temp.path().join("settings.json"),
+        );
+        let (tx, commands) = std::sync::mpsc::channel();
+        let original_tx = std::mem::replace(&mut viewer.library.tx, tx);
+        let (replies_tx, replies) = std::sync::mpsc::channel();
+        let original_rx = std::mem::replace(&mut viewer.library.rx, replies);
+        let source = SlideshowSource {
+            root: temp.path().to_path_buf(),
+            order: SlideshowOrder::Random,
+            ..Default::default()
+        };
+        viewer.source_order(source.clone(), true);
+        let first = viewer.generation;
+        viewer.source_order(source, true);
+        let second = viewer.generation;
+        assert_eq!(viewer.pending_shuffles.len(), 2);
+        replies_tx
+            .send(crate::library::Reply {
+                id: first,
+                result: Ok(crate::library::View {
+                    playback_warning: None,
+                    source_progress: vec![],
+                    path: None,
+                    next: vec![],
+                    total: 0,
+                    collection_total: None,
+                    position: 0,
+                    root: PathBuf::new(),
+                    catalog: false,
+                    mixed: false,
+                }),
+            })
+            .unwrap();
+        viewer.drain();
+        assert_eq!(
+            viewer.pending_shuffles,
+            vec![(temp.path().to_path_buf(), second)]
+        );
+        replies_tx
+            .send(crate::library::Reply {
+                id: second,
+                result: Err("failed".into()),
+            })
+            .unwrap();
+        viewer.drain();
+        assert!(viewer.pending_shuffles.is_empty());
+        assert_eq!(viewer.status, "failed");
+        viewer.library.tx = original_tx;
+        viewer.library.rx = original_rx;
+        drop(commands);
+    }
+
+    #[test]
+    fn resetting_active_mixed_slideshow_rebuilds_prepared_gallery_and_restarts() {
+        let temp = tempfile::tempdir().unwrap();
+        let roots: Vec<_> = ["a", "b"]
+            .into_iter()
+            .map(|name| {
+                let root = temp.path().join(name);
+                std::fs::create_dir(&root).unwrap();
+                for i in 0..3 {
+                    std::fs::write(root.join(format!("{i}.jpg")), b"x").unwrap();
+                }
+                root.canonicalize().unwrap()
+            })
+            .collect();
+        let policy = Arc::new(RwLock::new(privacy::PrivacySnapshot {
+            folders: vec![],
+            unlocked: false,
+        }));
+        let media = media::Worker::start(policy.clone());
+        let settings = Settings {
+            slideshow_sources: roots
+                .iter()
+                .map(|root| SlideshowSource {
+                    root: root.clone(),
+                    weight: 1,
+                    ..Default::default()
+                })
+                .collect(),
+            ..Settings::default()
+        };
+        let mut viewer = Viewer::new_in_context(
+            egui::Context::default(),
+            0,
+            String::new(),
+            None,
+            false,
+            settings,
+            policy.clone(),
+            media,
+            temp.path().join("settings.json"),
+        );
+        let wait = |viewer: &mut Viewer| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while viewer.busy && Instant::now() < deadline {
+                viewer.drain();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(!viewer.busy, "library command timed out");
+        };
+        viewer.open_mixed();
+        wait(&mut viewer);
+        assert!(viewer.collection_active && viewer.view.as_ref().is_some_and(|v| v.mixed));
+        viewer.command(Command::Step(1));
+        wait(&mut viewer);
+        viewer.ui_collection = crate::gallery::Context::Slideshow;
+        viewer.gallery.context = crate::gallery::Context::Playback;
+        viewer.gallery.expanded = true;
+        viewer.playing = true;
+        let old_photo = viewer.view.as_ref().unwrap().path.clone();
+        for root in &roots {
+            viewer.reset_source_position(root.clone());
+            wait(&mut viewer);
+            assert_eq!(viewer.view.as_ref().unwrap().path, old_photo);
+        }
+        assert!(!viewer.collection_active && !viewer.playing);
+        assert!(matches!(
+            viewer.gallery.context,
+            crate::gallery::Context::Slideshow
+        ));
+        assert!(matches!(
+            viewer.gallery.source,
+            Some(crate::gallery::Source::Prepared(_))
+        ));
+        let prepared =
+            crate::slideshow::MixedSlideshow::prepare(viewer.mix_sources(), &policy).unwrap();
+        let first = prepared.preview(0, 0, &policy).unwrap().photos[0]
+            .path
+            .clone();
+        viewer.start_selected_slideshow();
+        wait(&mut viewer);
+        assert_eq!(viewer.view.as_ref().unwrap().path.as_ref(), Some(&first));
     }
 
     #[test]
@@ -4918,6 +5237,53 @@ mod tests {
             );
             out.textures_delta.clear();
         };
+        for panel in [Dialog::Settings, Dialog::Slideshow] {
+            app.dialog = panel;
+            let mut text = String::new();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events: vec![egui::Event::Key {
+                        key: egui::Key::X,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.text_edit_singleline(&mut text).request_focus();
+                    assert!(ui.ctx().text_edit_focused());
+                    app.keyboard(ui.ctx());
+                },
+            );
+            output.textures_delta.clear();
+            assert!(app.dialog == panel);
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events: vec![egui::Event::Key {
+                        key: egui::Key::Escape,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.text_edit_singleline(&mut text).request_focus();
+                    app.keyboard(ui.ctx());
+                },
+            );
+            output.textures_delta.clear();
+            assert!(app.dialog == Dialog::None);
+            ctx.memory_mut(|memory| memory.surrender_focus(memory.focused().unwrap()));
+        }
+        for panel in [Dialog::Settings, Dialog::Slideshow] {
+            app.dialog = panel;
+            press(&mut app, egui::Key::Escape, egui::Modifiers::NONE);
+            assert!(app.dialog == Dialog::None);
+        }
         press(&mut app, egui::Key::F4, egui::Modifiers::NONE);
         assert!(app.gallery.expanded && app.gallery.has_open_folder_tree());
         press(&mut app, egui::Key::F4, egui::Modifiers::NONE);

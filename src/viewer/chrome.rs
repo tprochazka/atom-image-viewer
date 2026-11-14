@@ -8,6 +8,8 @@ pub(super) struct HoverPanels {
     bottom: bool,
     top_until: f64,
     bottom_until: f64,
+    top_alpha: f32,
+    bottom_alpha: f32,
 }
 
 impl HoverPanels {
@@ -650,29 +652,55 @@ impl Viewer {
             self.ui_keyboard_focus = true;
         }
         if !self.config.auto_reveal_panels || self.crop_session.is_some() {
-            self.hover_panels = HoverPanels::default();
-            return;
-        }
-        let focused = ctx.text_edit_focused()
-            || self.ui_keyboard_focus && ctx.memory(|m| m.focused().is_some());
-        let over_dock = ctx.input(|i| {
-            i.pointer
-                .hover_pos()
-                .is_some_and(|p| self.dock_rect.is_some_and(|r| r.contains(p)))
-        });
-        let now = ctx.input(|i| i.time);
-        self.hover_panels.update(
-            rect,
-            ctx.input(|i| i.pointer.hover_pos()),
-            over_dock && self.hover_panels.bottom,
-            focused || egui::Popup::is_any_open(ctx),
-            now,
-        );
-        for deadline in [self.hover_panels.top_until, self.hover_panels.bottom_until] {
-            if deadline > now {
-                ctx.request_repaint_after(Duration::from_secs_f64(deadline - now));
+            self.hover_panels.top = false;
+            self.hover_panels.bottom = false;
+            self.hover_panels.top_until = 0.0;
+            self.hover_panels.bottom_until = 0.0;
+        } else {
+            let focused = ctx.text_edit_focused()
+                || self.ui_keyboard_focus && ctx.memory(|m| m.focused().is_some());
+            let over_dock = ctx.input(|i| {
+                i.pointer
+                    .hover_pos()
+                    .is_some_and(|p| self.dock_rect.is_some_and(|r| r.contains(p)))
+            });
+            let now = ctx.input(|i| i.time);
+            self.hover_panels.update(
+                rect,
+                ctx.input(|i| i.pointer.hover_pos()),
+                over_dock && self.hover_panels.bottom,
+                focused || egui::Popup::is_any_open(ctx),
+                now,
+            );
+            for deadline in [self.hover_panels.top_until, self.hover_panels.bottom_until] {
+                if deadline > now {
+                    ctx.request_repaint_after(Duration::from_secs_f64(deadline - now));
+                }
             }
         }
+        let duration = if self.config.reduce_motion {
+            0.0
+        } else {
+            ctx.global_style().animation_time
+        };
+        self.hover_panels.top_alpha = ctx.animate_value_with_time(
+            egui::Id::unique("top-controls-opacity"),
+            if self.top_controls_visible() {
+                1.0
+            } else {
+                0.0
+            },
+            duration,
+        );
+        self.hover_panels.bottom_alpha = ctx.animate_value_with_time(
+            egui::Id::unique("bottom-controls-opacity"),
+            if self.bottom_controls_visible() {
+                1.0
+            } else {
+                0.0
+            },
+            duration,
+        );
     }
     pub(super) fn top_controls_visible(&self) -> bool {
         self.overlay
@@ -688,6 +716,15 @@ impl Viewer {
     }
     pub(super) fn any_controls_visible(&self) -> bool {
         self.top_controls_visible() || self.bottom_controls_visible()
+    }
+    pub(super) fn top_controls_alpha(&self) -> f32 {
+        self.hover_panels.top_alpha
+    }
+    pub(super) fn bottom_controls_alpha(&self) -> f32 {
+        self.hover_panels.bottom_alpha
+    }
+    pub(super) fn controls_painting(&self) -> bool {
+        self.top_controls_alpha() > 0.0 || self.bottom_controls_alpha() > 0.0
     }
     pub(super) fn native_header(&mut self, ctx: &egui::Context, rect: egui::Rect, controls: bool) {
         if self.config.fullscreen && !controls {
@@ -710,10 +747,13 @@ impl Viewer {
                 HEADER,
             ),
         );
+        let alpha = if full { self.top_controls_alpha() } else { 1.0 };
         egui::Area::new(egui::Id::unique("native-header"))
+            .fade_in(false)
             .order(egui::Order::Foreground)
             .fixed_pos(header.min)
             .show(ctx, |ui| {
+                ui.multiply_opacity(alpha);
                 ui.set_min_size(header.size());
                 ui.set_max_size(header.size());
                 self.glass_background(ui, header);
@@ -749,6 +789,23 @@ impl Viewer {
                                         );
                                         ui.add_space(8.0);
                                     }
+                                    #[cfg(test)]
+                                    ctx.data_mut(|data| {
+                                        data.insert_temp(
+                                            egui::Id::unique("test-header-title-opacity"),
+                                            ui.opacity(),
+                                        )
+                                    });
+                                    if !full {
+                                        ui.multiply_opacity(self.top_controls_alpha());
+                                    }
+                                    #[cfg(test)]
+                                    ctx.data_mut(|data| {
+                                        data.insert_temp(
+                                            egui::Id::unique("test-header-controls-opacity"),
+                                            ui.opacity(),
+                                        )
+                                    });
                                     if controls {
                                         let compact = header.width() < 820.0;
                                         let group = egui::Frame::new()
@@ -1015,9 +1072,9 @@ impl Viewer {
         rect: egui::Rect,
         snackbar: Option<egui::Rect>,
     ) {
-        self.native_header(ctx, rect, self.top_controls_visible());
+        self.native_header(ctx, rect, self.top_controls_alpha() > 0.0);
         if !self.gallery.expanded {
-            if self.top_controls_visible()
+            if self.top_controls_alpha() > 0.0
                 && let Some(path) = self.displayed_path.clone().filter(|p| self.allowed(p))
             {
                 let max_text_width = ((rect.width() * 0.55).max(160.0) - 20.0).max(1.0);
@@ -1060,12 +1117,15 @@ impl Viewer {
                         76.0
                     };
                 let y = snackbar.map_or(base_y, |n| (n.bottom() + 10.0).max(base_y));
+                let alpha = self.top_controls_alpha();
                 let metadata = egui::Area::new(egui::Id::unique("photo-full-path"))
+                    .fade_in(false)
                     .order(egui::Order::Middle)
                     .interactable(false)
                     .pivot(egui::Align2::RIGHT_TOP)
                     .fixed_pos(egui::pos2(rect.right() - 18.0, y))
                     .show(ctx, |ui| {
+                        ui.multiply_opacity(alpha);
                         ui.set_max_width(metadata_width);
                         egui::Frame::new()
                             .fill(if self.config.glass_panels {
@@ -1106,13 +1166,15 @@ impl Viewer {
                     )
                 });
             }
-            if self.bottom_controls_visible() {
+            if self.bottom_controls_alpha() > 0.0 {
                 self.photo_dock(ctx, rect);
             }
         }
     }
     fn photo_dock(&mut self, ctx: &egui::Context, rect: egui::Rect) {
+        let alpha = self.bottom_controls_alpha();
         let dock = egui::Area::new(egui::Id::unique("photo-dock"))
+            .fade_in(false)
             .order(egui::Order::Foreground)
             .pivot(egui::Align2::CENTER_BOTTOM)
             .fixed_pos(egui::pos2(
@@ -1120,6 +1182,7 @@ impl Viewer {
                 rect.bottom() - crate::gallery::STRIP_HEIGHT - 5.0,
             ))
             .show(ctx, |ui| {
+                ui.multiply_opacity(alpha);
                 egui::Frame::new()
                     .fill(if self.config.glass_panels {
                         crate::theme::glass_tint(ui.ctx())
@@ -1671,6 +1734,94 @@ mod shortcut_hint_tests {
         );
         hover.update(rect, None, false, false, 6.0);
         assert!(!hover.top && !hover.bottom);
+    }
+
+    #[test]
+    fn window_header_fades_controls_but_not_title_or_caption() {
+        let temp = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let config = Settings::default();
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
+        let media = media::Worker::start(policy.clone());
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            String::new(),
+            None,
+            false,
+            config,
+            policy,
+            media,
+            temp.path().join("settings.json"),
+        );
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
+        app.hover_panels.top_alpha = 0.5;
+        for full in [false, true] {
+            app.config.fullscreen = full;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    ..Default::default()
+                },
+                |ui| app.native_header(ui.ctx(), rect, true),
+            );
+            output.textures_delta.clear();
+            let (title, controls) = ctx.data_mut(|data| {
+                (
+                    data.get_temp::<f32>(egui::Id::unique("test-header-title-opacity"))
+                        .unwrap(),
+                    data.get_temp::<f32>(egui::Id::unique("test-header-controls-opacity"))
+                        .unwrap(),
+                )
+            });
+            assert!(title > 0.0);
+            assert_eq!(controls, title * if full { 1.0 } else { 0.5 });
+        }
+    }
+
+    #[test]
+    fn hover_panels_fade_in_and_out_without_disappearing_immediately() {
+        let temp = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let config = Settings::default();
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
+        let media = media::Worker::start(policy.clone());
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            String::new(),
+            None,
+            false,
+            config,
+            policy,
+            media,
+            temp.path().join("settings.json"),
+        );
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
+        let mut run = |time, position| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    time: Some(time),
+                    events: vec![egui::Event::PointerMoved(position)],
+                    ..Default::default()
+                },
+                |ui| app.update_hover_panels(ui.ctx(), rect),
+            );
+            output.textures_delta.clear();
+            app.top_controls_alpha()
+        };
+        let middle = egui::pos2(500.0, 350.0);
+        let edge = egui::pos2(500.0, 12.0);
+        assert_eq!(run(1.0, middle), 0.0);
+        let _ = run(2.0, edge);
+        let appearing = run(2.05, edge);
+        assert!(appearing > 0.0 && appearing < 1.0);
+        assert_eq!(run(2.5, edge), 1.0);
+        let _ = run(3.2, middle);
+        let fading = run(3.25, middle);
+        assert!(fading > 0.0 && fading < 1.0);
+        assert_eq!(run(3.7, middle), 0.0);
     }
 
     #[test]

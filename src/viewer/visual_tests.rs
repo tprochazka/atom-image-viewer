@@ -5,6 +5,76 @@ use eframe::egui_wgpu::{
 use std::time::Duration;
 
 #[test]
+#[ignore = "offscreen GPU snapshot of pending shuffle card and unobscured gallery progress"]
+fn render_pending_shuffle_offscreen() {
+    let out = PathBuf::from(".local/panel-navigation-shuffle");
+    std::fs::create_dir_all(&out).unwrap();
+    let mut config = WgpuConfiguration::default();
+    let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup else {
+        unreachable!()
+    };
+    setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    let WgpuSetup::CreateNew(copy) = config.wgpu_setup.clone() else {
+        unreachable!()
+    };
+    let instance = wgpu::Instance::new(copy.instance_descriptor);
+    let renderer = pollster::block_on(RenderState::create(
+        &config,
+        &instance,
+        None,
+        RendererOptions::default(),
+    ))
+    .unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let root = PathBuf::from(r"C:\Synthetic\Photos\Krajina");
+    let settings = Settings {
+        fullscreen: true,
+        glass_panels: false,
+        reduce_motion: true,
+        slideshow_sources: vec![crate::settings::SlideshowSource {
+            root: root.clone(),
+            order: SlideshowOrder::Random,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let ctx = egui::Context::default();
+    let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
+    let media = media::Worker::start(policy.clone());
+    let mut app = Viewer::new_in_context(
+        ctx.clone(),
+        0,
+        "Offscreen".into(),
+        None,
+        false,
+        settings,
+        policy,
+        media,
+        temp.path().join("settings.json"),
+    );
+    app.dialog = Dialog::Slideshow;
+    app.overlay = true;
+    app.busy = true;
+    app.content_requested = true;
+    app.gallery_dirty = true;
+    app.gallery.context = crate::gallery::Context::Slideshow;
+    app.gallery.expanded = true;
+    app.pending_shuffles.push((root, 99));
+    app.loading_started = Some(Instant::now() - Duration::from_secs(1));
+    let mut frame = eframe::Frame::_new_kittest();
+    render_visual_frame(
+        &ctx,
+        &renderer,
+        1280,
+        900,
+        &out.join("pending-shuffle.png"),
+        |_ctx, ui| {
+            eframe::App::ui(&mut app, ui, &mut frame);
+        },
+    );
+}
+
+#[test]
 #[ignore = "offscreen GPU preview of checkbox styling and nonlinear glow at three card sizes"]
 fn render_checkbox_and_nonlinear_glow_preview() {
     let out = PathBuf::from(".local/nonlinear-glow-preview");
@@ -648,6 +718,8 @@ fn render_header_and_folder_tree_offscreen() {
                         Color32::WHITE,
                     );
                 }
+                app.overlay = true;
+                app.update_hover_panels(ctx, rect);
                 app.native_header(ctx, rect, true);
                 if mode == "folders" {
                     tree.show(
@@ -895,6 +967,8 @@ fn render_gallery_with_drawer_offscreen() {
         render_visual_frame(&ctx, &renderer, 1280, 700, &out.join(name), |ctx, _ui| {
             let rect = ctx.content_rect();
             app.photo_viewport = rect;
+            app.overlay = true;
+            app.update_hover_panels(ctx, rect);
             app.native_header(ctx, rect, true);
             let bounds = egui::Rect::from_min_max(rect.min + egui::vec2(0.0, 68.0), rect.max);
             app.gallery.show(

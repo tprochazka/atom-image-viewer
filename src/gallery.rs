@@ -8,7 +8,8 @@ use std::{
 pub const PAGE_SIZE: u64 = 128;
 pub const MAX_PAGES: u64 = 8;
 pub const STRIP_HEIGHT: f32 = 120.0;
-const GRID_PADDING: f32 = 22.0;
+const GRID_PADDING: f32 = 10.0;
+const GRID_HEADER_HEIGHT: f32 = 30.0;
 const MAX_VISIBLE_THUMBNAILS: usize = 512;
 const TEXTURE_BUDGET: usize = 96 * 1024 * 1024;
 const CACHE_ADAPTER_ID: &str = "thumbnail-cache-adapter";
@@ -575,6 +576,7 @@ pub struct State {
     failed_thumbnails: std::collections::HashSet<PathBuf>,
     was_expanded: bool,
     grid_opened: Option<std::time::Instant>,
+    chrome_opacity: f32,
     texture_sizes: std::collections::HashMap<PathBuf, u32>,
     texture_arrivals: std::collections::HashMap<PathBuf, std::time::Instant>,
     texture_recency: std::collections::HashMap<PathBuf, u64>,
@@ -607,6 +609,7 @@ pub struct State {
     strip_id: Option<egui::Id>,
     strip_hovered: bool,
     strip_shift: i64,
+    strip_snap: bool,
 }
 #[cfg(test)]
 impl State {
@@ -725,6 +728,7 @@ impl Default for State {
             failed_thumbnails: Default::default(),
             was_expanded: false,
             grid_opened: None,
+            chrome_opacity: 1.0,
             texture_sizes: Default::default(),
             texture_arrivals: Default::default(),
             texture_recency: Default::default(),
@@ -757,6 +761,7 @@ impl Default for State {
             strip_id: None,
             strip_hovered: false,
             strip_shift: 0,
+            strip_snap: false,
         }
     }
 }
@@ -799,6 +804,7 @@ impl State {
         self.strip_rect = None;
         self.strip_hovered = false;
         self.strip_shift = 0;
+        self.strip_snap = false;
         self.playback_pending = false;
         self.hold_playback_prefixes = false;
         self.playback_grid = false;
@@ -867,6 +873,7 @@ impl State {
         let selected = snapshot.photos[current].clone();
         // The preview uses relative indexes. Anchor the occurrence selected in the old
         // generation (not just a filename, which can occur repeatedly in playback).
+        let mut matched = false;
         if !was_playback_grid && let Some(page) = &self.page {
             let matching = |item: &&Item| {
                 item.playback.as_ref().is_some_and(|pick| {
@@ -883,7 +890,19 @@ impl State {
                 .min_by_key(|item| item.index.abs_diff(reference))
             {
                 self.strip_shift += current as i64 - old.index as i64;
+                matched = true;
             }
+        }
+        if !matched {
+            // No shared occurrence means the old strip coordinates cannot be
+            // rebased onto this preview, including after a virtual grid.
+            self.strip_snap = true;
+            self.strip_shift = 0;
+            self.strip_target_offset = None;
+            self.strip_velocity = 0.0;
+            self.selection_frame = None;
+            self.selection_content_origin = None;
+            self.selection_velocity = [egui::Vec2::ZERO; 2];
         }
         let items = snapshot
             .photos
@@ -929,6 +948,9 @@ impl State {
         self.generation = self.generation.wrapping_add(1);
         self.hidden_grid_indices.clear();
         self.playback_grid = true;
+        // Any unrendered strip rebase belongs to the previous preview. The grid
+        // has its own virtual coordinates and a later preview starts afresh.
+        self.strip_shift = 0;
         self.virtual_origin = PAGE_SIZE;
         self.context = Context::Playback;
         self.playback_pending = true;
@@ -1271,6 +1293,10 @@ impl State {
             }
         }
     }
+    pub fn set_chrome_opacity(&mut self, opacity: f32) {
+        self.chrome_opacity = opacity.clamp(0.0, 1.0);
+    }
+
     pub fn set_cache_preferences(&mut self, automatic: bool, mib: u32) {
         self.cache_manual_limit =
             (!automatic).then_some(mib.clamp(32, 2048) as usize * 1024 * 1024);
@@ -1756,10 +1782,7 @@ impl State {
                     self.toggle_folder_tree(ctx, policy);
                 }
             });
-        egui::Rect::from_min_max(
-            bounds.min + egui::vec2(drawer_width + 14.0, 0.0),
-            bounds.max,
-        )
+        egui::Rect::from_min_max(bounds.min + egui::vec2(drawer_width, 0.0), bounds.max)
     }
     fn advance_favorites_verification(
         &mut self,
@@ -1860,7 +1883,10 @@ impl State {
         }
         self.was_expanded = self.expanded;
         let original_bounds = bounds;
-        let mut drawer_top = bounds.top();
+        let mut drawer_top = bounds.top()
+            + GRID_HEADER_HEIGHT
+            + ctx.global_style().spacing.item_spacing.y
+            + GRID_PADDING;
         let folder_mode = self.context == Context::Folder;
         let folder_current = self.folder_root.clone().or_else(|| {
             current
@@ -1883,7 +1909,10 @@ impl State {
                     ctx,
                     policy,
                     folder_current.as_deref(),
-                    original_bounds,
+                    egui::Rect::from_min_max(
+                        egui::pos2(original_bounds.left(), drawer_top),
+                        original_bounds.max,
+                    ),
                     reduce_motion,
                 );
             }
@@ -1914,8 +1943,9 @@ impl State {
             self.grid_wheel(ctx);
             self.prepend_virtual_window(ctx);
         }
-        let area =
-            egui::Area::new(egui::Id::unique("gallery-panel")).order(egui::Order::Foreground);
+        let area = egui::Area::new(egui::Id::unique("gallery-panel"))
+            .fade_in(false)
+            .order(egui::Order::Foreground);
         let area = if full {
             area.fixed_pos(bounds.min).constrain(false)
         } else {
@@ -1933,9 +1963,10 @@ impl State {
             });
         }
         area.show(ctx, |ui| {
+                ui.set_opacity(self.chrome_opacity);
                 if full {
                     let alpha = self.grid_opened.map_or(1.0, |start| grid_open_alpha(start.elapsed(), reduce_motion));
-                    ui.set_opacity(alpha);
+                    ui.set_opacity(alpha * self.chrome_opacity);
                     if alpha < 0.05 { ui.disable(); }
                     if alpha < 1.0 { ctx.request_repaint_after(std::time::Duration::from_millis(16)); }
                 }
@@ -1962,17 +1993,16 @@ impl State {
                         let cards_right = grid_cards_right(ui.max_rect().left(), ui.available_width(), self.grid_scale,
                             ui.spacing().scroll.allocated_width(), self.page.as_ref().map_or(0, |p| p.total));
                         ui.horizontal(|ui| {
+                            ui.set_min_height(GRID_HEADER_HEIGHT);
                             ui.add_space(GRID_PADDING);
                             let playback = self.is_playback() && (!full || self.playback_grid);
                             if playback {
-                                ui.label(if self.playback_grid { "Pořadí přehrávání · od aktuální fotografie" } else { "Pořadí přehrávání · minulost / další" });
                                 if self.playback_grid && self.grid_truncated { ui.label("Další pořadí se nepodařilo ověřit."); }
                                 if self.playback_pending {ui.label("Aktualizuji…");}
                                 if !self.playback_grid && let Some(Source::Playback {snapshot,..})=&self.source && snapshot.truncated {
                                     ui.label("Další pořadí zatím neověřeno").on_hover_text("Náhled skončil po dosažení limitu práce; další soubory mohou být pomalé nebo nedostupné.");
                                 }
                             }
-                            if prepared { ui.label("Pořadí po spuštění · náhled bez změny pozic"); }
                             if self.favorite_pending.as_ref().is_some_and(|p| p.remaining > 0) {
                                 ui.label("Část oblíbených čeká na ověření soukromí…");
                             }
@@ -2080,6 +2110,17 @@ impl State {
                                 self.strip_velocity = 0.0;
                             }
                             let view_width = ui.available_width().max(0.0);
+                            if self.strip_snap {
+                                self.strip_offset = strip_target(0.0, self.selection, total, step.x,
+                                    cell.x, view_width, false, true);
+                                self.strip_target_offset = None;
+                                self.strip_velocity = 0.0;
+                                self.strip_shift = 0;
+                                self.strip_snap = false;
+                                self.center = false;
+                                reset_strip_motion(ctx, self.strip_id);
+                                scroll = scroll.horizontal_scroll_offset(self.strip_offset);
+                            }
                             // Index changes are a change of coordinates, not movement. Rebase
                             // both spring endpoints before asking the spring to move the strip.
                             let rebase = self.strip_shift as f32 * step.x;
@@ -2192,16 +2233,14 @@ impl State {
                                             .map(|r| r.display().to_string())
                                             .unwrap_or_default()
                                     );
-                                    let response = ui
-                                        .put(
+                                    let response = ui.put(
                                             rect,
                                             egui::Button::new(format!(
                                                 "Fotografie {}",
                                                 item.index + 1
                                             ))
                                             .frame(false),
-                                        )
-                                        .on_hover_text(description);
+                                        ).on_hover_text(description);
                                     if self.focus_selection && self.selection == Some(item.index) {
                                         response.request_focus();
                                         self.focus_selection = false;
@@ -3496,7 +3535,7 @@ mod tests {
             state.thumb_batch.len()
         );
         assert!(state.thumb_batch.len() <= MAX_VISIBLE_THUMBNAILS);
-        assert_eq!(state.columns, 22);
+        assert_eq!(state.columns, 23);
         state.zoom_grid(0.01);
         for _ in 0..3 {
             let mut output = ctx.run_ui(
@@ -3835,6 +3874,101 @@ mod tests {
         }
     }
     #[test]
+    fn grid_focus_survives_visible_range_changes_and_reopening() {
+        let ctx = egui::Context::default();
+        let paths: Arc<Vec<PathBuf>> =
+            Arc::new((0..100).map(|n| format!("{n}.jpg").into()).collect());
+        let (tx, _commands) = mpsc::channel();
+        let (_send, rx) = mpsc::channel();
+        let mut state = State {
+            expanded: true,
+            source: Some(Source::Paths(paths.clone())),
+            selection: Some(20),
+            focus_selection: true,
+            worker: Some(Worker { tx, rx }),
+            page: Some(Page {
+                generation: 0,
+                start: 0,
+                total: 100,
+                current: Some(20),
+                unavailable: 0,
+                items: paths
+                    .iter()
+                    .enumerate()
+                    .map(|(n, p)| Item {
+                        index: n as u64,
+                        path: p.clone(),
+                        root: None,
+                        source_position: n as u64,
+                        playback: None,
+                    })
+                    .collect(),
+            }),
+            ..Default::default()
+        };
+        let policy = Arc::new(unlocked());
+        let frame = |state: &mut State, key: Option<egui::Key>| {
+            let events = key
+                .map(|key| {
+                    vec![egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }]
+                })
+                .unwrap_or_default();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1024.0, 768.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    state.key(ui.ctx());
+                    state.show(
+                        ui.ctx(),
+                        &policy,
+                        Some(paths[20].clone()),
+                        false,
+                        false,
+                        ui.ctx().content_rect(),
+                        false,
+                    );
+                },
+            );
+            output.textures_delta.clear();
+        };
+        frame(&mut state, None);
+        state.grid_opened = Some(std::time::Instant::now() - std::time::Duration::from_secs(1));
+        for _ in 0..3 {
+            frame(&mut state, None);
+        }
+        assert!(state.item_focused);
+        let focused = ctx.memory(|m| m.focused());
+        state.grid_anchor = Some((state.columns * 2, 0.0));
+        frame(&mut state, None);
+        assert_eq!(ctx.memory(|m| m.focused()), focused);
+        assert_eq!(state.selection, Some(20));
+        assert!(state.item_focused);
+        state.expanded = false;
+        frame(&mut state, None);
+        state.expanded = true;
+        state.reopen_current(Some(&paths[20]));
+        frame(&mut state, None);
+        state.grid_opened = Some(std::time::Instant::now() - std::time::Duration::from_secs(1));
+        for _ in 0..3 {
+            frame(&mut state, None);
+        }
+        assert!(state.item_focused);
+        frame(&mut state, Some(egui::Key::ArrowRight));
+        assert_eq!(state.selection, Some(21));
+    }
+    #[test]
     fn strip_offsets_stay_clamped_and_hover_keeps_middle_stationary() {
         let (step, cell, width, total) = (122.0, 112.0, 1220.0, 50);
         let max = total as f32 * step - width;
@@ -3921,6 +4055,97 @@ mod tests {
         state.replace_playback(new, 2);
         assert_eq!(state.strip_shift, -3);
         assert_eq!(state.selection, Some(1));
+    }
+    #[test]
+    fn playback_grid_discards_unrendered_strip_rebase() {
+        use crate::slideshow::{PlaybackPreview, PreviewPhoto};
+        let photo = PreviewPhoto {
+            root: PathBuf::from("root"),
+            path: PathBuf::from("photo.jpg"),
+            position: 0,
+            offset: 0,
+        };
+        let mut state = State::default();
+        state.replace_playback(
+            Arc::new(PlaybackPreview {
+                photos: vec![photo],
+                current_index: 0,
+                truncated: false,
+            }),
+            1,
+        );
+        state.strip_shift = -30;
+        state.start_playback_grid();
+        assert_eq!(state.strip_shift, 0);
+    }
+    #[test]
+    fn unrelated_playback_preview_snaps_to_current_without_old_strip_motion() {
+        use crate::slideshow::{PlaybackPreview, PreviewPhoto};
+        for from_grid in [false, true] {
+            let ctx = egui::Context::default();
+            let policy = Arc::new(unlocked());
+            let snapshot = |base: u64| {
+                Arc::new(PlaybackPreview {
+                    photos: (0..81)
+                        .map(|n| PreviewPhoto {
+                            root: PathBuf::from("root"),
+                            path: PathBuf::from(format!("{}.jpg", base + n)),
+                            position: base + n,
+                            offset: n as i32 - 40,
+                        })
+                        .collect(),
+                    current_index: 40,
+                    truncated: false,
+                })
+            };
+            let mut state = State::default();
+            state.replace_playback(snapshot(0), 1);
+            state.strip_offset = 8000.0;
+            state.strip_target_offset = Some(8500.0);
+            state.strip_velocity = 100.0;
+            if from_grid {
+                state.start_playback_grid();
+            }
+            state.replace_playback(snapshot(1000), 2);
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1024.0, 768.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    state.show(
+                        ui.ctx(),
+                        &policy,
+                        None,
+                        false,
+                        false,
+                        ui.ctx().content_rect(),
+                        false,
+                    );
+                },
+            );
+            output.textures_delta.clear();
+            let expected = strip_target(
+                0.0,
+                Some(40),
+                81,
+                122.0,
+                112.0,
+                state.strip_rect.unwrap().width(),
+                false,
+                true,
+            );
+            assert!(
+                (state.strip_offset - expected).abs() < 1.0,
+                "from_grid={from_grid}, actual={}, expected={expected}",
+                state.strip_offset
+            );
+            assert!(state.strip_target_offset.is_none());
+            assert_eq!(state.strip_velocity, 0.0);
+        }
     }
     #[test]
     fn playback_rebase_preserves_visible_position_and_frame_at_four_k() {
@@ -4464,6 +4689,66 @@ mod tests {
             );
             assert!(header.bottom() <= state.grid_rect.unwrap().top());
         }
+    }
+
+    #[test]
+    fn gallery_modes_share_insets_and_loading_drawer_does_not_jump() {
+        let ctx = egui::Context::default();
+        let policy = Arc::new(unlocked());
+        let mut state = State::visual_fixture(&ctx, policy.clone(), PathBuf::from("synthetic"));
+        let bounds = egui::Rect::from_min_max(egui::pos2(0.0, 68.0), egui::pos2(1280.0, 700.0));
+        let frame = |state: &mut State| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_max(egui::Pos2::ZERO, bounds.max)),
+                    ..Default::default()
+                },
+                |ui| {
+                    state.show(ui.ctx(), &policy, None, true, false, bounds, false);
+                },
+            );
+            output.textures_delta.clear();
+        };
+        state.folder_tree.as_mut().unwrap().open = false;
+        let mut positions = Vec::new();
+        for mode in [
+            Context::Folder,
+            Context::Favorites,
+            Context::Slideshow,
+            Context::Playback,
+        ] {
+            state.context = mode;
+            for _ in 0..3 {
+                frame(&mut state);
+            }
+            positions.push(state.visual_geometry().0.unwrap().min);
+        }
+        for position in &positions[1..] {
+            assert!(
+                (*position - positions[0]).length() <= 1.0,
+                "mode offsets differ: {positions:?}"
+            );
+        }
+        state.context = Context::Folder;
+        state.folder_tree.as_mut().unwrap().open = true;
+        let source = state.source.take();
+        frame(&mut state);
+        let loading_top = ctx
+            .memory(|m| m.area_rect(egui::Id::unique("folder-drawer")))
+            .unwrap()
+            .top();
+        state.source = source;
+        for _ in 0..3 {
+            frame(&mut state);
+        }
+        let ready_top = ctx
+            .memory(|m| m.area_rect(egui::Id::unique("folder-drawer")))
+            .unwrap()
+            .top();
+        assert!(
+            (loading_top - ready_top).abs() <= 1.0,
+            "loading {loading_top}, ready {ready_top}"
+        );
     }
 
     #[test]

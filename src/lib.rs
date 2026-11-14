@@ -59,6 +59,8 @@ pub mod theme;
 #[cfg(feature = "gui")]
 pub mod viewer;
 #[cfg(feature = "gui")]
+mod window_chrome;
+#[cfg(feature = "gui")]
 pub mod windows;
 
 #[cfg(feature = "gui")]
@@ -67,6 +69,8 @@ pub mod thumbnails;
 #[cfg(feature = "gui")]
 pub mod folder_tree;
 
+#[cfg(feature = "gui")]
+mod input_trace;
 #[cfg(feature = "gui")]
 mod wheel_navigation;
 

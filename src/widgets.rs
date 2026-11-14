@@ -1,5 +1,14 @@
 use eframe::egui::{self, IntoAtoms, Response, Ui};
 
+fn checkbox_fill(ctx: &egui::Context) -> egui::Color32 {
+    let card = crate::theme::card(ctx);
+    if ctx.global_style().visuals.dark_mode {
+        egui::Color32::from_rgb(card.r() / 2, card.g() / 2, card.b() / 2)
+    } else {
+        egui::Color32::WHITE
+    }
+}
+
 /// Keep the native checkbox's interaction and accessibility, while styling only this control.
 pub fn checkbox<'a>(ui: &mut Ui, value: &'a mut bool, label: impl IntoAtoms<'a>) -> Response {
     styled(ui, value, label, None)
@@ -24,22 +33,23 @@ fn styled<'a>(
     ui.scope(|ui| {
         let text = ui.visuals().text_color();
         let check = crate::theme::accent_text(ui.ctx());
-        let fill = crate::theme::card(ui.ctx());
+        let fill = checkbox_fill(ui.ctx());
+        let border = egui::Color32::from_gray(if ui.visuals().dark_mode { 90 } else { 155 });
         let visuals = ui.visuals_mut();
         // Checkbox's default style derives both text and checkmark from fg_stroke.
         visuals.override_text_color = Some(text);
         let widgets = &mut visuals.widgets;
         for (visual, width) in [
             (&mut widgets.inactive, 1.0),
-            (&mut widgets.hovered, 2.0),
-            (&mut widgets.active, 2.5),
+            (&mut widgets.hovered, 1.25),
+            (&mut widgets.active, 1.5),
         ] {
             visual.bg_fill = fill;
-            visual.bg_stroke = egui::Stroke::new(width, text);
+            visual.bg_stroke = egui::Stroke::new(width, border);
             visual.fg_stroke = egui::Stroke::new(2.2, if checked { check } else { text });
         }
-        ui.spacing_mut().icon_width = ui.spacing().icon_width.max(20.0);
-        ui.spacing_mut().icon_width_inner = ui.spacing().icon_width_inner.max(14.0);
+        ui.spacing_mut().icon_width = 22.0;
+        ui.spacing_mut().icon_width_inner = 12.0;
         ui.spacing_mut().icon_spacing = ui.spacing().icon_spacing.max(8.0);
         let widget = egui::Checkbox::new(value, label);
         if let Some(size) = size {
@@ -136,7 +146,7 @@ mod tests {
                 let mut output = ctx.run_ui(Default::default(), |ui| {
                     checkbox(ui, &mut checked, "Label");
                 });
-                let fill = crate::theme::card(&ctx);
+                let fill = checkbox_fill(&ctx);
                 let check = crate::theme::accent_text(&ctx);
                 assert!(
                     output

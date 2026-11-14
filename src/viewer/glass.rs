@@ -431,9 +431,12 @@ mod tests {
         viewer.first_drawn = true;
         viewer.overlay = false;
         let mut frame = eframe::Frame::_new_kittest();
-        let run = |viewer: &mut Viewer, frame: &mut eframe::Frame| {
+        let mut now = 0.0;
+        let mut run = |viewer: &mut Viewer, frame: &mut eframe::Frame| {
+            now += 0.05;
             let mut output = ctx.run_ui(
                 egui::RawInput {
+                    time: Some(now),
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
                         egui::vec2(800.0, 600.0),
@@ -494,6 +497,15 @@ mod tests {
         viewer.glass_cache.seed_test_texture(texture, path);
         viewer.overlay = false;
         run(&mut viewer, &mut frame);
+        assert!(
+            viewer.controls_painting(),
+            "blur must remain during the panel fade-out"
+        );
+        assert!(viewer.glass_cache.texture.is_some());
+        for _ in 0..10 {
+            run(&mut viewer, &mut frame);
+        }
+        assert!(!viewer.controls_painting());
         assert!(viewer.glass_cache.requested.is_none());
         assert!(viewer.glass_cache.texture.is_none());
     }

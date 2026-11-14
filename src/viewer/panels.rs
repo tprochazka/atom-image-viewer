@@ -384,6 +384,66 @@ fn current_panel_anchor(ctx: &egui::Context, key: &str) -> Option<egui::Rect> {
         .map(|(_, rect)| rect)
 }
 
+#[derive(Clone, Copy)]
+struct PanelMetadataAnchor {
+    bounds: egui::Rect,
+    pixels_per_point: f32,
+    font_size: f32,
+    fullscreen: bool,
+    settings: bool,
+    last_pass: u64,
+    rect: egui::Rect,
+}
+
+// Freeze the metadata reservation while the panel remains open. Transitions can
+// temporarily omit the path bubble and a new photo can have a different path
+// length; neither should make the panel jump. Layout changes start a new anchor.
+fn stable_panel_metadata_anchor(
+    ctx: &egui::Context,
+    bounds: egui::Rect,
+    fullscreen: bool,
+    settings: bool,
+    metadata: Option<egui::Rect>,
+) -> egui::Rect {
+    let pass = ctx.cumulative_pass_nr();
+    let pixels_per_point = ctx.pixels_per_point();
+    let font_size = crate::theme::font_size(ctx, 15.0);
+    let resolution_font_size = crate::theme::font_size(ctx, 12.0);
+    let id = egui::Id::unique("side-panel-metadata-reservation");
+    ctx.data_mut(|data| {
+        let previous = data.get_temp::<PanelMetadataAnchor>(id).filter(|entry| {
+            entry.bounds == bounds
+                && entry.pixels_per_point == pixels_per_point
+                && entry.font_size == font_size
+                && entry.fullscreen == fullscreen
+                && entry.settings == settings
+                && pass.saturating_sub(entry.last_pass) <= 1
+        });
+        let rect = previous.map(|entry| entry.rect).unwrap_or_else(|| {
+            metadata.unwrap_or_else(|| {
+                // Reserve one path line and the resolution line before the first
+                // bubble appears, including its frame and line spacing.
+                let top = bounds.top() + 76.0;
+                let height = 20.0 + font_size + resolution_font_size + 4.0;
+                egui::Rect::from_min_size(egui::pos2(bounds.right(), top), egui::vec2(0.0, height))
+            })
+        });
+        data.insert_temp(
+            id,
+            PanelMetadataAnchor {
+                bounds,
+                pixels_per_point,
+                font_size,
+                fullscreen,
+                settings,
+                last_pass: pass,
+                rect,
+            },
+        );
+        rect
+    })
+}
+
 impl Viewer {
     pub(super) fn dialogs(&mut self, ctx: &egui::Context) {
         if self.dialog == Dialog::None {
@@ -663,7 +723,13 @@ impl Viewer {
             bounds,
             settings,
             self.config.fullscreen,
-            current_panel_anchor(ctx, "settings-metadata-rect"),
+            Some(stable_panel_metadata_anchor(
+                ctx,
+                bounds,
+                self.config.fullscreen,
+                settings,
+                current_panel_anchor(ctx, "settings-metadata-rect"),
+            )),
             current_panel_anchor(ctx, "settings-filmstrip-rect"),
             crate::theme::font_size(ctx, 320.0),
         );
@@ -1643,6 +1709,13 @@ impl Viewer {
     }
 
     fn slideshow_panel_body(&mut self, ui: &mut egui::Ui) {
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        ui.style_mut()
+            .text_styles
+            .insert(egui::TextStyle::Body, font.clone());
+        ui.style_mut()
+            .text_styles
+            .insert(egui::TextStyle::Monospace, font);
         if !self.progress_dialog_open {
             self.progress_dialog_open = true;
             self.refresh_source_progress();
@@ -1700,9 +1773,12 @@ impl Viewer {
                 unknown += 1;
             }
         }
+        if count > 0 {
+            position = position.max(1);
+        }
         ui.label(
             RichText::new(format!(
-                "Součet pozic: {position}/{count} · Zbývá: {remaining} fotek"
+                "Pozice: {position}/{count} · Zbývá: {remaining} fotek"
             ))
             .color(crate::theme::accent_text(ui.ctx())),
         );
@@ -1711,7 +1787,6 @@ impl Viewer {
                 "Nezjištěné zdroje: {unknown}. Souhrn zahrnuje jen známé indexy."
             ));
         }
-        ui.add(egui::Label::new(RichText::new("Pozice není počet zhlédnutých fotek. Zbývá = další položky do konce indexu.").weak()).wrap()).on_hover_text("0/N = ještě nezačato. Po změně řazení se zachovává poslední soubor, takže se jeho pozice může posunout. Po konci indexu se zdroj opakuje.");
         if let Some(p) = &self.path
             && let Some(parent) = p.parent()
         {
@@ -1782,8 +1857,6 @@ impl Viewer {
                     ui.horizontal(|ui| {
                         let header_height = source_header_height(ui);
                         ui.spacing_mut().interact_size.y = header_height;
-                        ui.spacing_mut().icon_width=24.0;
-                        ui.spacing_mut().icon_width_inner=18.0;
                         changed |= ui.scope(|ui| {
                             let contrast = ui.visuals().text_color();
                             ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::new(1.5, contrast);
@@ -1791,9 +1864,8 @@ impl Viewer {
                             crate::widgets::checkbox_sized(ui, &mut source.enabled, "", [26.0, header_height])
                         }).inner.on_hover_text("Zapnout nebo vypnout zdroj").changed();
                         let full_path = display_path(&source.root);
-                        let name = source.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| full_path.clone());
                         let title_width = (ui.available_width() - 32.0 - ui.spacing().item_spacing.x).max(1.0);
-                        source_title(ui, &name, &full_path, title_width, header_height);
+                        source_title(ui, &full_path, title_width, header_height);
                         let (menu_response, _) = egui::containers::menu::MenuButton::from_button(
                             egui::Button::new("").min_size(egui::vec2(32.0, header_height))
                                 .wrap_mode(egui::TextWrapMode::Extend),
@@ -1819,11 +1891,12 @@ impl Viewer {
                             ui.painter().circle_filled(menu_response.rect.center() + egui::vec2(0.0, offset), 1.5, ui.visuals().text_color());
                         }
                     });
-                    let status = match rows[i].as_ref() {
-                        Some(row) if row.total.is_some() => format!("Pozice v indexu: {}/{} · Zbývá: {} fotek", row.position, row.total.unwrap(), row.remaining().unwrap_or(0)),
+                    let shuffling = self.pending_shuffles.iter().any(|(root, _)| same_folder(root, &source.root));
+                    let status = if shuffling { "Probíhá míchání…".to_owned() } else { match rows[i].as_ref() {
+                        Some(row) if row.total.is_some() => format!("Pozice v indexu: {}/{} · Zbývá: {} fotek", row.display_position(), row.total.unwrap(), row.remaining().unwrap_or(0)),
                         Some(_) => "Index není připravený nebo dostupný".into(),
                         None => "Zjišťování počtu fotografií…".into(),
-                    };
+                    }};
                     ui.add(egui::Label::new(status).truncate());
                     let fraction = rows[i].as_ref().and_then(|row| row.total.map(|count| {
                         if count == 0 { 0.0 } else { row.position as f32 / count as f32 }
@@ -1961,17 +2034,56 @@ fn source_header_height(ui: &egui::Ui) -> f32 {
     (egui::TextStyle::Button.resolve(ui.style()).size + 6.0).max(26.0)
 }
 
-fn source_title(
-    ui: &mut egui::Ui,
-    name: &str,
-    full_path: &str,
-    width: f32,
-    height: f32,
-) -> egui::Response {
+fn middle_ellipsize_path(ui: &egui::Ui, path: &str, width: f32, font: &egui::FontId) -> String {
+    let fits = |text: &str| {
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), font.clone(), ui.visuals().text_color())
+            .size()
+            .x
+            <= width
+    };
+    if fits(path) {
+        return path.to_owned();
+    }
+    let chars: Vec<char> = path.chars().collect();
+    let minimum_prefix = if chars.get(1) == Some(&':') {
+        3.min(chars.len())
+    } else if path.starts_with(r"\\") || path.starts_with("//") {
+        path[2..]
+            .find(['/', '\\'])
+            .map_or(2, |i| path[..i + 2].chars().count())
+    } else {
+        1.min(chars.len())
+    };
+    let leaf = path
+        .rfind(['/', '\\'])
+        .map(|i| path[i..].chars().count())
+        .unwrap_or(0);
+    let mut suffix = leaf.min(chars.len().saturating_sub(minimum_prefix));
+    let mut prefix = minimum_prefix;
+    let make = |prefix: usize, suffix: usize| -> String {
+        chars[..prefix]
+            .iter()
+            .chain(std::iter::once(&'…'))
+            .chain(chars[chars.len() - suffix..].iter())
+            .collect()
+    };
+    while suffix > 0 && !fits(&make(prefix, suffix)) {
+        suffix -= 1;
+    }
+    while prefix + suffix < chars.len() && fits(&make(prefix + 1, suffix)) {
+        prefix += 1;
+    }
+    make(prefix, suffix)
+}
+
+fn source_title(ui: &mut egui::Ui, full_path: &str, width: f32, height: f32) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let name = middle_ellipsize_path(ui, full_path, width, &font);
     let mut job = egui::text::LayoutJob::default();
     job.append(
-        name,
+        &name,
         0.0,
         egui::TextFormat {
             font_id: egui::TextStyle::Button.resolve(ui.style()),
@@ -1987,7 +2099,8 @@ fn source_title(
     ui.painter()
         .with_clip_rect(rect)
         .galley(position, galley, ui.visuals().text_color());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), name));
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), full_path));
     response.on_hover_text(full_path)
 }
 
@@ -2327,12 +2440,100 @@ mod panel_geometry_tests {
             |ui| {
                 let panel = app.side_panel(ui.ctx());
                 assert!(
-                    (panel.top() - 72.0).abs() < 1.0 && (panel.bottom() - 812.0).abs() < 1.0,
-                    "stale anchors: {panel:?}"
+                    (panel.top() - 162.0).abs() < 1.0 && (panel.bottom() - 812.0).abs() < 1.0,
+                    "metadata reservation should persist, while stale strip is ignored: {panel:?}"
                 );
             },
         );
         output.textures_delta.clear();
+    }
+
+    #[test]
+    fn side_panels_keep_metadata_reservation_through_transition_and_reset_on_resize() {
+        for panel in [Dialog::Settings, Dialog::Slideshow] {
+            for initially_visible in [false, true] {
+                let ctx = egui::Context::default();
+                let temp = tempfile::tempdir().unwrap();
+                let config = Settings {
+                    fullscreen: false,
+                    ..Default::default()
+                };
+                let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
+                let media = media::Worker::start(policy.clone());
+                let mut app = Viewer::new_in_context(
+                    ctx.clone(),
+                    0,
+                    String::new(),
+                    None,
+                    false,
+                    config,
+                    policy,
+                    media,
+                    temp.path().join("settings.json"),
+                );
+                app.dialog = panel;
+                let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 820.0));
+                let metadata =
+                    egui::Rect::from_min_max(egui::pos2(900.0, 76.0), egui::pos2(1260.0, 150.0));
+                let strip =
+                    egui::Rect::from_min_max(egui::pos2(0.0, 700.0), egui::pos2(1280.0, 820.0));
+                let mut bands = Vec::new();
+                for visible in [initially_visible, !initially_visible] {
+                    let mut output = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(bounds),
+                            ..Default::default()
+                        },
+                        |ui| {
+                            let ctx = ui.ctx();
+                            let pass = ctx.cumulative_pass_nr();
+                            ctx.data_mut(|data| {
+                                if visible {
+                                    data.insert_temp(
+                                        egui::Id::unique("settings-metadata-rect"),
+                                        (pass, metadata),
+                                    );
+                                }
+                                data.insert_temp(
+                                    egui::Id::unique("settings-filmstrip-rect"),
+                                    (pass, strip),
+                                );
+                            });
+                            let rect = app.side_panel(ctx);
+                            bands.push((rect.top(), rect.bottom()));
+                        },
+                    );
+                    output.textures_delta.clear();
+                }
+                assert_eq!(bands[0], bands[1]);
+                let resized = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0));
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(resized),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let ctx = ui.ctx();
+                        let pass = ctx.cumulative_pass_nr();
+                        let new_metadata = egui::Rect::from_min_max(
+                            egui::pos2(600.0, 76.0),
+                            egui::pos2(880.0, 200.0),
+                        );
+                        ctx.data_mut(|data| {
+                            data.insert_temp(
+                                egui::Id::unique("settings-metadata-rect"),
+                                (pass, new_metadata),
+                            )
+                        });
+                        let rect = app.side_panel(ctx);
+                        assert!(
+                            (rect.top() - 212.0).abs() < 1.0 && rect.bottom() <= resized.bottom()
+                        );
+                    },
+                );
+                output.textures_delta.clear();
+            }
+        }
     }
 
     #[test]
@@ -2685,12 +2886,34 @@ mod panel_geometry_tests {
         let mut output = ctx.run_ui(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 let height = source_header_height(ui);
-                let response = source_title(ui, "Long source", "C:/example", 120.0, height);
+                let response = source_title(ui, "C:/example/Long source", 120.0, height);
                 measured = Some((height, response.rect.height()));
             });
         });
         output.textures_delta.clear();
         assert_eq!(measured, Some((30.0, 30.0)));
+    }
+
+    #[test]
+    fn source_path_preserves_drive_and_leaf_when_shortened() {
+        let ctx = egui::Context::default();
+        let mut result = None;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let font = egui::TextStyle::Button.resolve(ui.style());
+                result = Some(middle_ellipsize_path(
+                    ui,
+                    r"C:\very long intermediate directory\Photos",
+                    120.0,
+                    &font,
+                ));
+            });
+        });
+        output.textures_delta.clear();
+        let text = result.unwrap();
+        assert!(text.starts_with(r"C:\"));
+        assert!(text.contains('…'));
+        assert!(text.ends_with(r"\Photos"));
     }
 
     #[test]
@@ -2706,8 +2929,7 @@ mod panel_geometry_tests {
                     let check = crate::widgets::checkbox_sized(ui, &mut enabled, "", [26.0, 26.0]);
                     let title = source_title(
                         ui,
-                        &"Long folder name ".repeat(30),
-                        "C:/example",
+                        &format!("C:/example/{}", "Long folder name ".repeat(30)),
                         120.0,
                         26.0,
                     );

@@ -156,6 +156,13 @@ impl SourceProgress {
             position: total.map_or(position, |n| position.min(n)),
         }
     }
+    pub fn display_position(&self) -> u64 {
+        if self.total.is_some_and(|total| total > 0) {
+            self.position.max(1)
+        } else {
+            self.position
+        }
+    }
     pub fn remaining(&self) -> Option<u64> {
         self.total.map(|total| total.saturating_sub(self.position))
     }
@@ -2852,6 +2859,14 @@ mod tests {
         ] {
             let progress = SourceProgress::new(root.clone(), total, cursor);
             assert_eq!(progress.position, position);
+            assert_eq!(
+                progress.display_position(),
+                if total.is_some_and(|n| n > 0) {
+                    position.max(1)
+                } else {
+                    position
+                }
+            );
             assert_eq!(progress.remaining(), remaining);
         }
     }
@@ -2881,6 +2896,46 @@ mod tests {
         let mix = open(&roots, [1, 1], &policy);
         assert_eq!(mix.view(&policy).unwrap().path, Some(orders[0][0].clone()));
         assert_eq!(load_cursor(&roots[1]), other);
+    }
+    #[test]
+    fn resetting_all_sources_makes_prepared_first_photo_match_playback() {
+        let (_dir, roots) = fixture();
+        let policy = policy();
+        let mut mix = open(&roots, [1, 1], &policy);
+        for _ in 0..4 {
+            mix.step(1, &policy).unwrap();
+        }
+        for root in &roots {
+            assert!(mix.reset_source(root, &policy).unwrap());
+        }
+        drop(mix);
+        let specs: Vec<_> = roots
+            .iter()
+            .map(|root| SlideshowSource {
+                root: root.clone(),
+                weight: 1,
+                ..Default::default()
+            })
+            .collect();
+        let prepared = MixedSlideshow::prepare(specs.clone(), &policy).unwrap();
+        let preview = prepared.preview(0, 5, &policy).unwrap();
+        assert_eq!(preview.current_index, 0);
+        assert_eq!(preview.photos[0].offset, 0);
+        assert_eq!(preview.photos[0].position, 0);
+        assert!(roots.iter().all(|root| load_cursor(root).is_none()));
+        let playing = MixedSlideshow::open_configured(
+            specs,
+            false,
+            &[],
+            &policy,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        let view = playing.view(&policy).unwrap();
+        assert_eq!(view.path.as_ref(), Some(&preview.photos[0].path));
+        assert_eq!(view.root, preview.photos[0].root);
+        assert_eq!(view.position, preview.photos[0].position);
     }
     #[test]
     fn per_source_order_survives_reopen_weights_and_explicit_shuffle() {
