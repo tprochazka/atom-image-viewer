@@ -1869,6 +1869,16 @@ impl State {
         current: Option<PathBuf>,
         width: f32,
     ) {
+        // Do not initiate collection-wide privacy resolution just to warm a
+        // hidden strip. An explicitly opened gallery starts verification; its
+        // already-running replies may still be consumed below.
+        if matches!(self.source, Some(Source::Favorites(_)))
+            && !policy
+                .read()
+                .is_ok_and(|p| p.unlocked || p.folders.is_empty())
+        {
+            return;
+        }
         self.advance_favorites_verification(ctx, policy);
         self.poll(ctx, policy);
         if self.source.is_none() {
@@ -2180,6 +2190,13 @@ impl State {
                                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                                 .auto_shrink([false, false])
                         } else {
+                            // Keep the scrollbar handle opaque, but let the photo
+                            // show through its track (80% transparent).
+                            ui.visuals_mut().extreme_bg_color = if glass_panels {
+                                egui::Color32::from_black_alpha(51)
+                            } else {
+                                egui::Color32::BLACK
+                            };
                             ui.spacing_mut().scroll.floating=false;
                             ui.spacing_mut().scroll.bar_width=10.0;
                             ui.spacing_mut().scroll.bar_inner_margin=1.0;
@@ -4380,6 +4397,25 @@ mod tests {
             "settled movement: {total_physical_delta}"
         );
     }
+    #[test]
+    fn hidden_strip_does_not_start_collection_wide_private_favorites_resolution() {
+        let ctx = egui::Context::default();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            folders: vec![PathBuf::from("private")],
+            unlocked: false,
+        }));
+        let mut state = State {
+            source: Some(Source::Favorites(Arc::new(vec![PathBuf::from(
+                r"\\sleeping\share\photo.jpg",
+            )]))),
+            ..Default::default()
+        };
+        state.prewarm_strip(&ctx, &policy, None, 1280.0);
+        assert!(state.favorite_verifier.is_none());
+        assert!(state.thumbnails.is_none());
+        assert!(state.worker.is_none());
+    }
+
     #[test]
     fn hidden_strip_prewarms_a_bounded_neighborhood_in_priority_order() {
         let ctx = egui::Context::default();
