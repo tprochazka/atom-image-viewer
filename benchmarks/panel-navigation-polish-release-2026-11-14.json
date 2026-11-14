@@ -1,5 +1,5 @@
 {
-  "status": "pending",
+  "status": "deployed",
   "source_commit": "cfa5f78eab8e435aa77e49be766cf257642ab165",
   "automated_checks": {
     "pipeline": "passed",
@@ -41,6 +41,10 @@
   "input_trace": "opt-in ATOMIMAGEVIEWER_INPUT_TRACE, up to 200 records; synchronous diagnostic IO can affect timing",
   "performance": "not measured; preserved prior executable and dependencies before editing",
   "deployment": {
-    "build_package_installed_match": false
-  }
+    "build_package_installed_match": true,
+    "start_menu_verified": true,
+    "icon_resources_verified": true,
+    "verified_at": "2026-11-14T21:53:12.9684567+01:00"
+  },
+  "sha256": "67E66C6C10E7CF22676D2D8A90D5AF490920A266482D98C8FCA9EF6F7CE504DE"
 }
