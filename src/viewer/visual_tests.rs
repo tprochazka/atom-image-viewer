@@ -5,6 +5,124 @@ use eframe::egui_wgpu::{
 use std::time::Duration;
 
 #[test]
+#[ignore = "offscreen crop controls in dark/light themes and small/large windows"]
+fn render_crop_controls_offscreen() {
+    let out = PathBuf::from(".local/input-count-crop-visual");
+    std::fs::create_dir_all(&out).unwrap();
+    let mut config = WgpuConfiguration::default();
+    let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup else {
+        unreachable!()
+    };
+    setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    let WgpuSetup::CreateNew(copy) = config.wgpu_setup.clone() else {
+        unreachable!()
+    };
+    let instance = wgpu::Instance::new(copy.instance_descriptor);
+    let renderer = pollster::block_on(RenderState::create(
+        &config,
+        &instance,
+        None,
+        RendererOptions::default(),
+    ))
+    .unwrap();
+    for dark in [false, true] {
+        for font in [14.0, 24.0] {
+            for height in [420, 800] {
+                let ctx = egui::Context::default();
+                let settings = Settings {
+                    fullscreen: true,
+                    glass_panels: false,
+                    reduce_motion: true,
+                    font_size: font,
+                    theme_mode: if dark {
+                        crate::settings::ThemeMode::Dark
+                    } else {
+                        crate::settings::ThemeMode::Light
+                    },
+                    ..Default::default()
+                };
+                let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
+                let media = media::Worker::start(policy.clone());
+                let temp = tempfile::tempdir().unwrap();
+                let mut app = Viewer::new_in_context(
+                    ctx.clone(),
+                    0,
+                    "Crop fixture".into(),
+                    None,
+                    false,
+                    settings,
+                    policy,
+                    media,
+                    temp.path().join("settings.json"),
+                );
+                let pixels = Arc::new(egui::ColorImage::filled(
+                    [108, 240],
+                    Color32::from_rgb(45, 85, 110),
+                ));
+                let path = PathBuf::from(r"C:\Synthetic\Portrait.png");
+                let identity = crate::crop::SourceIdentity {
+                    len: 0,
+                    modified_ns: None,
+                };
+                app.texture =
+                    Some(ctx.load_texture("crop-photo", pixels.clone(), Default::default()));
+                app.photo = Some(Arc::new(crate::media::Photo {
+                    pixels: pixels.clone(),
+                    reduced_preview: false,
+                    original: [1080, 2400],
+                    source_original: [1080, 2400],
+                    source_orientation: 1,
+                    source_identity: identity.clone(),
+                    applied_crop: None,
+                    sidecar_warning: None,
+                    sidecar_present: false,
+                    metadata: Default::default(),
+                    elapsed_ms: 0.0,
+                }));
+                app.displayed_pixels = Some(pixels);
+                app.path = Some(path.clone());
+                app.displayed_path = Some(path.clone());
+                app.first_drawn = true;
+                app.content_requested = true;
+                app.crop_session = Some(CropSession {
+                    path,
+                    identity,
+                    original: [1080, 2400],
+                    orientation: 1,
+                    existing: None,
+                    state: Some(crate::crop_ui::State::new()),
+                    old_view: (true, 1.0, Vec2::ZERO, false),
+                    token: 1,
+                    cancel: Arc::new(AtomicBool::new(false)),
+                    saving: false,
+                    message: None,
+                });
+                let mut frame = eframe::Frame::_new_kittest();
+                render_visual_frame(
+                    &ctx,
+                    &renderer,
+                    1280,
+                    height,
+                    &out.join(format!(
+                        "crop-{}-{font}-{height}.png",
+                        if dark { "dark" } else { "light" }
+                    )),
+                    |_ctx, ui| {
+                        eframe::App::ui(&mut app, ui, &mut frame);
+                        assert!(
+                            app.photo.is_some(),
+                            "crop fixture lost its photo: {}",
+                            app.status
+                        );
+                        assert!(app.crop_session.is_some());
+                    },
+                );
+            }
+        }
+    }
+}
+
+#[test]
 #[ignore = "offscreen GPU snapshot of pending shuffle card and unobscured gallery progress"]
 fn render_pending_shuffle_offscreen() {
     let out = PathBuf::from(".local/panel-navigation-shuffle");

@@ -804,8 +804,10 @@ impl FolderTree {
                                 } else {
                                     format!(
                                         "{}/{}{}",
-                                        self.search_index + 1,
-                                        n,
+                                        crate::number_format::integer(
+                                            (self.search_index + 1) as u64
+                                        ),
+                                        crate::number_format::integer(n as u64),
                                         if self.search_truncated { "+" } else { "" }
                                     )
                                 });

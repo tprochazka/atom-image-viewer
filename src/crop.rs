@@ -380,6 +380,49 @@ pub fn save_copy(
     policy: &RwLock<PrivacySnapshot>,
     cancel: &AtomicBool,
 ) -> Result<CropResult> {
+    save_impl(
+        source,
+        destination,
+        bounds,
+        expected_dimensions,
+        expected_identity,
+        policy,
+        cancel,
+        false,
+    )
+}
+
+pub fn overwrite(
+    source: &Path,
+    bounds: Bounds,
+    expected_dimensions: [u32; 2],
+    expected_identity: &SourceIdentity,
+    policy: &RwLock<PrivacySnapshot>,
+    cancel: &AtomicBool,
+) -> Result<CropResult> {
+    save_impl(
+        source,
+        source,
+        bounds,
+        expected_dimensions,
+        expected_identity,
+        policy,
+        cancel,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn save_impl(
+    source: &Path,
+    destination: &Path,
+    bounds: Bounds,
+    expected_dimensions: [u32; 2],
+    expected_identity: &SourceIdentity,
+    policy: &RwLock<PrivacySnapshot>,
+    cancel: &AtomicBool,
+    overwrite: bool,
+) -> Result<CropResult> {
     let parent = destination
         .parent()
         .filter(|x| !x.as_os_str().is_empty())
@@ -404,7 +447,10 @@ pub fn save_copy(
                     .map(|x| x.to_string_lossy().to_lowercase()),
         "Výstup musí mít stejnou příponu jako originál"
     );
-    ensure!(!destination.exists(), "Cílový soubor již existuje");
+    ensure!(
+        overwrite || !destination.exists(),
+        "Cílový soubor již existuje"
+    );
     let mut bytes = Vec::new();
     fs::File::open(source)?
         .take(384 * 1024 * 1024 + 1)
@@ -547,7 +593,18 @@ pub fn save_copy(
         source_identity(source)? == initial,
         "Zdrojový soubor se změnil"
     );
-    tmp.persist_noclobber(destination).map_err(|e| e.error)?;
+    if overwrite {
+        crate::files::persist_replacing(tmp, destination, || {
+            ensure!(!cancel.load(Ordering::Acquire), "Uložení bylo zrušeno");
+            ensure!(
+                source_identity(source)? == initial,
+                "Zdrojový soubor se změnil"
+            );
+            Ok(())
+        })?;
+    } else {
+        tmp.persist_noclobber(destination).map_err(|e| e.error)?;
+    }
     drop(guard);
     Ok(CropResult {
         path: destination.to_owned(),
@@ -575,6 +632,40 @@ mod tests {
             width: 2,
             height: 2,
         }
+    }
+    #[test]
+    fn overwrite_checks_identity_and_cancel_then_preserves_jpeg_tables() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        let mut bytes = Vec::new();
+        jpeg_encoder::Encoder::new(&mut bytes, 87)
+            .encode(&[100u8; 4 * 4 * 3], 4, 4, jpeg_encoder::ColorType::Rgb)
+            .unwrap();
+        fs::write(&path, &bytes).unwrap();
+        let id = source_identity(&path).unwrap();
+        let mut wrong = id.clone();
+        wrong.len += 1;
+        assert!(
+            overwrite(
+                &path,
+                b(),
+                [4, 4],
+                &wrong,
+                &policy(),
+                &AtomicBool::new(false)
+            )
+            .is_err()
+        );
+        assert!(overwrite(&path, b(), [4, 4], &id, &policy(), &AtomicBool::new(true)).is_err());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        overwrite(&path, b(), [4, 4], &id, &policy(), &AtomicBool::new(false)).unwrap();
+        let output = fs::read(&path).unwrap();
+        assert_eq!(image::load_from_memory(&output).unwrap().width(), 2);
+        assert_eq!(image::load_from_memory(&output).unwrap().height(), 2);
+        assert_eq!(
+            jpeg_info(&bytes, 2, 2).unwrap().tables,
+            jpeg_info(&output, 2, 2).unwrap().tables
+        );
     }
     #[test]
     fn jpeg_tables_and_sampling_roundtrip() {

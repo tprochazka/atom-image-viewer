@@ -26,12 +26,23 @@ use std::{
 const GOLD: Color32 = Color32::from_rgb(225, 190, 116);
 
 fn photo_click_direction(response: &egui::Response) -> Option<i64> {
-    if response.clicked_by(egui::PointerButton::Primary) {
+    if response.clicked_by(egui::PointerButton::Primary)
+        || response.clicked_by(egui::PointerButton::Extra1)
+    {
         Some(-1)
-    } else if response.clicked_by(egui::PointerButton::Secondary) {
+    } else if response.clicked_by(egui::PointerButton::Secondary)
+        || response.clicked_by(egui::PointerButton::Extra2)
+    {
         Some(1)
     } else {
         None
+    }
+}
+fn photo_drag_delta(response: &egui::Response) -> Vec2 {
+    if response.dragged_by(egui::PointerButton::Primary) {
+        response.drag_delta()
+    } else {
+        Vec2::ZERO
     }
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -154,6 +165,7 @@ enum CropCompletion {
     Saved,
     Reset,
     Exported(PathBuf, Vec<String>),
+    Overwritten(Vec<String>),
     Cancelled,
 }
 enum Event {
@@ -1576,26 +1588,11 @@ impl Viewer {
         viewport: egui::Rect,
         photo_viewport: egui::Rect,
     ) {
-        let Some(session) = &mut self.crop_session else {
+        let Some(mut session) = self.crop_session.take() else {
             return;
         };
         let mut action = crate::crop_ui::Action::None;
-        let mut controls = ui.new_child(
-            egui::UiBuilder::new()
-                .id_salt("crop-editor")
-                .max_rect(viewport.shrink(12.0))
-                .layout(egui::Layout::top_down(egui::Align::LEFT)),
-        );
-        controls.label(egui::RichText::new("Ořez · originál zůstane beze změny").strong());
-        if session.state.is_none() {
-            controls.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Načítám neoříznutý originál…");
-                if ui.button("Zrušit").clicked() {
-                    action = crate::crop_ui::Action::Cancel;
-                }
-            });
-        } else if let (Some(state), Some(texture), Some(photo)) =
+        if let (Some(state), Some(texture), Some(photo)) =
             (&mut session.state, &self.texture, &self.photo)
         {
             let image_rect = Self::photo_rect(
@@ -1606,28 +1603,83 @@ impl Viewer {
                 1.0,
                 Vec2::ZERO,
             );
-            action = state.show(
-                &mut controls,
+            state.show(
+                ui,
                 texture.id(),
                 image_rect,
                 session.original,
                 photo.pixels.size,
                 session.saving,
             );
-            if session.saving {
-                controls.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label("Ukládám…");
-                    if ui.button("Zrušit ukládání").clicked() {
-                        action = crate::crop_ui::Action::Cancel;
+        }
+        let control_height =
+            ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y;
+        let panel_height =
+            chrome::HEADER.max(control_height.max(ui.spacing().interact_size.y) + 12.0);
+        let available_width = (viewport.width() - 24.0).max(1.0);
+        let width_id = egui::Id::unique("crop-controls-content-width");
+        let panel_width = ui
+            .ctx()
+            .data(|data| data.get_temp::<f32>(width_id))
+            .unwrap_or(available_width)
+            .min(available_width);
+        let panel = egui::Rect::from_min_size(
+            viewport.min + egui::vec2(12.0, 12.0),
+            egui::vec2(panel_width, panel_height),
+        );
+        egui::Area::new(egui::Id::unique("crop-controls"))
+            .fade_in(false)
+            .order(egui::Order::Foreground)
+            .fixed_pos(panel.min)
+            .show(ui.ctx(), |ui| {
+                self.glass_background(ui, panel);
+                egui::Frame::new().inner_margin(6).show(ui, |ui| {
+                    ui.set_min_size(panel.size() - egui::vec2(12.0, 12.0));
+                    let controls = egui::ScrollArea::horizontal()
+                        .id_salt("crop-controls-scroll")
+                        .max_width(panel.width() - 12.0)
+                        .max_height(panel_height - 12.0)
+                        .show(ui, |ui| {
+                            if let Some(state) = &mut session.state {
+                                action = state.controls(ui, session.original, session.saving);
+                            } else {
+                                ui.horizontal(|ui| {
+                                    ui.spinner();
+                                    ui.label("Načítám neoříznutý originál…");
+                                    if ui.button("Zrušit").clicked() {
+                                        action = crate::crop_ui::Action::Cancel;
+                                    }
+                                });
+                            }
+                        });
+                    let desired = (controls.content_size.x + 12.0).min(available_width).max(1.0);
+                    if (desired - panel_width).abs() > 0.5 {
+                        ui.ctx().data_mut(|data| data.insert_temp(width_id, desired));
+                        ui.ctx().request_repaint();
                     }
                 });
-            }
-        }
-        if let Some(message) = &session.message {
-            controls.colored_label(Color32::LIGHT_RED, message);
-        }
-        controls.small("Táhněte za roh nebo okraj. Alt vypne přichytávání; podržení u hrany umožní přesné doladění. Šipky: 1 px, Shift: 10 px.");
+                ui.set_max_width(panel.width());
+                if let (Some(state), Some(photo)) = (&session.state, &self.photo) {
+                    ui.scope(|ui| {
+                        ui.visuals_mut().override_text_color = Some(Color32::LIGHT_GRAY);
+                        state.details(ui, session.original, photo.pixels.size);
+                    });
+                }
+                if session.saving {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(egui::RichText::new("Ukládám…").color(Color32::LIGHT_GRAY));
+                        if ui.button("Zrušit ukládání").clicked() {
+                            action = crate::crop_ui::Action::Cancel;
+                        }
+                    });
+                }
+                if let Some(message) = &session.message {
+                    ui.colored_label(Color32::LIGHT_RED, message);
+                }
+                ui.label(egui::RichText::new("Táhněte za roh nebo okraj. Alt vypne přichytávání; podržení u hrany umožní přesné doladění. Šipky: 1 px, Shift: 10 px.").color(Color32::LIGHT_GRAY));
+            });
+        self.crop_session = Some(session);
         self.crop_action(action);
     }
     fn begin_crop(&mut self) {
@@ -1815,6 +1867,23 @@ impl Viewer {
                             &cancel,
                         )?;
                         Ok(CropCompletion::Reset)
+                    }
+                    Action::Overwrite(bounds) => {
+                        let mut saved = crate::crop::overwrite(
+                            &path, bounds, original, &identity, &policy, &cancel,
+                        )?;
+                        if let Err(error) = crate::crop_edits::remove_after_overwrite(
+                            &path,
+                            &identity,
+                            original,
+                            orientation,
+                            &policy,
+                        ) {
+                            saved
+                                .warnings
+                                .push(format!("Původní soubor úprav zůstal zachován: {error}"));
+                        }
+                        Ok(CropCompletion::Overwritten(saved.warnings))
                     }
                     Action::Export(bounds) => {
                         let destination = crate::native_dialog::save_copy_path(&path)
@@ -2251,6 +2320,32 @@ impl Viewer {
         self.slideshow_at = Instant::now();
         self.save();
     }
+    fn handle_media_command(&mut self, command: MediaCommand, foreground: bool) {
+        let allowed = foreground
+            && matches!(self.dialog, Dialog::None | Dialog::Slideshow)
+            && self.crop_session.is_none();
+        crate::input_trace::record(format_args!(
+            "media dispatch command={command:?} foreground={foreground} allowed={allowed}"
+        ));
+        if !allowed {
+            return;
+        }
+        match command {
+            MediaCommand::Next => self.navigate(1),
+            MediaCommand::Previous => self.navigate(-1),
+            MediaCommand::Pause => self.set_playing(false),
+            MediaCommand::TogglePlayback if self.playing => self.set_playing(false),
+            MediaCommand::Play | MediaCommand::TogglePlayback => {
+                self.cancel_grid_selection();
+                if self.ui_collection == crate::gallery::Context::Slideshow {
+                    self.start_selected_slideshow();
+                } else {
+                    self.gallery.expanded = false;
+                    self.set_playing(true);
+                }
+            }
+        }
+    }
     fn start_selected_slideshow(&mut self) {
         self.gallery.expanded = false;
         if !self.collection_active || !self.view.as_ref().is_some_and(|v| v.mixed) {
@@ -2671,6 +2766,13 @@ impl Viewer {
                                 } else {
                                     "Nedestruktivní ořez uložen; originál se nezměnil.".into()
                                 });
+                        }
+                        Ok(CropCompletion::Overwritten(warnings)) => {
+                            self.cancel_crop(true);
+                            self.fit = true;
+                            self.pan = Vec2::ZERO;
+                            self.crop_notice =
+                                Some(format!("Originál byl oříznut. {}", warnings.join(" ")));
                         }
                         Ok(CropCompletion::Exported(path, warnings)) => {
                             self.cancel_crop(false);
@@ -3418,10 +3520,17 @@ impl Viewer {
         if key!(Delete) {
             self.delete_photo();
         }
-        if repeated!(Next) {
+        if repeated!(Next)
+            || ctx.input_mut(|input| {
+                input.consume_key(egui::Modifiers::NONE, egui::Key::BrowserForward)
+            })
+        {
             self.navigate(1);
         }
-        if repeated!(Previous) {
+        if repeated!(Previous)
+            || ctx
+                .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::BrowserBack))
+        {
             self.navigate(-1);
         }
         if key!(First) {
@@ -3797,17 +3906,9 @@ impl eframe::App for Viewer {
         }
         self.resolve_source_orders();
         self.keyboard(&ctx);
+        let media_foreground = self.media_keys.update_activation();
         while let Some(command) = self.media_keys.poll() {
-            if ctx.input(|i| i.viewport().focused == Some(true))
-                && matches!(self.dialog, Dialog::None | Dialog::Slideshow)
-                && self.crop_session.is_none()
-            {
-                match command {
-                    MediaCommand::Next => self.navigate(1),
-                    MediaCommand::Previous => self.navigate(-1),
-                    MediaCommand::TogglePlayback => self.set_playing(!self.playing),
-                }
-            }
+            self.handle_media_command(command, media_foreground);
         }
         self.tick_animation();
         self.theme.update(
@@ -3863,8 +3964,16 @@ impl eframe::App for Viewer {
             )
         };
         let photo_viewport = if self.crop_session.is_some() {
+            let control_height = ui.text_style_height(&egui::TextStyle::Button)
+                + 2.0 * ui.spacing().button_padding.y;
+            let panel_height =
+                chrome::HEADER.max(control_height.max(ui.spacing().interact_size.y) + 12.0);
+            let text_line =
+                ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y;
+            let top =
+                (12.0 + panel_height + 6.0 * text_line + 20.0).min((rect.height() - 40.0).max(0.0));
             egui::Rect::from_min_max(
-                rect.min + egui::vec2(16.0, 112.0),
+                rect.min + egui::vec2(16.0, top),
                 rect.max - egui::vec2(16.0, 24.0),
             )
         } else {
@@ -3933,7 +4042,8 @@ impl eframe::App for Viewer {
         if !self.gallery.expanded
             && self.crop_session.is_none()
             && self.dialog == Dialog::None
-            && (r.dragged() || r.hovered() && ctx.input(|i| i.smooth_scroll_delta.y) != 0.0)
+            && (r.dragged_by(egui::PointerButton::Primary)
+                || r.hovered() && ctx.input(|i| i.smooth_scroll_delta.y) != 0.0)
         {
             self.finish_transition();
         }
@@ -3957,12 +4067,12 @@ impl eframe::App for Viewer {
                     self.zoom = (self.zoom * (scroll * 0.002).exp()).clamp(0.01, 32.0);
                 }
             }
-            if r.dragged()
+            if r.dragged_by(egui::PointerButton::Primary)
                 && self.dialog == Dialog::None
                 && !self.gallery.expanded
                 && self.crop_session.is_none()
             {
-                self.pan += r.drag_delta();
+                self.pan += photo_drag_delta(&r);
             }
             self.request_high_quality_if_needed();
             let restoring = self.feedback.as_ref().is_some_and(|f| {
@@ -4579,6 +4689,73 @@ mod tests {
         viewer.config.reduce_motion = true;
         viewer.tick_transition(0, Instant::now(), false);
         assert!(viewer.transition.is_none());
+    }
+
+    #[test]
+    fn media_controls_dispatch_from_native_focus_and_resume_from_grid() {
+        let (temp, mut app, _, _) = quality_fixture();
+        let (tx, commands) = mpsc::channel();
+        let _original_tx = std::mem::replace(&mut app.library.tx, tx);
+        app.view = Some(crate::library::View {
+            playback_warning: None,
+            source_progress: vec![],
+            path: None,
+            next: vec![],
+            total: 2,
+            collection_total: None,
+            position: 0,
+            root: temp.path().to_path_buf(),
+            catalog: false,
+            mixed: false,
+        });
+        app.handle_media_command(MediaCommand::Next, false);
+        assert!(commands.try_recv().is_err());
+        for (command, direction) in [(MediaCommand::Next, 1), (MediaCommand::Previous, -1)] {
+            app.handle_media_command(command, true);
+            assert!(
+                matches!(commands.try_recv().unwrap().1, Command::Step(value) if value == direction)
+            );
+        }
+        app.gallery.expanded = true;
+        app.handle_media_command(MediaCommand::Play, false);
+        assert!(!app.playing && app.gallery.expanded);
+        app.handle_media_command(MediaCommand::Play, true);
+        assert!(app.playing && !app.gallery.expanded);
+        app.handle_media_command(MediaCommand::Pause, true);
+        app.handle_media_command(MediaCommand::Pause, true);
+        assert!(
+            !app.playing,
+            "explicit Pause must not toggle playback back on"
+        );
+        app.handle_media_command(MediaCommand::TogglePlayback, true);
+        assert!(app.playing);
+        app.handle_media_command(MediaCommand::TogglePlayback, true);
+        assert!(!app.playing);
+        app.dialog = Dialog::Settings;
+        app.handle_media_command(MediaCommand::Play, true);
+        app.handle_media_command(MediaCommand::Next, true);
+        assert!(!app.playing && commands.try_recv().is_err());
+        app.dialog = Dialog::None;
+        let ctx = app.ctx.clone();
+        for (key, direction) in [(egui::Key::BrowserBack, -1), (egui::Key::BrowserForward, 1)] {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events: vec![egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                    ..Default::default()
+                },
+                |ui| app.keyboard(ui.ctx()),
+            );
+            output.textures_delta.clear();
+            assert!(
+                matches!(commands.try_recv().unwrap().1, Command::Step(value) if value == direction)
+            );
+        }
     }
 
     #[test]
@@ -5954,5 +6131,102 @@ mod tests {
             double_clicked,
             "egui must recognize the second click as a double-click"
         );
+    }
+    #[test]
+    fn photo_side_buttons_navigate_and_only_primary_drag_pans() {
+        for (button, expected_direction) in [
+            (egui::PointerButton::Primary, Some(-1)),
+            (egui::PointerButton::Secondary, Some(1)),
+            (egui::PointerButton::Extra1, Some(-1)),
+            (egui::PointerButton::Extra2, Some(1)),
+            (egui::PointerButton::Middle, None),
+        ] {
+            let ctx = egui::Context::default();
+            let rect = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(100.0, 100.0));
+            let pos = egui::pos2(30.0, 30.0);
+            let mut warmup = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.interact(
+                    rect,
+                    egui::Id::unique("photo"),
+                    egui::Sense::click_and_drag(),
+                );
+            });
+            warmup.textures_delta.clear();
+            let mut direction = None;
+            for (time, pressed) in [(0.0, true), (0.1, false)] {
+                let input = egui::RawInput {
+                    time: Some(time),
+                    events: vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    let response = ui.interact(
+                        rect,
+                        egui::Id::unique("photo"),
+                        egui::Sense::click_and_drag(),
+                    );
+                    direction = direction.or(photo_click_direction(&response));
+                });
+                output.textures_delta.clear();
+            }
+            assert_eq!(direction, expected_direction, "click: {button:?}");
+
+            let ctx = egui::Context::default();
+            let mut warmup = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.interact(
+                    rect,
+                    egui::Id::unique("photo"),
+                    egui::Sense::click_and_drag(),
+                );
+            });
+            warmup.textures_delta.clear();
+            let mut pan = Vec2::ZERO;
+            for (time, events) in [
+                (
+                    0.0,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button,
+                            pressed: true,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                ),
+                (
+                    0.1,
+                    vec![egui::Event::PointerMoved(pos + egui::vec2(20.0, 10.0))],
+                ),
+            ] {
+                let input = egui::RawInput {
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    let response = ui.interact(
+                        rect,
+                        egui::Id::unique("photo"),
+                        egui::Sense::click_and_drag(),
+                    );
+                    pan += photo_drag_delta(&response);
+                });
+                output.textures_delta.clear();
+            }
+            if button == egui::PointerButton::Primary {
+                assert_ne!(pan, Vec2::ZERO, "primary drag should pan");
+            } else {
+                assert_eq!(pan, Vec2::ZERO, "drag: {button:?}");
+            }
+        }
     }
 }

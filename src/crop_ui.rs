@@ -4,6 +4,7 @@ pub enum Action {
     None,
     Cancel,
     Save(crate::crop::Bounds),
+    Overwrite(crate::crop::Bounds),
     Export(crate::crop::Bounds),
     Reset,
 }
@@ -47,6 +48,7 @@ pub struct State {
     hold: HoldState,
     fine_anchor: Option<(Rect, Pos2)>,
     existing_crop: bool,
+    confirm_overwrite: bool,
 }
 impl Default for State {
     fn default() -> Self {
@@ -73,6 +75,7 @@ impl State {
             hold: HoldState::default(),
             fine_anchor: None,
             existing_crop: false,
+            confirm_overwrite: false,
         }
     }
     /// Initialize the editor from a crop in original oriented image pixels.
@@ -119,9 +122,9 @@ impl State {
         original: [u32; 2],
         preview: [usize; 2],
         saving: bool,
-    ) -> Action {
+    ) {
         if original.contains(&0) || image_rect.width() <= 0.0 || image_rect.height() <= 0.0 {
-            return Action::None;
+            return;
         }
         let screen = to_screen(self.rect, image_rect);
         let handles = handle_positions(screen);
@@ -293,14 +296,19 @@ impl State {
                 .1;
             draw_loupe(ui, texture, image_rect, corner, preview);
         }
+    }
+    pub fn controls(&mut self, ui: &mut egui::Ui, original: [u32; 2], saving: bool) -> Action {
         let b = pixel_bounds(self.rect, original);
         let mut action = Action::None;
         ui.add_enabled_ui(!saving, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Uložit ořez").clicked() {
+            ui.horizontal(|ui| {
+                if ui.button("Uložit ořez").on_hover_text("Nedestruktivní uložení do souboru úprav; původní obrázek zůstane beze změny.").clicked() {
                     action = Action::Save(b);
                 }
-                if ui.button("Uložit oříznutou kopii…").clicked() {
+                if ui.button("Přepsat originál…").clicked() {
+                    self.confirm_overwrite = true;
+                }
+                if ui.button("Uložit oříznutou kopii…").on_hover_text("Vytvoří druhý obrázek; původní soubor nepřepíše.").clicked() {
                     action = Action::Export(b);
                 }
                 if self.existing_crop && ui.button("Odstranit ořez").clicked() {
@@ -328,25 +336,50 @@ impl State {
                             ui.selectable_value(&mut self.selected, handle, handle_label(handle));
                         }
                     });
-                if self.fine_anchor.is_some() {
-                    ui.label("Přesné doladění · 1 px");
-                } else if self.active.is_some() && (self.snap_x.is_some() || self.snap_y.is_some())
-                {
-                    ui.label("Přichyceno · podržte pro přesné doladění");
-                }
-                ui.label(format!(
-                    "Výřez: x={} y={}  {} × {} px",
-                    b.x, b.y, b.width, b.height
-                ));
-                if preview[0] < original[0] as usize || preview[1] < original[1] as usize {
-                    ui.label(format!(
-                        "Náhled {} × {}; ukládá se z originálu",
-                        preview[0], preview[1]
-                    ));
-                }
             });
         });
+        if self.confirm_overwrite {
+            egui::Window::new("Přepsat originál?")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .show(ui.ctx(), |ui| {
+                    ui.label("Originální soubor bude trvale nahrazen oříznutým obrázkem.");
+                    ui.horizontal(|ui| {
+                        if ui.button("Přepsat originál").clicked() {
+                            action = Action::Overwrite(b);
+                            self.confirm_overwrite = false;
+                        }
+                        if ui.button("Zrušit").clicked() {
+                            self.confirm_overwrite = false;
+                        }
+                    });
+                });
+        }
         action
+    }
+    pub fn details(&self, ui: &mut egui::Ui, original: [u32; 2], preview: [usize; 2]) {
+        ui.label("Uložit ořez zachová originál beze změny.");
+        let b = pixel_bounds(self.rect, original);
+        if self.fine_anchor.is_some() {
+            ui.label("Přesné doladění · 1 px");
+        } else if self.active.is_some() && (self.snap_x.is_some() || self.snap_y.is_some()) {
+            ui.label("Přichyceno · podržte pro přesné doladění");
+        }
+        ui.label(format!(
+            "Výřez: x={} y={}  {} × {} px",
+            crate::number_format::integer(u64::from(b.x)),
+            crate::number_format::integer(u64::from(b.y)),
+            crate::number_format::integer(u64::from(b.width)),
+            crate::number_format::integer(u64::from(b.height))
+        ));
+        if preview[0] < original[0] as usize || preview[1] < original[1] as usize {
+            ui.label(format!(
+                "Náhled {} × {}; ukládá se z originálu",
+                crate::number_format::integer(preview[0] as u64),
+                crate::number_format::integer(preview[1] as u64)
+            ));
+        }
     }
     fn adjust(&mut self, h: Handle, d: Vec2, image: Rect, original: [u32; 2]) {
         self.snap_x = None;
@@ -675,6 +708,70 @@ mod tests {
             (bounds.x, bounds.y, bounds.width, bounds.height),
             (180, 180, 720, 420)
         );
+    }
+    #[test]
+    fn top_handles_drag_with_foreground_toolbar_present() {
+        for (handle, x) in [(Handle::Nw, 100.0), (Handle::N, 400.0), (Handle::Ne, 700.0)] {
+            let context = egui::Context::default();
+            let mut state = State::new();
+            state.snap = false;
+            let image = Rect::from_min_size(Pos2::new(100.0, 200.0), Vec2::new(600.0, 400.0));
+            let origin = Pos2::new(x, 201.0);
+            let moved = origin + Vec2::new(0.0, 50.0);
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            for (time, events) in [
+                (0.0, vec![]),
+                (
+                    0.1,
+                    vec![egui::Event::PointerMoved(origin), button(origin, true)],
+                ),
+                (0.2, vec![egui::Event::PointerMoved(moved)]),
+                (
+                    0.3,
+                    vec![egui::Event::PointerMoved(moved), button(moved, false)],
+                ),
+            ] {
+                let mut output = context.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(
+                            Pos2::ZERO,
+                            Vec2::new(1000.0, 800.0),
+                        )),
+                        time: Some(time),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        ui.allocate_rect(
+                            Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 800.0)),
+                            Sense::click_and_drag(),
+                        );
+                        state.show(
+                            ui,
+                            egui::TextureId::User(1),
+                            image,
+                            [900, 600],
+                            [900, 600],
+                            false,
+                        );
+                        egui::Area::new(egui::Id::unique("toolbar"))
+                            .order(egui::Order::Foreground)
+                            .fixed_pos(Pos2::new(12.0, 12.0))
+                            .show(ui.ctx(), |ui| {
+                                state.controls(ui, [900, 600], false);
+                            });
+                    },
+                );
+                output.textures_delta.clear();
+            }
+            assert_eq!(state.selected, handle);
+            assert!(state.rect.top() > 0.1, "{handle:?} did not move");
+        }
     }
     #[test]
     fn existing_bounds_initialize_original_coordinates_and_clamp() {

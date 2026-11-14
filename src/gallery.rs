@@ -19,14 +19,15 @@ fn grid_columns(width: f32, scale: f32, scrollbar: f32) -> u64 {
         .clamp(1, 128)
 }
 
-fn grid_cards_right(left: f32, width: f32, scale: f32, scrollbar: f32, total: u64) -> f32 {
-    let columns = grid_columns(width, scale, scrollbar).min(total.max(1));
+fn grid_cards_right(left: f32, width: f32, scale: f32, scrollbar: f32) -> f32 {
+    let columns = grid_columns(width, scale, scrollbar);
     left + GRID_PADDING + (columns - 1) as f32 * 165.0 * scale + 155.0 * scale
 }
 
 fn file_count(count: u64) -> String {
     format!(
-        "{count} {}",
+        "{} {}",
+        crate::number_format::integer(count),
         match count {
             1 => "soubor",
             2..=4 => "soubory",
@@ -1991,7 +1992,7 @@ impl State {
                         );
                         if full {
                         let cards_right = grid_cards_right(ui.max_rect().left(), ui.available_width(), self.grid_scale,
-                            ui.spacing().scroll.allocated_width(), self.page.as_ref().map_or(0, |p| p.total));
+                            ui.spacing().scroll.allocated_width());
                         ui.horizontal(|ui| {
                             ui.set_min_height(GRID_HEADER_HEIGHT);
                             ui.add_space(GRID_PADDING);
@@ -2008,25 +2009,57 @@ impl State {
                             }
                             if let Some(page) = &self.page {
                                 if page.unavailable > 0 {
-                                    ui.label(format!("{} nedostupných indexů", page.unavailable));
+                                    ui.label(format!("{} nedostupných indexů", crate::number_format::integer(page.unavailable as u64)));
                                 }
                                 {
+                                    let count_slot = ui.fonts_mut(|fonts| {
+                                        let font = egui::TextStyle::Body.resolve(ui.style());
+                                        fonts.layout_no_wrap(file_count(100_000_000), font, egui::Color32::WHITE).size().x
+                                    });
+                                    if folder_mode && cards_right - ui.min_rect().left() < count_slot + 180.0 {
+                                        ui.allocate_ui_with_layout(
+                                            egui::vec2((cards_right - ui.cursor().left()).max(0.0), GRID_HEADER_HEIGHT),
+                                            egui::Layout::top_down(egui::Align::Max),
+                                            |ui| {
+                                                let count = ui.label(file_count(page.total));
+                                                #[cfg(test)]
+                                                ctx.data_mut(|d| d.insert_temp(egui::Id::unique("gallery-count-test-rect"), count.rect));
+                                                let _ = count;
+                                                let response = crate::widgets::checkbox(ui, &mut self.folder_recursive, "Včetně podsložek");
+                                                #[cfg(test)]
+                                                ctx.data_mut(|d| d.insert_temp(egui::Id::unique("gallery-checkbox-test-rect"), response.rect));
+                                                if response.changed() { self.recursive_change = Some(self.folder_recursive); }
+                                            },
+                                        );
+                                    } else {
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         ui.add_space((ui.max_rect().right() - cards_right).max(0.0));
                                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                                        let response = if folder_mode {
-                                            let response = crate::widgets::checkbox(ui, &mut self.folder_recursive, format!("Včetně podsložek ({})", file_count(page.total)));
+                                        let count_text = file_count(page.total);
+                                        // Reserve a stable slot so changing the count never moves the checkbox.
+                                        let slot_width = count_slot;
+                                        let count = ui.allocate_ui_with_layout(
+                                            egui::vec2(slot_width.min(ui.available_width()), GRID_HEADER_HEIGHT),
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                ui.set_min_width(slot_width.min(ui.available_width()));
+                                                ui.label(count_text)
+                                            },
+                                        ).inner;
+                                        #[cfg(test)]
+                                        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("gallery-count-test-rect"), count.rect));
+                                        let _ = count;
+                                        if folder_mode {
+                                            ui.add_space(16.0);
+                                            let response = crate::widgets::checkbox(ui, &mut self.folder_recursive, "Včetně podsložek");
+                                            #[cfg(test)]
+                                            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("gallery-checkbox-test-rect"), response.rect));
                                             if response.changed() {
                                                 self.recursive_change = Some(self.folder_recursive);
                                             }
-                                            response
-                                        } else {
-                                            ui.label(file_count(page.total))
-                                        };
-                                        #[cfg(test)]
-                                        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("gallery-count-test-rect"), response.rect));
-                                        let _ = response;
+                                        }
                                     });
+                                    }
                                 }
                             }
                         });
@@ -2237,7 +2270,7 @@ impl State {
                                             rect,
                                             egui::Button::new(format!(
                                                 "Fotografie {}",
-                                                item.index + 1
+                                                crate::number_format::integer(item.index + 1)
                                             ))
                                             .frame(false),
                                         ).on_hover_text(description);
@@ -4651,7 +4684,6 @@ mod tests {
         assert_eq!(file_count(4), "4 soubory");
         assert_eq!(file_count(13), "13 souborů");
         for (width, scale, total) in [
-            (800.0, 1.0, 1),
             (800.0, 1.0, 13),
             (1280.0, 1.25, 131432),
             (3840.0, 1.0, 131432),
@@ -4688,6 +4720,97 @@ mod tests {
                 "width {width}: header {header:?}, card {card:?}"
             );
             assert!(header.bottom() <= state.grid_rect.unwrap().top());
+        }
+    }
+
+    #[test]
+    fn folder_checkbox_does_not_move_when_count_changes() {
+        let ctx = egui::Context::default();
+        let policy = Arc::new(unlocked());
+        let mut state = State::visual_fixture(&ctx, policy.clone(), PathBuf::from("synthetic"));
+        state.folder_tree.as_mut().unwrap().open = false;
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(3840.0, 700.0));
+        let mut positions = Vec::new();
+        let mut count_positions = Vec::new();
+        for total in [1, 13, 131_432, 100_000_000] {
+            state.page.as_mut().unwrap().total = total;
+            for _ in 0..3 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(bounds),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        state.show(ui.ctx(), &policy, None, true, false, bounds, false);
+                    },
+                );
+                output.textures_delta.clear();
+            }
+            let (checkbox, count, card) = ctx.data(|d| {
+                (
+                    d.get_temp::<egui::Rect>(egui::Id::unique("gallery-checkbox-test-rect"))
+                        .unwrap(),
+                    d.get_temp::<egui::Rect>(egui::Id::unique("gallery-count-test-rect"))
+                        .unwrap(),
+                    d.get_temp::<egui::Rect>(egui::Id::unique("gallery-last-column-test-rect"))
+                        .unwrap(),
+                )
+            });
+            if total >= 24 {
+                assert!((count.right() - card.right()).abs() <= 1.0);
+            }
+            positions.push(checkbox.min.x);
+            count_positions.push(count.right());
+        }
+        assert!(
+            positions.iter().all(|x| (x - positions[0]).abs() <= 0.1),
+            "{positions:?}"
+        );
+        assert!(
+            count_positions
+                .iter()
+                .all(|x| (x - count_positions[0]).abs() <= 0.1),
+            "{count_positions:?}"
+        );
+    }
+
+    #[test]
+    fn folder_header_fits_narrow_viewports() {
+        for width in [200.0, 320.0] {
+            let ctx = egui::Context::default();
+            let policy = Arc::new(unlocked());
+            let mut state = State::visual_fixture(&ctx, policy.clone(), PathBuf::from("synthetic"));
+            state.folder_tree.as_mut().unwrap().open = false;
+            state.page.as_mut().unwrap().total = 100_000_000;
+            let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 700.0));
+            for _ in 0..3 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(bounds),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        state.show(ui.ctx(), &policy, None, true, false, bounds, false);
+                    },
+                );
+                output.textures_delta.clear();
+            }
+            let (checkbox, count) = ctx.data(|d| {
+                (
+                    d.get_temp::<egui::Rect>(egui::Id::unique("gallery-checkbox-test-rect"))
+                        .unwrap(),
+                    d.get_temp::<egui::Rect>(egui::Id::unique("gallery-count-test-rect"))
+                        .unwrap(),
+                )
+            });
+            assert!(
+                checkbox.left() >= bounds.left() && checkbox.right() <= bounds.right(),
+                "{width}: {checkbox:?}"
+            );
+            assert!(
+                count.left() >= bounds.left() && count.right() <= bounds.right(),
+                "{width}: {count:?}"
+            );
         }
     }
 

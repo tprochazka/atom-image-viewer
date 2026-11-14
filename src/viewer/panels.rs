@@ -1112,8 +1112,8 @@ impl Viewer {
                     limit as f64 / 1048576.0,
                     match count {
                         1 => "1 náhled".to_owned(),
-                        2..=4 => format!("{count} náhledy"),
-                        _ => format!("{count} náhledů"),
+                        2..=4 => format!("{} náhledy", crate::number_format::integer(count as u64)),
+                        _ => format!("{} náhledů", crate::number_format::integer(count as u64)),
                     }
                 ));
                 if let Some(sample) = snapshot {
@@ -1778,13 +1778,17 @@ impl Viewer {
         }
         ui.label(
             RichText::new(format!(
-                "Pozice: {position}/{count} · Zbývá: {remaining} fotek"
+                "Pozice: {}/{} · Zbývá: {} fotek",
+                crate::number_format::integer(position),
+                crate::number_format::integer(count),
+                crate::number_format::integer(remaining)
             ))
             .color(crate::theme::accent_text(ui.ctx())),
         );
         if unknown > 0 {
             ui.label(format!(
-                "Nezjištěné zdroje: {unknown}. Souhrn zahrnuje jen známé indexy."
+                "Nezjištěné zdroje: {}. Souhrn zahrnuje jen známé indexy.",
+                crate::number_format::integer(unknown as u64)
             ));
         }
         if let Some(p) = &self.path
@@ -1893,7 +1897,7 @@ impl Viewer {
                     });
                     let shuffling = self.pending_shuffles.iter().any(|(root, _)| same_folder(root, &source.root));
                     let status = if shuffling { "Probíhá míchání…".to_owned() } else { match rows[i].as_ref() {
-                        Some(row) if row.total.is_some() => format!("Pozice v indexu: {}/{} · Zbývá: {} fotek", row.display_position(), row.total.unwrap(), row.remaining().unwrap_or(0)),
+                        Some(row) if row.total.is_some() => format!("Pozice v indexu: {}/{} · Zbývá: {} fotek", crate::number_format::integer(row.display_position()), crate::number_format::integer(row.total.unwrap()), crate::number_format::integer(row.remaining().unwrap_or(0))),
                         Some(_) => "Index není připravený nebo dostupný".into(),
                         None => "Zjišťování počtu fotografií…".into(),
                     }};

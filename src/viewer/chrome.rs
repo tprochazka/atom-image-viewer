@@ -1089,10 +1089,13 @@ impl Viewer {
                     )
                     .size()
                     .x;
-                let resolution = self
-                    .photo
-                    .as_ref()
-                    .map(|photo| format!("{} × {} px", photo.original[0], photo.original[1]));
+                let resolution = self.photo.as_ref().map(|photo| {
+                    format!(
+                        "{} × {} px",
+                        crate::number_format::integer(u64::from(photo.original[0])),
+                        crate::number_format::integer(u64::from(photo.original[1]))
+                    )
+                });
                 let resolution_width = resolution.as_ref().map_or(0.0, |text| {
                     painter
                         .layout_no_wrap(
@@ -1149,7 +1152,12 @@ impl Viewer {
                                         ui.label(
                                             RichText::new(format!(
                                                 "{} × {} px",
-                                                photo.original[0], photo.original[1]
+                                                crate::number_format::integer(u64::from(
+                                                    photo.original[0]
+                                                )),
+                                                crate::number_format::integer(u64::from(
+                                                    photo.original[1]
+                                                ))
                                             ))
                                             .size(crate::theme::font_size(ui.ctx(), 12.0))
                                             .color(ui.visuals().weak_text_color()),

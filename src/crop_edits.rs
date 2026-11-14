@@ -376,6 +376,32 @@ pub fn rotate_jpeg_preserving_crop(
     update.context("Fotografie byla otočena, ale následné ověření nebo aktualizace ořezu selhaly; znovu načtěte aktuální stav")?;
     Ok(())
 }
+/// Remove only the edit belonging to the source version that was replaced.
+pub fn remove_after_overwrite(
+    source: &Path,
+    old_identity: &SourceIdentity,
+    original: [u32; 2],
+    orientation: u8,
+    policy: &RwLock<PrivacySnapshot>,
+) -> Result<bool> {
+    let path = sidecar_path(source)?;
+    allowed(policy, source, &path)?;
+    let Some((edit, bytes, stamp)) = read_existing(&path)? else {
+        return Ok(false);
+    };
+    validate(&edit, old_identity, original, orientation)?;
+    allowed(policy, source, &path)?;
+    let Some((current, current_bytes, current_stamp)) = read_existing(&path)? else {
+        bail!("Soubor úprav byl odstraněn")
+    };
+    validate(&current, old_identity, original, orientation)?;
+    ensure!(
+        bytes == current_bytes && stamp == current_stamp,
+        "Soubor úprav se mezitím změnil"
+    );
+    fs::remove_file(path)?;
+    Ok(true)
+}
 /// Deletes only a valid matching own edit, never the original photo.
 pub fn reset(
     source: &Path,
@@ -440,6 +466,26 @@ mod tests {
             .save(&path)
             .unwrap();
         path
+    }
+    #[test]
+    fn overwrite_cleanup_only_removes_matching_owned_sidecar() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = picture(dir.path());
+        let id = crate::crop::source_identity(&path).unwrap();
+        let policy = policy();
+        let cancel = AtomicBool::new(false);
+        let crop = Bounds {
+            x: 1,
+            y: 1,
+            width: 8,
+            height: 6,
+        };
+        save(&path, &id, [20, 10], 1, crop, &policy, &cancel).unwrap();
+        assert!(remove_after_overwrite(&path, &id, [20, 10], 1, &policy).unwrap());
+        let side = sidecar_path(&path).unwrap();
+        fs::write(&side, b"foreign").unwrap();
+        assert!(remove_after_overwrite(&path, &id, [20, 10], 1, &policy).is_err());
+        assert_eq!(fs::read(side).unwrap(), b"foreign");
     }
     #[test]
     fn save_load_replace_and_reset_leave_source_unchanged() {
