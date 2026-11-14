@@ -1,6 +1,6 @@
 {
   "date": "2026-11-14",
-  "status": "checks_passed_building",
+  "status": "deployed",
   "application_code_commit": "d091e86",
   "changes": [
     "Readable body-size settings descriptions and two categories: appearance/controls and animations",
@@ -52,6 +52,16 @@
     "Nonlinear glow remains an isolated preview"
   ],
   "deployment": {
-    "build_package_installed_match": false
-  }
+    "build_package_installed_match": true,
+    "verified_at": "2026-11-14T01:44:22.0630618+01:00",
+    "sha256": "8a31ed6b6673cbf6bbc982c9245b1aac97c6da249b64bbfe2425089be54ad078",
+    "executable_bytes": 17612288,
+    "icon_groups": 2,
+    "start_menu_shortcuts": 1,
+    "package_commit": "5bfe971e36a52b9bd13f59d36e8bd3d9102b42cb",
+    "normal_viewer_closures": 0,
+    "settings_reset": false,
+    "viewer_restarted": false
+  },
+  "sha256": "8a31ed6b6673cbf6bbc982c9245b1aac97c6da249b64bbfe2425089be54ad078"
 }
