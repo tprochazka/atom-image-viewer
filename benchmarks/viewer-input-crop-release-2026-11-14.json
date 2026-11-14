@@ -1,0 +1,46 @@
+{
+  "status": "pending",
+  "automated_checks": {
+    "pipeline": "passed",
+    "rust_passed": 308,
+    "rust_ignored": 19,
+    "python_passed": 15,
+    "rustfmt": "passed",
+    "strict_clippy": "passed"
+  },
+  "hidden_native_hook_probe": "passed without activation or input injection",
+  "physical_keyboard_and_mouse": "not verified",
+  "performance": "not measured",
+  "deployment": {
+    "build_package_installed_match": false
+  },
+  "source_commit": "f8dec52",
+  "crop_gpu_renders": {
+    "passed": 8,
+    "themes": [
+      "dark",
+      "light"
+    ],
+    "fonts": [
+      14,
+      24
+    ],
+    "heights": [
+      420,
+      800
+    ],
+    "synthetic": true
+  },
+  "crop_save": {
+    "default": "non-destructive sidecar",
+    "overwrite": "atomic original replacement with confirmation",
+    "copy": "new file, no clobber",
+    "formats": [
+      "JPEG",
+      "PNG"
+    ],
+    "jpeg_reencoded": true
+  },
+  "input_limitations": "Physical media keys and active-window hotkey ownership not verified; hidden callback transport and synthetic routing tested",
+  "number_format": "Windows user grouping cached once; stable checkbox across 1/13/131432/100000000 and narrow/wide viewports"
+}
