@@ -3317,8 +3317,6 @@ impl Viewer {
         if key!(Close) {
             if matches!(self.dialog, Dialog::Settings | Dialog::Slideshow) {
                 self.dialog = Dialog::None;
-            } else if self.gallery.has_open_folder_tree() && self.crop_session.is_none() {
-                self.gallery.close_folder_tree();
             } else {
                 self.save();
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -4581,6 +4579,56 @@ mod tests {
         viewer.config.reduce_motion = true;
         viewer.tick_transition(0, Instant::now(), false);
         assert!(viewer.transition.is_none());
+    }
+
+    #[test]
+    fn escape_closes_panel_then_app_even_with_folder_tree_open() {
+        for dialog in [Dialog::Settings, Dialog::Slideshow] {
+            let (_temp, mut app, _, _) = quality_fixture();
+            let ctx = app.ctx.clone();
+            app.gallery.toggle_folder_tree(&ctx, &app.policy);
+            assert!(app.gallery.has_open_folder_tree());
+            app.dialog = dialog;
+            for closes_app in [false, true] {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        events: vec![egui::Event::Key {
+                            key: egui::Key::Escape,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        }],
+                        ..Default::default()
+                    },
+                    |ui| app.keyboard(ui.ctx()),
+                );
+                let closed = output.viewport_output.values().any(|viewport| {
+                    viewport
+                        .commands
+                        .iter()
+                        .any(|command| matches!(command, egui::ViewportCommand::Close))
+                });
+                assert_eq!(closed, closes_app);
+                assert!(app.dialog == Dialog::None);
+                assert!(app.gallery.has_open_folder_tree());
+                output.textures_delta.clear();
+                let mut released = ctx.run_ui(
+                    egui::RawInput {
+                        events: vec![egui::Event::Key {
+                            key: egui::Key::Escape,
+                            physical_key: None,
+                            pressed: false,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        }],
+                        ..Default::default()
+                    },
+                    |_| {},
+                );
+                released.textures_delta.clear();
+            }
+        }
     }
 
     #[test]
