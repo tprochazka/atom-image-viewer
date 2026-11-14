@@ -3,7 +3,7 @@
   "automated_checks": {
     "pipeline": "passed",
     "rust_passed": 308,
-    "rust_ignored": 19,
+    "rust_ignored": 20,
     "python_passed": 15,
     "rustfmt": "passed",
     "strict_clippy": "passed"
@@ -14,9 +14,9 @@
   "deployment": {
     "build_package_installed_match": false
   },
-  "source_commit": "f8dec52",
+  "source_commit": "8c099fb",
   "crop_gpu_renders": {
-    "passed": 8,
+    "passed": 16,
     "themes": [
       "dark",
       "light"
@@ -29,7 +29,11 @@
       420,
       800
     ],
-    "synthetic": true
+    "synthetic": true,
+    "modes": [
+      "windowed",
+      "fullscreen"
+    ]
   },
   "crop_save": {
     "default": "non-destructive sidecar",
@@ -42,5 +46,12 @@
     "jpeg_reencoded": true
   },
   "input_limitations": "Physical media keys and active-window hotkey ownership not verified; hidden callback transport and synthetic routing tested",
-  "number_format": "Windows user grouping cached once; stable checkbox across 1/13/131432/100000000 and narrow/wide viewports"
+  "number_format": "Windows user grouping cached once; stable checkbox across 1/13/131432/100000000 and narrow/wide viewports",
+  "native_theme_regression": {
+    "before": "repeatable access violation in cached UISettings activation during windowed offscreen fixture",
+    "diagnosis": "cdb stack: theme::read_system -> UISettings::new -> cached IGenericFactory::ActivateInstance",
+    "fix": "own an uncached activation factory per WinRT apartment and release interfaces before RoUninitialize",
+    "after": "48 native color queries across 12 worker threads passed; all 16 windowed/fullscreen crop renders passed",
+    "desktop_control": false
+  }
 }
