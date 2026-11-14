@@ -27,6 +27,7 @@ fn render_checkbox_and_nonlinear_glow_preview() {
     .unwrap();
     for zoom in [1.0, 1.5] {
         let ctx = egui::Context::default();
+        ctx.set_zoom_factor(zoom);
         let mut theme = crate::theme::ThemeState::default();
         theme.update(
             &ctx,
