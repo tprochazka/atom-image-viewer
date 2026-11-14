@@ -4634,6 +4634,8 @@ impl Drop for Viewer {
 }
 
 #[cfg(test)]
+mod product_web_tests;
+#[cfg(test)]
 mod visual_tests;
 
 #[cfg(test)]

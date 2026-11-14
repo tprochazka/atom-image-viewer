@@ -615,6 +615,86 @@ pub struct State {
 }
 #[cfg(test)]
 impl State {
+    pub(crate) fn product_fixture(
+        ctx: &egui::Context,
+        policy: Arc<RwLock<PrivacySnapshot>>,
+        root: PathBuf,
+        paths: Vec<PathBuf>,
+        expanded: bool,
+        tree_open: bool,
+    ) -> Self {
+        use image::ImageDecoder;
+        let identity = policy.read().ok().map(|p| (p.unlocked, p.folders.clone()));
+        let paths = Arc::new(paths);
+        let items = paths
+            .iter()
+            .enumerate()
+            .map(|(n, path)| Item {
+                index: n as u64,
+                path: path.clone(),
+                root: Some(root.clone()),
+                source_position: n as u64,
+                playback: None,
+            })
+            .collect();
+        let mut textures = std::collections::HashMap::new();
+        let mut sizes = std::collections::HashMap::new();
+        for (n, path) in paths.iter().enumerate() {
+            let mut decoder = image::ImageReader::open(path)
+                .unwrap()
+                .with_guessed_format()
+                .unwrap()
+                .into_decoder()
+                .unwrap();
+            let orientation = decoder.orientation().unwrap();
+            let mut image = image::DynamicImage::from_decoder(decoder).unwrap();
+            image.apply_orientation(orientation);
+            let image = image.thumbnail(512, 512).to_rgba8();
+            let pixels = egui::ColorImage::from_rgba_unmultiplied(
+                [image.width() as usize, image.height() as usize],
+                image.as_raw(),
+            );
+            textures.insert(
+                path.clone(),
+                ctx.load_texture(
+                    format!("product-thumb-{n}"),
+                    pixels,
+                    egui::TextureOptions::LINEAR,
+                ),
+            );
+            sizes.insert(path.clone(), 512);
+        }
+        let mut tree = crate::folder_tree::FolderTree::new(ctx.clone(), policy);
+        tree.open = tree_open;
+        let (tx, _commands) = mpsc::channel();
+        let (_sender, rx) = mpsc::channel();
+        Self {
+            folder_tree: Some(tree),
+            folder_root: Some(root),
+            folder_recursive: true,
+            expanded,
+            source: Some(Source::Paths(paths.clone())),
+            worker: Some(Worker { tx, rx }),
+            page: Some(Page {
+                generation: 0,
+                start: 0,
+                total: paths.len() as u64,
+                current: Some(0),
+                items,
+                unavailable: 0,
+            }),
+            textures,
+            texture_sizes: sizes,
+            selection: Some(0),
+            focus_selection: true,
+            policy_identity: identity,
+            glow: GlowState {
+                keyboard: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
     pub(crate) fn visual_fixture(
         ctx: &egui::Context,
         policy: Arc<RwLock<PrivacySnapshot>>,

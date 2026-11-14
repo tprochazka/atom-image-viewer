@@ -639,7 +639,7 @@ impl Viewer {
             )
             .show(ctx, |ui| {
                 ui.set_max_width((ctx.content_rect().width() - 32.0).clamp(100.0, 620.0));
-                ui.spacing_mut().button_padding = egui::vec2(3.0, 3.0);
+                ui.spacing_mut().button_padding = egui::vec2(10.0, 7.0);
                 ui.spacing_mut().interact_size.y = 0.0;
                 let label = if introductory {
                     RichText::new(text)

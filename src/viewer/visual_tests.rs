@@ -1092,7 +1092,7 @@ fn render_header_and_folder_tree_offscreen() {
     );
 }
 
-fn render_visual_frame(
+pub(super) fn render_visual_frame(
     ctx: &egui::Context,
     state: &RenderState,
     width: u32,
