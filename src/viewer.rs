@@ -1321,6 +1321,34 @@ impl Viewer {
         );
         self.gallery.expanded = true;
         self.playing = false;
+        // Returning from a photo to the same folder/favorites changes presentation,
+        // not the collection. Retain its page and bounded thumbnail cache. Mutating
+        // library commands and privacy changes still take the hard invalidation path.
+        let policy_changed = self.gallery.sync_policy(&self.policy);
+        let reusable = !policy_changed
+            && !self.gallery_dirty
+            && !planned
+            && match (self.gallery.context, self.gallery.source.as_ref()) {
+                (crate::gallery::Context::Folder, Some(crate::gallery::Source::Paths(_))) => {
+                    self.view.as_ref().is_some_and(|view| {
+                        !view.catalog
+                            && !view.mixed
+                            && self.gallery.folder_root().as_ref() == Some(&view.root)
+                    })
+                }
+                (
+                    crate::gallery::Context::Favorites,
+                    Some(
+                        crate::gallery::Source::Favorites(_)
+                        | crate::gallery::Source::VerifiedFavorites(_),
+                    ),
+                ) => true,
+                _ => false,
+            };
+        if reusable {
+            self.gallery.set_current(self.path.as_ref());
+            return;
+        }
         if planned {
             self.gallery_reset(crate::gallery::Context::Playback);
         } else if self.collection_active
@@ -4454,6 +4482,62 @@ mod tests {
         viewer.config.reduce_motion = true;
         viewer.tick_transition(0, Instant::now(), false);
         assert!(viewer.transition.is_none());
+    }
+
+    #[test]
+    fn gallery_reopening_reuses_folder_snapshot_until_root_or_policy_changes() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        let root = temp.path().to_path_buf();
+        let current = root.join("photo.jpg");
+        viewer.path = Some(current.clone());
+        viewer.view = Some(crate::library::View {
+            playback_warning: None,
+            source_progress: vec![],
+            path: Some(current.clone()),
+            next: vec![],
+            total: 1,
+            collection_total: None,
+            position: 0,
+            root: root.clone(),
+            catalog: false,
+            mixed: false,
+        });
+        viewer.gallery.sync_policy(&viewer.policy);
+        viewer.gallery.context = crate::gallery::Context::Folder;
+        viewer.gallery.set_folder_options(Some(root.clone()), true);
+        let paths = Arc::new(vec![current]);
+        viewer
+            .gallery
+            .set_source(crate::gallery::Source::Paths(paths.clone()));
+        let generation = viewer.gallery.generation;
+        viewer.gallery_expand();
+        assert_eq!(viewer.gallery.generation, generation);
+        assert!(matches!(&viewer.gallery.source,
+            Some(crate::gallery::Source::Paths(reused)) if Arc::ptr_eq(reused, &paths)));
+
+        viewer.gallery.expanded = false;
+        viewer.policy.write().unwrap().folders = vec![root.clone()];
+        viewer.gallery_expand();
+        assert!(viewer.gallery.generation > generation);
+        assert!(
+            viewer.gallery.source.is_none(),
+            "policy change must discard reusable pixels and source"
+        );
+
+        viewer.policy.write().unwrap().folders.clear();
+        viewer.gallery.sync_policy(&viewer.policy);
+        viewer
+            .gallery
+            .set_source(crate::gallery::Source::Paths(paths));
+        viewer
+            .gallery
+            .set_folder_options(Some(root.join("other")), false);
+        let generation = viewer.gallery.generation;
+        viewer.gallery_expand();
+        assert!(
+            viewer.gallery.generation > generation,
+            "a different root must get a new snapshot"
+        );
     }
 
     #[test]
