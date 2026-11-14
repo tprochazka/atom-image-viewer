@@ -1,0 +1,57 @@
+{
+  "status": "deployed",
+  "source_commit": "144b2338d8915f3ef7188567ff458dab35e64031",
+  "sha256": "AFAEA0256512CF044CD6558523EBAF03052DAFCF81513778D29B4B1044431565",
+  "automated_checks": {
+    "pipeline": "passed",
+    "rustfmt": "passed",
+    "strict_clippy": "passed",
+    "rust_passed": 321,
+    "rust_ignored": 20,
+    "python_passed": 15
+  },
+  "offscreen_gpu": {
+    "cases": 16,
+    "themes": [
+      "light",
+      "dark"
+    ],
+    "fonts": [
+      14,
+      24
+    ],
+    "heights": [
+      420,
+      800
+    ],
+    "fullscreen_and_windowed": true,
+    "synthetic": true,
+    "rendered_photo_pixels_verified": true,
+    "upper_handle_drags_in_actual_viewer_hierarchy": 48,
+    "primary_and_middle_pan_gestures": 32,
+    "pan_preserves_source_crop_coordinates": true
+  },
+  "changes": [
+    "logical crop control groups with persistent coordinates",
+    "noninteractive help on top right; reduced photo inset",
+    "outer half of top handles accepts drag",
+    "photo zoom and primary/middle pan during crop",
+    "normal viewer supports middle pan too",
+    "Shift+primary moves crop; handles retain primary priority",
+    "editable native NumMultiply fit binding; existing 0 preserved",
+    "two-second recenter delay canceled by mouse return"
+  ],
+  "deployment": {
+    "build_package_installed_match": true,
+    "start_menu_verified": true,
+    "icon_resources_verified": true,
+    "verified_at": "2026-11-14T23:30:47.2639546+01:00"
+  },
+  "native_gui": "physical window, keyboard and mouse interaction not newly observed",
+  "performance": "unmeasured; no new matched quiet-machine comparison",
+  "previous_executable_preserved": ".local/performance-reference/2026-11-14-crop-layout-231356",
+  "screenshots": [
+    "visual/crop-navigation-2026-11-14/crop-dark.png",
+    "visual/crop-navigation-2026-11-14/crop-windowed-large-font.png"
+  ]
+}
