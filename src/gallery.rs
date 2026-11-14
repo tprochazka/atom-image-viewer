@@ -4134,4 +4134,181 @@ mod tests {
         state.accept_grid_page(8, 1152, 1152, vec![], true, false);
         assert_eq!(state.page.as_ref().unwrap().total, 1152 + PAGE_SIZE);
     }
+    #[test]
+    #[ignore = "real read-only thumbnail probe; run alone with explicit output"]
+    fn real_recursive_thumbnail_probe() {
+        use crate::{library, settings::Settings, thumbnails};
+        use std::{
+            collections::{HashMap, HashSet},
+            sync::atomic::Ordering,
+            time::{Duration, Instant},
+        };
+        let settings_bytes =
+            std::fs::read(Settings::path()).expect("settings unavailable; aborting probe");
+        let raw: serde_json::Value =
+            serde_json::from_slice(&settings_bytes).expect("invalid settings; aborting probe");
+        assert!(
+            raw.get("privacy")
+                .and_then(|v| v.get("protected_folders"))
+                .and_then(|v| v.as_array())
+                .is_some(),
+            "privacy configuration missing; aborting probe"
+        );
+        let settings: Settings =
+            serde_json::from_slice(&settings_bytes).expect("invalid settings; aborting probe");
+        let snapshot = crate::privacy::snapshot(&settings.privacy, false);
+        let policy = Arc::new(RwLock::new(snapshot));
+        let root = PathBuf::from(r"D:\ExampleArchive\B\pic");
+        assert!(
+            root.is_dir() && policy.read().unwrap().allows(&root),
+            "root unavailable or protected"
+        );
+        let ctx = egui::Context::default();
+        let worker = library::Worker::new(ctx.clone(), policy.clone());
+        let scan_start = Instant::now();
+        worker
+            .tx
+            .send((
+                1,
+                library::Command::OpenFolder {
+                    root: root.clone(),
+                    current: None,
+                    recursive: true,
+                    sort: library::Sort::Name,
+                    descending: false,
+                },
+            ))
+            .unwrap();
+        let view = worker
+            .rx
+            .recv_timeout(Duration::from_secs(120))
+            .expect("scan timeout")
+            .result
+            .expect("scan failed");
+        worker
+            .tx
+            .send((
+                2,
+                library::Command::GalleryFolderSnapshot {
+                    path: view.path.clone(),
+                    root: Some(root),
+                    sort: library::Sort::Name,
+                    descending: false,
+                },
+            ))
+            .unwrap();
+        let (_, source) = worker
+            .gallery_folder_rx
+            .recv_timeout(Duration::from_secs(120).saturating_sub(scan_start.elapsed()))
+            .expect("snapshot timeout");
+        let Source::Paths(paths) = &source else {
+            panic!("unexpected source");
+        };
+        assert!(!paths.is_empty() && paths.len() as u64 == view.total);
+        assert!(paths.iter().all(|p| policy.read().unwrap().allows(p)));
+        let scan_ms = scan_start.elapsed().as_secs_f64() * 1000.0;
+        let folders = paths
+            .iter()
+            .filter_map(|p| p.parent())
+            .collect::<HashSet<_>>()
+            .len();
+        let current = paths[0].clone();
+        let mut phases = Vec::new();
+        for (width, height) in [(1600.0, 1000.0), (1920.0, 1080.0)] {
+            let mut state = State {
+                source: Some(source.clone()),
+                context: Context::Folder,
+                expanded: true,
+                grid_available: true,
+                ..Default::default()
+            };
+            state.set_current(Some(&current));
+            let mut first_grid: HashMap<PathBuf, egui::TextureId> = HashMap::new();
+            for round in 0..3 {
+                for expanded in [true, false, true] {
+                    state.expanded = expanded;
+                    let calls = thumbnails::PROBE_CALLS.load(Ordering::Relaxed);
+                    let nanos = thumbnails::PROBE_NANOS.load(Ordering::Relaxed);
+                    let shell = thumbnails::PROBE_SHELL.load(Ordering::Relaxed);
+                    let fallback = thumbnails::PROBE_FALLBACK.load(Ordering::Relaxed);
+                    let before: HashMap<_, _> = state
+                        .textures
+                        .iter()
+                        .map(|(p, t)| (p.clone(), t.id()))
+                        .collect();
+                    let start = Instant::now();
+                    let mut stable = 0;
+                    let mut previous = Vec::new();
+                    loop {
+                        let mut output = ctx.run_ui(
+                            egui::RawInput {
+                                screen_rect: Some(egui::Rect::from_min_size(
+                                    egui::Pos2::ZERO,
+                                    egui::vec2(width, height),
+                                )),
+                                ..Default::default()
+                            },
+                            |ui| {
+                                state.show(
+                                    ui.ctx(),
+                                    &policy,
+                                    Some(current.clone()),
+                                    false,
+                                    false,
+                                    ui.ctx().content_rect(),
+                                    false,
+                                );
+                            },
+                        );
+                        output.textures_delta.clear();
+                        if state.thumb_batch == previous {
+                            stable += 1;
+                        } else {
+                            stable = 0;
+                            previous = state.thumb_batch.clone();
+                        }
+                        let ready = !state.thumb_batch.is_empty()
+                            && state.thumb_batch.iter().all(|(p, size)| {
+                                state.failed_thumbnails.contains(p)
+                                    || state.textures.contains_key(p)
+                                        && state.texture_sizes.get(p).is_some_and(|n| n >= size)
+                            });
+                        if ready && stable >= 3 {
+                            break;
+                        }
+                        assert!(
+                            start.elapsed() < Duration::from_secs(30),
+                            "phase timeout: batch={} textures={} failed={}",
+                            state.thumb_batch.len(),
+                            state.textures.len(),
+                            state.failed_thumbnails.len()
+                        );
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    let after: HashMap<_, _> = state
+                        .textures
+                        .iter()
+                        .map(|(p, t)| (p.clone(), t.id()))
+                        .collect();
+                    let retained = after
+                        .iter()
+                        .filter(|(p, id)| before.get(*p) == Some(*id))
+                        .count();
+                    let reused_first = after
+                        .iter()
+                        .filter(|(p, id)| first_grid.get(*p) == Some(*id))
+                        .count();
+                    if round == 0 && expanded && first_grid.is_empty() {
+                        first_grid = after.clone();
+                    }
+                    phases.push(serde_json::json!({"width": width, "height": height, "round":round+1, "expanded":expanded, "ready_ms":start.elapsed().as_secs_f64()*1000.0, "batch":state.thumb_batch.len(), "textures":after.len(), "failed":state.failed_thumbnails.len(), "retained_ids":retained, "reused_first_grid_ids":reused_first, "load_calls":thumbnails::PROBE_CALLS.load(Ordering::Relaxed)-calls, "load_ms":(thumbnails::PROBE_NANOS.load(Ordering::Relaxed)-nanos) as f64/1e6, "shell_hits":thumbnails::PROBE_SHELL.load(Ordering::Relaxed)-shell, "fallback_calls":thumbnails::PROBE_FALLBACK.load(Ordering::Relaxed)-fallback}));
+                }
+            }
+        }
+        let result = serde_json::json!({"root":"D:\\ExampleArchive\\B\\pic", "recursive":true, "privacy_locked":true, "protected_folder_count":settings.privacy.protected_folders.len(), "folders_with_allowed_files":folders, "allowed_file_total":paths.len(), "scan_ms":scan_ms, "active_pc":true, "cache_purged":false, "native_ui":false, "gpu_upload_measured":false, "metric":"CPU and egui texture registration readiness", "phases":phases});
+        let out =
+            std::env::var_os("ATOM_THUMB_PROBE_OUTPUT").expect("explicit output path required");
+        std::fs::write(out, serde_json::to_vec_pretty(&result).unwrap()).unwrap();
+        println!("{}", serde_json::to_string(&result).unwrap());
+    }
 }

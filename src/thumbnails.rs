@@ -264,12 +264,37 @@ pub(crate) fn is_network_path(path: &Path) -> bool {
         false
     }
 }
+#[cfg(test)]
+pub(crate) static PROBE_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+#[cfg(test)]
+pub(crate) static PROBE_NANOS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+#[cfg(test)]
+pub(crate) static PROBE_SHELL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+#[cfg(test)]
+pub(crate) static PROBE_FALLBACK: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+#[cfg(test)]
+struct ProbeTimer(std::time::Instant);
+#[cfg(test)]
+impl Drop for ProbeTimer {
+    fn drop(&mut self) {
+        PROBE_NANOS.fetch_add(
+            self.0.elapsed().as_nanos().min(u64::MAX as u128) as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+}
 fn load(
     path: &Path,
     size: u32,
     private: bool,
     policy: &RwLock<PrivacySnapshot>,
 ) -> anyhow::Result<ColorImage> {
+    #[cfg(test)]
+    let _timer = {
+        PROBE_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        ProbeTimer(std::time::Instant::now())
+    };
     let sidecar = crate::crop_edits::sidecar_path(path)?;
     let has_sidecar = match std::fs::symlink_metadata(&sidecar) {
         Ok(_) => true,
@@ -281,8 +306,12 @@ fn load(
         && !has_sidecar
         && let Some(image) = shell::thumbnail(path, size)
     {
+        #[cfg(test)]
+        PROBE_SHELL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         return Ok(image);
     }
+    #[cfg(test)]
+    PROBE_FALLBACK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     #[cfg(not(windows))]
     let _ = private;
     let mut reader = image::ImageReader::open(path)?.with_guessed_format()?;
