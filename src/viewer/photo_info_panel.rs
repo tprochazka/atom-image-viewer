@@ -131,3 +131,136 @@ mod tests {
         assert!(viewer.photo_info.as_ref().unwrap().result.is_none());
     }
 }
+
+#[cfg(test)]
+mod tracking_tests {
+    use super::*;
+
+    fn metadata_name(app: &Viewer) -> Option<&str> {
+        app.photo_info
+            .as_ref()?
+            .result
+            .as_ref()?
+            .as_ref()
+            .ok()?
+            .basic
+            .iter()
+            .find(|(key, _)| key == "Název")
+            .map(|(_, value)| value.as_str())
+    }
+
+    #[test]
+    fn info_tracks_grid_and_detail_navigation_without_opening_grid_selection() {
+        let temp = tempfile::tempdir().unwrap();
+        for name in ["a.jpg", "b.jpg"] {
+            image::RgbImage::from_pixel(2, 2, image::Rgb([20, 40, 60]))
+                .save(temp.path().join(name))
+                .unwrap();
+        }
+        let root = temp.path().canonicalize().unwrap();
+        let first = root.join("a.jpg");
+        let second = root.join("b.jpg");
+        let ctx = egui::Context::default();
+        let config = Settings {
+            reduce_motion: true,
+            ..Settings::default()
+        };
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
+        let media = media::Worker::new(ctx.clone(), policy.clone());
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            String::new(),
+            None,
+            false,
+            config,
+            policy,
+            media,
+            temp.path().join("profile/settings.json"),
+        );
+        app.open(first.clone());
+        let mut native_frame = eframe::Frame::_new_kittest();
+        let mut frame = |app: &mut Viewer, key: Option<egui::Key>| {
+            let events = key
+                .into_iter()
+                .flat_map(|key| {
+                    [true, false].map(move |pressed| egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    })
+                })
+                .collect();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1200.0, 800.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| eframe::App::ui(app, ui, &mut native_frame),
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let deadline = Instant::now() + Duration::from_secs(12);
+        while (app.displayed_path.as_ref() != Some(&first) || app.busy || app.photo_in_flight)
+            && Instant::now() < deadline
+        {
+            frame(&mut app, None);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(app.displayed_path.as_ref(), Some(&first));
+        frame(&mut app, Some(egui::Key::I));
+        assert!(app.dialog == Dialog::PhotoInfo);
+        while metadata_name(&app) != Some("a.jpg") && Instant::now() < deadline {
+            frame(&mut app, None);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(metadata_name(&app), Some("a.jpg"));
+        frame(&mut app, Some(egui::Key::G));
+        while (!app.gallery.has_item_focus() || !app.gallery.test_grid_page_ready())
+            && Instant::now() < deadline
+        {
+            frame(&mut app, None);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(app.gallery.expanded && app.gallery.has_item_focus());
+        frame(&mut app, Some(egui::Key::ArrowRight));
+        while metadata_name(&app) != Some("b.jpg") && Instant::now() < deadline {
+            frame(&mut app, None);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(app.gallery.selection, Some(1));
+        assert_eq!(metadata_name(&app), Some("b.jpg"));
+        assert_eq!(app.path.as_ref(), Some(&first));
+        frame(&mut app, Some(egui::Key::G));
+        while metadata_name(&app) != Some("a.jpg") && Instant::now() < deadline {
+            frame(&mut app, None);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!app.gallery.expanded);
+        assert_eq!(metadata_name(&app), Some("a.jpg"));
+        frame(&mut app, Some(egui::Key::ArrowRight));
+        while (app.path.as_ref() != Some(&second) || metadata_name(&app) != Some("b.jpg"))
+            && Instant::now() < deadline
+        {
+            frame(&mut app, None);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(app.path.as_ref(), Some(&second));
+        assert_eq!(metadata_name(&app), Some("b.jpg"));
+        let output = frame(&mut app, Some(egui::Key::Escape));
+        assert!(app.dialog == Dialog::None);
+        assert!(!output.viewport_output.values().any(|viewport| {
+            viewport
+                .commands
+                .iter()
+                .any(|command| matches!(command, egui::ViewportCommand::Close))
+        }));
+    }
+}
