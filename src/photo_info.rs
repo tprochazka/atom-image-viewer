@@ -24,7 +24,9 @@ struct Lane {
 }
 
 pub struct Loader {
-    lanes: [std::sync::Arc<Lane>; 2],
+    lanes: [Option<std::sync::Arc<Lane>>; 27],
+    replies: mpsc::Sender<Reply>,
+    reader: std::sync::Arc<Read>,
     rx: mpsc::Receiver<Reply>,
     generation: u64,
     path: Option<PathBuf>,
@@ -38,14 +40,26 @@ impl Default for Loader {
 impl Loader {
     fn with_reader(reader: std::sync::Arc<Read>) -> Self {
         let (replies, rx) = mpsc::channel();
-        let lanes = std::array::from_fn(|_| {
+        Self {
+            lanes: std::array::from_fn(|_| None),
+            replies,
+            reader,
+            rx,
+            generation: 0,
+            path: None,
+            result: None,
+        }
+    }
+    fn lane(&mut self, index: usize, ctx: &egui::Context) -> &std::sync::Arc<Lane> {
+        self.lanes[index].get_or_insert_with(|| {
             let lane = std::sync::Arc::new(Lane {
                 state: std::sync::Mutex::new(LaneState::default()),
                 wake: std::sync::Condvar::new(),
             });
             let worker = lane.clone();
-            let replies = replies.clone();
-            let reader = reader.clone();
+            let replies = self.replies.clone();
+            let reader = self.reader.clone();
+            let ctx = ctx.clone();
             std::thread::spawn(move || {
                 loop {
                     let request = {
@@ -62,17 +76,11 @@ impl Loader {
                     if replies.send((request.0, request.1, result)).is_err() {
                         break;
                     }
+                    ctx.request_repaint();
                 }
             });
             lane
-        });
-        Self {
-            lanes,
-            rx,
-            generation: 0,
-            path: None,
-            result: None,
-        }
+        })
     }
     fn accept(&mut self, (generation, path, result): Reply) {
         if generation == self.generation && self.path.as_ref() == Some(&path) {
@@ -88,31 +96,44 @@ impl Loader {
             self.path = path.clone();
             self.result = None;
             // Invalidate queued work in both lanes, including on a privacy lock.
-            for lane in &self.lanes {
+            for lane in self.lanes.iter().flatten() {
                 lane.state.lock().unwrap().pending = None;
             }
             if let Some(path) = path {
-                let lane = &self.lanes[usize::from(crate::thumbnails::is_network_path(&path))];
-                lane.state.lock().unwrap().pending = Some((self.generation, path));
+                let generation = self.generation;
+                let lane = self.lane(lane_index(&path), ctx);
+                lane.state.lock().unwrap().pending = Some((generation, path));
                 lane.wake.notify_one();
             }
         }
         while let Ok(reply) = self.rx.try_recv() {
             self.accept(reply);
         }
-        if self.path.is_some() && self.result.is_none() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(100));
-        }
     }
 }
 impl Drop for Loader {
     fn drop(&mut self) {
-        for lane in &self.lanes {
+        for lane in self.lanes.iter().flatten() {
             let mut state = lane.state.lock().unwrap();
             state.pending = None;
             state.closed = true;
             lane.wake.notify_one();
         }
+    }
+}
+// Purely lexical: even querying a mapped drive's type can stall the UI.
+fn lane_index(path: &Path) -> usize {
+    let text = path.as_os_str().to_string_lossy();
+    let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
+    let bytes = text.as_bytes();
+    if bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+    {
+        usize::from(bytes[0].to_ascii_uppercase() - b'A')
+    } else {
+        26
     }
 }
 fn read(path: &Path) -> Result<Info, String> {
@@ -223,15 +244,14 @@ mod tests {
         loader.select(None, &ctx);
         assert!(loader.result.is_none());
     }
-    #[test]
-    fn blocked_network_does_not_block_local_selection() {
+    fn assert_blocked_volume_does_not_block_local(blocked: &str) {
         use std::sync::{Arc, Mutex};
         use std::time::Duration;
         let (started_tx, started_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
         let release_rx = Mutex::new(release_rx);
         let reader = Arc::new(move |path: &Path| {
-            if crate::thumbnails::is_network_path(path) {
+            if lane_index(path) == 26 || lane_index(path) == 25 {
                 started_tx.send(()).unwrap();
                 release_rx.lock().unwrap().recv().unwrap();
             }
@@ -239,7 +259,7 @@ mod tests {
         });
         let ctx = egui::Context::default();
         let mut loader = Loader::with_reader(reader);
-        loader.select(Some(PathBuf::from(r"\\server\share\photo.jpg")), &ctx);
+        loader.select(Some(PathBuf::from(blocked)), &ctx);
         started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
         loader.select(Some(PathBuf::from(r"C:\local.jpg")), &ctx);
         let reply = loader.rx.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -249,6 +269,21 @@ mod tests {
         let stale = loader.rx.recv_timeout(Duration::from_secs(2)).unwrap();
         loader.accept(stale);
         assert!(matches!(&loader.result, Some(Err(text)) if text == r"C:\local.jpg"));
+    }
+    #[test]
+    fn blocked_unc_does_not_block_local_selection() {
+        assert_blocked_volume_does_not_block_local(r"\\server\share\photo.jpg");
+    }
+    #[test]
+    fn blocked_mapped_drive_does_not_block_local_selection() {
+        assert_blocked_volume_does_not_block_local(r"Z:\photo.jpg");
+    }
+    #[test]
+    fn volume_routing_is_lexical() {
+        assert_eq!(lane_index(Path::new(r"\\?\C:\photo.jpg")), 2);
+        assert_eq!(lane_index(Path::new(r"c:\photo.jpg")), 2);
+        assert_eq!(lane_index(Path::new(r"\\?\UNC\server\share\photo.jpg")), 26);
+        assert_eq!(lane_index(Path::new("relative.jpg")), 26);
     }
     #[test]
     fn stale_same_path_and_lock_replies_are_rejected() {
