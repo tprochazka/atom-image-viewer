@@ -824,6 +824,7 @@ impl Viewer {
         app.gallery
             .restore_grid_thumbnail_scale(app.config.grid_thumbnail_scale);
         app.config.grid_thumbnail_scale = app.gallery.grid_thumbnail_scale();
+        app.gallery.restore_show_names(app.config.grid_show_names);
         app.descending = app.config.descending;
         app.sort = Sort::ALL
             .into_iter()
@@ -4993,6 +4994,8 @@ impl eframe::App for Viewer {
             self.gallery
                 .set_favorite_folders(self.config.favorite_folders.clone());
             self.gallery.set_chrome_opacity(self.strip_controls_alpha());
+            self.gallery.set_sort_options(self.sort, self.descending);
+            self.gallery.set_sort_enabled(!self.collection_active);
             let (item, context) = self.gallery.show(
                 &ctx,
                 &self.policy,
@@ -5013,6 +5016,14 @@ impl eframe::App for Viewer {
                 ),
                 self.config.glass_panels,
             );
+            if let Some((sort, descending)) = self.gallery.take_sort_change() {
+                self.sort = sort;
+                self.descending = descending;
+                self.config.sort = format!("{sort:?}");
+                self.config.descending = descending;
+                self.save();
+                self.command(Command::Sort(sort, descending));
+            }
             if let Some(folders) = self.gallery.take_favorite_folders_change() {
                 self.config.favorite_folders = folders;
                 self.save();
@@ -5114,6 +5125,10 @@ impl eframe::App for Viewer {
                         });
                     });
                 });
+        }
+        if self.config.grid_show_names != self.gallery.show_names() {
+            self.config.grid_show_names = self.gallery.show_names();
+            self.save();
         }
         let grid_scale = self.gallery.grid_thumbnail_scale();
         if self.config.grid_thumbnail_scale != grid_scale {
@@ -8375,6 +8390,7 @@ mod tests {
     fn grid_thumbnail_size_survives_settings_save_and_viewer_restart() {
         let (temp, mut app, _, _) = quality_fixture();
         app.gallery.restore_grid_thumbnail_scale(1.73);
+        app.gallery.restore_show_names(true);
         let ctx = app.ctx.clone();
         let mut native = eframe::Frame::_new_kittest();
         let mut out = ctx.run_ui(Default::default(), |ui| {
@@ -8386,6 +8402,7 @@ mod tests {
             serde_json::from_slice(&std::fs::read(temp.path().join("settings.json")).unwrap())
                 .unwrap();
         assert_eq!(saved.grid_thumbnail_scale, 1.73);
+        assert!(saved.grid_show_names);
         let policy = Arc::new(RwLock::new(privacy::snapshot(&saved.privacy, false)));
         let media = media::Worker::new(ctx.clone(), policy.clone());
         let restarted = Viewer::new_in_context(
@@ -8400,6 +8417,7 @@ mod tests {
             temp.path().join("settings.json"),
         );
         assert_eq!(restarted.gallery.grid_thumbnail_scale(), 1.73);
+        assert!(restarted.gallery.show_names());
         let legacy: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(legacy.grid_thumbnail_scale, 1.0);
     }
