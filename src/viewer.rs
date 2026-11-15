@@ -4364,7 +4364,7 @@ impl eframe::App for Viewer {
             && self.crop_session.is_none()
             && !self.busy
             && !self.gallery_dirty;
-        if (self.bottom_controls_visible() || prewarm_strip)
+        if (self.strip_controls_visible() || prewarm_strip)
             && self.gallery.sync_policy(&self.policy)
         {
             self.grid_seed = None;
@@ -4375,7 +4375,7 @@ impl eframe::App for Viewer {
             };
             self.gallery_reset(context);
         }
-        if (self.bottom_controls_visible() || prewarm_strip)
+        if (self.strip_controls_visible() || prewarm_strip)
             && self.gallery_current != self.path
             && !(self.path.is_none() && self.busy)
         {
@@ -4413,7 +4413,7 @@ impl eframe::App for Viewer {
             }
         }
         let playback_active = playback_preview_needed(
-            self.bottom_controls_visible()
+            self.strip_controls_visible()
                 || (self.photo.is_some()
                     && !self.photo_in_flight
                     && self.transition.is_none()
@@ -4513,7 +4513,7 @@ impl eframe::App for Viewer {
             self.playback_request = None;
             self.gallery_reset(self.gallery.context);
         }
-        if prewarm_strip && !self.bottom_controls_visible() && !self.gallery.expanded {
+        if prewarm_strip && !self.strip_controls_visible() && !self.gallery.expanded {
             self.gallery.prewarm_strip(
                 &ctx,
                 &self.policy,
@@ -4683,7 +4683,7 @@ impl eframe::App for Viewer {
             self.config.thumbnail_cache_mib,
         );
         self.gallery
-            .maintain_cache(&ctx, self.bottom_controls_visible());
+            .maintain_cache(&ctx, self.strip_controls_visible());
         let rect = if self.config.fullscreen {
             canvas_rect
         } else {
@@ -4970,7 +4970,7 @@ impl eframe::App for Viewer {
         {
             self.native_header(&ctx, canvas_rect, false);
         }
-        if self.bottom_controls_alpha() > 0.0
+        if self.strip_controls_alpha() > 0.0
             && self.crop_session.is_none()
             && matches!(
                 self.dialog,
@@ -4993,8 +4993,7 @@ impl eframe::App for Viewer {
             let previous_grid_origin = self.gallery.virtual_origin();
             self.gallery
                 .set_favorite_folders(self.config.favorite_folders.clone());
-            self.gallery
-                .set_chrome_opacity(self.bottom_controls_alpha());
+            self.gallery.set_chrome_opacity(self.strip_controls_alpha());
             let (item, context) = self.gallery.show(
                 &ctx,
                 &self.policy,

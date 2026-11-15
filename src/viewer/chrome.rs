@@ -6,10 +6,13 @@ pub(super) const HEADER: f32 = 48.0;
 pub(super) struct HoverPanels {
     top: bool,
     bottom: bool,
+    strip: bool,
     top_until: f64,
     bottom_until: f64,
+    strip_until: f64,
     top_alpha: f32,
     bottom_alpha: f32,
+    strip_alpha: f32,
 }
 
 impl HoverPanels {
@@ -17,23 +20,32 @@ impl HoverPanels {
         &mut self,
         rect: egui::Rect,
         pointer: Option<egui::Pos2>,
-        over_dock: bool,
+        dock_height: f32,
         keep_focused: bool,
         now: f64,
     ) {
         let inside = pointer.filter(|p| rect.contains(*p));
         let top = inside.is_some_and(|p| p.y <= rect.top() + if self.top { 84.0 } else { 32.0 });
-        let bottom = over_dock
-            || inside
-                .is_some_and(|p| p.y >= rect.bottom() - if self.bottom { 240.0 } else { 32.0 });
+        let strip_top = (rect.bottom() - crate::gallery::STRIP_HEIGHT).max(rect.top());
+        let dock_top = (strip_top - dock_height - 5.0).max(rect.top());
+        let over_strip = inside.is_some_and(|p| p.y >= strip_top);
+        let over_dock = inside.is_some_and(|p| p.y >= dock_top && p.y < strip_top);
         if top || keep_focused && self.top {
             self.top_until = now + 0.65;
         }
-        if bottom || keep_focused && self.bottom {
+        if over_dock || keep_focused && self.bottom {
             self.bottom_until = now + 0.65;
+        } else if over_strip && !keep_focused {
+            self.bottom_until = now;
+        }
+        if over_strip || keep_focused && self.strip {
+            self.strip_until = now + 0.65;
+        } else if over_dock && !keep_focused {
+            self.strip_until = now;
         }
         self.top = now < self.top_until;
         self.bottom = now < self.bottom_until;
+        self.strip = now < self.strip_until;
     }
 }
 
@@ -833,21 +845,26 @@ impl Viewer {
         if !self.config.auto_reveal_panels || self.crop_session.is_some() {
             self.hover_panels.top = false;
             self.hover_panels.bottom = false;
+            self.hover_panels.strip = false;
             self.hover_panels.top_until = 0.0;
             self.hover_panels.bottom_until = 0.0;
+            self.hover_panels.strip_until = 0.0;
         } else {
             let focused = ctx.text_edit_focused()
                 || self.ui_keyboard_focus && ctx.memory(|m| m.focused().is_some());
-            let over_dock = ctx.input(|i| {
-                i.pointer
-                    .hover_pos()
-                    .is_some_and(|p| self.dock_rect.is_some_and(|r| r.contains(p)))
-            });
+            let style = ctx.global_style();
+            let fallback_height = style.spacing.interact_size.y.max(
+                style.text_styles[&egui::TextStyle::Button].size
+                    + 2.0 * style.spacing.button_padding.y,
+            ) + 12.0;
+            let dock_height = self
+                .dock_rect
+                .map_or(fallback_height, |r| r.height().max(fallback_height));
             let now = ctx.input(|i| i.time);
             self.hover_panels.update(
                 rect,
                 ctx.input(|i| i.pointer.hover_pos()),
-                over_dock && self.hover_panels.bottom,
+                dock_height,
                 focused || egui::Popup::is_any_open(ctx),
                 now,
             );
@@ -859,12 +876,16 @@ impl Viewer {
                 && ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| {
                     rect.contains(p)
                         && ((p.y <= rect.top() + 32.0 && self.hover_panels.top)
-                            || (p.y >= rect.bottom() - 32.0 && self.hover_panels.bottom))
+                            || (p.y >= rect.bottom() - 32.0 && self.hover_panels.strip))
                 })
             {
                 self.acknowledge_controls_hint();
             }
-            for deadline in [self.hover_panels.top_until, self.hover_panels.bottom_until] {
+            for deadline in [
+                self.hover_panels.top_until,
+                self.hover_panels.bottom_until,
+                self.hover_panels.strip_until,
+            ] {
                 if deadline > now {
                     ctx.request_repaint_after(Duration::from_secs_f64(deadline - now));
                 }
@@ -893,6 +914,24 @@ impl Viewer {
             },
             duration,
         );
+        self.hover_panels.strip_alpha = ctx.animate_value_with_time(
+            egui::Id::unique("strip-controls-opacity"),
+            if self.strip_controls_visible() {
+                1.0
+            } else {
+                0.0
+            },
+            duration,
+        );
+    }
+    pub(super) fn strip_controls_visible(&self) -> bool {
+        self.overlay
+            || self.gallery.expanded
+            || self.dialog != Dialog::None
+            || self.hover_panels.strip
+    }
+    pub(super) fn strip_controls_alpha(&self) -> f32 {
+        self.hover_panels.strip_alpha * self.gallery_detail_alpha()
     }
     pub(super) fn top_controls_visible(&self) -> bool {
         self.overlay
@@ -907,7 +946,9 @@ impl Viewer {
             || self.hover_panels.bottom
     }
     pub(super) fn any_controls_visible(&self) -> bool {
-        self.top_controls_visible() || self.bottom_controls_visible()
+        self.top_controls_visible()
+            || self.bottom_controls_visible()
+            || self.strip_controls_visible()
     }
     pub(super) fn top_controls_alpha(&self) -> f32 {
         self.hover_panels.top_alpha
@@ -916,7 +957,9 @@ impl Viewer {
         self.hover_panels.bottom_alpha * self.gallery_detail_alpha()
     }
     pub(super) fn controls_painting(&self) -> bool {
-        self.top_controls_alpha() > 0.0 || self.bottom_controls_alpha() > 0.0
+        self.top_controls_alpha() > 0.0
+            || self.bottom_controls_alpha() > 0.0
+            || self.strip_controls_alpha() > 0.0
     }
     pub(super) fn native_header(&mut self, ctx: &egui::Context, rect: egui::Rect, controls: bool) {
         if self.config.fullscreen && !controls {
@@ -2547,31 +2590,128 @@ mod shortcut_hint_tests {
     fn hover_edges_reveal_independent_panels_with_exit_grace() {
         let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
         let mut hover = HoverPanels::default();
-        hover.update(rect, Some(egui::pos2(400.0, 350.0)), false, false, 1.0);
+        hover.update(rect, Some(egui::pos2(400.0, 350.0)), 64.0, false, 1.0);
         assert!(!hover.top && !hover.bottom);
-        hover.update(rect, Some(egui::pos2(400.0, 12.0)), false, false, 2.0);
+        hover.update(rect, Some(egui::pos2(400.0, 12.0)), 64.0, false, 2.0);
         assert!(hover.top && !hover.bottom);
-        hover.update(rect, Some(egui::pos2(400.0, 60.0)), false, false, 2.5);
+        hover.update(rect, Some(egui::pos2(400.0, 60.0)), 64.0, false, 2.5);
         assert!(
             hover.top && !hover.bottom,
             "header remains usable after edge entry"
         );
-        hover.update(rect, None, false, false, 3.2);
+        hover.update(rect, None, 64.0, false, 3.2);
         assert!(!hover.top && !hover.bottom);
-        hover.update(rect, Some(egui::pos2(400.0, 690.0)), false, false, 4.0);
+        hover.update(rect, Some(egui::pos2(400.0, 550.0)), 64.0, false, 4.0);
         assert!(!hover.top && hover.bottom);
-        hover.update(rect, Some(egui::pos2(400.0, 490.0)), false, false, 4.4);
+        hover.update(rect, Some(egui::pos2(400.0, 550.0)), 64.0, false, 4.4);
         assert!(
             hover.bottom,
             "moving into filmstrip/dock must keep it usable"
         );
-        hover.update(rect, None, false, true, 5.2);
+        hover.update(rect, None, 64.0, true, 5.2);
         assert!(
             hover.bottom,
             "an open popup keeps its originating panel alive"
         );
-        hover.update(rect, None, false, false, 6.0);
+        hover.update(rect, None, 64.0, false, 6.0);
         assert!(!hover.top && !hover.bottom);
+    }
+
+    #[test]
+    fn dock_and_strip_reveal_independently_and_keep_focus() {
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
+        let mut hover = HoverPanels::default();
+        hover.update(rect, Some(egui::pos2(500.0, 550.0)), 64.0, false, 1.0);
+        assert!(hover.bottom && !hover.strip);
+        hover.update(rect, Some(egui::pos2(500.0, 620.0)), 64.0, false, 1.1);
+        assert!(!hover.bottom && hover.strip);
+        hover.update(rect, Some(egui::pos2(500.0, 350.0)), 64.0, false, 1.4);
+        assert!(hover.strip, "exit grace retains the last panel");
+        hover.update(rect, Some(egui::pos2(500.0, 350.0)), 64.0, false, 1.9);
+        assert!(!hover.bottom && !hover.strip);
+        hover.update(rect, Some(egui::pos2(500.0, 550.0)), 64.0, false, 2.0);
+        hover.update(rect, Some(egui::pos2(500.0, 620.0)), 64.0, true, 2.8);
+        assert!(
+            hover.bottom && hover.strip,
+            "focused control or popup keeps its panel usable"
+        );
+        hover.update(rect, None, 64.0, true, 4.0);
+        assert!(hover.bottom && hover.strip);
+        hover.update(rect, None, 64.0, false, 5.0);
+        assert!(!hover.bottom && !hover.strip);
+    }
+
+    #[test]
+    fn keyboard_focus_and_popup_keep_dock_revealed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut app) = hint_viewer(Settings::default(), dir.path().join("settings.json"));
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
+        let focus = egui::Id::unique("dock-focus-test");
+        let popup = egui::Id::unique("dock-popup-test");
+        let run = |app: &mut Viewer, time, pos| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    time: Some(time),
+                    events: vec![egui::Event::PointerMoved(pos)],
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.interact(
+                        egui::Rect::from_min_size(egui::pos2(5.0, 5.0), egui::vec2(10.0, 10.0)),
+                        focus,
+                        egui::Sense::click(),
+                    );
+                    app.update_hover_panels(ui.ctx(), rect);
+                },
+            );
+            output.textures_delta.clear();
+        };
+        run(&mut app, 1.0, egui::pos2(500.0, 550.0));
+        ctx.memory_mut(|memory| memory.request_focus(focus));
+        app.ui_keyboard_focus = true;
+        run(&mut app, 2.0, egui::pos2(500.0, 620.0));
+        assert!(app.bottom_controls_visible() && app.strip_controls_visible());
+        ctx.memory_mut(|memory| memory.surrender_focus(focus));
+        app.ui_keyboard_focus = false;
+        egui::Popup::open_id(&ctx, popup);
+        assert!(egui::Popup::is_any_open(&ctx));
+        run(&mut app, 3.0, egui::pos2(500.0, 350.0));
+        assert!(app.bottom_controls_visible() && app.strip_controls_visible());
+    }
+
+    #[test]
+    fn dock_and_strip_opacity_fade_separately_and_reduced_motion_is_instant() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut app) = hint_viewer(Settings::default(), dir.path().join("settings.json"));
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
+        let run = |app: &mut Viewer, time, pos| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    time: Some(time),
+                    events: vec![egui::Event::PointerMoved(pos)],
+                    ..Default::default()
+                },
+                |ui| app.update_hover_panels(ui.ctx(), rect),
+            );
+            output.textures_delta.clear();
+            (app.bottom_controls_alpha(), app.strip_controls_alpha())
+        };
+        run(&mut app, 1.0, egui::pos2(500.0, 350.0));
+        run(&mut app, 2.0, egui::pos2(500.0, 550.0));
+        let (dock, strip) = run(&mut app, 2.05, egui::pos2(500.0, 550.0));
+        assert!(dock > 0.0 && dock < 1.0 && strip == 0.0);
+        run(&mut app, 2.5, egui::pos2(500.0, 550.0));
+        run(&mut app, 3.0, egui::pos2(500.0, 620.0));
+        let (dock, strip) = run(&mut app, 3.05, egui::pos2(500.0, 620.0));
+        assert!(dock > 0.0 && dock < 1.0 && strip > 0.0 && strip < 1.0);
+        assert_eq!(run(&mut app, 3.5, egui::pos2(500.0, 620.0)), (0.0, 1.0));
+        app.config.reduce_motion = true;
+        assert_eq!(run(&mut app, 4.0, egui::pos2(500.0, 550.0)), (1.0, 0.0));
+        assert_eq!(run(&mut app, 4.1, egui::pos2(500.0, 620.0)), (0.0, 1.0));
+        run(&mut app, 5.0, egui::pos2(500.0, 350.0));
+        assert_eq!(run(&mut app, 6.0, egui::pos2(500.0, 350.0)), (0.0, 0.0));
     }
 
     #[test]
@@ -2810,14 +2950,26 @@ mod shortcut_hint_tests {
         );
         run(&mut app, 2.0, egui::pos2(500.0, 350.0), true);
         run(&mut app, 20.0, egui::pos2(500.0, 350.0), false);
-        assert!(app.overlay && app.top_controls_visible() && app.bottom_controls_visible());
+        assert!(
+            app.overlay
+                && app.top_controls_visible()
+                && app.bottom_controls_visible()
+                && app.strip_controls_visible()
+        );
         run(&mut app, 21.0, egui::pos2(500.0, 350.0), true);
         assert!(!app.any_controls_visible());
-        run(&mut app, 22.0, egui::pos2(500.0, 690.0), false);
+        run(&mut app, 22.0, egui::pos2(500.0, 550.0), false);
         assert!(!app.top_controls_visible() && app.bottom_controls_visible());
         app.config.auto_reveal_panels = false;
-        run(&mut app, 22.1, egui::pos2(500.0, 690.0), false);
+        run(&mut app, 22.1, egui::pos2(500.0, 550.0), false);
         assert!(!app.any_controls_visible());
+        app.gallery.expanded = true;
+        run(&mut app, 23.0, egui::pos2(500.0, 350.0), false);
+        assert!(app.strip_controls_visible() && app.bottom_controls_visible());
+        app.gallery.expanded = false;
+        app.dialog = Dialog::Settings;
+        run(&mut app, 24.0, egui::pos2(500.0, 350.0), false);
+        assert!(app.strip_controls_visible() && app.bottom_controls_visible());
     }
 
     #[test]
