@@ -187,7 +187,9 @@ fn playback_icon_color(
             }
         }
     }
-    if luminance / 81.0 > 0.179 {
+    // Prefer white on midtones; reserve black for clearly bright backgrounds
+    // rather than switching as soon as black has the mathematically higher contrast.
+    if luminance / 81.0 > 0.40 {
         Color32::BLACK
     } else {
         Color32::WHITE
@@ -5188,6 +5190,22 @@ mod tests {
         }
         let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 600.0));
         let center = viewport.center();
+        for gray in [0, 128, 150, 160] {
+            let midtone = egui::ColorImage::filled([4, 4], Color32::from_gray(gray));
+            assert_eq!(
+                playback_icon_color(&midtone, viewport, center),
+                Color32::WHITE,
+                "white remains preferred on gray {gray}"
+            );
+        }
+        for gray in [180, 220, 255] {
+            let bright = egui::ColorImage::filled([4, 4], Color32::from_gray(gray));
+            assert_eq!(
+                playback_icon_color(&bright, viewport, center),
+                Color32::BLACK,
+                "black is reserved for bright gray {gray}"
+            );
+        }
         let fit = Viewer::photo_rect(viewport, [100, 100], 1.0, true, 1.0, Vec2::ZERO);
         assert_eq!(
             playback_icon_color(&pixels, fit, center + egui::vec2(-180.0, 0.0)),
