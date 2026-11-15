@@ -1,6 +1,24 @@
 //! Windows shell association discovery. All Shell calls run in a worker STA.
 use std::path::Path;
 
+type SharedPolicy = std::sync::Arc<std::sync::RwLock<crate::privacy::PrivacySnapshot>>;
+
+fn authorized_commit<T>(
+    policy: &SharedPolicy,
+    path: &Path,
+    commit: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let snapshot = policy.read().map_err(|_| "Soukromí není dostupné")?.clone();
+    if !snapshot.allows(path) {
+        return Err("Soubor je zamčený".into());
+    }
+    let current = policy.read().map_err(|_| "Soukromí není dostupné")?;
+    if current.unlocked != snapshot.unlocked || current.folders != snapshot.folders {
+        return Err("Nastavení soukromí se změnilo".into());
+    }
+    commit()
+}
+
 #[derive(Clone)]
 pub struct Handler {
     pub id: String,
@@ -367,7 +385,7 @@ mod platform {
         sort_handlers(&mut handlers);
         Ok(handlers)
     }
-    pub fn invoke(path: &Path, id: &str) -> Result<(), String> {
+    pub fn invoke(path: &Path, id: &str, policy: &SharedPolicy) -> Result<(), String> {
         let _com = Com::new()?;
         let mut found = None;
         unsafe {
@@ -385,7 +403,9 @@ mod platform {
         }
         let handler = found.ok_or("Aplikace již není registrovaná")?;
         let object = data_object(path)?;
-        unsafe { handler.Invoke(&object) }.map_err(|e| format!("IAssocHandler::Invoke: {e:?}"))
+        authorized_commit(policy, path, || {
+            unsafe { handler.Invoke(&object) }.map_err(|e| format!("IAssocHandler::Invoke: {e:?}"))
+        })
     }
 
     fn data_object(path: &Path) -> Result<IDataObject, String> {
@@ -505,13 +525,58 @@ pub fn enumerate(_: &Path) -> Result<Vec<Handler>, String> {
     Err("Pouze Windows".into())
 }
 #[cfg(not(windows))]
-pub fn invoke(_: &Path, _: &str) -> Result<(), String> {
+pub fn invoke(_: &Path, _: &str, _: &SharedPolicy) -> Result<(), String> {
     Err("Pouze Windows".into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lock_before_invoke_prevents_callback() {
+        use std::sync::{
+            Arc, Barrier, RwLock,
+            atomic::{AtomicBool, Ordering},
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.png");
+        std::fs::write(&path, b"image").unwrap();
+        let policy = Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+            folders: vec![dir.path().to_owned()],
+            unlocked: true,
+        }));
+        let ready = Arc::new(Barrier::new(2));
+        let go = Arc::new(Barrier::new(2));
+        let invoked = Arc::new(AtomicBool::new(false));
+        let (p, r, g, called, file) = (
+            policy.clone(),
+            ready.clone(),
+            go.clone(),
+            invoked.clone(),
+            path.clone(),
+        );
+        let worker = std::thread::spawn(move || {
+            r.wait();
+            g.wait();
+            authorized_commit(&p, &file, || {
+                called.store(true, Ordering::SeqCst);
+                Ok(())
+            })
+        });
+        ready.wait();
+        policy.write().unwrap().unlocked = false;
+        go.wait();
+        assert!(worker.join().unwrap().is_err());
+        assert!(!invoked.load(Ordering::SeqCst));
+        policy.write().unwrap().unlocked = true;
+        authorized_commit(&policy, &path, || {
+            invoked.store(true, Ordering::SeqCst);
+            Ok(())
+        })
+        .unwrap();
+        assert!(invoked.load(Ordering::SeqCst));
+    }
+
     #[test]
     fn recommended_handlers_come_first_without_losing_other_handlers() {
         let make = |name: &str, recommended| Handler {

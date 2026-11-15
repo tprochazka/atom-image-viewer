@@ -1903,13 +1903,7 @@ impl Viewer {
                             let send = self.send.clone();
                             let ctx = ctx.clone();
                             std::thread::spawn(move || {
-                                let allowed =
-                                    policy.read().is_ok_and(|snapshot| snapshot.allows(&path));
-                                let result = if allowed {
-                                    crate::open_with::invoke(&path, &id)
-                                } else {
-                                    Err("Soubor je zamčený".into())
-                                };
+                                let result = crate::open_with::invoke(&path, &id, &policy);
                                 let _ = send.send(Event::OpenWithInvoked(id, result));
                                 ctx.request_repaint();
                             });
