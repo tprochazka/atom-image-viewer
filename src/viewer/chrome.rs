@@ -602,11 +602,19 @@ fn fullscreen_header_width(ctx: &egui::Context, rect: egui::Rect) -> f32 {
     measured.min((rect.width() - 24.0).max(0.0))
 }
 
+#[derive(Clone, Copy)]
+struct OverflowMenuFocus {
+    opened_pass: u64,
+    awaiting_first_item: bool,
+}
+
 pub(super) fn header_has_focus(ctx: &egui::Context) -> bool {
-    let focused = ctx.memory(|memory| memory.focused());
+    let Some(focused) = ctx.memory(|memory| memory.focused()) else {
+        return false;
+    };
     ctx.data(|data| {
         data.get_temp::<Vec<egui::Id>>(egui::Id::unique("header-keyboard-buttons"))
-            .is_some_and(|ids| focused.is_some_and(|id| ids.contains(&id)))
+            .is_some_and(|ids| ids.contains(&focused))
     })
 }
 
@@ -620,6 +628,12 @@ fn focus_header_buttons(ctx: &egui::Context, buttons: &[egui::Response]) -> bool
     let Some(current) = buttons.iter().position(egui::Response::has_focus) else {
         return false;
     };
+    if egui::Popup::is_any_open(ctx) {
+        ctx.memory_mut(|memory| {
+            memory.set_focus_lock_filter(buttons[current].id, egui::EventFilter::default())
+        });
+        return false;
+    }
     ctx.memory_mut(|memory| {
         memory.set_focus_lock_filter(
             buttons[current].id,
@@ -631,9 +645,6 @@ fn focus_header_buttons(ctx: &egui::Context, buttons: &[egui::Response]) -> bool
             },
         );
     });
-    if egui::Popup::is_any_open(ctx) {
-        return false;
-    }
     let direction = ctx.input_mut(|input| {
         if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft) {
             -1
@@ -1106,15 +1117,64 @@ impl Viewer {
                                         if settings_button.clicked() {
                                             self.dialog = Dialog::Settings;
                                         }
+                                        // Handle horizontal exits before Popup::show, which
+                                        // otherwise schedules its own focus move for Left.
+                                        let popup_key = egui::Id::unique("overflow-menu-popup-id");
+                                        let previous_popup =
+                                            ctx.data(|data| data.get_temp::<egui::Id>(popup_key));
+                                        let restore_on_escape =
+                                            previous_popup.is_some_and(|popup| {
+                                                egui::Popup::is_id_open(ctx, popup)
+                                            }) && ctx.input(|input| {
+                                                input.key_pressed(egui::Key::Escape)
+                                            });
+                                        if let Some(popup) = previous_popup
+                                            && egui::Popup::is_id_open(ctx, popup)
+                                        {
+                                            let direction = ctx.input_mut(|input| {
+                                                if input.consume_key(
+                                                    egui::Modifiers::NONE,
+                                                    egui::Key::ArrowLeft,
+                                                ) {
+                                                    -1
+                                                } else if input.consume_key(
+                                                    egui::Modifiers::NONE,
+                                                    egui::Key::ArrowRight,
+                                                ) {
+                                                    1
+                                                } else {
+                                                    0
+                                                }
+                                            });
+                                            if direction != 0 && !header_buttons.is_empty() {
+                                                egui::Popup::close_id(ctx, popup);
+                                                let target = if direction < 0 {
+                                                    header_buttons.last().unwrap()
+                                                } else {
+                                                    &header_buttons[0]
+                                                };
+                                                target.request_focus();
+                                                self.ui_keyboard_focus = true;
+                                                ctx.memory_mut(|memory| {
+                                                    memory.move_focus(egui::FocusDirection::None)
+                                                });
+                                                target.scroll_to_me(Some(egui::Align::Center));
+                                                ctx.data_mut(|data| {
+                                                    data.remove::<OverflowMenuFocus>(
+                                                        egui::Id::unique(
+                                                            "overflow-menu-keyboard-focus",
+                                                        ),
+                                                    )
+                                                });
+                                            }
+                                        }
                                         let overflow_button = ui.menu_button("•••", |ui| {
-                                            if ui
-                                                .button(shortcut_hint(
-                                                    ui.ctx(),
-                                                    "Otevřít obrázek…",
-                                                    crate::shortcuts::Action::OpenImage,
-                                                ))
-                                                .clicked()
-                                            {
+                                            let first = ui.button(shortcut_hint(
+                                                ui.ctx(),
+                                                "Otevřít obrázek…",
+                                                crate::shortcuts::Action::OpenImage,
+                                            ));
+                                            if first.clicked() {
                                                 self.pick(false, false);
                                                 ui.close();
                                             }
@@ -1130,14 +1190,19 @@ impl Viewer {
                                                 ui.close();
                                             }
                                             ui.separator();
-                                            if ui
-                                                .button(shortcut_hint(
-                                                    ui.ctx(),
-                                                    "Nastavení",
-                                                    crate::shortcuts::Action::Settings,
-                                                ))
-                                                .clicked()
-                                            {
+                                            let settings_item = ui.button(shortcut_hint(
+                                                ui.ctx(),
+                                                "Nastavení",
+                                                crate::shortcuts::Action::Settings,
+                                            ));
+                                            #[cfg(test)]
+                                            ctx.data_mut(|data| {
+                                                data.insert_temp(
+                                                    egui::Id::unique("test-overflow-settings-item"),
+                                                    settings_item.id,
+                                                )
+                                            });
+                                            if settings_item.clicked() {
                                                 self.dialog = Dialog::Settings;
                                                 ui.close();
                                             }
@@ -1182,7 +1247,66 @@ impl Viewer {
                                                 self.overlay = false;
                                                 ui.close();
                                             }
+                                            (first, ui.is_sizing_pass())
                                         });
+                                        let state_id =
+                                            egui::Id::unique("overflow-menu-keyboard-focus");
+                                        let popup_id =
+                                            egui::Popup::menu(&overflow_button.response).get_id();
+                                        ctx.data_mut(|data| data.insert_temp(popup_key, popup_id));
+                                        let open = egui::Popup::is_id_open(ctx, popup_id);
+                                        if restore_on_escape && !open {
+                                            overflow_button.response.request_focus();
+                                            ctx.memory_mut(|memory| {
+                                                memory.move_focus(egui::FocusDirection::None)
+                                            });
+                                            self.ui_keyboard_focus = true;
+                                        }
+                                        if open
+                                            && overflow_button.response.clicked()
+                                            && !overflow_button
+                                                .response
+                                                .clicked_by(egui::PointerButton::Primary)
+                                            && overflow_button.response.has_focus()
+                                        {
+                                            let opened_pass = ctx.cumulative_pass_nr();
+                                            ctx.data_mut(|data| {
+                                                data.insert_temp(
+                                                    state_id,
+                                                    OverflowMenuFocus {
+                                                        opened_pass,
+                                                        awaiting_first_item: true,
+                                                    },
+                                                )
+                                            });
+                                            ctx.request_repaint();
+                                        } else if let Some(mut state) = ctx.data(|data| {
+                                            data.get_temp::<OverflowMenuFocus>(state_id)
+                                        }) {
+                                            if !open {
+                                                ctx.data_mut(|data| {
+                                                    data.remove::<OverflowMenuFocus>(state_id)
+                                                });
+                                            } else if state.awaiting_first_item
+                                                && ctx.cumulative_pass_nr() > state.opened_pass
+                                            {
+                                                if let Some((first, false)) = &overflow_button.inner
+                                                    && first.enabled()
+                                                {
+                                                    first.request_focus();
+                                                    ctx.memory_mut(|memory| {
+                                                        memory
+                                                            .move_focus(egui::FocusDirection::None)
+                                                    });
+                                                    state.awaiting_first_item = false;
+                                                    ctx.data_mut(|data| {
+                                                        data.insert_temp(state_id, state)
+                                                    });
+                                                } else {
+                                                    ctx.request_repaint();
+                                                }
+                                            }
+                                        }
                                         header_buttons.push(overflow_button.response);
                                     }
                                 });
@@ -1863,6 +1987,208 @@ impl Viewer {
 #[cfg(test)]
 mod shortcut_hint_tests {
     use super::*;
+
+    #[test]
+    fn overflow_menu_keyboard_open_navigate_activate_and_escape() {
+        fn frame(app: &mut Viewer, ctx: &egui::Context, key: Option<egui::Key>) -> bool {
+            let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 800.0));
+            let events = key.map_or_else(Vec::new, |key| {
+                [true, false]
+                    .into_iter()
+                    .map(|pressed| egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    })
+                    .collect()
+            });
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    app.keyboard(ui.ctx());
+                    app.native_header(ui.ctx(), bounds, true);
+                },
+            );
+            output.textures_delta.clear();
+            output.viewport_output.values().any(|viewport| {
+                viewport
+                    .commands
+                    .iter()
+                    .any(|command| matches!(command, egui::ViewportCommand::Close))
+            })
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let (ctx, mut app) = hint_viewer(
+            Settings {
+                fullscreen: false,
+                auto_reveal_panels: false,
+                ..Default::default()
+            },
+            temp.path().join("settings.json"),
+        );
+        app.overlay = true;
+        frame(&mut app, &ctx, None);
+        frame(&mut app, &ctx, None);
+        let ids: Vec<egui::Id> = ctx.data(|data| {
+            data.get_temp(egui::Id::unique("header-keyboard-buttons"))
+                .unwrap()
+        });
+        let anchor = *ids.last().unwrap();
+        ctx.memory_mut(|memory| memory.request_focus(anchor));
+        frame(&mut app, &ctx, None);
+        frame(&mut app, &ctx, Some(egui::Key::Enter));
+        assert!(egui::Popup::is_any_open(&ctx));
+        assert!(
+            app.dialog == Dialog::None,
+            "opening Enter must not activate a menu item"
+        );
+        frame(&mut app, &ctx, None);
+        let first = ctx
+            .memory(|memory| memory.focused())
+            .expect("first menu item focused");
+        assert_ne!(
+            first, anchor,
+            "keyboard-opened menu must focus its first item"
+        );
+        frame(&mut app, &ctx, Some(egui::Key::ArrowDown));
+        frame(&mut app, &ctx, None);
+        let second = ctx.memory(|memory| memory.focused()).unwrap();
+        assert_ne!(second, first);
+        frame(&mut app, &ctx, Some(egui::Key::ArrowUp));
+        frame(&mut app, &ctx, None);
+        assert_eq!(ctx.memory(|memory| memory.focused()), Some(first));
+        for _ in 0..2 {
+            frame(&mut app, &ctx, Some(egui::Key::ArrowDown));
+            frame(&mut app, &ctx, None);
+        }
+        let settings_item: egui::Id = ctx.data(|data| {
+            data.get_temp(egui::Id::unique("test-overflow-settings-item"))
+                .unwrap()
+        });
+        assert_eq!(
+            ctx.memory(|memory| memory.focused()),
+            Some(settings_item),
+            "do not activate an unexpected menu action"
+        );
+        frame(&mut app, &ctx, Some(egui::Key::Enter));
+        assert!(
+            app.dialog == Dialog::Settings,
+            "Enter should activate Settings"
+        );
+        app.dialog = Dialog::None;
+        ctx.memory_mut(|memory| memory.request_focus(anchor));
+        frame(&mut app, &ctx, None);
+        frame(&mut app, &ctx, Some(egui::Key::Enter));
+        frame(&mut app, &ctx, None);
+        let closed_window = frame(&mut app, &ctx, Some(egui::Key::Escape));
+        frame(&mut app, &ctx, None);
+        assert!(!closed_window, "Escape in popup must not close the viewer");
+        assert!(!egui::Popup::is_any_open(&ctx));
+        assert_eq!(ctx.memory(|memory| memory.focused()), Some(anchor));
+        assert!(app.dialog == Dialog::None);
+        for (key, expected) in [
+            (egui::Key::ArrowLeft, ids[ids.len() - 2]),
+            (egui::Key::ArrowRight, ids[0]),
+        ] {
+            ctx.memory_mut(|memory| memory.request_focus(anchor));
+            frame(&mut app, &ctx, None);
+            frame(&mut app, &ctx, Some(egui::Key::Enter));
+            frame(&mut app, &ctx, None);
+            assert!(egui::Popup::is_any_open(&ctx));
+            frame(&mut app, &ctx, Some(key));
+            frame(&mut app, &ctx, None);
+            frame(&mut app, &ctx, None);
+            assert!(!egui::Popup::is_any_open(&ctx));
+            assert_eq!(ctx.memory(|memory| memory.focused()), Some(expected));
+            assert!(
+                app.ui_collection == crate::gallery::Context::Folder && app.dialog == Dialog::None
+            );
+        }
+        ctx.memory_mut(|memory| memory.request_focus(anchor));
+        frame(&mut app, &ctx, None);
+        frame(&mut app, &ctx, Some(egui::Key::Space));
+        frame(&mut app, &ctx, None);
+        assert!(
+            egui::Popup::is_any_open(&ctx) && app.dialog == Dialog::None && !app.playing,
+            "Space opens menu without starting slideshow"
+        );
+        for _ in 0..2 {
+            frame(&mut app, &ctx, Some(egui::Key::ArrowDown));
+            frame(&mut app, &ctx, None);
+        }
+        let settings_item: egui::Id = ctx.data(|data| {
+            data.get_temp(egui::Id::unique("test-overflow-settings-item"))
+                .unwrap()
+        });
+        assert_eq!(
+            ctx.memory(|memory| memory.focused()),
+            Some(settings_item),
+            "do not activate an unexpected menu action"
+        );
+        frame(&mut app, &ctx, Some(egui::Key::Space));
+        assert!(
+            app.dialog == Dialog::Settings,
+            "Space should activate the focused menu item"
+        );
+        app.dialog = Dialog::None;
+        ctx.memory_mut(|memory| memory.request_focus(anchor));
+        frame(&mut app, &ctx, None);
+        let position = ctx.read_response(anchor).unwrap().rect.center();
+        for pressed in [true, false] {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1400.0, 800.0),
+                    )),
+                    events: vec![
+                        egui::Event::PointerMoved(position),
+                        egui::Event::PointerButton {
+                            pos: position,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |ui| {
+                    app.keyboard(ui.ctx());
+                    app.native_header(ui.ctx(), ui.ctx().content_rect(), true);
+                },
+            );
+            output.textures_delta.clear();
+        }
+        assert!(
+            egui::Popup::is_any_open(&ctx),
+            "pointer should open overflow menu"
+        );
+        frame(&mut app, &ctx, Some(egui::Key::ArrowDown));
+        frame(&mut app, &ctx, None);
+        frame(&mut app, &ctx, None);
+        let mouse_focus = ctx
+            .memory(|memory| memory.focused())
+            .expect("mouse-opened popup should focus a menu item");
+        assert_ne!(mouse_focus, anchor, "mouse-opened popup must accept Down");
+        let closed_window = frame(&mut app, &ctx, Some(egui::Key::Escape));
+        frame(&mut app, &ctx, None);
+        assert!(
+            !closed_window,
+            "Escape in a mouse-opened popup must not close the viewer"
+        );
+        assert!(!egui::Popup::is_any_open(&ctx));
+        assert_eq!(
+            ctx.memory(|memory| memory.focused()),
+            Some(anchor),
+            "Escape must restore the mouse-opened menu anchor"
+        );
+    }
 
     #[test]
     fn header_arrows_only_focus_and_enter_or_space_activate() {

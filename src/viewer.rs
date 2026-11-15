@@ -3869,6 +3869,10 @@ impl Viewer {
         if panels::capture_shortcut_input(ctx, &self.config) {
             return;
         }
+        // An open popup owns Escape and its other input until it has closed.
+        if egui::Popup::is_any_open(ctx) {
+            return;
+        }
         // The two side panels close before the viewer, even while their text fields have focus.
         if matches!(self.dialog, Dialog::Settings | Dialog::Slideshow)
             && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
@@ -3977,7 +3981,7 @@ impl Viewer {
         }
         if !matches!(self.dialog, Dialog::None | Dialog::Slideshow)
             || ctx.text_edit_focused()
-            || self.ui_keyboard_focus
+            || (self.ui_keyboard_focus || chrome::header_has_focus(ctx))
                 && ctx.egui_wants_keyboard_input()
                 && !(self.gallery.expanded && self.gallery.has_item_focus())
         {
