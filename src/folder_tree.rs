@@ -106,6 +106,8 @@ pub struct FolderTree {
     keyboard_scroll: bool,
     keyboard_anchor: Option<PathBuf>,
     navigation_controls: Vec<NavigationControl>,
+    navigation_rows: Vec<(PathBuf, egui::Rect)>,
+    spatial_exit: Option<(egui::Key, egui::Rect)>,
     denied: HashSet<PathBuf>,
     failed: HashSet<PathBuf>,
     truncated: HashSet<PathBuf>,
@@ -229,6 +231,8 @@ impl FolderTree {
             keyboard_scroll: false,
             keyboard_anchor: None,
             navigation_controls: Vec::new(),
+            navigation_rows: Vec::new(),
+            spatial_exit: None,
             denied: HashSet::new(),
             failed: HashSet::new(),
             truncated: HashSet::new(),
@@ -546,6 +550,47 @@ impl FolderTree {
             );
         });
     }
+    pub fn take_spatial_exit(&mut self) -> Option<(egui::Key, egui::Rect)> {
+        self.spatial_exit.take()
+    }
+    pub fn focus_at(&mut self, ctx: &egui::Context, point: egui::Pos2) -> bool {
+        let row = self
+            .navigation_rows
+            .iter()
+            .min_by(|a, b| {
+                (a.1.center().y - point.y)
+                    .abs()
+                    .total_cmp(&(b.1.center().y - point.y).abs())
+            })
+            .cloned();
+        let control = self
+            .navigation_controls
+            .iter()
+            .min_by(|a, b| {
+                (a.response.rect.center().y - point.y)
+                    .abs()
+                    .total_cmp(&(b.response.rect.center().y - point.y).abs())
+            })
+            .map(|c| (c.response.id, c.response.rect));
+        if let Some((id, rect)) = control
+            && row.as_ref().is_none_or(|(_, r)| {
+                (rect.center().y - point.y).abs() < (r.center().y - point.y).abs()
+            })
+        {
+            self.focus_control(ctx, id);
+            return true;
+        }
+        if let Some((path, _)) = row {
+            self.keyboard_cursor = Some(path);
+            self.keyboard_scroll = true;
+            ctx.memory_mut(|m| {
+                m.request_focus(Self::keyboard_id());
+                m.move_focus(egui::FocusDirection::None);
+            });
+            return true;
+        }
+        false
+    }
     pub fn has_keyboard_focus(&self, ctx: &egui::Context) -> bool {
         self.open && ctx.memory(|memory| memory.has_focus(Self::keyboard_id()))
     }
@@ -651,6 +696,8 @@ impl FolderTree {
             .min_by(|a, b| a.1.total_cmp(&b.1));
         if let Some((id, _)) = next {
             self.focus_control(ctx, id);
+        } else if matches!(key, egui::Key::ArrowUp | egui::Key::ArrowRight) {
+            self.spatial_exit = Some((key, current));
         } else if key == egui::Key::ArrowDown {
             self.keyboard_scroll = true;
             self.focus_control(ctx, Self::keyboard_id());
@@ -772,6 +819,11 @@ impl FolderTree {
                 }
                 egui::Key::ArrowDown => {
                     self.keyboard_cursor = Some(visible[(index + 1).min(visible.len() - 1)].clone())
+                }
+                egui::Key::ArrowRight if self.show_favorites || self.expanded.contains(&path) => {
+                    if let Some((_, rect)) = self.navigation_rows.iter().find(|(p, _)| *p == path) {
+                        self.spatial_exit = Some((key, *rect));
+                    }
                 }
                 egui::Key::ArrowRight | egui::Key::Plus if !self.show_favorites => {
                     self.expanded.insert(path.clone());
@@ -929,6 +981,7 @@ impl FolderTree {
             .or_else(|| visible_folders.first().cloned());
         let width = self.width(bounds);
         let mut controls = Vec::new();
+        self.navigation_rows.clear();
         egui::Area::new(egui::Id::unique("folder-drawer"))
             .order(egui::Order::Foreground)
             .fixed_pos(bounds.left_top() + egui::vec2(visible - width, 0.0))
@@ -1479,6 +1532,9 @@ impl FolderTree {
             egui::vec2(ui.available_width(), row_height),
             egui::Sense::click(),
         );
+        if ui.clip_rect().intersects(rect) {
+            self.navigation_rows.push((path.to_path_buf(), rect));
+        }
         let selected = self.current.as_deref() == Some(path);
         let keyboard_row = self.keyboard_anchor.as_deref() == Some(path);
         if keyboard_row {

@@ -16,7 +16,7 @@ use crate::{
 };
 use eframe::egui::{self, Color32, RichText, Vec2};
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, RwLock,
         atomic::{AtomicBool, Ordering},
@@ -3888,6 +3888,7 @@ impl Viewer {
             && !egui::Popup::is_any_open(ctx)
         {
             self.gallery.handle_tree_keys(ctx);
+            self.gallery.route_tree_spatial_exit(ctx);
             if self
                 .gallery
                 .route_region_tab(ctx, chrome::header_has_focus(ctx))
@@ -3976,7 +3977,40 @@ impl Viewer {
             }
             return;
         }
+        // Backspace opens the grid from photo detail only. Explicit user bindings
+        // own the key, including an explicit ParentFolder assignment.
+        if self.dialog == Dialog::None
+            && !self.gallery.expanded
+            && self.path.is_some()
+            && !shortcuts::explicitly_claims(&self.config.shortcuts, "Backspace")
+            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Backspace))
+        {
+            self.gallery_expand();
+            return;
+        }
         if self.gallery.has_tree_focus(ctx) {
+            return;
+        }
+        // In the active-folder grid the parent shortcut opens the parent as the
+        // new active folder. The drawer owns the same shortcut while it has focus.
+        if self.dialog == Dialog::None
+            && self.ui_collection == crate::gallery::Context::Folder
+            && self.gallery.expanded
+            && self.gallery.has_item_focus()
+            && key!(ParentFolder)
+        {
+            if let Some(parent) = self
+                .gallery
+                .folder_root()
+                .and_then(|root| {
+                    root.parent()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .map(Path::to_path_buf)
+                })
+                .filter(|parent| self.allowed(parent))
+            {
+                self.open_folder_from_tree(parent);
+            }
             return;
         }
         if !matches!(self.dialog, Dialog::None | Dialog::Slideshow)
@@ -5607,6 +5641,256 @@ mod tests {
     }
 
     #[test]
+    fn focused_grid_parent_shortcut_opens_active_parent_and_obeys_overrides_and_privacy() {
+        use crate::shortcuts::{Action, Binding};
+        let (temp, mut app, _, _) = quality_fixture();
+        let parent = temp.path().canonicalize().unwrap();
+        let child = parent.join("child");
+        std::fs::create_dir(&child).unwrap();
+        let child = child.canonicalize().unwrap();
+        app.config.reduce_motion = true;
+        app.ui_collection = crate::gallery::Context::Folder;
+        app.gallery =
+            crate::gallery::State::visual_fixture(&app.ctx, app.policy.clone(), child.clone());
+        app.gallery.set_folder_options(Some(child.clone()), false);
+        app.path = Some(child.join("photo.jpg"));
+        let ctx = app.ctx.clone();
+        let frame = |app: &mut Viewer, key: Option<egui::Key>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1200.0, 800.0),
+                    )),
+                    events: key
+                        .into_iter()
+                        .flat_map(|key| {
+                            [true, false].map(|pressed| egui::Event::Key {
+                                key,
+                                physical_key: None,
+                                pressed,
+                                repeat: false,
+                                modifiers: egui::Modifiers::NONE,
+                            })
+                        })
+                        .collect(),
+                    ..Default::default()
+                },
+                |ui| {
+                    app.keyboard(ui.ctx());
+                    app.gallery.show(
+                        ui.ctx(),
+                        &app.policy,
+                        app.path.clone(),
+                        true,
+                        false,
+                        ui.ctx().content_rect(),
+                        true,
+                    );
+                },
+            );
+            output.textures_delta.clear();
+        };
+        for _ in 0..3 {
+            frame(&mut app, None);
+        }
+        assert!(app.gallery.has_item_focus());
+        frame(&mut app, Some(egui::Key::Backspace));
+        assert_eq!(
+            app.gallery.folder_root(),
+            Some(parent.clone()),
+            "default Backspace opens parent"
+        );
+        app.gallery =
+            crate::gallery::State::visual_fixture(&app.ctx, app.policy.clone(), child.clone());
+        app.gallery.set_folder_options(Some(child.clone()), false);
+        for _ in 0..3 {
+            frame(&mut app, None);
+        }
+        assert!(app.gallery.has_item_focus());
+        app.config.shortcuts.insert(
+            Action::ParentFolder,
+            vec![Binding {
+                key: "P".into(),
+                ..Default::default()
+            }],
+        );
+        frame(&mut app, Some(egui::Key::Backspace));
+        assert_eq!(app.gallery.folder_root(), Some(child.clone()));
+        app.policy.write().unwrap().folders = vec![parent.clone()];
+        frame(&mut app, Some(egui::Key::P));
+        assert_eq!(app.gallery.folder_root(), Some(child.clone()));
+        app.policy.write().unwrap().folders.clear();
+        frame(&mut app, Some(egui::Key::P));
+        assert_eq!(app.gallery.folder_root(), Some(parent));
+    }
+
+    #[test]
+    fn detail_backspace_opens_grid_and_explicit_bindings_take_precedence() {
+        use crate::shortcuts::{Action, Binding};
+        let (temp, mut app, _, _) = quality_fixture();
+        let root = temp.path().canonicalize().unwrap();
+        app.path = Some(root.join("photo.jpg"));
+        app.gallery.expanded = false;
+        let ctx = app.ctx.clone();
+        let key = |app: &mut Viewer, key| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events: [true, false]
+                        .map(|pressed| egui::Event::Key {
+                            key,
+                            physical_key: None,
+                            pressed,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        })
+                        .to_vec(),
+                    ..Default::default()
+                },
+                |ui| app.keyboard(ui.ctx()),
+            );
+            output.textures_delta.clear();
+        };
+        key(&mut app, egui::Key::Backspace);
+        assert!(app.gallery.expanded);
+        key(&mut app, egui::Key::Backspace);
+        assert!(
+            app.gallery.expanded,
+            "Backspace must not toggle back to detail"
+        );
+        key(&mut app, egui::Key::G);
+        assert!(!app.gallery.expanded, "G remains a toggle");
+        app.config.shortcuts.insert(
+            Action::Overlay,
+            vec![Binding {
+                key: "Backspace".into(),
+                ..Default::default()
+            }],
+        );
+        let previous_overlay = app.overlay;
+        key(&mut app, egui::Key::Backspace);
+        assert!(!app.gallery.expanded);
+        assert_ne!(
+            app.overlay, previous_overlay,
+            "explicit binding owns Backspace"
+        );
+        app.config.shortcuts.clear();
+        app.config.shortcuts.insert(
+            Action::ParentFolder,
+            vec![Binding {
+                key: "Backspace".into(),
+                ..Default::default()
+            }],
+        );
+        key(&mut app, egui::Key::Backspace);
+        assert!(
+            !app.gallery.expanded,
+            "explicit ParentFolder assignment also owns the key"
+        );
+    }
+
+    #[test]
+    fn grid_up_and_header_down_use_nearest_controls() {
+        let (temp, mut app, _, _) = quality_fixture();
+        let root = temp.path().canonicalize().unwrap();
+        app.config.reduce_motion = true;
+        app.overlay = true;
+        app.ui_collection = crate::gallery::Context::Folder;
+        app.gallery =
+            crate::gallery::State::visual_fixture(&app.ctx, app.policy.clone(), root.clone());
+        app.gallery.close_folder_tree();
+        app.path = Some(root.join("photo.jpg"));
+        let ctx = app.ctx.clone();
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
+        let frame = |app: &mut Viewer, key: Option<egui::Key>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    events: key
+                        .into_iter()
+                        .flat_map(|key| {
+                            [true, false].map(|pressed| egui::Event::Key {
+                                key,
+                                physical_key: None,
+                                pressed,
+                                repeat: false,
+                                modifiers: egui::Modifiers::NONE,
+                            })
+                        })
+                        .collect(),
+                    ..Default::default()
+                },
+                |ui| {
+                    app.keyboard(ui.ctx());
+                    app.native_header(ui.ctx(), bounds, true);
+                    app.gallery.show(
+                        ui.ctx(),
+                        &app.policy,
+                        app.path.clone(),
+                        true,
+                        false,
+                        egui::Rect::from_min_max(egui::pos2(0.0, 80.0), bounds.max),
+                        true,
+                    );
+                },
+            );
+            output.textures_delta.clear();
+        };
+        for _ in 0..4 {
+            frame(&mut app, None);
+        }
+        assert!(app.gallery.has_item_focus());
+        let card_x = ctx
+            .read_response(ctx.memory(|m| m.focused()).unwrap())
+            .unwrap()
+            .rect
+            .center()
+            .x;
+        let ids: Vec<egui::Id> = ctx.data(|d| {
+            d.get_temp(egui::Id::unique("header-keyboard-buttons"))
+                .unwrap()
+        });
+        let nearest = ids
+            .into_iter()
+            .filter_map(|id| ctx.read_response(id))
+            .min_by(|a, b| {
+                (a.rect.center().x - card_x)
+                    .abs()
+                    .total_cmp(&(b.rect.center().x - card_x).abs())
+            })
+            .unwrap()
+            .id;
+        frame(&mut app, Some(egui::Key::ArrowUp));
+        assert_eq!(ctx.memory(|m| m.focused()), Some(nearest));
+        frame(&mut app, Some(egui::Key::ArrowDown));
+        frame(&mut app, None);
+        assert!(app.gallery.has_item_focus());
+        app.gallery.toggle_folder_tree(&ctx, &app.policy);
+        for _ in 0..3 {
+            frame(&mut app, None);
+        }
+        let ids: Vec<egui::Id> = ctx.data(|d| {
+            d.get_temp(egui::Id::unique("header-keyboard-buttons"))
+                .unwrap()
+        });
+        let leftmost = ids
+            .into_iter()
+            .filter_map(|id| ctx.read_response(id))
+            .min_by(|a, b| a.rect.center().x.total_cmp(&b.rect.center().x))
+            .unwrap()
+            .id;
+        ctx.memory_mut(|m| m.request_focus(leftmost));
+        frame(&mut app, None);
+        frame(&mut app, Some(egui::Key::ArrowDown));
+        assert!(
+            app.gallery.has_tree_focus(&ctx),
+            "header above drawer enters drawer"
+        );
+        frame(&mut app, Some(egui::Key::ArrowUp));
+        assert!(chrome::header_has_focus(&ctx), "drawer top exits to header");
+    }
+
+    #[test]
     fn f4_focuses_folder_tree_and_arrows_do_not_move_grid() {
         let (temp, mut app, _, _) = quality_fixture();
         let root = temp.path().canonicalize().unwrap();
@@ -5661,9 +5945,17 @@ mod tests {
         frame(&mut app, None);
         assert!(app.gallery.has_open_folder_tree());
         assert!(app.gallery.has_tree_focus(&ctx));
-        let selected = app.gallery.selection;
         frame(&mut app, Some(egui::Key::ArrowRight));
-        assert_eq!(app.gallery.selection, selected);
+        frame(&mut app, None);
+        assert!(!app.gallery.has_tree_focus(&ctx));
+        assert!(app.gallery.has_item_focus());
+        frame(&mut app, Some(egui::Key::ArrowLeft));
+        assert!(
+            app.gallery.has_tree_focus(&ctx),
+            "first-column Left returns to drawer"
+        );
+        app.gallery.request_tree_focus(&ctx);
+        frame(&mut app, None);
         frame(&mut app, Some(egui::Key::ArrowUp));
         let parent = ctx.memory(|m| m.focused());
         frame(&mut app, Some(egui::Key::ArrowUp));
@@ -5684,7 +5976,6 @@ mod tests {
             !app.playing,
             "drawer buttons own Space before slideshow playback"
         );
-        assert_eq!(app.gallery.selection, selected);
     }
 
     #[test]

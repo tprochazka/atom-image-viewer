@@ -1218,7 +1218,14 @@ impl Viewer {
                                         )
                                     })
                                 {
-                                    self.gallery.reopen_current(self.path.as_ref());
+                                    if let Some(button) =
+                                        header_buttons.iter().find(|button| button.has_focus())
+                                    {
+                                        self.gallery.focus_below_header(ctx, button.rect.center());
+                                        ctx.memory_mut(|m| {
+                                            m.move_focus(egui::FocusDirection::None)
+                                        });
+                                    }
                                 }
                                 if full {
                                     let width = content.response.rect.width() + 12.0;

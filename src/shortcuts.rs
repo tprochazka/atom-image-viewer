@@ -483,6 +483,19 @@ fn normalized(binding: &Binding) -> Option<Binding> {
         alt: binding.alt,
     })
 }
+/// Whether a user override explicitly assigns this unmodified key to any action.
+pub fn explicitly_claims(map: &Overrides, key: &str) -> bool {
+    let candidate = normalized(&Binding {
+        key: key.to_owned(),
+        ..Default::default()
+    });
+    candidate.is_some_and(|candidate| {
+        map.values()
+            .flatten()
+            .filter_map(normalized)
+            .any(|binding| binding == candidate)
+    })
+}
 pub fn validate_assignment(
     map: &Overrides,
     action: Action,

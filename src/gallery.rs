@@ -1789,6 +1789,73 @@ impl State {
             tree.handle_tree_keys(ctx);
         }
     }
+    fn focus_header_at(ctx: &egui::Context, x: f32) -> bool {
+        let ids = ctx
+            .data(|d| d.get_temp::<Vec<egui::Id>>(egui::Id::unique("header-keyboard-buttons")))
+            .unwrap_or_default();
+        if let Some(response) = ids
+            .into_iter()
+            .filter_map(|id| ctx.read_response(id))
+            .min_by(|a, b| {
+                (a.rect.center().x - x)
+                    .abs()
+                    .total_cmp(&(b.rect.center().x - x).abs())
+            })
+        {
+            response.request_focus();
+            ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+            true
+        } else {
+            false
+        }
+    }
+    pub fn route_tree_spatial_exit(&mut self, ctx: &egui::Context) {
+        let exit = self
+            .folder_tree
+            .as_mut()
+            .and_then(|tree| tree.take_spatial_exit());
+        if let Some((key, rect)) = exit {
+            if key == egui::Key::ArrowUp {
+                if !Self::focus_header_at(ctx, rect.center().x) {
+                    self.toolbar_focus = true;
+                }
+            } else if key == egui::Key::ArrowRight {
+                self.focus_grid_at(rect.center());
+            }
+        }
+    }
+    fn focus_grid_at(&mut self, point: egui::Pos2) {
+        let (Some(rect), Some(page)) = (self.grid_rect, self.page.as_ref()) else {
+            return;
+        };
+        if page.total == 0 || self.columns == 0 {
+            return;
+        }
+        let col = ((point.x - rect.left() - GRID_PADDING - self.grid_gutter) / self.grid_step.x)
+            .round()
+            .max(0.0) as u64;
+        let row = ((point.y - rect.top() + self.grid_offset - GRID_PADDING) / self.grid_step.y)
+            .round()
+            .max(0.0) as u64;
+        self.selection = Some(
+            row.saturating_mul(self.columns)
+                .saturating_add(col.min(self.columns - 1))
+                .min(page.total - 1),
+        );
+        self.request_grid_focus();
+    }
+    pub fn focus_below_header(&mut self, ctx: &egui::Context, point: egui::Pos2) {
+        if self.has_open_folder_tree()
+            && self.grid_rect.is_some_and(|r| point.x < r.left())
+            && let Some(tree) = &mut self.folder_tree
+            && tree.focus_at(ctx, point)
+        {
+            self.item_focused = false;
+            self.focus_selection = false;
+            return;
+        }
+        self.focus_grid_at(point);
+    }
     pub fn request_tree_focus(&mut self, ctx: &egui::Context) {
         if self.has_open_folder_tree()
             && let Some(tree) = &mut self.folder_tree
@@ -1874,20 +1941,43 @@ impl State {
         let Some(page) = &self.page else { return None };
         let mut index = self.selection.unwrap_or(0);
         if consume(ctx, shortcuts, Action::Previous, true) {
+            ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+            if index % self.columns.max(1) == 0 && self.has_open_folder_tree() {
+                let point = self
+                    .grid_focus_id
+                    .and_then(|id| ctx.read_response(id))
+                    .map(|r| r.rect.center());
+                if let (Some(point), Some(tree)) = (point, &mut self.folder_tree)
+                    && tree.focus_at(ctx, point)
+                {
+                    self.item_focused = false;
+                    self.focus_selection = false;
+                    return None;
+                }
+            }
             index = index.saturating_sub(1);
         }
         if consume(ctx, shortcuts, Action::Next, true) {
+            ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
             index = index.saturating_add(1).min(page.total.saturating_sub(1));
         }
         if consume(ctx, shortcuts, Action::GalleryUp, true) {
+            ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
             if index < self.columns {
-                self.toolbar_focus = true;
+                if let Some(response) = self.grid_focus_id.and_then(|id| ctx.read_response(id)) {
+                    if !Self::focus_header_at(ctx, response.rect.center().x) {
+                        self.toolbar_focus = true;
+                    }
+                } else {
+                    self.toolbar_focus = true;
+                }
                 self.item_focused = false;
                 return None;
             }
             index = index.saturating_sub(self.columns);
         }
         if consume(ctx, shortcuts, Action::GalleryDown, true) {
+            ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
             index = index
                 .saturating_add(self.columns)
                 .min(page.total.saturating_sub(1));
