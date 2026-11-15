@@ -4635,6 +4635,7 @@ impl eframe::App for Viewer {
                 && self.first_drawn
                 && (self.controls_painting() || self.crop_session.is_some())
                 && !self.gallery.expanded
+                && self.gallery_reveal.is_none()
                 && self.transition.is_none(),
         );
         ui.painter().rect_filled(canvas_rect, 0, Color32::BLACK);

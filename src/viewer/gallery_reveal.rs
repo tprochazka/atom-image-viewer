@@ -371,6 +371,56 @@ mod tests {
         }
     }
     #[test]
+    fn gallery_morph_does_not_project_final_photo_into_toolbar_glass() {
+        let mut h = fixture();
+        capture(&mut h);
+        let ctx = h.app.ctx.clone();
+        let path = h.item.path.clone();
+        h.app.path = Some(path.clone());
+        h.app.displayed_path = Some(path.clone());
+        h.app.photo = Some(photo([12, 8], Color32::GREEN));
+        h.app.config.glass_panels = true;
+        h.app.photo_viewport = ctx.content_rect();
+        let blur = ctx.load_texture(
+            "target-blur",
+            egui::ColorImage::filled([4, 4], Color32::GREEN),
+            Default::default(),
+        );
+        let blur_id = blur.id();
+        h.app.glass_cache.seed_test_texture(blur, path);
+        for revealing in [true, false] {
+            if !revealing {
+                h.app.gallery_reveal = None;
+            }
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 720.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    h.app.glass_background(
+                        ui,
+                        egui::Rect::from_min_size(egui::pos2(350.0, 0.0), egui::vec2(400.0, 60.0)),
+                    );
+                },
+            );
+            let paints_blur = output.shapes.iter().any(|s| match &s.shape {
+                egui::Shape::Mesh(m) => m.texture_id == blur_id,
+                egui::Shape::Rect(r) => r.fill_texture_id() == blur_id,
+                _ => false,
+            });
+            output.textures_delta.clear();
+            assert_eq!(
+                paints_blur, !revealing,
+                "final photo blur belongs only to settled detail"
+            );
+        }
+    }
+
+    #[test]
     fn reveal_is_cancelled_by_lock_resize_reopen_and_reduced_motion() {
         for reason in 0..4 {
             let mut h = fixture();
@@ -495,6 +545,15 @@ mod tests {
                 h.app.busy = false;
                 h.app
                     .tick_gallery_reveal(ctx.cumulative_frame_nr(), Instant::now(), true);
+                h.app.photo_viewport = ctx.content_rect();
+                let blur = ctx.load_texture(
+                    "morph-final-blur",
+                    egui::ColorImage::filled([4, 4], Color32::from_rgb(40, 180, 200)),
+                    Default::default(),
+                );
+                h.app
+                    .glass_cache
+                    .seed_test_texture(blur, h.item.path.clone());
                 for (index, progress) in [0.0, 0.2, 0.4, 0.6, 0.8, 0.99].into_iter().enumerate() {
                     h.app.gallery_reveal.as_mut().unwrap().clock.elapsed =
                         Duration::from_secs_f32(progress * 0.4);
@@ -528,6 +587,32 @@ mod tests {
                     );
                 }
                 h.app.gallery_reveal = None;
+                super::super::visual_tests::render_visual_frame(
+                    &ctx,
+                    &renderer,
+                    1280,
+                    720,
+                    &out.join(format!("{orientation}-{overlay}-settled.png")),
+                    |ctx, ui| {
+                        let rect = ctx.content_rect();
+                        ui.painter().rect_filled(rect, 0, Color32::BLACK);
+                        h.app.update_hover_panels(ctx, rect);
+                        h.app.paint_photo(ui, rect);
+                        if overlay {
+                            h.app.toolbar(ctx, rect, None);
+                            h.app.gallery.set_chrome_opacity(1.0);
+                            h.app.gallery.show(
+                                ctx,
+                                &h.app.policy,
+                                h.app.displayed_path.clone(),
+                                true,
+                                false,
+                                rect,
+                                false,
+                            );
+                        }
+                    },
+                );
                 h.app.dialog = Dialog::PhotoInfo;
                 let mut loader = crate::photo_info::Loader::default();
                 loader.select(Some(h.item.path.clone()), &ctx);

@@ -2513,9 +2513,8 @@ impl State {
                 .and_then(|p| p.parent())
                 .map(PathBuf::from)
         });
-        let bounds = if folder_mode {
-            let grid_bounds = self.folder_edge(ctx, policy, bounds, reduce_motion);
-            if self.expanded { grid_bounds } else { bounds }
+        let bounds = if folder_mode && self.expanded {
+            self.folder_edge(ctx, policy, bounds, reduce_motion)
         } else {
             bounds
         };
@@ -3563,7 +3562,7 @@ mod tests {
     }
 
     #[test]
-    fn folder_edge_is_available_from_photo_and_opens_gallery_with_tree() {
+    fn folder_edge_is_grid_only_and_opens_tree() {
         let ctx = egui::Context::default();
         let policy = Arc::new(unlocked());
         let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0));
@@ -3590,8 +3589,10 @@ mod tests {
             out.textures_delta.clear();
             painted
         };
-        assert!(frame(&mut state, vec![]));
+        assert!(!frame(&mut state, vec![]));
         assert!(!state.expanded);
+        state.expanded = true;
+        assert!(frame(&mut state, vec![]));
         frame(&mut state, vec![]);
         let pos = egui::pos2(5.0, 350.0);
         frame(

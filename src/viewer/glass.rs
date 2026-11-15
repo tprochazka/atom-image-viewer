@@ -277,6 +277,7 @@ impl Viewer {
         let painter = ui.painter().with_clip_rect(rect);
         if self.config.glass_panels {
             if !self.gallery.expanded
+                && self.gallery_reveal.is_none()
                 && let (Some(texture), Some(path), Some(photo)) =
                     (&self.glass_cache.texture, &self.displayed_path, &self.photo)
                 && self.path.as_ref() == Some(path)
