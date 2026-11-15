@@ -64,7 +64,7 @@ pub fn clear_cursor(root: &Path) -> Result<()> {
     }
 }
 fn allowed(policy: &RwLock<PrivacySnapshot>, path: &Path) -> bool {
-    policy.read().is_ok_and(|p| p.allows(path))
+    crate::privacy::allows_worker(policy, path)
 }
 struct Source {
     root: PathBuf,
@@ -2026,6 +2026,7 @@ mod tests {
 
     fn policy() -> RwLock<PrivacySnapshot> {
         RwLock::new(PrivacySnapshot {
+            epoch: 0,
             folders: vec![],
             unlocked: false,
         })
@@ -2400,6 +2401,7 @@ mod tests {
         let current = mix.view(&policy).unwrap().root;
         let forbidden = roots.iter().find(|r| **r != current).unwrap().clone();
         *policy.write().unwrap() = PrivacySnapshot {
+            epoch: 0,
             folders: vec![forbidden.clone()],
             unlocked: false,
         };
@@ -2608,6 +2610,7 @@ mod tests {
             .unwrap();
         std::fs::remove_file(&deleted).unwrap();
         *policy.write().unwrap() = PrivacySnapshot {
+            epoch: 0,
             folders: vec![other],
             unlocked: false,
         };
@@ -2770,6 +2773,7 @@ mod tests {
                 .unwrap();
             } else {
                 *policy.write().unwrap() = PrivacySnapshot {
+                    epoch: 0,
                     folders: vec![roots[1].clone()],
                     unlocked: false,
                 };
@@ -3107,6 +3111,7 @@ mod tests {
         assert_eq!(mix.view(&policy).unwrap().position, 1);
         drop(mix);
         *policy.write().unwrap() = PrivacySnapshot {
+            epoch: 0,
             folders: vec![roots[0].clone()],
             unlocked: false,
         };
@@ -3114,6 +3119,7 @@ mod tests {
         assert_eq!(mix.view(&policy).unwrap().root, roots[1]);
         drop(mix);
         *policy.write().unwrap() = PrivacySnapshot {
+            epoch: 0,
             folders: roots.clone(),
             unlocked: false,
         };

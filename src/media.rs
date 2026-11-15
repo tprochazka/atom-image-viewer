@@ -53,6 +53,7 @@ fn coalesce(current: Command, next: Command) -> Command {
     }
 }
 pub struct Ready {
+    pub authorization: Option<crate::privacy::Authorization>,
     pub id: u64,
     pub path: PathBuf,
     pub photo: Result<Arc<Photo>, String>,
@@ -319,7 +320,7 @@ fn prefetch_one(
         return;
     }
     let path = path.canonicalize().unwrap_or(path);
-    if !policy.read().is_ok_and(|p| p.allows(&path)) {
+    if !crate::privacy::allows_worker(policy, &path) {
         return;
     }
     let Some(before) = cache_stamp(&path).ok() else {
@@ -351,7 +352,7 @@ fn prefetch_one(
     let Ok(photo) = load(&path, u64::MAX, true, false, false, policy) else {
         return;
     };
-    if !policy.read().is_ok_and(|p| p.allows(&path))
+    if !crate::privacy::allows_worker(policy, &path)
         || cache_stamp(&path).ok().as_ref() != Some(&before)
     {
         return;
@@ -460,12 +461,13 @@ impl Worker {
                                 request.id,
                             );
                             request.path = request.path.canonicalize().unwrap_or(request.path);
-                            policy.read().is_ok_and(|p| p.allows(&request.path))
+                            crate::privacy::allows_worker(&policy, &request.path)
                         };
                         if !allowed {
                             cache.lock().expect("cache").advance(true);
                             if results
                                 .send(Ready {
+                                    authorization: None,
                                     id: request.id,
                                     path: request.path,
                                     photo: Err("Položka je zamčená nebo nedostupná".into()),
@@ -512,10 +514,13 @@ impl Worker {
                             .map(Arc::new)
                             .map_err(|e| e.to_string())
                         });
-                        if !policy.read().is_ok_and(|p| p.allows(&request.path)) {
+                        let authorization =
+                            crate::privacy::authorize_worker(&policy, &request.path);
+                        if authorization.is_none() {
                             cache.lock().expect("cache").advance(true);
                             if results
                                 .send(Ready {
+                                    authorization: None,
                                     id: request.id,
                                     path: request.path,
                                     photo: Err("Položka je zamčená nebo nedostupná".into()),
@@ -550,6 +555,7 @@ impl Worker {
                         );
                         if results
                             .send(Ready {
+                                authorization,
                                 id: request.id,
                                 path: request.path,
                                 photo,
@@ -596,6 +602,7 @@ mod tests {
         let path = temp.path().join("photo.jpg");
         std::fs::write(&path, b"fixture").unwrap();
         let policy = Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+            epoch: 0,
             folders: vec![temp.path().to_path_buf()],
             unlocked: false,
         }));
@@ -679,6 +686,7 @@ mod tests {
             .lock()
             .unwrap() = Some((neighbor.canonicalize().unwrap(), entered_tx, release_rx));
         let policy = Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+            epoch: 0,
             folders: vec![],
             unlocked: false,
         }));
@@ -714,6 +722,7 @@ mod tests {
             })
             .collect();
         let policy = RwLock::new(crate::privacy::PrivacySnapshot {
+            epoch: 0,
             folders: vec![],
             unlocked: false,
         });
@@ -741,6 +750,7 @@ mod tests {
         prefetch_one(paths[1].clone(), 0, &policy, &cache);
         assert!(cache.lock().unwrap().entries.is_empty());
         *policy.write().unwrap() = crate::privacy::PrivacySnapshot {
+            epoch: 0,
             folders: vec![dir.path().canonicalize().unwrap()],
             unlocked: false,
         };
@@ -764,6 +774,7 @@ mod tests {
         image.save(&path).unwrap();
         let source_bytes = std::fs::read(&path).unwrap();
         let policy = Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+            epoch: 0,
             folders: vec![],
             unlocked: false,
         }));
@@ -847,6 +858,7 @@ mod tests {
         let path = std::path::PathBuf::from(path_text.trim_start_matches('\u{feff}').trim());
         let source_bytes = std::fs::metadata(&path).unwrap().len();
         let policy = RwLock::new(crate::privacy::PrivacySnapshot {
+            epoch: 0,
             folders: vec![],
             unlocked: false,
         });
@@ -915,6 +927,7 @@ mod tests {
         image.save(&path).unwrap();
         let base = std::fs::read(&path).unwrap();
         let policy = Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+            epoch: 0,
             folders: vec![],
             unlocked: false,
         }));
@@ -1012,6 +1025,7 @@ mod tests {
         std::fs::write(&path, bytes).unwrap();
         let identity = crate::crop::source_identity(&path).unwrap();
         let policy = RwLock::new(crate::privacy::PrivacySnapshot {
+            epoch: 0,
             folders: vec![],
             unlocked: false,
         });
@@ -1070,6 +1084,7 @@ mod tests {
         )
         .unwrap();
         let policy = RwLock::new(crate::privacy::PrivacySnapshot {
+            epoch: 0,
             folders: vec![],
             unlocked: false,
         });
@@ -1097,6 +1112,7 @@ mod tests {
         let public = dir.join("public.png");
         image::RgbaImage::new(2, 2).save(&public).unwrap();
         let policy = Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+            epoch: 0,
             folders: vec![private_dir],
             unlocked: false,
         }));

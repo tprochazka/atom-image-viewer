@@ -19,12 +19,16 @@ pub struct PrivacyConfig {
 
 #[derive(Clone, Debug)]
 pub struct PrivacySnapshot {
+    /// Unique policy revision; UI proofs never survive a new snapshot.
+    pub epoch: u64,
     pub folders: Vec<PathBuf>,
     pub unlocked: bool,
 }
 
 pub fn snapshot(config: &PrivacyConfig, unlocked: bool) -> PrivacySnapshot {
+    static EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     PrivacySnapshot {
+        epoch: EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         folders: config.protected_folders.clone(),
         unlocked,
     }
@@ -112,7 +116,12 @@ fn is_under(path: &Path, root: &Path) -> bool {
 
 impl PrivacySnapshot {
     pub fn allows(&self, path: &Path) -> bool {
-        self.check(path).unwrap_or(false)
+        let allowed = self.check(path).unwrap_or(false);
+        #[cfg(feature = "gui")]
+        if !self.unlocked && !self.folders.is_empty() {
+            crate::privacy_ui::record(self, path, allowed);
+        }
+        allowed
     }
 
     pub(crate) fn check(&self, path: &Path) -> io::Result<bool> {
@@ -158,4 +167,74 @@ pub fn hello_verify(hwnd: isize) -> anyhow::Result<bool> {
         )?
     };
     Ok(pollster::block_on(operation)? == UserConsentVerificationResult::Verified)
+}
+
+/// Worker-issued proof for one path. It permits UI display, never filesystem access.
+#[cfg(feature = "gui")]
+#[derive(Clone, Debug)]
+pub struct Authorization {
+    snapshot: PrivacySnapshot,
+    path: PathBuf,
+}
+
+/// Fresh canonical authorization without retaining the policy lock during I/O.
+#[cfg(feature = "gui")]
+pub fn authorize_worker(
+    policy: &std::sync::RwLock<PrivacySnapshot>,
+    path: &Path,
+) -> Option<Authorization> {
+    authorized_snapshot(policy, path).map(|snapshot| Authorization {
+        snapshot,
+        path: path.to_owned(),
+    })
+}
+fn authorized_snapshot(
+    policy: &std::sync::RwLock<PrivacySnapshot>,
+    path: &Path,
+) -> Option<PrivacySnapshot> {
+    let snapshot = policy.read().ok()?.clone();
+    let allowed = snapshot.allows(path);
+    if allowed
+        && policy
+            .read()
+            .is_ok_and(|current| same_policy(&snapshot, &current))
+    {
+        Some(snapshot)
+    } else {
+        None
+    }
+}
+pub fn allows_worker(policy: &std::sync::RwLock<PrivacySnapshot>, path: &Path) -> bool {
+    authorized_snapshot(policy, path).is_some()
+}
+
+/// Repin a worker proof when accepting an artifact, even if scanning evicted its cache entry.
+#[cfg(feature = "gui")]
+pub fn accept_authorized(
+    policy: &std::sync::RwLock<PrivacySnapshot>,
+    proof: &Authorization,
+    path: &Path,
+) -> bool {
+    let Ok(current) = policy.read() else {
+        return false;
+    };
+    if proof.path != path || !same_policy(&current, &proof.snapshot) {
+        return false;
+    }
+    crate::privacy_ui::record(&proof.snapshot, &proof.path, true);
+    true
+}
+
+pub fn same_policy(a: &PrivacySnapshot, b: &PrivacySnapshot) -> bool {
+    a.epoch == b.epoch && a.unlocked == b.unlocked && a.folders == b.folders
+}
+
+/// Display/choice permission only. Never use this proof for filesystem access.
+#[cfg(feature = "gui")]
+pub fn allows_ui(
+    policy: &std::sync::RwLock<PrivacySnapshot>,
+    path: &Path,
+    ctx: &eframe::egui::Context,
+) -> bool {
+    crate::privacy_ui::allows(policy, path, ctx)
 }

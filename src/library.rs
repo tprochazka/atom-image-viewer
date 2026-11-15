@@ -288,7 +288,7 @@ enum Session {
     Mixed(MixedSlideshow),
 }
 fn allowed(policy: &RwLock<PrivacySnapshot>, path: &Path) -> bool {
-    policy.read().is_ok_and(|p| p.allows(path))
+    crate::privacy::allows_worker(policy, path)
 }
 fn seconds(t: std::io::Result<std::time::SystemTime>) -> u64 {
     t.ok()
@@ -703,11 +703,7 @@ impl Drop for ProgressReader {
     }
 }
 fn progress_allowed(policy: &RwLock<PrivacySnapshot>, path: &Path) -> bool {
-    policy
-        .read()
-        .ok()
-        .map(|p| p.clone())
-        .is_some_and(|p| p.allows(path))
+    crate::privacy::allows_worker(policy, path)
 }
 fn network_path(path: &Path) -> bool {
     #[cfg(windows)]
@@ -998,7 +994,7 @@ impl Worker {
                 let mut session = Session::Empty;
                 let mut session_version = 0u64;
                 let mut grid: Option<crate::slideshow::PlaybackGridPlanner> = None;
-                let mut grid_policy: Option<(bool, Vec<PathBuf>)> = None;
+                let mut grid_policy: Option<(u64, bool, Vec<PathBuf>)> = None;
                 let mut deleted_folder_entries: std::collections::HashMap<
                     PathBuf,
                     (PathBuf, Entry, usize),
@@ -1169,7 +1165,7 @@ impl Worker {
                         let start = *start;
                         let origin = *origin;
                         let count = *count;
-                        let identity = policy.read().ok().map(|p| (p.unlocked, p.folders.clone()));
+                        let identity = policy.read().ok().map(|p| (p.epoch, p.unlocked, p.folders.clone()));
                         if identity != grid_policy {
                             grid = None;
                             grid_policy = identity;
@@ -1244,7 +1240,7 @@ impl Worker {
                         descending,
                     } = &command
                     {
-                        let folder = requested_root.clone().or_else(||path.as_ref().and_then(|p| p.parent()).map(Path::to_owned));
+                        let folder = requested_root.clone().or_else(||path.as_ref().and_then(|p| p.parent()).map(Path::to_owned)).map(|root|root.canonicalize().unwrap_or(root));
                         let entries = match (&session, &folder) {
                             (Session::Folder { root, entries, .. }, Some(folder))
                                 if root == folder =>
@@ -1580,6 +1576,8 @@ impl Worker {
                             Command::Clear => session = Session::Empty,
                             Command::Shutdown => unreachable!("shutdown handled by actor loop"),
                             Command::OpenFolder {root,current,recursive,sort,descending} => {
+                                let root = root.canonicalize()?;
+                                let current = current.map(|path| path.canonicalize().unwrap_or(path));
                                 cancelled.store(false,Ordering::Relaxed);
                                 scan_progress.store(0,Ordering::Relaxed);
                                 let progress=|n|{scan_progress.store(n,Ordering::Relaxed);ctx.request_repaint();};
@@ -1589,6 +1587,7 @@ impl Worker {
                                 session=Session::Folder{root,entries,pos};
                             }
                             Command::Open(path, sort, desc) => {
+                                let path = path.canonicalize()?;
                                 anyhow::ensure!(
                                     allowed(&policy, &path),
                                     "Složka je zamčená nebo nedostupná"
@@ -1982,6 +1981,76 @@ impl Drop for Worker {
 #[cfg(test)]
 mod preview_tests {
     use super::*;
+    #[test]
+    fn actor_normalizes_open_paths_and_reuses_folder_snapshot() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("photo.jpg");
+        std::fs::write(&path, b"fixture").unwrap();
+        let policy = Arc::new(RwLock::new(crate::privacy::snapshot(
+            &crate::privacy::PrivacyConfig::default(),
+            false,
+        )));
+        let worker = Worker::new(egui::Context::default(), policy);
+        worker
+            .tx
+            .send((1, Command::Open(path.clone(), Sort::Name, false)))
+            .unwrap();
+        let view = worker
+            .rx
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .unwrap()
+            .result
+            .unwrap();
+        assert_eq!(view.path, Some(path.canonicalize().unwrap()));
+        assert_eq!(view.root, temp.path().canonicalize().unwrap());
+        worker
+            .tx
+            .send((
+                2,
+                Command::OpenFolder {
+                    root: temp.path().to_owned(),
+                    current: Some(path.clone()),
+                    recursive: false,
+                    sort: Sort::Name,
+                    descending: false,
+                },
+            ))
+            .unwrap();
+        let view = worker
+            .rx
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .unwrap()
+            .result
+            .unwrap();
+        assert_eq!(view.path, Some(path.canonicalize().unwrap()));
+        let added = temp.path().join("added-after-scan.jpg");
+        std::fs::write(&added, b"fixture").unwrap();
+        worker
+            .tx
+            .send((
+                3,
+                Command::GalleryFolderSnapshot {
+                    path: Some(path),
+                    root: Some(temp.path().to_owned()),
+                    sort: Sort::Name,
+                    descending: false,
+                },
+            ))
+            .unwrap();
+        let (_, source) = worker
+            .gallery_folder_rx
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .unwrap();
+        let crate::gallery::Source::Paths(paths) = source else {
+            panic!("folder snapshot expected")
+        };
+        assert_eq!(
+            paths.len(),
+            1,
+            "snapshot must reuse canonical session without rescanning aliases"
+        );
+    }
+
     use std::time::Duration;
 
     #[test]
@@ -1992,6 +2061,7 @@ mod preview_tests {
         std::fs::write(&first, b"a").unwrap();
         std::fs::write(root.join("b.jpg"), b"b").unwrap();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
             folders: vec![],
             unlocked: false,
         }));
@@ -2029,6 +2099,7 @@ mod preview_tests {
         std::fs::write(root.join("b.jpg"), b"b").unwrap();
         Catalog::build(&root, false, |_| {}, &AtomicBool::new(false)).unwrap();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
             folders: vec![],
             unlocked: false,
         }));
@@ -2111,6 +2182,7 @@ mod preview_tests {
         std::fs::write(&path, b"photo").unwrap();
         Catalog::build(&root, false, |_| {}, &AtomicBool::new(false)).unwrap();
         let policy = RwLock::new(PrivacySnapshot {
+            epoch: 0,
             folders: vec![root.clone()],
             unlocked: false,
         });
@@ -2142,6 +2214,7 @@ mod preview_tests {
         std::fs::write(&second, b"b").unwrap();
         Catalog::build(&root, false, |_| {}, &AtomicBool::new(false)).unwrap();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
             folders: vec![],
             unlocked: false,
         }));
@@ -2337,6 +2410,7 @@ mod preview_tests {
         tx.commit().unwrap();
         drop(conn);
         let policy = RwLock::new(PrivacySnapshot {
+            epoch: 0,
             folders: vec![private],
             unlocked: false,
         });
@@ -2437,6 +2511,7 @@ mod preview_tests {
             std::fs::write(path, b"x").unwrap();
         }
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
             folders: vec![secret],
             unlocked: false,
         }));
@@ -2503,6 +2578,7 @@ mod preview_tests {
     fn recursive_folder_reports_cancellation_even_when_filter_stops_walk() {
         let dir = tempfile::tempdir().unwrap();
         let policy = RwLock::new(PrivacySnapshot {
+            epoch: 0,
             folders: vec![],
             unlocked: true,
         });
@@ -2532,6 +2608,7 @@ mod preview_tests {
             })
             .collect();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
             folders: vec![],
             unlocked: false,
         }));
@@ -2562,6 +2639,7 @@ mod preview_tests {
             })
             .collect();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
             folders: vec![],
             unlocked: false,
         }));
@@ -2813,6 +2891,7 @@ mod preview_tests {
             std::fs::write(root.join(format!("{i}.jpg")), b"x").unwrap();
         }
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
             folders: vec![],
             unlocked: false,
         }));
