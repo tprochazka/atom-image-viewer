@@ -215,6 +215,32 @@ fn render_crop_controls_offscreen() {
                             "crop must leave room for native caption buttons"
                         );
                     }
+                    let help = ctx
+                        .memory(|memory| memory.area_rect(egui::Id::unique("crop-help")))
+                        .unwrap();
+                    assert!(
+                        help.right() <= 1280.0 + 1.0
+                            && help.left() >= 0.0
+                            && help.top() >= 0.0
+                            && help.bottom() <= height as f32 + 1.0,
+                        "crop help outside window: {help:?}, font={font}, height={height}, fullscreen={fullscreen}"
+                    );
+                    let controls = ctx
+                        .memory(|memory| memory.area_rect(egui::Id::unique("crop-controls")))
+                        .unwrap();
+                    assert!(
+                        !help.intersects(controls),
+                        "crop help obscures controls: {help:?}, {controls:?}"
+                    );
+                    if !fullscreen {
+                        let header = ctx
+                            .memory(|memory| memory.area_rect(egui::Id::unique("native-header")))
+                            .unwrap();
+                        assert!(
+                            help.top() >= header.bottom(),
+                            "crop help overlaps window title: {help:?}, {header:?}"
+                        );
+                    }
                     let (background, coordinates) = ctx.data(|data| {
                         (
                             data.get_temp::<egui::Rect>(egui::Id::unique("test-crop-background"))
@@ -302,12 +328,36 @@ fn render_crop_controls_offscreen() {
                             "Viewer top handle failed: fraction={fraction} font={font} fullscreen={fullscreen}"
                         );
                     }
-                    for button in [egui::PointerButton::Primary, egui::PointerButton::Middle] {
+                    for (button, inside_crop, expect_pan) in [
+                        (egui::PointerButton::Primary, true, false),
+                        (egui::PointerButton::Primary, false, true),
+                        (egui::PointerButton::Middle, true, true),
+                    ] {
                         app.pan = Vec2::ZERO;
                         Viewer::reset_crop_pan(&ctx);
-                        app.crop_session.as_mut().unwrap().state =
-                            Some(crate::crop_ui::State::new());
-                        let start = app.photo_viewport.center();
+                        let mut state = crate::crop_ui::State::new();
+                        state.set_bounds(
+                            crate::crop::Bounds {
+                                x: 270,
+                                y: 600,
+                                width: 540,
+                                height: 1200,
+                            },
+                            [1080, 2400],
+                        );
+                        app.crop_session.as_mut().unwrap().state = Some(state);
+                        let image = Viewer::photo_rect(
+                            app.photo_viewport,
+                            [1080, 2400],
+                            ctx.pixels_per_point(),
+                            app.fit,
+                            app.zoom,
+                            app.pan,
+                        );
+                        let start = egui::pos2(
+                            egui::lerp(image.x_range(), if inside_crop { 0.5 } else { 0.1 }),
+                            image.center().y,
+                        );
                         let end = start + egui::vec2(25.0, 15.0);
                         let press = |pos, pressed| egui::Event::PointerButton {
                             pos,
@@ -335,7 +385,15 @@ fn render_crop_controls_offscreen() {
                             );
                             output.textures_delta.clear();
                         }
-                        assert_eq!(app.pan, egui::vec2(25.0, 15.0), "crop pan: {button:?}");
+                        assert_eq!(
+                            app.pan,
+                            if expect_pan {
+                                egui::vec2(25.0, 15.0)
+                            } else {
+                                Vec2::ZERO
+                            },
+                            "crop pan: {button:?}, inside={inside_crop}"
+                        );
                         let bounds = app
                             .crop_session
                             .as_ref()
@@ -344,10 +402,22 @@ fn render_crop_controls_offscreen() {
                             .as_ref()
                             .unwrap()
                             .test_bounds([1080, 2400]);
-                        assert_eq!(
-                            (bounds.x, bounds.y, bounds.width, bounds.height),
-                            (0, 0, 1080, 2400)
-                        );
+                        if expect_pan {
+                            assert_eq!(
+                                (bounds.x, bounds.y, bounds.width, bounds.height),
+                                (270, 600, 540, 1200)
+                            );
+                        } else {
+                            assert!(
+                                bounds.x > 270 && bounds.y > 600,
+                                "inside crop must move: {bounds:?}"
+                            );
+                            assert!(
+                                bounds.width.abs_diff(540) <= 1
+                                    && bounds.height.abs_diff(1200) <= 1,
+                                "moving must preserve crop dimensions within pixel rounding: {bounds:?}"
+                            );
+                        }
                     }
                     app.fit = false;
                     app.zoom = 2.0;

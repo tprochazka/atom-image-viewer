@@ -48,6 +48,52 @@ fn photo_drag_delta(response: &egui::Response) -> Vec2 {
         Vec2::ZERO
     }
 }
+
+fn crop_help_rows(state: &crate::crop_ui::CropInteraction) -> Vec<(&'static str, &'static str)> {
+    let mut rows = vec![
+        ("LMB", "uvnitř výřezu: posun výřezu"),
+        ("LMB", "mimo výřez: posun fotografie"),
+        ("MMB", "posun fotografie"),
+    ];
+    if state.dragging {
+        rows.push(("Alt", "dočasně vypnout přichycení"));
+    }
+    if state.dragging && state.snapped && !state.moving {
+        rows.push(("", "Podržení na hraně: přesné doladění"));
+    }
+    if state.focused {
+        rows.push(("Šipky", "posun o 1 px"));
+        rows.push(("Shift", "se šipkou: 10 px"));
+    }
+    if state.fine {
+        rows.push(("", "Přesné doladění · 1 px"));
+    }
+    rows
+}
+
+fn crop_help_row(ui: &mut egui::Ui, key: &str, text: &str) {
+    let row_height = ui.spacing().interact_size.y;
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), row_height),
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            if !key.is_empty() {
+                egui::Frame::new()
+                    .fill(GOLD)
+                    .corner_radius(4)
+                    .inner_margin(egui::Margin::symmetric(5, 2))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(key)
+                                .strong()
+                                .color(Color32::from_rgb(25, 25, 25)),
+                        );
+                    });
+            }
+            ui.add(egui::Label::new(text).wrap());
+        },
+    );
+}
 #[derive(Clone, Copy, PartialEq)]
 enum Dialog {
     None,
@@ -102,6 +148,50 @@ struct Feedback {
     started: Instant,
     frame: Option<PreviousFrame>,
     backdrop: Option<PreviousFrame>,
+}
+struct PlaybackFeedback {
+    kind: motion::FeedbackKind,
+    started: Instant,
+    color: Color32,
+}
+fn playback_icon_color(
+    pixels: &egui::ColorImage,
+    image_rect: egui::Rect,
+    center: egui::Pos2,
+) -> Color32 {
+    if !image_rect.is_positive() || pixels.size[0] == 0 || pixels.size[1] == 0 {
+        return Color32::WHITE;
+    }
+    let linear = |channel: u8| {
+        let v = f32::from(channel) / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let mut luminance = 0.0;
+    for y in 0..9 {
+        for x in 0..9 {
+            let p = center + Vec2::new((x as f32 - 4.0) * 18.0, (y as f32 - 4.0) * 18.0);
+            if image_rect.contains(p) {
+                let uv = (p - image_rect.min) / image_rect.size();
+                let px = ((uv.x * pixels.size[0] as f32) as usize).min(pixels.size[0] - 1);
+                let py = ((uv.y * pixels.size[1] as f32) as usize).min(pixels.size[1] - 1);
+                let color = pixels.pixels[py * pixels.size[0] + px];
+                // ColorImage pixels are premultiplied, so RGB already includes
+                // compositing over the viewer's black photo backdrop.
+                luminance += 0.2126 * linear(color.r())
+                    + 0.7152 * linear(color.g())
+                    + 0.0722 * linear(color.b());
+            }
+        }
+    }
+    if luminance / 81.0 > 0.179 {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    }
 }
 struct ImageTransition {
     // Register/upload the texture in a black frame before starting the reveal.
@@ -382,6 +472,7 @@ struct Viewer {
     delete_pending: bool,
     delete_capture: Option<PreviousFrame>,
     feedback: Option<Feedback>,
+    playback_feedback: Option<PlaybackFeedback>,
     restore_feedback_path: Option<PathBuf>,
     undo_generation: Option<u64>,
     copy_pending: bool,
@@ -600,6 +691,7 @@ impl Viewer {
             delete_pending: false,
             delete_capture: None,
             feedback: None,
+            playback_feedback: None,
             restore_feedback_path: None,
             undo_generation: None,
             copy_pending: false,
@@ -900,6 +992,85 @@ impl Viewer {
                 Color32::from_white_alpha((sample.alpha * 255.0) as u8),
             );
         }
+    }
+    fn paint_playback_feedback(&mut self, ui: &egui::Ui, viewport: egui::Rect) {
+        if self.feedback.as_ref().is_some_and(|effect| {
+            matches!(
+                effect.kind,
+                motion::FeedbackKind::Discard | motion::FeedbackKind::Restore
+            )
+        }) {
+            self.playback_feedback = None;
+            return;
+        }
+        let Some(effect) = &self.playback_feedback else {
+            return;
+        };
+        let sample = motion::feedback_sample(
+            effect.kind,
+            motion::elapsed_progress(
+                effect.started.elapsed(),
+                motion::feedback_duration_ms(effect.kind),
+            ),
+            self.config.reduce_motion,
+        );
+        if sample.finished {
+            self.playback_feedback = None;
+            return;
+        }
+        self.ctx.request_repaint_after(Duration::from_millis(16));
+        if self.gallery.expanded || self.crop_session.is_some() {
+            return;
+        }
+        let painter = ui.painter().with_clip_rect(viewport);
+        let center = viewport.center();
+        let radius = 64.0 * sample.scale;
+        let color = Color32::from_rgba_unmultiplied(
+            effect.color.r(),
+            effect.color.g(),
+            effect.color.b(),
+            (sample.alpha * 255.0) as u8,
+        );
+        if effect.kind == motion::FeedbackKind::PlaybackStarted {
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    center + Vec2::new(-0.42 * radius, -radius),
+                    center + Vec2::new(radius, 0.0),
+                    center + Vec2::new(-0.42 * radius, radius),
+                ],
+                color,
+                egui::Stroke::NONE,
+            ));
+        } else {
+            for x in [-0.55, 0.15] {
+                painter.rect_filled(
+                    egui::Rect::from_min_max(
+                        center + Vec2::new(x * radius, -radius),
+                        center + Vec2::new((x + 0.4) * radius, radius),
+                    ),
+                    3.0 * sample.scale,
+                    color,
+                );
+            }
+        }
+    }
+    fn playback_feedback_color(&self) -> Color32 {
+        let Some((photo, pixels)) = self.photo.as_ref().zip(self.displayed_pixels.as_ref()) else {
+            return Color32::WHITE;
+        };
+        let viewport = self.photo_viewport;
+        if !viewport.is_positive() {
+            return Color32::WHITE;
+        }
+        let rect = Self::photo_rect(
+            self.geometry_viewport(viewport, self.fit),
+            photo.original,
+            self.ctx.pixels_per_point(),
+            self.fit,
+            self.zoom,
+            self.pan,
+        );
+        playback_icon_color(pixels, rect, viewport.center())
     }
     fn photo_rect(
         viewport: egui::Rect,
@@ -1760,9 +1931,8 @@ impl Viewer {
         let available_width =
             title_slot.map_or((viewport.width() - 24.0).max(1.0), |slot| slot.width());
         let panel_height = title_slot.map_or(panel_height, |slot| slot.height());
-        let help_width = (available_width * 0.24)
-            .clamp(180.0, 320.0)
-            .min(available_width);
+        let help_width = (340.0 * crate::theme::font_size(ui.ctx(), 14.0) / 14.0)
+            .min((viewport.width() - 24.0).max(1.0));
         let toolbar_width = available_width;
         let width_id = egui::Id::unique("crop-controls-content-width");
         let panel_width = ui
@@ -1861,9 +2031,13 @@ impl Viewer {
             .fade_in(false)
             .order(egui::Order::Foreground)
             .interactable(false)
+            .constrain(false)
+            .pivot(egui::Align2::RIGHT_TOP)
             .fixed_pos(egui::pos2(
-                viewport.right() - help_width - 12.0,
-                if title_slot.is_none() && panel.right() + 16.0 <= viewport.right() - help_width - 12.0 {
+                viewport.right() - 12.0,
+                if title_slot.is_none()
+                    && panel.right() + 16.0 <= viewport.right() - help_width - 12.0
+                {
                     panel.top()
                 } else {
                     panel.bottom() + 8.0
@@ -1871,16 +2045,37 @@ impl Viewer {
             ))
             .show(ui.ctx(), |ui| {
                 egui::Frame::new()
-                    .fill(Color32::from_black_alpha(180))
-                    .corner_radius(8)
-                    .inner_margin(8)
+                    .fill(if self.config.glass_panels {
+                        crate::theme::glass_tint(ui.ctx())
+                    } else {
+                        crate::theme::surface(ui.ctx())
+                    })
+                    .corner_radius(12)
+                    .inner_margin(10)
                     .show(ui, |ui| {
-                ui.set_width((help_width - 16.0).max(1.0));
-                ui.visuals_mut().override_text_color = Some(Color32::LIGHT_GRAY);
-                ui.label("Alt · vypnout přichytávání\nPodržení u hrany · přesné doladění\nŠipky · 1 px     Shift · 10 px\nShift + tažení · posun výřezu");
-                if let (Some(state), Some(photo)) = (&session.state, &self.photo) {
-                    state.details(ui, session.original, photo.pixels.size);
-                }
+                        ui.set_width((help_width - 20.0).max(1.0));
+                        if let (Some(state), Some(photo)) = (&session.state, &self.photo) {
+                            let interaction = state.interaction();
+                            for (key, text) in crop_help_rows(&interaction) {
+                                crop_help_row(ui, key, text);
+                            }
+                            if interaction.focused {
+                                crop_help_row(
+                                    ui,
+                                    "",
+                                    &format!("Vybráno: {}", interaction.handle_label),
+                                );
+                            }
+                            if photo.pixels.size[0] < session.original[0] as usize
+                                || photo.pixels.size[1] < session.original[1] as usize
+                            {
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| state.details(ui, session.original, photo.pixels.size),
+                                );
+                            }
+                        }
                     });
             });
         if session.saving || session.message.is_some() {
@@ -2238,6 +2433,7 @@ impl Viewer {
         }
     }
     fn clear(&mut self) {
+        self.playback_feedback = None;
         self.quality_in_flight = false;
         self.quality_attempted = false;
         self.pending_previous = None;
@@ -2555,6 +2751,30 @@ impl Viewer {
         self.slideshow_at = Instant::now();
         self.save();
     }
+    fn playback_feedback_for_change(&mut self, previous: bool) {
+        if previous == self.playing {
+            return;
+        }
+        let kind = if self.playing {
+            motion::FeedbackKind::PlaybackStarted
+        } else {
+            motion::FeedbackKind::PlaybackPaused
+        };
+        self.playback_feedback = Some(PlaybackFeedback {
+            kind,
+            started: Instant::now(),
+            color: self.playback_feedback_color(),
+        });
+        self.ctx.request_repaint();
+    }
+    fn user_set_playing(&mut self, playing: bool) {
+        if self.playing == playing {
+            return;
+        }
+        let previous = self.playing;
+        self.set_playing(playing);
+        self.playback_feedback_for_change(previous);
+    }
     fn handle_media_command(&mut self, command: MediaCommand, foreground: bool) {
         let allowed = foreground
             && matches!(self.dialog, Dialog::None | Dialog::Slideshow)
@@ -2568,15 +2788,17 @@ impl Viewer {
         match command {
             MediaCommand::Next => self.navigate(1),
             MediaCommand::Previous => self.navigate(-1),
-            MediaCommand::Pause => self.set_playing(false),
-            MediaCommand::TogglePlayback if self.playing => self.set_playing(false),
+            MediaCommand::Pause => self.user_set_playing(false),
+            MediaCommand::TogglePlayback if self.playing => self.user_set_playing(false),
             MediaCommand::Play | MediaCommand::TogglePlayback => {
                 self.cancel_grid_selection();
                 if self.ui_collection == crate::gallery::Context::Slideshow {
+                    let previous = self.playing;
                     self.start_selected_slideshow();
+                    self.playback_feedback_for_change(previous);
                 } else {
                     self.gallery.expanded = false;
-                    self.set_playing(true);
+                    self.user_set_playing(true);
                 }
             }
         }
@@ -2718,6 +2940,7 @@ impl Viewer {
         }
     }
     fn lock(&mut self) {
+        self.playback_feedback = None;
         self.glass_cache.clear();
         self.backdrop.clear();
         self.source_progress_token = self.source_progress_token.wrapping_add(1);
@@ -3659,7 +3882,10 @@ impl Viewer {
         if ctx.text_edit_focused() {
             return;
         }
-        if self.dialog == Dialog::None && !egui::Popup::is_any_open(ctx) {
+        if self.dialog == Dialog::None
+            && self.crop_session.is_none()
+            && !egui::Popup::is_any_open(ctx)
+        {
             self.gallery.handle_tree_keys(ctx);
             if self
                 .gallery
@@ -3838,7 +4064,7 @@ impl Viewer {
             self.dialog = Dialog::Move;
         }
         if key!(TogglePlayback) {
-            self.set_playing(!self.playing);
+            self.user_set_playing(!self.playing);
         }
         let mut zoom_steps = Vec::new();
         while repeated!(ZoomIn) {
@@ -4503,6 +4729,7 @@ impl eframe::App for Viewer {
             self.loading_started = None;
         }
         self.paint_feedback(ui, photo_viewport);
+        self.paint_playback_feedback(ui, photo_viewport);
         if self.photo.is_some()
             && self.crop_session.is_none()
             && !self.gallery.expanded
@@ -4848,6 +5075,48 @@ mod visual_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn crop_help_only_promises_available_interactions() {
+        use super::*;
+        let mut state = crate::crop_ui::CropInteraction {
+            dragging: false,
+            focused: false,
+            moving: false,
+            snapped: false,
+            fine: false,
+            handle_label: "Horní hrana",
+        };
+        let keys = |state: &crate::crop_ui::CropInteraction| {
+            crop_help_rows(state)
+                .into_iter()
+                .map(|(key, _)| key)
+                .collect::<Vec<_>>()
+        };
+        assert!(!keys(&state).contains(&"Alt"));
+        assert!(!keys(&state).contains(&"Šipky"));
+        state.dragging = true;
+        assert!(keys(&state).contains(&"Alt"));
+        assert!(
+            !crop_help_rows(&state)
+                .iter()
+                .any(|(_, text)| text.starts_with("Podržení"))
+        );
+        state.snapped = true;
+        assert!(
+            crop_help_rows(&state)
+                .iter()
+                .any(|(_, text)| text.starts_with("Podržení"))
+        );
+        state.moving = true;
+        assert!(
+            !crop_help_rows(&state)
+                .iter()
+                .any(|(_, text)| text.starts_with("Podržení"))
+        );
+        state.focused = true;
+        assert!(keys(&state).contains(&"Šipky"));
+        assert!(keys(&state).contains(&"Shift"));
+    }
     fn quality_fixture() -> (
         tempfile::TempDir,
         Viewer,
@@ -4907,6 +5176,146 @@ mod tests {
         viewer.photo = Some(photo);
         viewer.path = Some(path.clone());
         viewer.displayed_path = Some(path);
+    }
+
+    #[test]
+    fn playback_icon_contrast_samples_local_photo_and_black_letterbox() {
+        let mut pixels = egui::ColorImage::filled([100, 100], Color32::BLACK);
+        for y in 0..100 {
+            for x in 50..100 {
+                pixels.pixels[y * 100 + x] = Color32::WHITE;
+            }
+        }
+        let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 600.0));
+        let center = viewport.center();
+        let fit = Viewer::photo_rect(viewport, [100, 100], 1.0, true, 1.0, Vec2::ZERO);
+        assert_eq!(
+            playback_icon_color(&pixels, fit, center + egui::vec2(-180.0, 0.0)),
+            Color32::WHITE
+        );
+        assert_eq!(
+            playback_icon_color(&pixels, fit, center + egui::vec2(180.0, 0.0)),
+            Color32::BLACK
+        );
+        let panned = Viewer::photo_rect(
+            viewport,
+            [100, 100],
+            1.0,
+            false,
+            6.0,
+            egui::vec2(200.0, 0.0),
+        );
+        assert_eq!(playback_icon_color(&pixels, panned, center), Color32::WHITE);
+        let panned = Viewer::photo_rect(
+            viewport,
+            [100, 100],
+            1.0,
+            false,
+            6.0,
+            egui::vec2(-200.0, 0.0),
+        );
+        assert_eq!(playback_icon_color(&pixels, panned, center), Color32::BLACK);
+        let letterbox =
+            Viewer::photo_rect(viewport, [100, 10], 1.0, true, 1.0, egui::vec2(0.0, 200.0));
+        assert_eq!(
+            playback_icon_color(&pixels, letterbox, center),
+            Color32::WHITE
+        );
+        let transparent = egui::ColorImage::filled([4, 4], Color32::TRANSPARENT);
+        assert_eq!(
+            playback_icon_color(&transparent, viewport, center),
+            Color32::WHITE
+        );
+        let mut patch = egui::ColorImage::filled([600, 600], Color32::BLACK);
+        for y in 275..325 {
+            for x in 275..325 {
+                patch.pixels[y * 600 + x] = Color32::WHITE;
+            }
+        }
+        assert_eq!(
+            playback_icon_color(&patch, viewport, center),
+            Color32::WHITE,
+            "the full icon footprint includes the dark surround"
+        );
+    }
+
+    #[test]
+    fn media_playback_feedback_is_explicit_and_does_not_replace_other_feedback() {
+        let (_, mut app, _, _) = quality_fixture();
+        app.overlay = false;
+        app.feedback = Some(Feedback {
+            kind: motion::FeedbackKind::Discard,
+            started: Instant::now(),
+            frame: None,
+            backdrop: None,
+        });
+        app.handle_media_command(MediaCommand::Play, false);
+        assert!(app.playback_feedback.is_none());
+        app.handle_media_command(MediaCommand::Play, true);
+        assert_eq!(
+            app.playback_feedback.as_ref().unwrap().kind,
+            motion::FeedbackKind::PlaybackStarted
+        );
+        assert_eq!(
+            app.feedback.as_ref().unwrap().kind,
+            motion::FeedbackKind::Discard
+        );
+        app.handle_media_command(MediaCommand::Pause, true);
+        let paused = app.playback_feedback.as_ref().unwrap().started;
+        assert_eq!(
+            app.playback_feedback.as_ref().unwrap().kind,
+            motion::FeedbackKind::PlaybackPaused
+        );
+        app.handle_media_command(MediaCommand::Pause, true);
+        assert_eq!(app.playback_feedback.as_ref().unwrap().started, paused);
+        app.dialog = Dialog::Settings;
+        app.handle_media_command(MediaCommand::Play, true);
+        assert_eq!(app.playback_feedback.as_ref().unwrap().started, paused);
+        app.config.reduce_motion = true;
+        let ctx = app.ctx.clone();
+        let mut suppressed = ctx.run_ui(Default::default(), |ui| {
+            app.paint_playback_feedback(ui, ui.max_rect())
+        });
+        suppressed.textures_delta.clear();
+        assert!(
+            app.playback_feedback.is_none(),
+            "discard suppresses playback overlay"
+        );
+        app.feedback.as_mut().unwrap().kind = motion::FeedbackKind::Restore;
+        app.playback_feedback = Some(PlaybackFeedback {
+            kind: motion::FeedbackKind::PlaybackPaused,
+            started: Instant::now(),
+            color: Color32::WHITE,
+        });
+        let mut suppressed = ctx.run_ui(Default::default(), |ui| {
+            app.paint_playback_feedback(ui, ui.max_rect())
+        });
+        suppressed.textures_delta.clear();
+        assert!(
+            app.playback_feedback.is_none(),
+            "restore suppresses playback overlay"
+        );
+        app.feedback = None;
+        app.playback_feedback = Some(PlaybackFeedback {
+            kind: motion::FeedbackKind::PlaybackPaused,
+            started: Instant::now(),
+            color: Color32::WHITE,
+        });
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            app.paint_playback_feedback(ui, ui.max_rect())
+        });
+        let bars = out.shapes.iter().filter(|shape| matches!(&shape.shape, egui::Shape::Rect(rect) if rect.fill == Color32::WHITE)).count();
+        out.textures_delta.clear();
+        assert!(bars >= 2);
+        app.clear();
+        assert!(app.playback_feedback.is_none());
+        app.playback_feedback = Some(PlaybackFeedback {
+            kind: motion::FeedbackKind::PlaybackStarted,
+            started: Instant::now(),
+            color: Color32::BLACK,
+        });
+        app.lock();
+        assert!(app.playback_feedback.is_none());
     }
 
     #[test]
@@ -6314,7 +6723,26 @@ mod tests {
             repeat: true,
             modifiers: egui::Modifiers::SHIFT,
         };
-        app.gallery.expanded = true;
+        // Discrete zoom needs an actual viewport, not just expanded=true.
+        // Render a populated fixture so this dispatch test does not depend on
+        // asynchronous thumbnail/page workers being scheduled first.
+        app.gallery = crate::gallery::State::visual_fixture(&ctx, app.policy.clone(), root.clone());
+        app.gallery.toggle_folder_tree(&ctx, &app.policy);
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    ..Default::default()
+                },
+                |ui| {
+                    app.gallery
+                        .show(ui.ctx(), &app.policy, None, true, false, bounds, false);
+                },
+            );
+            output.textures_delta.clear();
+        }
+        let mut thumbnail_wants_keys = false;
         let mut output = ctx.run_ui(
             egui::RawInput {
                 events: vec![plus()],
@@ -6322,11 +6750,12 @@ mod tests {
             },
             |ui| {
                 ui.button("thumbnail").request_focus();
-                assert!(ui.ctx().egui_wants_keyboard_input());
+                thumbnail_wants_keys = ui.ctx().egui_wants_keyboard_input();
                 app.keyboard(ui.ctx());
             },
         );
         output.textures_delta.clear();
+        assert!(thumbnail_wants_keys);
         assert!(app.gallery.test_grid_scale() > 1.0);
         assert!(app.fit, "grid zoom must not change the photo zoom");
         let scale = app.gallery.test_grid_scale();

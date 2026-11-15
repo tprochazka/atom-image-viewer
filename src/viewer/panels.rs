@@ -1020,7 +1020,7 @@ impl Viewer {
                     if settings {
                         close = true;
                     } else if playing {
-                        self.set_playing(false);
+                        self.user_set_playing(false);
                     } else {
                         self.gallery.expanded = false;
                         self.start_selected_slideshow();

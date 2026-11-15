@@ -95,6 +95,8 @@ pub enum FeedbackKind {
     Restore,
     FavoriteAdded,
     FavoriteRemoved,
+    PlaybackStarted,
+    PlaybackPaused,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -134,12 +136,18 @@ pub const fn feedback_duration_ms(kind: FeedbackKind) -> u64 {
     match kind {
         FeedbackKind::Discard | FeedbackKind::FavoriteRemoved => 480,
         FeedbackKind::Restore => 420,
-        FeedbackKind::FavoriteAdded => 680,
+        FeedbackKind::FavoriteAdded
+        | FeedbackKind::PlaybackStarted
+        | FeedbackKind::PlaybackPaused => 680,
     }
 }
 
 pub fn feedback_sample(kind: FeedbackKind, progress: f32, reduce_motion: bool) -> FeedbackSample {
-    let finished = reduce_motion || !progress.is_finite() || progress >= 1.0;
+    let playback = matches!(
+        kind,
+        FeedbackKind::PlaybackStarted | FeedbackKind::PlaybackPaused
+    );
+    let finished = (reduce_motion && !playback) || !progress.is_finite() || progress >= 1.0;
     let t = if finished {
         1.0
     } else {
@@ -159,7 +167,17 @@ pub fn feedback_sample(kind: FeedbackKind, progress: f32, reduce_motion: bool) -
             let depth = smooth(travel);
             (1.0 - depth, 1.0 - 0.88 * depth, 0.65 * travel * travel)
         }
-        FeedbackKind::FavoriteAdded => {
+        FeedbackKind::FavoriteAdded
+        | FeedbackKind::PlaybackStarted
+        | FeedbackKind::PlaybackPaused => {
+            if reduce_motion && playback {
+                return FeedbackSample {
+                    alpha: if finished { 0.0 } else { 1.0 },
+                    scale: 1.0,
+                    offset_y: 0.0,
+                    finished,
+                };
+            }
             let alpha = smooth(t / 0.22) * (1.0 - smooth((t - 0.55) / 0.45));
             let scale = if t < 0.32 {
                 0.55 + 0.63 * smooth(t / 0.32)
@@ -309,6 +327,22 @@ mod tests {
         assert!(falling.alpha < 1.0 && falling.scale < 1.0 && falling.offset_y > 0.0);
         for kind in [FeedbackKind::FavoriteAdded, FeedbackKind::FavoriteRemoved] {
             assert_eq!(feedback_sample(kind, 1.0, false).alpha, 0.0);
+        }
+    }
+    #[test]
+    fn playback_feedback_matches_star_and_remains_visible_with_reduced_motion() {
+        for kind in [FeedbackKind::PlaybackStarted, FeedbackKind::PlaybackPaused] {
+            assert_eq!(feedback_duration_ms(kind), 680);
+            assert_eq!(
+                feedback_sample(kind, 0.32, false),
+                feedback_sample(FeedbackKind::FavoriteAdded, 0.32, false)
+            );
+            let reduced = feedback_sample(kind, 0.5, true);
+            assert_eq!(
+                (reduced.alpha, reduced.scale, reduced.finished),
+                (1.0, 1.0, false)
+            );
+            assert!(feedback_sample(kind, 1.0, true).finished);
         }
     }
 

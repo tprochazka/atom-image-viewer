@@ -4,8 +4,8 @@ const MIN_ZOOM: f32 = 0.01;
 const MAX_ZOOM: f32 = 32.0;
 const PAN_ID: &str = "crop_navigation_pan";
 
-fn starts_primary_pan(shift: bool, on_handle: bool) -> bool {
-    !shift && !on_handle
+fn starts_primary_pan(crop_hit: bool) -> bool {
+    !crop_hit
 }
 
 fn anchored_zoom(
@@ -37,29 +37,19 @@ impl Viewer {
     pub(super) fn crop_navigation(&mut self, ui: &egui::Ui, viewport: egui::Rect) -> bool {
         let ctx = ui.ctx();
         let id = egui::Id::unique(PAN_ID);
-        let (
-            pointer,
-            origin,
-            delta,
-            shift,
-            middle,
-            primary,
-            middle_pressed,
-            primary_pressed,
-            scroll,
-        ) = ctx.input(|i| {
-            (
-                i.pointer.hover_pos(),
-                i.pointer.press_origin(),
-                i.pointer.delta(),
-                i.modifiers.shift,
-                i.pointer.button_down(egui::PointerButton::Middle),
-                i.pointer.primary_down(),
-                i.pointer.button_pressed(egui::PointerButton::Middle),
-                i.pointer.button_pressed(egui::PointerButton::Primary),
-                i.smooth_scroll_delta.y,
-            )
-        });
+        let (pointer, origin, delta, middle, primary, middle_pressed, primary_pressed, scroll) =
+            ctx.input(|i| {
+                (
+                    i.pointer.hover_pos(),
+                    i.pointer.press_origin(),
+                    i.pointer.delta(),
+                    i.pointer.button_down(egui::PointerButton::Middle),
+                    i.pointer.primary_down(),
+                    i.pointer.button_pressed(egui::PointerButton::Middle),
+                    i.pointer.button_pressed(egui::PointerButton::Primary),
+                    i.smooth_scroll_delta.y,
+                )
+            });
         let eligible = pointer.is_some_and(|pos| {
             ui.max_rect().contains(pos)
                 && ctx
@@ -80,7 +70,7 @@ impl Viewer {
             active = Some(egui::PointerButton::Middle);
         }
         if eligible && primary_pressed && active.is_none() {
-            let on_handle = self
+            let crop_hit = self
                 .photo
                 .as_ref()
                 .zip(self.crop_session.as_ref())
@@ -94,11 +84,11 @@ impl Viewer {
                             self.zoom,
                             self.pan,
                         );
-                        state.handle_at(image, pos)
+                        state.crop_hit(image, pos)
                     })
                 })
                 .unwrap_or(false);
-            if starts_primary_pan(shift, on_handle) {
+            if starts_primary_pan(crop_hit) {
                 active = Some(egui::PointerButton::Primary);
             }
         }
@@ -200,10 +190,8 @@ mod tests {
     }
 
     #[test]
-    fn primary_pan_reserves_handles_and_shift_for_crop() {
-        assert!(starts_primary_pan(false, false));
-        assert!(!starts_primary_pan(false, true));
-        assert!(!starts_primary_pan(true, false));
-        assert!(!starts_primary_pan(true, true));
+    fn primary_pan_reserves_crop_interior_and_handles() {
+        assert!(starts_primary_pan(false));
+        assert!(!starts_primary_pan(true));
     }
 }

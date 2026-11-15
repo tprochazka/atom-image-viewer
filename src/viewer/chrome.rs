@@ -1430,7 +1430,7 @@ impl Viewer {
                                         {
                                             self.start_selected_slideshow();
                                         } else {
-                                            self.set_playing(!self.playing);
+                                            self.user_set_playing(!self.playing);
                                         }
                                     }
                                     if icon_button(
