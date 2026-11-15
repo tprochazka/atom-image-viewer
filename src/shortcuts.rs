@@ -612,10 +612,17 @@ pub fn consume(
     action: Action,
     allow_repeat: bool,
 ) -> bool {
-    let available: Vec<_> = bindings(map, &action)
-        .iter()
-        .filter_map(normalized)
-        .collect();
+    consume_bindings(ctx, &bindings(map, &action), allow_repeat)
+}
+
+/// Consume a contextual subset of bindings through both native and egui input.
+#[cfg(feature = "gui")]
+pub(crate) fn consume_bindings(
+    ctx: &eframe::egui::Context,
+    bindings: &[Binding],
+    allow_repeat: bool,
+) -> bool {
+    let available: Vec<_> = bindings.iter().filter_map(normalized).collect();
     let native = ctx.data_mut(|data| {
         let events = data.get_temp_mut_or_default::<Vec<NativeShortcut>>(native_id());
         let index = events.iter().position(|event| {

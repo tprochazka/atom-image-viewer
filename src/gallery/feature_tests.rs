@@ -1,4 +1,126 @@
 use super::*;
+
+#[test]
+fn grid_paging_and_endpoints_use_viewport_rows_and_native_input() {
+    use crate::shortcuts::{Action, Binding, Overrides};
+    for native in [false, true] {
+        for (columns, height, expected_step) in [(4, 560.0, 12), (1, 80.0, 1), (7, 610.0, 28)] {
+            let ctx = egui::Context::default();
+            let mut state = State {
+                expanded: true,
+                item_focused: true,
+                selection: Some(25),
+                columns,
+                grid_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(900.0, height),
+                )),
+                grid_step: egui::vec2(160.0, 150.0),
+                page: Some(Page {
+                    generation: 0,
+                    start: 0,
+                    total: 97,
+                    current: Some(25),
+                    unavailable: 0,
+                    items: vec![],
+                }),
+                ..Default::default()
+            };
+            let press = |state: &mut State, key: egui::Key, map: &Overrides| {
+                if native {
+                    crate::shortcuts::publish_native(
+                        &ctx,
+                        vec![crate::shortcuts::NativeShortcut {
+                            binding: Binding {
+                                key: key.name().into(),
+                                ..Default::default()
+                            },
+                            repeat: false,
+                        }],
+                    );
+                }
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        events: if native {
+                            vec![]
+                        } else {
+                            vec![egui::Event::Key {
+                                key,
+                                physical_key: None,
+                                pressed: true,
+                                repeat: false,
+                                modifiers: egui::Modifiers::NONE,
+                            }]
+                        },
+                        ..Default::default()
+                    },
+                    |ui| {
+                        assert!(state.key_with_shortcuts(ui.ctx(), map).is_none());
+                    },
+                );
+                output.textures_delta.clear();
+            };
+            let map = Overrides::new();
+            press(&mut state, egui::Key::PageDown, &map);
+            assert_eq!(state.selection, Some(25 + expected_step));
+            press(&mut state, egui::Key::PageUp, &map);
+            assert_eq!(state.selection, Some(25));
+            press(&mut state, egui::Key::Home, &map);
+            assert_eq!(state.selection, Some(0));
+            press(&mut state, egui::Key::PageUp, &map);
+            assert_eq!(state.selection, Some(0));
+            press(&mut state, egui::Key::End, &map);
+            assert_eq!(state.selection, Some(96));
+            press(&mut state, egui::Key::PageDown, &map);
+            assert_eq!(state.selection, Some(96));
+            assert!(state.focus_selection && state.glow.keyboard);
+            let mut map = Overrides::new();
+            map.insert(
+                Action::First,
+                vec![Binding {
+                    key: "F6".into(),
+                    ..Default::default()
+                }],
+            );
+            press(&mut state, egui::Key::Home, &map);
+            assert_eq!(state.selection, Some(96));
+            press(&mut state, egui::Key::F6, &map);
+            assert_eq!(state.selection, Some(0));
+            state.item_focused = false;
+            press(&mut state, egui::Key::End, &map);
+            assert_eq!(
+                state.selection,
+                Some(0),
+                "other UI focus must not move selection"
+            );
+            state.item_focused = true;
+            state.playback_grid = true;
+            state.page.as_mut().unwrap().items = [5, 17]
+                .into_iter()
+                .map(|index| Item {
+                    index,
+                    path: PathBuf::from(format!("{index}.jpg")),
+                    root: None,
+                    source_position: index,
+                    playback: None,
+                })
+                .collect();
+            press(&mut state, egui::Key::F6, &map);
+            assert_eq!(
+                state.selection,
+                Some(5),
+                "virtual prefix is not a real photo"
+            );
+            press(&mut state, egui::Key::End, &map);
+            assert_eq!(
+                state.selection,
+                Some(17),
+                "virtual tail is not a real photo"
+            );
+        }
+    }
+}
+
 fn policy() -> Arc<RwLock<PrivacySnapshot>> {
     Arc::new(RwLock::new(crate::privacy::snapshot(
         &crate::privacy::PrivacyConfig::default(),

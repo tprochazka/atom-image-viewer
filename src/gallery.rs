@@ -2571,6 +2571,56 @@ impl State {
         }
         let Some(page) = &self.page else { return None };
         let mut index = self.selection.unwrap_or(0);
+        // Page keys share Previous/Next bindings in detail, but move by visible
+        // rows in a grid. Consume them before single-card navigation, including
+        // input delivered by the Windows native shortcut hook.
+        let rows = self.grid_rect.map_or(1, |rect| {
+            (rect.height() / self.grid_step.y.max(1.0)).floor().max(1.0) as u64
+        });
+        let page_step = rows.saturating_mul(self.columns.max(1));
+        for (action, key, forward) in [
+            (Action::Previous, "PageUp", false),
+            (Action::Next, "PageDown", true),
+        ] {
+            let bindings: Vec<_> = crate::shortcuts::bindings(shortcuts, &action)
+                .into_iter()
+                .filter(|binding| binding.key.eq_ignore_ascii_case(key))
+                .collect();
+            if crate::shortcuts::consume_bindings(ctx, &bindings, true) {
+                ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+                index = if forward {
+                    index
+                        .saturating_add(page_step)
+                        .min(page.total.saturating_sub(1))
+                } else {
+                    index.saturating_sub(page_step)
+                };
+            }
+        }
+        if consume(ctx, shortcuts, Action::First, true) {
+            ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+            index = if self.is_prepared() || self.playback_grid {
+                page.items
+                    .iter()
+                    .map(|item| item.index)
+                    .min()
+                    .unwrap_or(index)
+            } else {
+                0
+            };
+        }
+        if consume(ctx, shortcuts, Action::Last, true) {
+            ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+            index = if self.is_prepared() || self.playback_grid {
+                page.items
+                    .iter()
+                    .map(|item| item.index)
+                    .max()
+                    .unwrap_or(index)
+            } else {
+                page.total.saturating_sub(1)
+            };
+        }
         if consume(ctx, shortcuts, Action::Previous, true) {
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
             if index.is_multiple_of(self.columns.max(1)) && self.has_open_folder_tree() {
@@ -3492,7 +3542,7 @@ impl State {
                             };
                             let (all, _) = ui.allocate_exact_size(content, egui::Sense::hover());
                             if reveal_grid_focus && let Some(index) = self.selection {
-                                let target = egui::Rect::from_min_size(
+                                let mut target = egui::Rect::from_min_size(
                                     all.min
                                         + egui::vec2(
                                             padding_x + (index % columns) as f32 * step.x,
@@ -3500,6 +3550,12 @@ impl State {
                                         ),
                                     cell,
                                 );
+                                if index == 0 {
+                                    target.min.y -= padding;
+                                }
+                                if index == total.saturating_sub(1) {
+                                    target.max.y += padding;
+                                }
                                 ui.scroll_to_rect_animation(
                                     target,
                                     None,
@@ -5608,7 +5664,10 @@ mod tests {
                 ..Default::default()
             };
             let policy = Arc::new(unlocked());
+            let clock = std::cell::Cell::new(1.0);
             let frame = |state: &mut State, key: Option<egui::Key>| {
+                let time = clock.get();
+                clock.set(time + 0.1);
                 let events = key
                     .map(|key| {
                         vec![egui::Event::Key {
@@ -5622,6 +5681,7 @@ mod tests {
                     .unwrap_or_default();
                 let mut output = ctx.run_ui(
                     egui::RawInput {
+                        time: Some(time),
                         screen_rect: Some(egui::Rect::from_min_size(
                             egui::Pos2::ZERO,
                             egui::vec2(1024.0, 768.0),
@@ -5686,6 +5746,25 @@ mod tests {
             assert!(
                 state.grid_offset <= bottom,
                 "unbounded scroll at scale {scale}"
+            );
+            let page_step = (rect.height() / state.grid_step.y).floor().max(1.0) as u64 * columns;
+            frame(&mut state, Some(egui::Key::PageDown));
+            assert_eq!(state.selection, Some((index + page_step).min(499)));
+            frame(&mut state, Some(egui::Key::End));
+            for _ in 0..20 {
+                frame(&mut state, None);
+            }
+            assert_eq!(state.selection, Some(499));
+            assert!(state.grid_offset > offset);
+            frame(&mut state, Some(egui::Key::Home));
+            for _ in 0..20 {
+                frame(&mut state, None);
+            }
+            assert_eq!(state.selection, Some(0));
+            assert!(
+                state.grid_offset <= 1.0,
+                "Home must reveal the beginning: scale={scale}, offset={}",
+                state.grid_offset
             );
         }
     }
