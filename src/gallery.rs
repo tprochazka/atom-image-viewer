@@ -2001,7 +2001,7 @@ impl State {
         let mut index = self.selection.unwrap_or(0);
         if consume(ctx, shortcuts, Action::Previous, true) {
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
-            if index % self.columns.max(1) == 0 && self.has_open_folder_tree() {
+            if index.is_multiple_of(self.columns.max(1)) && self.has_open_folder_tree() {
                 let point = self
                     .grid_focus_id
                     .and_then(|id| ctx.read_response(id))

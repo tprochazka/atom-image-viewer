@@ -76,6 +76,10 @@ pub(super) fn route_panel_keys(ctx: &egui::Context, dialog: Dialog) -> bool {
             .enumerate()
             .find_map(|(g, items)| items.iter().position(|item| item.id == id).map(|i| (g, i)))
     });
+    // The information panel is nonmodal: navigation outside it remains with the gallery.
+    if dialog == Dialog::PhotoInfo && location.is_none() {
+        return false;
+    }
     let shift = egui::Modifiers {
         shift: true,
         ..Default::default()
@@ -1226,7 +1230,11 @@ impl Viewer {
             ctx.move_to_top(panel.response.layer_id);
         }
         if close {
-            self.dialog = Dialog::None;
+            if info {
+                self.close_photo_info();
+            } else {
+                self.dialog = Dialog::None;
+            }
             self.pin.clear();
             self.pin_confirm.clear();
             ctx.data_mut(|d| d.remove::<ShortcutCapture>(shortcut_capture_id()));

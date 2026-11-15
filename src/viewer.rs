@@ -3909,13 +3909,17 @@ impl Viewer {
             Dialog::Settings | Dialog::Slideshow | Dialog::PhotoInfo
         ) && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
-            self.dialog = Dialog::None;
+            if self.dialog == Dialog::PhotoInfo {
+                self.close_photo_info();
+            } else {
+                self.dialog = Dialog::None;
+            }
             return;
         }
         if panels::route_panel_keys(ctx, self.dialog) {
             return;
         }
-        if self.dialog == Dialog::None
+        if matches!(self.dialog, Dialog::None | Dialog::PhotoInfo)
             && self.crop_session.is_none()
             && !egui::Popup::is_any_open(ctx)
         {
@@ -3984,11 +3988,11 @@ impl Viewer {
             return;
         }
         if key!(PhotoInfo) && matches!(self.dialog, Dialog::None | Dialog::PhotoInfo) {
-            self.dialog = if self.dialog == Dialog::PhotoInfo {
-                Dialog::None
+            if self.dialog == Dialog::PhotoInfo {
+                self.close_photo_info();
             } else {
-                Dialog::PhotoInfo
-            };
+                self.dialog = Dialog::PhotoInfo;
+            }
             self.overlay = true;
             return;
         }

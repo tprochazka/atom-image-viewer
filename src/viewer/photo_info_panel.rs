@@ -1,5 +1,15 @@
 use super::*;
 impl Viewer {
+    pub(super) fn close_photo_info(&mut self) {
+        self.dialog = Dialog::None;
+        self.ui_keyboard_focus = false;
+        if let Some(id) = self.ctx.memory(|m| m.focused()) {
+            self.ctx.memory_mut(|m| m.surrender_focus(id));
+        }
+        if self.gallery.expanded {
+            self.gallery.request_grid_focus();
+        }
+    }
     pub(super) fn photo_info_body(&self, ui: &mut egui::Ui) {
         let Some(loader) = &self.photo_info else {
             return;
@@ -48,11 +58,16 @@ fn info_rows(ui: &mut egui::Ui, id: &'static str, fields: &[(String, String)]) {
             for (name, value) in fields {
                 ui.add_sized(
                     [label_width, 0.0],
-                    egui::Label::new(RichText::new(name).strong()).wrap(),
+                    egui::Label::new(RichText::new(name).strong())
+                        .wrap()
+                        .halign(egui::Align::Min),
                 );
                 ui.add_sized(
                     [value_width, 0.0],
-                    egui::Label::new(value).wrap().selectable(true),
+                    egui::Label::new(value)
+                        .wrap()
+                        .selectable(true)
+                        .halign(egui::Align::Min),
                 );
                 ui.end_row();
             }

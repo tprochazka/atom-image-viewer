@@ -415,4 +415,145 @@ mod tests {
             assert!(middle.height() > origin.height() && middle.height() < end.height());
         }
     }
+    #[test]
+    #[ignore = "offscreen GPU inspection of gallery morph and information panel"]
+    fn render_gallery_reveal_offscreen() {
+        use eframe::egui_wgpu::{RenderState, RendererOptions, WgpuConfiguration, WgpuSetup};
+        let out = std::env::var_os("ATOMIMAGEVIEWER_VISUAL_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(".local/gallery-reveal-visual"));
+        std::fs::create_dir_all(&out).unwrap();
+        let mut config = WgpuConfiguration::default();
+        let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup else {
+            unreachable!()
+        };
+        setup.instance_descriptor.backends = wgpu::Backends::DX12;
+        let WgpuSetup::CreateNew(copy) = config.wgpu_setup.clone() else {
+            unreachable!()
+        };
+        let instance = wgpu::Instance::new(copy.instance_descriptor);
+        let renderer = pollster::block_on(RenderState::create(
+            &config,
+            &instance,
+            None,
+            RendererOptions::default(),
+        ))
+        .unwrap();
+        for (orientation, size) in [("landscape", [120, 80]), ("portrait", [80, 120])] {
+            for overlay in [false, true] {
+                let mut h = fixture();
+                let ctx = h.app.ctx.clone();
+                h.app.overlay = overlay;
+                h.app.config.auto_reveal_panels = false;
+                let mut passes = 0;
+                super::super::visual_tests::render_visual_frame(
+                    &ctx,
+                    &renderer,
+                    1280,
+                    720,
+                    &out.join(format!("{orientation}-{overlay}-grid.png")),
+                    |ctx, ui| {
+                        ui.painter()
+                            .rect_filled(ctx.content_rect(), 0, Color32::BLACK);
+                        h.app.gallery.show(
+                            ctx,
+                            &h.app.policy,
+                            None,
+                            true,
+                            true,
+                            ctx.content_rect(),
+                            false,
+                        );
+                        passes += 1;
+                        if passes == 5 {
+                            h.app.gallery_select(h.item.clone());
+                        }
+                    },
+                );
+                assert!(h.app.gallery_reveal.is_some());
+                let mut full = Arc::try_unwrap(photo(size, Color32::GREEN)).ok().unwrap();
+                full.pixels = Arc::new(egui::ColorImage::new(
+                    size,
+                    (0..size[1])
+                        .flat_map(|y| {
+                            (0..size[0]).map(move |x| {
+                                Color32::from_rgb(
+                                    (x * 255 / size[0]) as u8,
+                                    (y * 255 / size[1]) as u8,
+                                    150,
+                                )
+                            })
+                        })
+                        .collect(),
+                ));
+                h.app.texture =
+                    Some(ctx.load_texture("morph-target", full.pixels.clone(), Default::default()));
+                h.app.photo = Some(Arc::new(full));
+                h.app.path = Some(h.item.path.clone());
+                h.app.displayed_path = Some(h.item.path.clone());
+                h.app.photo_in_flight = false;
+                h.app.busy = false;
+                h.app
+                    .tick_gallery_reveal(ctx.cumulative_frame_nr(), Instant::now(), true);
+                for (index, progress) in [0.0, 0.2, 0.4, 0.6, 0.8, 0.99].into_iter().enumerate() {
+                    h.app.gallery_reveal.as_mut().unwrap().clock.elapsed =
+                        Duration::from_secs_f32(progress * 0.4);
+                    super::super::visual_tests::render_visual_frame(
+                        &ctx,
+                        &renderer,
+                        1280,
+                        720,
+                        &out.join(format!("{orientation}-{overlay}-{index}.png")),
+                        |ctx, ui| {
+                            let rect = ctx.content_rect();
+                            ui.painter().rect_filled(rect, 0, Color32::BLACK);
+                            h.app.update_hover_panels(ctx, rect);
+                            h.app.paint_photo(ui, rect);
+                            if overlay {
+                                h.app.toolbar(ctx, rect, None);
+                                h.app
+                                    .gallery
+                                    .set_chrome_opacity(h.app.bottom_controls_alpha());
+                                h.app.gallery.show(
+                                    ctx,
+                                    &h.app.policy,
+                                    h.app.displayed_path.clone(),
+                                    true,
+                                    false,
+                                    rect,
+                                    false,
+                                );
+                            }
+                        },
+                    );
+                }
+                h.app.gallery_reveal = None;
+                h.app.dialog = Dialog::PhotoInfo;
+                let mut loader = crate::photo_info::Loader::default();
+                loader.select(Some(h.item.path.clone()), &ctx);
+                loader.result = Some(Ok(crate::photo_info::Info {
+                    basic: vec![
+                        ("Název".into(), "Ukázková fotografie.jpg".into()),
+                        ("Rozlišení".into(), "6 000 × 4 000 px".into()),
+                    ],
+                    exif: Ok(vec![
+                        ("Make (IFD 0)".into(), "Ukázkový fotoaparát".into()),
+                        ("ExposureTime (IFD 0)".into(), "1/250 s".into()),
+                    ]),
+                }));
+                h.app.photo_info = Some(loader);
+                super::super::visual_tests::render_visual_frame(
+                    &ctx,
+                    &renderer,
+                    1280,
+                    720,
+                    &out.join(format!("{orientation}-{overlay}-info.png")),
+                    |ctx, ui| {
+                        h.app.paint_photo(ui, ctx.content_rect());
+                        h.app.side_panel(ctx);
+                    },
+                );
+            }
+        }
+    }
 }
