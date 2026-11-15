@@ -25,6 +25,11 @@ struct Queue {
     jobs: VecDeque<Job>,
     shutdown: bool,
 }
+type ListingSlot = Arc<(Mutex<Queue>, Condvar)>;
+#[cfg(test)]
+type WorkerHook = Arc<dyn Fn(&Path, bool) + Send + Sync>;
+#[cfg(test)]
+type TestGate = Arc<(Mutex<bool>, Condvar)>;
 struct Reply {
     generation: u64,
     path: PathBuf,
@@ -59,7 +64,11 @@ fn search_folders(
             return (matches, true);
         }
         visited += 1;
-        if !policy.allows(&path) {
+        let allowed = policy.allows(&path);
+        if generation.load(Ordering::Acquire) != id {
+            return (Vec::new(), false);
+        }
+        if !allowed {
             continue;
         }
         if path
@@ -71,7 +80,11 @@ fn search_folders(
         {
             matches.push(path.clone());
         }
-        if let Ok(entries) = std::fs::read_dir(&path) {
+        let entries = std::fs::read_dir(&path);
+        if generation.load(Ordering::Acquire) != id {
+            return (Vec::new(), false);
+        }
+        if let Ok(entries) = entries {
             for entry in entries.flatten() {
                 if generation.load(Ordering::Acquire) != id {
                     return (Vec::new(), false);
@@ -92,6 +105,35 @@ fn search_folders(
     }
     (matches, false)
 }
+// Route lexically: asking the OS for drive information can itself block the UI.
+fn search_lane(path: &Path) -> usize {
+    let text = path.as_os_str().to_string_lossy();
+    let bytes = text.as_bytes();
+    // Extended-length drive paths still belong to the corresponding drive.
+    let bytes = if bytes.starts_with(br"\\?\") {
+        &bytes[4..]
+    } else {
+        bytes
+    };
+    if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
+        usize::from(bytes[0].to_ascii_uppercase() - b'A')
+    } else {
+        26 // UNC and other paths share one bounded lane.
+    }
+}
+
+struct SearchJob {
+    root: PathBuf,
+    query: String,
+    generation: u64,
+}
+#[derive(Default)]
+struct SearchQueue {
+    pending: Option<SearchJob>,
+    shutdown: bool,
+}
+type SearchSlot = Arc<(Mutex<SearchQueue>, Condvar)>;
+
 struct NavigationControl {
     response: egui::Response,
     text_edit: bool,
@@ -116,7 +158,11 @@ pub struct FolderTree {
     pending: HashSet<PathBuf>,
     generation: u64,
     identity: Option<(bool, Vec<PathBuf>)>,
-    slot: Arc<(Mutex<Queue>, Condvar)>,
+    slots: Vec<Option<ListingSlot>>,
+    listing_generation: Arc<AtomicU64>,
+    listing_policy: Arc<RwLock<PrivacySnapshot>>,
+    listing_ctx: egui::Context,
+    tx: mpsc::SyncSender<Reply>,
     rx: mpsc::Receiver<Reply>,
     choice: Option<PathBuf>,
     favorites: Vec<PathBuf>,
@@ -135,7 +181,8 @@ pub struct FolderTree {
     search_deadline: Option<Instant>,
     search_generation: Arc<AtomicU64>,
     search_rx: mpsc::Receiver<SearchReply>,
-    search_tx: mpsc::Sender<SearchReply>,
+    search_tx: mpsc::SyncSender<SearchReply>,
+    search_slots: Vec<Option<SearchSlot>>,
     search_policy: Arc<RwLock<PrivacySnapshot>>,
     search_results: Vec<PathBuf>,
     search_index: usize,
@@ -143,85 +190,15 @@ pub struct FolderTree {
     search_scroll: Option<PathBuf>,
     #[cfg(test)]
     product_children: Option<HashMap<PathBuf, Vec<PathBuf>>>,
+    #[cfg(test)]
+    worker_hook: Option<WorkerHook>,
 }
 impl FolderTree {
     pub fn new(ctx: egui::Context, policy: Arc<RwLock<PrivacySnapshot>>) -> Self {
         ctx.animate_bool_with_time(egui::Id::unique("folder-drawer-animation"), false, 0.0);
-        let slot: Arc<(Mutex<Queue>, Condvar)> =
-            Arc::new((Mutex::new(Queue::default()), Condvar::new()));
-        let work = slot.clone();
         let search_policy = policy.clone();
-        let (search_tx, search_rx) = mpsc::channel();
+        let (search_tx, search_rx) = mpsc::sync_channel(8);
         let (tx, rx) = mpsc::sync_channel(8);
-        std::thread::spawn(move || {
-            loop {
-                let (lock, cv) = &*work;
-                let mut job = lock.lock().unwrap();
-                while job.jobs.is_empty() && !job.shutdown {
-                    job = cv.wait(job).unwrap();
-                }
-                if job.shutdown {
-                    break;
-                }
-                let (generation, path, kind) = job.jobs.pop_front().unwrap();
-                drop(job);
-                let mut children = Vec::new();
-                let mut truncated = false;
-                let mut failed = false;
-                // Never hold the policy lock during filesystem resolution.
-                let snapshot = policy.read().ok().map(|p| p.clone());
-                let allowed = snapshot.as_ref().is_some_and(|p| p.allows(&path))
-                    && (kind == JobKind::Listing || path.is_dir());
-                let entries = if allowed && kind == JobKind::Listing {
-                    match std::fs::read_dir(&path) {
-                        Ok(entries) => Some(entries),
-                        Err(_) => {
-                            failed = true;
-                            None
-                        }
-                    }
-                } else {
-                    None
-                };
-                if let Some(entries) = entries {
-                    for (index, entry) in entries.flatten().enumerate() {
-                        if index == 4096 {
-                            truncated = true;
-                            break;
-                        }
-                        let child = entry.path();
-                        if entry
-                            .file_type()
-                            .is_ok_and(|t| t.is_dir() && !t.is_symlink())
-                            && snapshot.as_ref().is_some_and(|p| p.allows(&child))
-                        {
-                            children.push(child);
-                        }
-                    }
-                }
-                children.sort_by_key(|p| {
-                    p.file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .to_lowercase()
-                });
-                if tx
-                    .send(Reply {
-                        generation,
-                        path,
-                        kind,
-                        children,
-                        allowed,
-                        truncated,
-                        failed,
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-                ctx.request_repaint();
-            }
-        });
         Self {
             open: false,
             width: 300.0,
@@ -241,7 +218,11 @@ impl FolderTree {
             pending: HashSet::new(),
             generation: 0,
             identity: None,
-            slot,
+            slots: vec![None; 27],
+            listing_generation: Arc::new(AtomicU64::new(0)),
+            listing_policy: policy,
+            listing_ctx: ctx,
+            tx,
             rx,
             choice: None,
             favorites: Vec::new(),
@@ -261,6 +242,7 @@ impl FolderTree {
             search_generation: Arc::new(AtomicU64::new(0)),
             search_rx,
             search_tx,
+            search_slots: vec![None; 27],
             search_policy,
             search_results: Vec::new(),
             search_index: 0,
@@ -268,6 +250,8 @@ impl FolderTree {
             search_scroll: None,
             #[cfg(test)]
             product_children: None,
+            #[cfg(test)]
+            worker_hook: None,
         }
     }
     fn request(&mut self, path: PathBuf) {
@@ -312,14 +296,128 @@ impl FolderTree {
         self.root = Some(root);
         self.product_children = Some(children);
     }
-    fn enqueue(&self, path: PathBuf, kind: JobKind) -> bool {
-        let (lock, cv) = &*self.slot;
-        let mut slot = lock.lock().unwrap();
-        if slot.jobs.len() >= 64 {
+    fn enqueue(&mut self, path: PathBuf, kind: JobKind) -> bool {
+        let lane = search_lane(&path);
+        if self.slots[lane].is_none() {
+            let slot = Arc::new((Mutex::new(Queue::default()), Condvar::new()));
+            let work = slot.clone();
+            let policy = self.listing_policy.clone();
+            let current = self.listing_generation.clone();
+            let tx = self.tx.clone();
+            let ctx = self.listing_ctx.clone();
+            #[cfg(test)]
+            let hook = self.worker_hook.clone();
+            std::thread::spawn(move || {
+                loop {
+                    let (lock, cv) = &*work;
+                    let mut job = lock.lock().unwrap();
+                    while job.jobs.is_empty() && !job.shutdown {
+                        job = cv.wait(job).unwrap();
+                    }
+                    if job.shutdown {
+                        break;
+                    }
+                    let (generation, path, kind) = job.jobs.pop_front().unwrap();
+                    drop(job);
+                    if current.load(Ordering::Acquire) != generation {
+                        continue;
+                    }
+                    #[cfg(test)]
+                    if let Some(hook) = &hook {
+                        hook(&path, false);
+                    }
+                    if current.load(Ordering::Acquire) != generation {
+                        continue;
+                    }
+                    let mut children = Vec::new();
+                    let mut truncated = false;
+                    let mut failed = false;
+                    // Never hold the policy lock during filesystem resolution.
+                    let snapshot = policy.read().ok().map(|p| p.clone());
+                    let allowed = snapshot.as_ref().is_some_and(|p| p.allows(&path));
+                    if current.load(Ordering::Acquire) != generation {
+                        continue;
+                    }
+                    let allowed = allowed && (kind == JobKind::Listing || path.is_dir());
+                    if current.load(Ordering::Acquire) != generation {
+                        continue;
+                    }
+                    let entries = if allowed && kind == JobKind::Listing {
+                        match std::fs::read_dir(&path) {
+                            Ok(entries) => Some(entries),
+                            Err(_) => {
+                                failed = true;
+                                None
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    if current.load(Ordering::Acquire) != generation {
+                        continue;
+                    }
+                    if let Some(entries) = entries {
+                        for (index, entry) in entries.flatten().enumerate() {
+                            if current.load(Ordering::Acquire) != generation {
+                                break;
+                            }
+                            if index == 4096 {
+                                truncated = true;
+                                break;
+                            }
+                            let child = entry.path();
+                            if entry
+                                .file_type()
+                                .is_ok_and(|t| t.is_dir() && !t.is_symlink())
+                                && snapshot.as_ref().is_some_and(|p| p.allows(&child))
+                            {
+                                children.push(child);
+                            }
+                        }
+                    }
+                    if current.load(Ordering::Acquire) != generation {
+                        continue;
+                    }
+                    children.sort_by_key(|p| {
+                        p.file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .to_lowercase()
+                    });
+                    if tx
+                        .send(Reply {
+                            generation,
+                            path,
+                            kind,
+                            children,
+                            allowed,
+                            truncated,
+                            failed,
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                    ctx.request_repaint();
+                }
+            });
+            self.slots[lane] = Some(slot);
+        }
+        let slot = self.slots[lane].as_ref().unwrap();
+        let mut queue = slot.0.lock().unwrap();
+        if kind == JobKind::Listing {
+            // Only the most recent listing waits per lane. Clear its UI marker
+            // so an expanded branch can request it again on a later frame.
+            if let Some(index) = queue.jobs.iter().position(|job| job.2 == JobKind::Listing) {
+                let (_, replaced, _) = queue.jobs.remove(index).unwrap();
+                self.pending.remove(&replaced);
+            }
+        }
+        if queue.jobs.len() >= 64 {
             return false;
         }
-        slot.jobs.push_back((self.generation, path, kind));
-        cv.notify_one();
+        queue.jobs.push_back((self.generation, path, kind));
+        slot.1.notify_one();
         true
     }
     fn validate_choice(&mut self, path: PathBuf) {
@@ -401,8 +499,12 @@ impl FolderTree {
         self.pending_parent = None;
         self.pending_add_favorite = None;
         self.choice = None;
-        if let Ok(mut queue) = self.slot.0.lock() {
-            queue.jobs.clear();
+        self.listing_generation
+            .store(self.generation, Ordering::Release);
+        for slot in self.slots.iter().flatten() {
+            if let Ok(mut queue) = slot.0.lock() {
+                queue.jobs.clear();
+            }
         }
     }
     pub fn close_search(&mut self) -> bool {
@@ -474,26 +576,71 @@ impl FolderTree {
             let Some(root) = self.root.clone() else {
                 return;
             };
-            let policy = self.search_policy.clone();
-            let query = self.search_query.trim().to_owned();
-            let generation = self.search_generation.clone();
-            let id = generation.load(Ordering::Acquire);
-            let tx = self.search_tx.clone();
-            let ctx = ctx.clone();
-            std::thread::spawn(move || {
-                let Some(snapshot) = policy.read().ok().map(|p| p.clone()) else {
-                    return;
-                };
-                let (paths, truncated) = search_folders(&root, &query, &snapshot, &generation, id);
-                if generation.load(Ordering::Acquire) == id {
-                    let _ = tx.send(SearchReply {
-                        generation: id,
-                        paths,
-                        truncated,
-                    });
-                    ctx.request_repaint();
-                }
+            let lane = search_lane(&root);
+            let slot = self.search_slots[lane].get_or_insert_with(|| {
+                let slot: SearchSlot =
+                    Arc::new((Mutex::new(SearchQueue::default()), Condvar::new()));
+                let worker_slot = slot.clone();
+                let policy = self.search_policy.clone();
+                let generation = self.search_generation.clone();
+                let tx = self.search_tx.clone();
+                let ctx = ctx.clone();
+                #[cfg(test)]
+                let hook = self.worker_hook.clone();
+                std::thread::spawn(move || {
+                    loop {
+                        let (lock, cv) = &*worker_slot;
+                        let mut queue = lock.lock().unwrap();
+                        while queue.pending.is_none() && !queue.shutdown {
+                            queue = cv.wait(queue).unwrap();
+                        }
+                        if queue.shutdown {
+                            break;
+                        }
+                        let job = queue.pending.take().unwrap();
+                        drop(queue);
+                        if generation.load(Ordering::Acquire) != job.generation {
+                            continue;
+                        }
+                        let Some(snapshot) = policy.read().ok().map(|p| p.clone()) else {
+                            continue;
+                        };
+                        if generation.load(Ordering::Acquire) != job.generation {
+                            continue;
+                        }
+                        #[cfg(test)]
+                        if let Some(hook) = &hook {
+                            hook(&job.root, true);
+                        }
+                        if generation.load(Ordering::Acquire) != job.generation {
+                            continue;
+                        }
+                        let (paths, truncated) = search_folders(
+                            &job.root,
+                            &job.query,
+                            &snapshot,
+                            &generation,
+                            job.generation,
+                        );
+                        if generation.load(Ordering::Acquire) == job.generation {
+                            let _ = tx.send(SearchReply {
+                                generation: job.generation,
+                                paths,
+                                truncated,
+                            });
+                            ctx.request_repaint();
+                        }
+                    }
+                });
+                slot
             });
+            let mut queue = slot.0.lock().unwrap();
+            queue.pending = Some(SearchJob {
+                root,
+                query: self.search_query.trim().to_owned(),
+                generation: self.search_generation.load(Ordering::Acquire),
+            });
+            slot.1.notify_one();
         }
     }
     fn reveal_search_result(&mut self) {
@@ -1690,10 +1837,19 @@ impl FolderTree {
 impl Drop for FolderTree {
     fn drop(&mut self) {
         self.search_generation.fetch_add(1, Ordering::AcqRel);
-        let (lock, cv) = &*self.slot;
-        if let Ok(mut queue) = lock.lock() {
-            queue.shutdown = true;
-            cv.notify_one();
+        for slot in self.search_slots.iter().flatten() {
+            if let Ok(mut queue) = slot.0.lock() {
+                queue.shutdown = true;
+                queue.pending = None;
+                slot.1.notify_one();
+            }
+        }
+        self.listing_generation.fetch_add(1, Ordering::AcqRel);
+        for slot in self.slots.iter().flatten() {
+            if let Ok(mut queue) = slot.0.lock() {
+                queue.shutdown = true;
+                slot.1.notify_one();
+            }
         }
     }
 }
@@ -1945,7 +2101,7 @@ mod tests {
         tree.set_product_paths(root.clone(), &[allowed.join("photo.jpg")]);
         tree.request(root.clone());
         assert_eq!(tree.children.get(&root).unwrap(), &vec![allowed]);
-        assert!(tree.slot.0.lock().unwrap().jobs.is_empty());
+        assert!(tree.slots.iter().all(Option::is_none));
     }
 
     #[test]
@@ -2209,8 +2365,128 @@ mod tests {
         assert!(!result.allowed);
         assert!(result.children.is_empty());
     }
+    fn blocking_hook(
+        blocked: PathBuf,
+        search: bool,
+    ) -> (WorkerHook, TestGate, mpsc::Receiver<PathBuf>) {
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let worker_gate = gate.clone();
+        let (tx, rx) = mpsc::channel();
+        let hook = Arc::new(move |path: &Path, is_search: bool| {
+            if is_search != search {
+                return;
+            }
+            tx.send(path.to_path_buf()).unwrap();
+            if path == blocked {
+                let mut released = worker_gate.0.lock().unwrap();
+                while !*released {
+                    released = worker_gate.1.wait(released).unwrap();
+                }
+            }
+        });
+        (hook, gate, rx)
+    }
+
     #[test]
-    fn queued_distinct_branches_both_complete() {
+    fn lanes_are_selected_without_filesystem_resolution() {
+        assert_eq!(search_lane(Path::new(r"C:\images")), 2);
+        assert_eq!(search_lane(Path::new(r"\\?\c:\images")), 2);
+        assert_eq!(search_lane(Path::new(r"\\server\share")), 26);
+        assert_eq!(search_lane(Path::new(r"\\?\UNC\server\share")), 26);
+    }
+
+    #[test]
+    fn blocked_unc_listing_is_bounded_and_local_lane_progresses() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocked = PathBuf::from(r"\\server\share\blocked");
+        let (hook, gate, events) = blocking_hook(blocked.clone(), false);
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            unlocked: true,
+            folders: vec![],
+        }));
+        let mut tree = FolderTree::new(egui::Context::default(), policy);
+        tree.worker_hook = Some(hook);
+        tree.request(blocked.clone());
+        assert_eq!(
+            events.recv_timeout(Duration::from_secs(5)).unwrap(),
+            blocked
+        );
+        let mut last = PathBuf::new();
+        for n in 0..100 {
+            last = PathBuf::from(format!(r"\\server\share\item{n}"));
+            tree.request(last.clone());
+        }
+        let slot = tree.slots[26].as_ref().unwrap();
+        assert_eq!(slot.0.lock().unwrap().jobs.len(), 1);
+        assert_eq!(tree.pending.len(), 2);
+        tree.request(dir.path().to_path_buf());
+        assert_eq!(
+            events.recv_timeout(Duration::from_secs(5)).unwrap(),
+            dir.path()
+        );
+        let local = tree.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(local.path, dir.path());
+        *gate.0.lock().unwrap() = true;
+        gate.1.notify_one();
+        assert_eq!(events.recv_timeout(Duration::from_secs(5)).unwrap(), last);
+        assert!(events.try_recv().is_err());
+        assert_eq!(tree.slots.iter().flatten().count(), 2);
+    }
+
+    #[test]
+    fn blocked_unc_search_keeps_only_latest_and_local_lane_progresses() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocked = PathBuf::from(r"\\server\share\blocked");
+        let (hook, gate, events) = blocking_hook(blocked.clone(), true);
+        let ctx = egui::Context::default();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            unlocked: true,
+            folders: vec![],
+        }));
+        let mut tree = FolderTree::new(ctx.clone(), policy);
+        tree.worker_hook = Some(hook);
+        tree.search_open = true;
+        tree.search_query = "item".into();
+        let submit = |tree: &mut FolderTree, path: PathBuf| {
+            tree.root = Some(path);
+            tree.invalidate_search();
+            tree.search_deadline = Some(Instant::now());
+            tree.update_search(&ctx);
+        };
+        submit(&mut tree, blocked.clone());
+        assert_eq!(
+            events.recv_timeout(Duration::from_secs(5)).unwrap(),
+            blocked
+        );
+        for n in 0..100 {
+            submit(&mut tree, PathBuf::from(format!(r"\\server\share\item{n}")));
+        }
+        assert!(
+            tree.search_slots[26]
+                .as_ref()
+                .unwrap()
+                .0
+                .lock()
+                .unwrap()
+                .pending
+                .is_some()
+        );
+        submit(&mut tree, dir.path().to_path_buf());
+        assert_eq!(
+            events.recv_timeout(Duration::from_secs(5)).unwrap(),
+            dir.path()
+        );
+        let last = PathBuf::from(r"\\server\share\last");
+        submit(&mut tree, last.clone());
+        *gate.0.lock().unwrap() = true;
+        gate.1.notify_one();
+        assert_eq!(events.recv_timeout(Duration::from_secs(5)).unwrap(), last);
+        assert!(events.try_recv().is_err());
+        assert_eq!(tree.search_slots.iter().flatten().count(), 2);
+    }
+
+    #[test]
+    fn replaced_listing_can_be_requested_again() {
         let dir = tempfile::tempdir().unwrap();
         let first = dir.path().join("one");
         let second = dir.path().join("two");
@@ -2224,11 +2500,15 @@ mod tests {
         tree.request(first.clone());
         tree.request(second.clone());
         let a = tree.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let missing = if a.path == first {
+            second.clone()
+        } else {
+            first.clone()
+        };
+        tree.apply_reply(a);
+        tree.request(missing.clone());
         let b = tree.rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert_eq!(
-            HashSet::from([a.path, b.path]),
-            HashSet::from([first, second])
-        );
+        assert_eq!(b.path, missing);
     }
     #[test]
     fn rejected_and_stale_validation_never_selects_or_exposes_paths() {
