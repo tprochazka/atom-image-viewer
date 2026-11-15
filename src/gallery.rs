@@ -681,6 +681,7 @@ pub struct State {
     strip_leave_deadline: Option<std::time::Instant>,
     strip_shift: i64,
     strip_snap: bool,
+    detail_selection: Option<u64>,
 }
 #[cfg(test)]
 impl State {
@@ -914,7 +915,8 @@ impl Default for State {
             strip_hovered: false,
             strip_leave_deadline: None,
             strip_shift: 0,
-            strip_snap: false,
+            strip_snap: true,
+            detail_selection: None,
         }
     }
 }
@@ -998,7 +1000,8 @@ impl State {
         self.strip_hovered = false;
         self.strip_leave_deadline = None;
         self.strip_shift = 0;
-        self.strip_snap = false;
+        self.strip_snap = true;
+        self.detail_selection = None;
         self.playback_pending = false;
         self.hold_playback_prefixes = false;
         self.playback_grid = false;
@@ -1061,6 +1064,7 @@ impl State {
     ) {
         self.generation = self.generation.wrapping_add(1);
         self.playback_pending = false;
+        self.detail_selection = None;
         let was_playback_grid = self.playback_grid;
         self.playback_grid = false;
         self.virtual_origin = 0;
@@ -1273,18 +1277,27 @@ impl State {
     pub fn is_playback(&self) -> bool {
         matches!(self.source, Some(Source::Playback { .. }))
     }
+    pub(crate) fn prepare_detail_selection(&mut self, index: u64) {
+        self.detail_selection = Some(index);
+        self.strip_snap = true;
+    }
     fn restore_collapsed_selection(&mut self, current: Option<&PathBuf>) {
-        let selected = self.page.as_ref().and_then(|page| {
-            if self.is_playback() {
-                // Playback may contain the same path multiple times; current is an occurrence.
-                page.current
-            } else {
-                page.items
-                    .iter()
-                    .find(|item| Some(&item.path) == current)
-                    .map(|item| item.index)
-                    .or(page.current)
-            }
+        // Grid and strip use different scroll coordinates. Opening the strip is
+        // an initial placement, never navigation from its previous offset.
+        self.strip_snap = true;
+        let selected = self.detail_selection.take().or_else(|| {
+            self.page.as_ref().and_then(|page| {
+                if self.is_playback() {
+                    // Playback may contain the same path multiple times; current is an occurrence.
+                    page.current
+                } else {
+                    page.items
+                        .iter()
+                        .find(|item| Some(&item.path) == current)
+                        .map(|item| item.index)
+                        .or(page.current)
+                }
+            })
         });
         if let Some(index) = selected {
             self.selection = Some(index);
@@ -1331,6 +1344,8 @@ impl State {
         }
     }
     pub fn set_source(&mut self, source: Source) {
+        self.detail_selection = None;
+        self.strip_snap = true;
         if matches!(source, Source::Prepared(_)) {
             self.virtual_origin = PAGE_SIZE;
             self.selection = Some(self.virtual_origin);
@@ -1730,6 +1745,20 @@ impl State {
                 self.center = true;
             }
         }
+    }
+    pub(crate) fn grid_thumbnail_scale(&self) -> f32 {
+        self.grid_scale
+    }
+    pub(crate) fn restore_grid_thumbnail_scale(&mut self, scale: f32) {
+        self.grid_scale = if scale.is_finite() {
+            scale.clamp(0.5, 4.0)
+        } else {
+            1.0
+        };
+    }
+    #[cfg(test)]
+    pub(crate) fn test_strip_offset(&self) -> f32 {
+        self.strip_offset
     }
     #[cfg(test)]
     pub fn test_grid_scale(&self) -> f32 {
@@ -5617,6 +5646,58 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn grid_to_strip_places_current_card_immediately_without_old_motion() {
+        let temp = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let policy = Arc::new(unlocked());
+        let mut state = State::visual_fixture(&ctx, policy.clone(), temp.path().to_path_buf());
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1024.0, 768.0));
+        let render = |state: &mut State, current: Option<PathBuf>| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    ..Default::default()
+                },
+                |ui| {
+                    state.show(
+                        ui.ctx(),
+                        &policy,
+                        current.clone(),
+                        false,
+                        true,
+                        bounds,
+                        false,
+                    );
+                },
+            );
+            out.textures_delta.clear();
+        };
+        render(&mut state, None);
+        state.expanded = false;
+        state.strip_offset = 9000.0;
+        state.strip_target_offset = Some(8000.0);
+        state.strip_velocity = 500.0;
+        let current = temp.path().join("photo-20.jpg");
+        render(&mut state, Some(current));
+        let expected = strip_target(
+            0.0,
+            Some(20),
+            state.page.as_ref().unwrap().total,
+            122.0,
+            112.0,
+            state.strip_rect.unwrap().width(),
+            false,
+            true,
+        );
+        assert!(
+            (state.strip_offset - expected).abs() < 1.0,
+            "initial placement must be final on first strip frame"
+        );
+        assert!(state.strip_target_offset.is_none());
+        assert_eq!(state.strip_velocity, 0.0);
     }
 
     #[test]

@@ -804,6 +804,9 @@ impl Viewer {
             #[cfg(feature = "motion-benchmark")]
             motion_alternate: None,
         };
+        app.gallery
+            .restore_grid_thumbnail_scale(app.config.grid_thumbnail_scale);
+        app.config.grid_thumbnail_scale = app.gallery.grid_thumbnail_scale();
         app.descending = app.config.descending;
         app.sort = Sort::ALL
             .into_iter()
@@ -1723,6 +1726,7 @@ impl Viewer {
             .then(|| self.prepare_gallery_reveal(&item))
             .flatten();
         if opening_from_grid {
+            self.gallery.prepare_detail_selection(item.index);
             self.clear();
             self.feedback = None;
             self.restore_feedback_path = None;
@@ -4286,17 +4290,32 @@ impl eframe::App for Viewer {
             };
             self.gallery_reset(context);
         }
-        if (self.bottom_controls_visible() || prewarm_strip) && self.gallery_current != self.path {
+        if (self.bottom_controls_visible() || prewarm_strip)
+            && self.gallery_current != self.path
+            && !(self.path.is_none() && self.busy)
+        {
             self.grid_seed = None;
             let changed_folder = self.gallery_current.as_ref().and_then(|p| p.parent())
                 != self.path.as_ref().and_then(|p| p.parent());
+            // Moving between descendants keeps the same recursive source and
+            // absolute indexes. Resetting it here would animate from offset zero.
+            let same_recursive_root = self.config.folder_recursive
+                && self.view.as_ref().is_some_and(|view| {
+                    !view.catalog
+                        && !view.mixed
+                        && self.gallery.folder_root().as_ref() == Some(&view.root)
+                        && self
+                            .path
+                            .as_ref()
+                            .is_some_and(|path| path.starts_with(&view.root))
+                });
             self.gallery_current = self.path.clone();
             if self.gallery.is_playback_grid() {
                 // A different current photo invalidates the planner version and all old offsets.
                 self.gallery_reset(crate::gallery::Context::Folder);
             } else if self.collection_active && !self.gallery.expanded {
                 // Playback source is refreshed from the library actor below; preserve textures.
-            } else if (changed_folder || self.gallery.source.is_none())
+            } else if ((changed_folder && !same_recursive_root) || self.gallery.source.is_none())
                 && self.gallery.context == crate::gallery::Context::Folder
             {
                 self.gallery_reset(self.gallery.context);
@@ -5011,6 +5030,11 @@ impl eframe::App for Viewer {
                         });
                     });
                 });
+        }
+        let grid_scale = self.gallery.grid_thumbnail_scale();
+        if self.config.grid_thumbnail_scale != grid_scale {
+            self.config.grid_thumbnail_scale = grid_scale;
+            self.save();
         }
         let info_path = if self.dialog == Dialog::PhotoInfo {
             if self.gallery.expanded {
@@ -8079,5 +8103,152 @@ mod tests {
                 assert_eq!(pan, Vec2::ZERO, "drag: {button:?}");
             }
         }
+    }
+    #[test]
+    fn recursive_folder_navigation_keeps_strip_source_and_neighbour_distance() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("photos");
+        let mut paths = Vec::new();
+        for n in 0..60 {
+            let folder = root.join(if n % 2 == 0 { "A" } else { "B" });
+            std::fs::create_dir_all(&folder).unwrap();
+            let path = folder.join(format!("{n:03}.png"));
+            image::RgbImage::from_pixel(12, 8, image::Rgb([40, 120, 200]))
+                .save(&path)
+                .unwrap();
+            paths.push(path.canonicalize().unwrap());
+        }
+        let ctx = egui::Context::default();
+        let settings = Settings {
+            folder_recursive: true,
+            auto_reveal_panels: false,
+            animate_opening: false,
+            transition_style: TransitionStyle::None,
+            ..Default::default()
+        };
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
+        let media = media::Worker::new(ctx.clone(), policy.clone());
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            String::new(),
+            None,
+            false,
+            settings,
+            policy,
+            media,
+            temp.path().join("profile/settings.json"),
+        );
+        app.overlay = true;
+        app.open_active_folder(root.canonicalize().unwrap(), None);
+        let mut native = eframe::Frame::_new_kittest();
+        let mut render = |app: &mut Viewer| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1024.0, 768.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| eframe::App::ui(app, ui, &mut native),
+            );
+            out.textures_delta.clear();
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while (app.busy || app.photo_in_flight || app.gallery.source.is_none())
+            && Instant::now() < deadline
+        {
+            render(&mut app);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        app.gallery_expand();
+        while !app.gallery.test_grid_page_ready() && Instant::now() < deadline {
+            render(&mut app);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for _ in 0..4 {
+            render(&mut app);
+        }
+        app.gallery_select(crate::gallery::Item {
+            index: 30,
+            path: paths[30].clone(),
+            root: None,
+            source_position: 30,
+            playback: None,
+        });
+        while (app.path.as_ref() != Some(&paths[30]) || app.photo_in_flight || app.busy)
+            && Instant::now() < deadline
+        {
+            render(&mut app);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for _ in 0..8 {
+            render(&mut app);
+        }
+        assert_eq!(app.gallery.selection, Some(30));
+        let generation = app.gallery.generation;
+        let before = app.gallery.test_strip_offset();
+        assert!(
+            before > 2000.0,
+            "strip should start at selected card, got {before}"
+        );
+        app.command(Command::Step(1));
+        while (app.path.as_ref() != Some(&paths[31]) || app.photo_in_flight || app.busy)
+            && Instant::now() < deadline
+        {
+            render(&mut app);
+            std::thread::sleep(Duration::from_millis(5));
+            assert_eq!(
+                app.gallery.generation, generation,
+                "descendant folder is still the same recursive source"
+            );
+            assert!(
+                (app.gallery.test_strip_offset() - before).abs() <= 124.0,
+                "one neighbour must not traverse the list: before={before}, after={}, selection={:?}, total={:?}",
+                app.gallery.test_strip_offset(),
+                app.gallery.selection,
+                app.view.as_ref().map(|v| v.total)
+            );
+        }
+        assert_eq!(app.path.as_ref(), Some(&paths[31]));
+        for _ in 0..10 {
+            render(&mut app);
+            assert_eq!(app.gallery.generation, generation);
+            assert!((app.gallery.test_strip_offset() - before).abs() <= 124.0);
+        }
+        assert_eq!(app.gallery.selection, Some(31));
+    }
+
+    #[test]
+    fn grid_thumbnail_size_survives_settings_save_and_viewer_restart() {
+        let (temp, mut app, _, _) = quality_fixture();
+        app.gallery.restore_grid_thumbnail_scale(1.73);
+        let ctx = app.ctx.clone();
+        let mut native = eframe::Frame::_new_kittest();
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            eframe::App::ui(&mut app, ui, &mut native)
+        });
+        out.textures_delta.clear();
+        let saved: Settings =
+            serde_json::from_slice(&std::fs::read(temp.path().join("settings.json")).unwrap())
+                .unwrap();
+        assert_eq!(saved.grid_thumbnail_scale, 1.73);
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&saved.privacy, false)));
+        let media = media::Worker::new(ctx.clone(), policy.clone());
+        let restarted = Viewer::new_in_context(
+            ctx,
+            0,
+            String::new(),
+            None,
+            false,
+            saved,
+            policy,
+            media,
+            temp.path().join("settings.json"),
+        );
+        assert_eq!(restarted.gallery.grid_thumbnail_scale(), 1.73);
+        let legacy: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.grid_thumbnail_scale, 1.0);
     }
 }
