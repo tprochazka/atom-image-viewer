@@ -452,7 +452,7 @@ fn needs_photo_request(
     has_photo: bool,
     in_flight: bool,
 ) -> bool {
-    current != Some(requested) || (!has_photo && !in_flight)
+    current.is_none_or(|path| !same_folder(path, requested)) || (!has_photo && !in_flight)
 }
 struct Viewer {
     rotation: Option<RotationAnimation>,
@@ -2376,12 +2376,8 @@ impl Viewer {
         {
             self.feedback = None;
         }
-        if !self.allowed(&p) {
-            self.clear();
-            self.busy = false;
-            self.status = "Položka je zamčená nebo nedostupná".into();
-            return;
-        }
+        // The decoder authorizes every actual read on its worker. Newly opened
+        // paths must not synchronously resolve a network share on the UI thread.
         self.photo_request += 1;
         self.finish_transition();
         if self.displayed_path.as_ref() != Some(&p) {
@@ -2493,12 +2489,6 @@ impl Viewer {
         self.delete_capture = None;
         self.restore_feedback_path = None;
         self.cancel_crop(false);
-        let p = p.canonicalize().unwrap_or(p);
-        if !self.allowed(&p) {
-            self.status = "Složka je zamčená nebo nedostupná".into();
-            self.dialog = Dialog::Unlock;
-            return;
-        }
         self.library.cancel.store(true, Ordering::Relaxed);
         self.collection_active = false;
         self.playing = false;
@@ -2512,7 +2502,7 @@ impl Viewer {
             },
             self.config.folder_recursive,
         );
-        if p.is_file() && crate::files::is_image(&p) {
+        if image_path {
             self.request(p.clone(), vec![]);
         } else if p.file_name().is_some_and(|n| n == ".lumenview.sqlite") {
             if let Some(root) = p.parent() {
@@ -2563,12 +2553,6 @@ impl Viewer {
         self.feedback = None;
         self.delete_capture = None;
         self.restore_feedback_path = None;
-        let root = root.canonicalize().unwrap_or(root);
-        if !self.allowed(&root) {
-            self.status = "Složka je zamčená nebo nedostupná".into();
-            self.dialog = Dialog::Unlock;
-            return;
-        }
         self.library.cancel.store(true, Ordering::Relaxed);
         self.playing = false;
         self.clear();
@@ -3393,44 +3377,57 @@ impl Viewer {
                         Err(e) => self.status = e,
                     }
                 }
-                Event::Moved(token, old, r) if token == self.operation_generation => {
-                    self.busy = false;
+                Event::Moved(token, old, r) => {
+                    let current = token == self.operation_generation;
+                    if current {
+                        self.busy = false;
+                    }
                     match r {
                         Ok(p) => {
-                            {
-                                let _ = self.library.tx.send((
-                                    self.generation,
-                                    Command::Relocate(old.clone(), p.clone()),
-                                ));
-                                for f in &mut self.config.favorites {
-                                    if *f == old {
-                                        *f = p.clone();
-                                    }
+                            // A completed filesystem transaction still needs its
+                            // bookkeeping even if Lock/navigation made its UI reply stale.
+                            let id = if current {
+                                self.generation
+                            } else {
+                                self.generation.wrapping_sub(1)
+                            };
+                            let _ = self
+                                .library
+                                .tx
+                                .send((id, Command::Relocate(old.clone(), p.clone())));
+                            for favorite in &mut self.config.favorites {
+                                if *favorite == old {
+                                    *favorite = p.clone();
                                 }
                             }
                             self.save();
-                            if self.path.as_ref() == Some(&old) {
+                            if current && self.path.as_ref() == Some(&old) {
                                 if self.view.as_ref().is_some_and(|v| v.mixed) {
                                     self.clear();
                                     self.busy = true;
                                 } else {
-                                    self.open(p)
+                                    self.open(p);
                                 }
                             }
                         }
-                        Err(e) => self.status = e,
+                        Err(error) if current => self.status = error,
+                        Err(_) => {}
                     }
                 }
                 Event::Rotated(path, r) => {
                     self.busy = false;
+                    let failed = r.is_err();
                     if let Err(error) = r {
                         self.rotation = None;
                         self.status = error.clone();
                         self.crop_notice = Some(format!("Otočení: {error}"));
-                    } else if self.path.as_ref() == Some(&path) && self.allowed(&path) {
-                        if let Some(rotation) = &mut self.rotation {
+                    }
+                    if self.path.as_ref() == Some(&path) && self.allowed(&path) {
+                        if !failed && let Some(rotation) = &mut self.rotation {
                             rotation.reload_started = true;
                         }
+                        // Source JPEG may already be rotated even if publishing
+                        // its companion failed. Never retain stale pixels/crop data.
                         self.reload_cropped_photo(path);
                     }
                 }
@@ -3548,6 +3545,7 @@ impl Viewer {
             self.busy = false;
             match r.photo {
                 Ok(p) => {
+                    self.path = Some(r.path.clone());
                     let changed = self.displayed_path.as_ref() != Some(&r.path);
                     let previous = if changed {
                         self.pending_previous.take().filter(|_| !delayed)
@@ -8250,5 +8248,73 @@ mod tests {
         assert_eq!(restarted.gallery.grid_thumbnail_scale(), 1.73);
         let legacy: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(legacy.grid_thumbnail_scale, 1.0);
+    }
+    #[test]
+    fn partial_rotation_error_reloads_pixels_and_keeps_notice() {
+        let (temp, mut viewer, commands, _) = quality_fixture();
+        let path = temp.path().join("photo.jpg");
+        set_fixture_photo(&mut viewer, path.clone());
+        viewer
+            .send
+            .send(Event::Rotated(path, Err("Companion save failed".into())))
+            .unwrap();
+        viewer.drain();
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(media::Command::LoadFresh(_))
+        ));
+        assert!(viewer.photo.is_none() && viewer.texture.is_none());
+        assert_eq!(
+            viewer.crop_notice.as_deref(),
+            Some("Otočení: Companion save failed")
+        );
+    }
+    #[test]
+    fn completed_move_updates_favorites_even_after_lock_without_reopening() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        let old = temp.path().join("before.jpg");
+        let new = temp.path().join("after.jpg");
+        viewer.config.favorites = vec![old.clone()];
+        let token = viewer.operation_generation;
+        viewer.lock();
+        viewer
+            .send
+            .send(Event::Moved(token, old, Ok(new.clone())))
+            .unwrap();
+        viewer.drain();
+        assert_eq!(viewer.config.favorites, vec![new]);
+        assert!(viewer.path.is_none() && viewer.photo.is_none());
+    }
+    #[test]
+    fn opening_unc_file_queues_both_workers_without_foreground_resolution() {
+        let (_temp, mut viewer, media, _) = quality_fixture();
+        let (send, commands) = std::sync::mpsc::channel();
+        viewer.library.tx = send;
+        let path = PathBuf::from(r"\\offline-test-host\photos\test.jpg");
+        viewer.open(path.clone());
+        assert!(
+            matches!(media.try_recv(), Ok(media::Command::Load(request)) if request.path == path)
+        );
+        assert!(
+            matches!(commands.try_recv(), Ok((_, Command::Open(requested, _, _))) if requested == path)
+        );
+    }
+    #[cfg(windows)]
+    #[test]
+    fn canonical_alias_does_not_duplicate_inflight_first_photo() {
+        let ordinary = PathBuf::from(r"D:\Photos\image.jpg");
+        let canonical = PathBuf::from(r"\\?\D:\Photos\image.jpg");
+        assert!(!needs_photo_request(
+            Some(&ordinary),
+            &canonical,
+            false,
+            true
+        ));
+        assert!(needs_photo_request(
+            Some(&ordinary),
+            &canonical,
+            false,
+            false
+        ));
     }
 }
