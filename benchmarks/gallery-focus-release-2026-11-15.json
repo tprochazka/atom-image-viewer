@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-15T03:32:10.379370+00:00",
+  "status": "deployed",
+  "sha256": "ca17a78c919d8ac1334b3a21aec5b40f26c31f6161e7d1b32819fca455537395",
+  "exe_bytes": 17874944,
+  "source_commit": "8353bd119504ac58b60a370cfa0e0ff9548e0fc8",
+  "fix_commits": [
+    "c59140ed528cf61505f9333fcf0fe37e6e8c7f91",
+    "b08bfae4651418ead373e66c7358676846bdc9ec"
+  ],
+  "deployment": {
+    "build_package_installed_match": true,
+    "start_menu_verified": true,
+    "settings": "Normal close only; settings preserved; no force termination."
+  },
+  "automated_pipeline": {
+    "status": "pass",
+    "rust_passed": 379,
+    "rust_ignored": 23,
+    "python_passed": 27,
+    "checks": [
+      "rustfmt",
+      "strict Clippy",
+      "Rust all targets",
+      "offline PowerShell/Python tools"
+    ]
+  },
+  "regression_checks": {
+    "gallery": "Actual asynchronous page worker, two controlled disabled fade frames, then enabled focus and keyboard glow. Viewer ArrowRight / G / ArrowRight in both fullscreen states; library completion simulated.",
+    "focus_intent": "Delayed page/recenter respects explicit Tab or F4 to tree/header and closing G. Initial tree sizing pass retains pending focus.",
+    "menu": "Enter/Space opens; Up/Down navigates; Enter/Space activates; Escape returns to anchor, including mouse-open case; Left/Right closes and focuses toolbar neighbor without activation. No viewport Close command.",
+    "red_evidence": "Original gallery test failed before fix; .local/gallery-focus-red-summary.txt is a transcribed summary, not a raw log.",
+    "product_gpu_screenshots": 9,
+    "extra_window_title_renders": 2,
+    "capture_scope": "Offscreen GPU rendering, not a native GUI observation.",
+    "native_keyboard_observation": "not performed",
+    "new_browser_frontend_check": "not performed; no frontend behavior changed"
+  },
+  "performance": {
+    "status": "unmeasured",
+    "baseline": ".local/performance-reference/2026-11-15-gallery-focus"
+  },
+  "previous_release": "playback-white-preference-release-2026-11-15.json"
+}
