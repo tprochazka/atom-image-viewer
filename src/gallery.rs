@@ -45,6 +45,35 @@ fn file_count(count: u64) -> String {
         }
     )
 }
+
+fn show_thumbnail_tooltip(
+    mut tooltip: egui::Tooltip<'_>,
+    name: &str,
+) -> Option<egui::InnerResponse<egui::Response>> {
+    if !tooltip.popup.is_open() {
+        return None;
+    }
+    let ctx = tooltip.popup.ctx().clone();
+    let width = (ctx.content_rect().width() - 32.0).clamp(1.0, 360.0);
+    let mut job = egui::text::LayoutJob::simple(
+        name.to_owned(),
+        egui::TextStyle::Body.resolve(&ctx.global_style()),
+        ctx.global_style().visuals.text_color(),
+        width,
+    );
+    job.wrap.max_rows = 3;
+    job.wrap.break_anywhere = true;
+    job.wrap.overflow_character = Some('…');
+    job.halign = egui::Align::Center;
+    let galley = ctx.fonts_mut(|fonts| fonts.layout_job(job));
+    tooltip.popup = tooltip
+        .popup
+        .align(egui::RectAlign::BOTTOM)
+        .align_alternatives(&[egui::RectAlign::TOP])
+        .frame(egui::Frame::popup(&ctx.global_style()).inner_margin(8))
+        .width(galley.size().x);
+    tooltip.show(|ui| ui.add(egui::Label::new(galley).selectable(false)))
+}
 #[derive(Clone)]
 pub enum Source {
     Paths(Arc<Vec<PathBuf>>),
@@ -2703,14 +2732,6 @@ impl State {
                                     if full && x + 1 == columns.min(total.max(1)) {
                                         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("gallery-last-column-test-rect"), rect));
                                     }
-                                    let description = format!(
-                                        "{}\n{}",
-                                        item.path.file_name().unwrap_or_default().to_string_lossy(),
-                                        item.root
-                                            .as_ref()
-                                            .map(|r| r.display().to_string())
-                                            .unwrap_or_default()
-                                    );
                                     let response = ui.put(
                                             rect,
                                             egui::Button::new(format!(
@@ -2718,7 +2739,11 @@ impl State {
                                                 crate::number_format::integer(item.index + 1)
                                             ))
                                             .frame(false),
-                                        ).on_hover_text(description);
+                                        );
+                                    show_thumbnail_tooltip(
+                                        egui::Tooltip::for_enabled(&response),
+                                        &item.path.file_name().unwrap_or_default().to_string_lossy(),
+                                    );
                                     if full && self.focus_selection && !self.recenter_current && response.enabled() && self.selection == Some(item.index) {
                                         response.request_focus();
                                         ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
@@ -6123,6 +6148,81 @@ mod tests {
                 count.left() >= bounds.left() && count.right() <= bounds.right(),
                 "{width}: {count:?}"
             );
+        }
+    }
+
+    #[test]
+    fn thumbnail_tooltip_centers_clamps_and_limits_text_with_equal_padding() {
+        for name in [
+            "photo.jpg".to_owned(),
+            format!("{}.jpg", "a_long_filename_".repeat(5)),
+            format!("{}.jpg", "a_long_filename_".repeat(40)),
+        ] {
+            for x in [0.0, 340.0, 680.0] {
+                let ctx = egui::Context::default();
+                let card =
+                    egui::Rect::from_min_size(egui::pos2(x, 180.0), egui::vec2(120.0, 100.0));
+                let mut geometry = None;
+                let mut text = None;
+                for _ in 0..4 {
+                    let mut output = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(800.0, 600.0),
+                            )),
+                            ..Default::default()
+                        },
+                        |ui| {
+                            let response = ui.put(card, egui::Button::new("Thumbnail"));
+                            if let Some(tooltip) =
+                                show_thumbnail_tooltip(egui::Tooltip::for_widget(&response), &name)
+                            {
+                                geometry = Some((tooltip.response.rect, tooltip.inner.rect));
+                            }
+                        },
+                    );
+                    text = output.shapes.iter().find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.job.text == name => {
+                            Some(text.galley.clone())
+                        }
+                        _ => None,
+                    });
+                    output.textures_delta.clear();
+                }
+                let (outer, label) = geometry.unwrap();
+                let text = text.expect("tooltip text was rendered");
+                assert!(outer.left() >= -0.1 && outer.right() <= 800.1, "{outer:?}");
+                if x == 340.0 {
+                    assert!(
+                        (outer.center().x - card.center().x).abs() <= 1.0,
+                        "tooltip {outer:?}, card {card:?}"
+                    );
+                }
+                let margins = [
+                    label.left() - outer.left(),
+                    outer.right() - label.right(),
+                    label.top() - outer.top(),
+                    outer.bottom() - label.bottom(),
+                ];
+                assert!(
+                    margins
+                        .iter()
+                        .all(|margin| (*margin - margins[0]).abs() <= 1.0),
+                    "unequal padding {margins:?}"
+                );
+                if name == "photo.jpg" {
+                    assert_eq!(text.rows.len(), 1, "no empty line after filename");
+                    assert!(!text.elided);
+                } else if name.len() < 200 {
+                    assert_eq!(text.rows.len(), 2);
+                    assert!(!text.elided);
+                } else {
+                    assert_eq!(text.rows.len(), 3);
+                    assert!(text.elided);
+                    assert_eq!(text.rows.last().unwrap().glyphs.last().unwrap().chr, '…');
+                }
+            }
         }
     }
 
