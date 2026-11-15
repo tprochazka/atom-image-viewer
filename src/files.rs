@@ -2,6 +2,7 @@ use anyhow::{Context, Result, ensure};
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::{Arc, RwLock},
 };
 
 /// Atomically replace an existing file. Transient Windows sharing/access errors
@@ -106,25 +107,56 @@ pub fn renamed_path(path: &Path, name: &str) -> Result<PathBuf> {
     );
     Ok(target)
 }
-pub fn rename_photo(path: &Path, name: &str) -> Result<PathBuf> {
+type SharedPolicy = Arc<RwLock<crate::privacy::PrivacySnapshot>>;
+
+fn authorize(policy: &SharedPolicy, paths: &[&Path]) -> Result<crate::privacy::PrivacySnapshot> {
+    let snapshot = policy
+        .read()
+        .map_err(|_| anyhow::anyhow!("Soukromí není dostupné"))?
+        .clone();
+    ensure!(
+        paths.iter().all(|path| snapshot.allows(path)),
+        "Soubor nebo složka je zamčená"
+    );
+    Ok(snapshot)
+}
+fn authorized_commit<T>(
+    policy: &SharedPolicy,
+    paths: &[&Path],
+    commit: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let snapshot = authorize(policy, paths)?;
+    let current = policy
+        .read()
+        .map_err(|_| anyhow::anyhow!("Soukromí není dostupné"))?;
+    ensure!(
+        current.unlocked == snapshot.unlocked && current.folders == snapshot.folders,
+        "Nastavení soukromí se změnilo"
+    );
+    commit()
+}
+
+pub fn rename_photo_authorized(path: &Path, name: &str, policy: &SharedPolicy) -> Result<PathBuf> {
+    let dest = renamed_path(path, name)?;
+    authorize(policy, &[path, &dest])?;
     let source = fs::symlink_metadata(path)?;
     ensure!(
         source.is_file() && !source.file_type().is_symlink(),
         "Nelze přejmenovat adresář nebo odkaz"
     );
-    let dest = renamed_path(path, name)?;
     if dest == path {
         return Ok(dest);
     }
     ensure!(!dest.exists(), "Cílový soubor už existuje");
-    with_companion(path, &dest, |_| {
+    with_companion_authorized(path, &dest, policy, |_| {
         rename_no_replace(path, &dest).context("Přejmenování se nezdařilo")
     })?;
     Ok(dest)
 }
-pub fn move_photo(path: &Path, folder: &Path) -> Result<PathBuf> {
-    ensure!(folder.is_dir(), "Cílová složka neexistuje");
+pub fn move_photo_authorized(path: &Path, folder: &Path, policy: &SharedPolicy) -> Result<PathBuf> {
     let dest = folder.join(path.file_name().context("Chybí název")?);
+    authorize(policy, &[path, &dest])?;
+    ensure!(folder.is_dir(), "Cílová složka neexistuje");
     if dest == path {
         return Ok(dest);
     }
@@ -134,43 +166,76 @@ pub fn move_photo(path: &Path, folder: &Path) -> Result<PathBuf> {
         meta.is_file() && !meta.file_type().is_symlink(),
         "Nelze přesouvat odkaz nebo adresář"
     );
-    with_companion(path, &dest, |has_companion| {
-        move_photo_inner(path, &dest, folder, &meta, has_companion)
-    })?;
+    // Try the constant-time same-volume operation first. It never copies data.
+    let fast = with_companion_authorized(path, &dest, policy, |_| {
+        rename_no_replace(path, &dest).map_err(Into::into)
+    });
+    match fast {
+        Ok(()) => return Ok(dest),
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.raw_os_error() == Some(if cfg!(windows) { 17 } else { 18 })) => {
+        }
+        Err(error) => return Err(error),
+    }
+    // A lock or collision aborts before creating a potentially large staging copy.
+    authorize(policy, &[path, &dest])?;
+    ensure!(!dest.exists(), "Cílový soubor už existuje");
+    move_photo_copy(path, &dest, folder, &meta, policy, || {})?;
     Ok(dest)
 }
-fn move_photo_inner(
+fn move_photo_copy(
     path: &Path,
     dest: &Path,
     folder: &Path,
     meta: &fs::Metadata,
-    has_companion: bool,
+    policy: &SharedPolicy,
+    before_commit: impl FnOnce(),
 ) -> Result<()> {
-    #[cfg(windows)]
-    if rename_no_replace(path, dest).is_ok() {
-        return Ok(());
-    }
-    // Cross-volume: stage, preserve source timestamp, then publish without replacement.
     let mut tmp = tempfile::NamedTempFile::new_in(folder)?;
-    let mut input = fs::File::open(path)?;
-    std::io::copy(&mut input, &mut tmp)?;
+    std::io::copy(&mut fs::File::open(path)?, &mut tmp)?;
     tmp.as_file()
         .set_times(fs::FileTimes::new().set_modified(meta.modified()?))?;
     tmp.as_file().sync_all()?;
     let staged = crate::crop::SourceIdentity::from_metadata(&tmp.as_file().metadata()?);
-    ensure!(
-        !has_companion || staged == crate::crop::SourceIdentity::from_metadata(meta),
-        "Cílový svazek nedokáže zachovat čas souboru"
-    );
-    tmp.persist_noclobber(dest).map_err(|e| e.error)?;
-    let current = fs::metadata(path)?;
-    ensure!(
-        current.len() == meta.len() && current.modified()? == meta.modified()?,
-        "Zdroj se změnil; obě kopie zachovány"
-    );
-    fs::remove_file(path)
-        .context("Kopie je uložena, ale původní soubor se nepodařilo odstranit")?;
+    with_companion_prepared(
+        path,
+        dest,
+        policy,
+        || {
+            let current = fs::metadata(path)?;
+            ensure!(
+                current.len() == meta.len() && current.modified()? == meta.modified()?,
+                "Zdroj se změnil; původní soubor zachován"
+            );
+            before_commit();
+            Ok(())
+        },
+        |has_companion| {
+            ensure!(
+                !has_companion || staged == crate::crop::SourceIdentity::from_metadata(meta),
+                "Cílový svazek nedokáže zachovat čas souboru"
+            );
+            tmp.persist_noclobber(dest).map_err(|e| e.error)?;
+            fs::remove_file(path)
+                .context("Kopie je uložena, ale původní soubor se nepodařilo odstranit")?;
+            Ok(())
+        },
+    )?;
     Ok(())
+}
+fn unrestricted() -> SharedPolicy {
+    Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+        folders: vec![],
+        unlocked: true,
+    }))
+}
+pub fn rename_photo(path: &Path, name: &str) -> Result<PathBuf> {
+    rename_photo_authorized(path, name, &unrestricted())
+}
+pub fn move_photo(path: &Path, folder: &Path) -> Result<PathBuf> {
+    move_photo_authorized(path, folder, &unrestricted())
 }
 
 // Publish a validated companion first. A collision or malformed source companion
@@ -313,7 +378,24 @@ fn same_file_contents(a: &Path, b: &Path) -> bool {
         }
     }
 }
-fn with_companion<F>(source: &Path, dest: &Path, operation: F) -> Result<()>
+fn with_companion_authorized<F>(
+    source: &Path,
+    dest: &Path,
+    policy: &SharedPolicy,
+    operation: F,
+) -> Result<()>
+where
+    F: FnOnce(bool) -> Result<()>,
+{
+    with_companion_prepared(source, dest, policy, || Ok(()), operation)
+}
+fn with_companion_prepared<F>(
+    source: &Path,
+    dest: &Path,
+    policy: &SharedPolicy,
+    before_commit: impl FnOnce() -> Result<()>,
+    operation: F,
+) -> Result<()>
 where
     F: FnOnce(bool) -> Result<()>,
 {
@@ -336,12 +418,24 @@ where
             unchanged_companion(old) && crate::crop::source_identity(source)? == source_image,
             "Zdroj nebo soubor úprav se změnil"
         );
-        tmp.persist_noclobber(&new_path).map_err(|e| e.error)?;
-        Some(read_companion(&new_path)?.context("Nelze ověřit vytvořený soubor úprav")?)
+        Some(tmp)
     } else {
         None
     };
-    let result = operation(old.is_some());
+    before_commit()?;
+    let mut published = false;
+    let result = authorized_commit(policy, &[source, dest], || {
+        if let Some(tmp) = new {
+            tmp.persist_noclobber(&new_path).map_err(|e| e.error)?;
+            published = true;
+        }
+        operation(old.is_some())
+    });
+    let new = if published {
+        read_companion(&new_path)?
+    } else {
+        None
+    };
     match result {
         Ok(()) => {
             // If an external process has changed either side, retain both copies.
@@ -349,7 +443,10 @@ where
                 && unchanged_companion(old)
                 && unchanged_companion(new)
             {
-                let _ = fs::remove_file(&old.path);
+                let _ = authorized_commit(policy, &[source, dest], || {
+                    fs::remove_file(&old.path)?;
+                    Ok(())
+                });
             }
             Ok(())
         }
@@ -366,11 +463,25 @@ where
                 && let Some(new) = &new
                 && unchanged_companion(new)
             {
-                let _ = fs::remove_file(&new.path);
+                // This removes only the verified artifact we just created; cleanup
+                // must remain possible after Lock to avoid leaving a sidecar behind.
+                let _ = authorized_commit(policy, &[], || {
+                    fs::remove_file(&new.path)?;
+                    Ok(())
+                });
             }
             Err(e)
         }
     }
+}
+
+#[cfg(test)]
+fn with_companion<F: FnOnce(bool) -> Result<()>>(
+    source: &Path,
+    dest: &Path,
+    operation: F,
+) -> Result<()> {
+    with_companion_authorized(source, dest, &unrestricted(), operation)
 }
 
 // Unlike std::fs::rename, this operation cannot replace an existing target,
@@ -406,6 +517,101 @@ pub fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lock_before_commit_preserves_image_and_sidecar() {
+        use std::sync::{Arc, Barrier};
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("a.png");
+        let bytes = fixture(&src);
+        let dest = d.path().join("b.png");
+        let policy = Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+            folders: vec![d.path().to_owned()],
+            unlocked: true,
+        }));
+        let ready = Arc::new(Barrier::new(2));
+        let resume = Arc::new(Barrier::new(2));
+        let (p, r, go, source, target) = (
+            policy.clone(),
+            ready.clone(),
+            resume.clone(),
+            src.clone(),
+            dest.clone(),
+        );
+        let worker = std::thread::spawn(move || {
+            with_companion_prepared(
+                &source,
+                &target,
+                &p,
+                || {
+                    r.wait();
+                    go.wait();
+                    Ok(())
+                },
+                |_| {
+                    rename_no_replace(&source, &target)?;
+                    Ok(())
+                },
+            )
+        });
+        ready.wait();
+        policy.write().unwrap().unlocked = false;
+        resume.wait();
+        assert!(worker.join().unwrap().is_err());
+        assert_eq!(fs::read(&src).unwrap(), b"original photo bytes");
+        assert_eq!(fs::read(companion_path(&src).unwrap()).unwrap(), bytes);
+        assert!(!dest.exists());
+        assert!(!companion_path(&dest).unwrap().exists());
+        policy.write().unwrap().unlocked = true;
+        assert_eq!(
+            rename_photo_authorized(&src, "b.png", &policy).unwrap(),
+            dest
+        );
+    }
+
+    #[test]
+    fn lock_before_staged_copy_publication_keeps_source() {
+        use std::sync::{Arc, Barrier};
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("a.png");
+        let bytes = fixture(&src);
+        let dest = d.path().join("b.png");
+        let policy = Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+            folders: vec![d.path().to_owned()],
+            unlocked: true,
+        }));
+        let ready = Arc::new(Barrier::new(2));
+        let resume = Arc::new(Barrier::new(2));
+        let (p, r, go, source, target) = (
+            policy.clone(),
+            ready.clone(),
+            resume.clone(),
+            src.clone(),
+            dest.clone(),
+        );
+        let worker = std::thread::spawn(move || {
+            let meta = fs::metadata(&source).unwrap();
+            let folder = target.parent().unwrap();
+            move_photo_copy(&source, &target, folder, &meta, &p, || {
+                r.wait();
+                go.wait();
+            })
+        });
+        ready.wait();
+        policy.write().unwrap().unlocked = false;
+        resume.wait();
+        assert!(worker.join().unwrap().is_err());
+        assert_eq!(fs::read(&src).unwrap(), b"original photo bytes");
+        assert_eq!(fs::read(companion_path(&src).unwrap()).unwrap(), bytes);
+        assert!(!dest.exists());
+        assert!(!companion_path(&dest).unwrap().exists());
+        policy.write().unwrap().unlocked = true;
+        let meta = fs::metadata(&src).unwrap();
+        move_photo_copy(&src, &dest, d.path(), &meta, &policy, || {}).unwrap();
+        assert!(!src.exists());
+        assert_eq!(fs::read(&dest).unwrap(), b"original photo bytes");
+        assert_eq!(fs::read(companion_path(&dest).unwrap()).unwrap(), bytes);
+    }
+
     #[test]
     fn kernel_rename_refuses_to_replace_even_without_precheck() {
         let d = tempfile::tempdir().unwrap();

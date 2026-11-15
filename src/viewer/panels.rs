@@ -861,11 +861,12 @@ impl Viewer {
                             let ctx = ctx.clone();
                             self.busy = true;
                             let token = self.operation_generation;
+                            let policy = self.policy.clone();
                             std::thread::spawn(move || {
                                 let _ = send.send(Event::Moved(
                                     token,
                                     p.clone(),
-                                    crate::files::rename_photo(&p, &name)
+                                    crate::files::rename_photo_authorized(&p, &name, &policy)
                                         .map_err(|e| e.to_string()),
                                 ));
                                 ctx.request_repaint();
@@ -910,11 +911,12 @@ impl Viewer {
                                 let ctx = ctx.clone();
                                 self.busy = true;
                                 let token = self.operation_generation;
+                                let policy = self.policy.clone();
                                 std::thread::spawn(move || {
                                     let _ = send.send(Event::Moved(
                                         token,
                                         p.clone(),
-                                        crate::files::move_photo(&p, &folder)
+                                        crate::files::move_photo_authorized(&p, &folder, &policy)
                                             .map_err(|e| e.to_string()),
                                     ));
                                     ctx.request_repaint();
