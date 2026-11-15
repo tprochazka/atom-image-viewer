@@ -5036,11 +5036,10 @@ impl eframe::App for Viewer {
         } else {
             None
         };
-        let info_path = info_path.filter(|path| self.allowed(path));
         if self.dialog == Dialog::PhotoInfo {
             self.photo_info
                 .get_or_insert_with(Default::default)
-                .select(info_path, &ctx);
+                .select_authorized(info_path, &ctx, self.policy.clone());
         } else if let Some(loader) = &mut self.photo_info {
             loader.select(None, &ctx);
         }

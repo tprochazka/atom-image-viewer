@@ -9,7 +9,13 @@ pub struct Info {
     pub basic: Vec<(String, String)>,
     pub exif: Result<Vec<(String, String)>, String>,
 }
-type Request = (u64, PathBuf);
+type Policy = std::sync::Arc<std::sync::RwLock<crate::privacy::PrivacySnapshot>>;
+type PolicyIdentity = (bool, Vec<PathBuf>);
+type Request = (
+    u64,
+    PathBuf,
+    Option<(Policy, crate::privacy::PrivacySnapshot)>,
+);
 type Reply = (u64, PathBuf, Result<Info, String>);
 type Read = dyn Fn(&Path) -> Result<Info, String> + Send + Sync;
 
@@ -30,6 +36,7 @@ pub struct Loader {
     rx: mpsc::Receiver<Reply>,
     generation: u64,
     path: Option<PathBuf>,
+    policy_identity: Option<PolicyIdentity>,
     pub result: Option<Result<Info, String>>,
 }
 impl Default for Loader {
@@ -47,6 +54,7 @@ impl Loader {
             rx,
             generation: 0,
             path: None,
+            policy_identity: None,
             result: None,
         }
     }
@@ -72,7 +80,25 @@ impl Loader {
                         }
                         state.pending.take().unwrap()
                     };
-                    let result = reader(&request.1);
+                    let authorized = || {
+                        request.2.as_ref().is_none_or(|(policy, expected)| {
+                            let current = policy.read().ok().map(|p| p.clone());
+                            current.is_some_and(|current| {
+                                policy_identity(&current) == policy_identity(expected)
+                                    && current.allows(&request.1)
+                            })
+                        })
+                    };
+                    let result = if authorized() {
+                        let result = reader(&request.1);
+                        if authorized() {
+                            result
+                        } else {
+                            Err("Informace nejsou dostupné.".into())
+                        }
+                    } else {
+                        Err("Informace nejsou dostupné.".into())
+                    };
                     if replies.send((request.0, request.1, result)).is_err() {
                         break;
                     }
@@ -91,18 +117,42 @@ impl Loader {
         self.path.is_some()
     }
     pub fn select(&mut self, path: Option<PathBuf>, ctx: &egui::Context) {
-        if self.path != path {
+        self.select_inner(path, ctx, None);
+    }
+    pub fn select_authorized(
+        &mut self,
+        path: Option<PathBuf>,
+        ctx: &egui::Context,
+        policy: Policy,
+    ) {
+        let snapshot = policy.read().ok().map(|p| p.clone());
+        if let Some(snapshot) = snapshot {
+            self.select_inner(path, ctx, Some((policy, snapshot)));
+        } else {
+            self.select_inner(None, ctx, None);
+        }
+    }
+    fn select_inner(
+        &mut self,
+        path: Option<PathBuf>,
+        ctx: &egui::Context,
+        policy: Option<(Policy, crate::privacy::PrivacySnapshot)>,
+    ) {
+        let identity = policy
+            .as_ref()
+            .map(|(_, snapshot)| policy_identity(snapshot));
+        if self.path != path || self.policy_identity != identity {
             self.generation = self.generation.wrapping_add(1);
             self.path = path.clone();
+            self.policy_identity = identity;
             self.result = None;
-            // Invalidate queued work in both lanes, including on a privacy lock.
             for lane in self.lanes.iter().flatten() {
                 lane.state.lock().unwrap().pending = None;
             }
             if let Some(path) = path {
                 let generation = self.generation;
                 let lane = self.lane(lane_index(&path), ctx);
-                lane.state.lock().unwrap().pending = Some((generation, path));
+                lane.state.lock().unwrap().pending = Some((generation, path, policy));
                 lane.wake.notify_one();
             }
         }
@@ -120,6 +170,9 @@ impl Drop for Loader {
             lane.wake.notify_one();
         }
     }
+}
+fn policy_identity(snapshot: &crate::privacy::PrivacySnapshot) -> PolicyIdentity {
+    (snapshot.unlocked, snapshot.folders.clone())
 }
 // Purely lexical: even querying a mapped drive's type can stall the UI.
 fn lane_index(path: &Path) -> usize {
@@ -301,5 +354,78 @@ mod tests {
         loader.accept((current, path, Err("private".into())));
         assert!(loader.result.is_none());
         assert!(!loader.has_path());
+    }
+    #[test]
+    fn policy_change_clears_result_and_denied_path_is_never_read() {
+        use std::sync::{
+            Arc, RwLock,
+            atomic::{AtomicUsize, Ordering},
+        };
+        use std::time::Duration;
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("protected.jpg");
+        std::fs::write(&path, b"fixture").unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let path = path.canonicalize().unwrap();
+        let policy = Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+            folders: vec![root],
+            unlocked: true,
+        }));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let reader_calls = calls.clone();
+        let mut loader = Loader::with_reader(Arc::new(move |_| {
+            reader_calls.fetch_add(1, Ordering::SeqCst);
+            Err("read".into())
+        }));
+        let ctx = egui::Context::default();
+        loader.select_authorized(Some(path.clone()), &ctx, policy.clone());
+        let reply = loader.rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        loader.accept(reply);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(loader.result.is_some());
+        policy.write().unwrap().unlocked = false;
+        loader.select_authorized(Some(path), &ctx, policy);
+        assert!(
+            loader.result.is_none(),
+            "changed policy clears old data immediately"
+        );
+        let denied = loader.rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        loader.accept(denied);
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "denied file must not be read"
+        );
+        assert!(matches!(&loader.result, Some(Err(text)) if text == "Informace nejsou dostupné."));
+    }
+    #[test]
+    fn policy_change_during_read_discards_sensitive_result() {
+        use std::sync::{Arc, Mutex, RwLock};
+        use std::time::Duration;
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("secret.jpg");
+        std::fs::write(&path, b"fixture").unwrap();
+        let policy = Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+            folders: vec![temp.path().canonicalize().unwrap()],
+            unlocked: true,
+        }));
+        let (started, running) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let released = Mutex::new(released);
+        let mut loader = Loader::with_reader(Arc::new(move |_| {
+            started.send(()).unwrap();
+            released.lock().unwrap().recv().unwrap();
+            Ok(Info {
+                basic: vec![("secret".into(), "sensitive".into())],
+                exif: Ok(vec![]),
+            })
+        }));
+        let ctx = egui::Context::default();
+        loader.select_authorized(Some(path), &ctx, policy.clone());
+        running.recv_timeout(Duration::from_secs(2)).unwrap();
+        policy.write().unwrap().unlocked = false;
+        release.send(()).unwrap();
+        let reply = loader.rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(matches!(&reply.2, Err(text) if text == "Informace nejsou dostupné."));
     }
 }
