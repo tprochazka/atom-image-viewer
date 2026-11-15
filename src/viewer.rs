@@ -277,6 +277,7 @@ enum CropCompletion {
     Cancelled,
 }
 enum Event {
+    PrivateFolderValidated(u64, u64, usize, String, Result<PathBuf, String>),
     CropHints(u64, crate::crop_edges::Hints),
     CropFinished(u64, Result<CropCompletion, String>),
     OpenWithListed(PathBuf, Result<Vec<crate::open_with::Handler>, String>),
@@ -477,6 +478,7 @@ struct Viewer {
     dock_rect: Option<egui::Rect>,
     settings_warning: bool,
     settings_path: PathBuf,
+    settings_writer: crate::settings_writer::Writer,
     renderer_info: String,
     unlocked: bool,
     policy: Arc<RwLock<privacy::PrivacySnapshot>>,
@@ -556,6 +558,7 @@ struct Viewer {
     pin: String,
     pin_confirm: String,
     new_private: String,
+    private_validation_lanes: std::collections::HashSet<usize>,
     browse_generation: u64,
     operation_generation: u64,
     browse_path: Option<PathBuf>,
@@ -699,6 +702,7 @@ impl Viewer {
             config,
             theme,
             settings_path,
+            settings_writer: crate::settings_writer::Writer::default(),
             renderer_info,
             unlocked: false,
             policy,
@@ -781,6 +785,7 @@ impl Viewer {
             pin: String::new(),
             pin_confirm: String::new(),
             new_private: String::new(),
+            private_validation_lanes: std::collections::HashSet::new(),
             browse_generation: 0,
             operation_generation: 0,
             browse_path: None,
@@ -833,6 +838,42 @@ impl Viewer {
             }
         }
         app
+    }
+    pub(super) fn sync_unlocked_privacy_policy(&mut self) {
+        let changed = self
+            .policy
+            .read()
+            .is_ok_and(|p| !p.unlocked || p.folders != self.config.privacy.protected_folders);
+        if changed {
+            *self.policy.write().unwrap() = privacy::snapshot(&self.config.privacy, true);
+        }
+    }
+    pub(super) fn validate_private_directory(&mut self) {
+        self.validate_private_directory_with(self.new_private.clone(), |path| {
+            privacy::validate_directory(&path).map_err(|error| error.to_string())
+        });
+    }
+    fn validate_private_directory_with(
+        &mut self,
+        input: String,
+        validate: impl FnOnce(PathBuf) -> Result<PathBuf, String> + Send + 'static,
+    ) {
+        let path = PathBuf::from(input.trim());
+        let lane = crate::thumbnails::path_lane(&path);
+        if !self.private_validation_lanes.insert(lane) {
+            return;
+        }
+        let token = self.operation_generation;
+        let epoch = self.policy.read().map_or(0, |p| p.epoch);
+        let send = self.send.clone();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let result = validate(path);
+            let _ = send.send(Event::PrivateFolderValidated(
+                token, epoch, lane, input, result,
+            ));
+            ctx.request_repaint();
+        });
     }
     fn allowed(&self, p: &std::path::Path) -> bool {
         if self
@@ -1822,9 +1863,11 @@ impl Viewer {
         });
     }
     fn save(&mut self) {
-        if let Err(e) = self.config.save_to(&self.settings_path) {
-            self.status = format!("Nastavení nelze uložit: {e}");
-        }
+        self.settings_writer.queue(
+            self.config.clone(),
+            self.settings_path.clone(),
+            self.ctx.clone(),
+        );
     }
     fn command(&mut self, c: Command) {
         // Favorites replaces an in-memory path list and does not mutate a catalog.
@@ -3084,6 +3127,11 @@ impl Viewer {
         });
     }
     fn drain(&mut self) {
+        while let Some(result) = self.settings_writer.poll() {
+            if let Err(error) = result {
+                self.status = format!("Nastavení nelze uložit: {error}");
+            }
+        }
         use crate::deletion::Event as DeleteEvent;
         while let Ok(event) = self.deletion.rx.try_recv() {
             match event {
@@ -3373,6 +3421,30 @@ impl Viewer {
                         Ok(Some(_)) => self.status = "Složka je zamčená nebo nedostupná".into(),
                         Ok(None) => {}
                         Err(e) => self.status = e,
+                    }
+                }
+                Event::PrivateFolderValidated(token, epoch, lane, input, result) => {
+                    self.private_validation_lanes.remove(&lane);
+                    if token == self.operation_generation
+                        && self.unlocked
+                        && self
+                            .policy
+                            .read()
+                            .is_ok_and(|p| p.unlocked && p.epoch == epoch)
+                    {
+                        match result {
+                            Ok(path) => {
+                                if !self.config.privacy.protected_folders.contains(&path) {
+                                    self.config.privacy.protected_folders.push(path);
+                                    self.sync_unlocked_privacy_policy();
+                                    self.save();
+                                }
+                                if self.new_private == input {
+                                    self.new_private.clear();
+                                }
+                            }
+                            Err(error) => self.status = error,
+                        }
                     }
                 }
                 Event::Moved(token, old, r) => {
@@ -5205,7 +5277,13 @@ impl Drop for Viewer {
             }
         }
         self.library.shutdown();
-        let _ = self.config.save_to(&self.settings_path);
+        self.save();
+        self.settings_writer.flush();
+        while let Some(result) = self.settings_writer.poll() {
+            if let Err(error) = result {
+                eprintln!("Nastavení nelze uložit: {error}");
+            }
+        }
     }
 }
 
@@ -7070,6 +7148,7 @@ mod tests {
         );
         press(&mut app, egui::Key::F10, egui::Modifiers::NONE);
         assert!(app.config.fullscreen);
+        app.settings_writer.flush();
         assert!(temp.path().join("settings.json").exists());
         app.config.shortcuts.insert(
             Action::Fullscreen,
@@ -8302,6 +8381,7 @@ mod tests {
             eframe::App::ui(&mut app, ui, &mut native)
         });
         out.textures_delta.clear();
+        app.settings_writer.flush();
         let saved: Settings =
             serde_json::from_slice(&std::fs::read(temp.path().join("settings.json")).unwrap())
                 .unwrap();
@@ -8393,5 +8473,58 @@ mod tests {
             false,
             false
         ));
+    }
+    #[test]
+    fn private_directory_validation_is_background_and_stale_result_is_ignored() {
+        let (_temp, mut app, _, _) = quality_fixture();
+        app.unlocked = true;
+        app.sync_unlocked_privacy_policy();
+        let (started, wait_started) = std::sync::mpsc::channel();
+        let (release, wait_release) = std::sync::mpsc::channel();
+        app.validate_private_directory_with("C:\\pending".into(), move |path| {
+            started.send(()).unwrap();
+            wait_release.recv().unwrap();
+            Ok(path)
+        });
+        wait_started.recv_timeout(Duration::from_secs(2)).unwrap();
+        app.lock();
+        release.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !app.private_validation_lanes.is_empty() && Instant::now() < deadline {
+            app.drain();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(app.private_validation_lanes.is_empty());
+        assert!(app.config.privacy.protected_folders.is_empty());
+    }
+    #[test]
+    fn unchanged_privacy_settings_frames_keep_epoch_and_media_proof() {
+        let (temp, mut app, _, _) = quality_fixture();
+        app.config.privacy.pin_hash = Some("fixture".into());
+        app.unlocked = true;
+        app.sync_unlocked_privacy_policy();
+        let before = app.policy.read().unwrap().epoch;
+        let path = temp.path().join("photo.jpg");
+        let proof = privacy::authorize_worker(&app.policy, &path).unwrap();
+        app.dialog = Dialog::Settings;
+        let ctx = app.ctx.clone();
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique("settings-category"), 3usize));
+        for _ in 0..3 {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 900.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    app.side_panel(ui.ctx());
+                },
+            );
+            out.textures_delta.clear();
+        }
+        assert_eq!(app.policy.read().unwrap().epoch, before);
+        assert!(privacy::accept_authorized(&app.policy, &proof, &path));
     }
 }

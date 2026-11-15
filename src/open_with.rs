@@ -23,6 +23,35 @@ fn authorized_commit<T>(
     commit()
 }
 
+#[cfg(test)]
+#[test]
+fn committed_shell_launch_does_not_hold_policy_lock_while_external_app_waits() {
+    let policy = std::sync::Arc::new(std::sync::RwLock::new(crate::privacy::snapshot(
+        &crate::privacy::PrivacyConfig::default(),
+        true,
+    )));
+    let (entered, wait_entered) = std::sync::mpsc::channel();
+    let (release, wait_release) = std::sync::mpsc::channel();
+    let copy = policy.clone();
+    let worker = std::thread::spawn(move || {
+        authorized_commit(&copy, Path::new("photo.jpg"), || {
+            entered.send(()).unwrap();
+            wait_release.recv().unwrap();
+            Ok(())
+        })
+    });
+    wait_entered
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap();
+    let lock_was_free = policy.try_write().map(|mut p| p.unlocked = false).is_ok();
+    release.send(()).unwrap();
+    assert!(worker.join().unwrap().is_ok());
+    assert!(
+        lock_was_free,
+        "third-party invocation must not block Lock UI"
+    );
+}
+
 #[derive(Clone)]
 pub struct Handler {
     pub id: String,

@@ -117,13 +117,14 @@ fn run(shared: Arc<(Mutex<State>, Condvar)>, save: Arc<Save>) {
                 None => return,
             }
         };
-        let result = serde_json::to_vec(&pending.settings)
+        let result = serde_json::to_vec_pretty(&pending.settings)
             .map_err(|error| error.to_string())
             .and_then(|bytes| {
-                if last_written
-                    .as_ref()
-                    .is_some_and(|(path, old)| *path == pending.path && *old == bytes)
-                {
+                if last_written.as_ref().is_some_and(|(path, old)| {
+                    *path == pending.path
+                        && *old == bytes
+                        && std::fs::read(path).is_ok_and(|current| current == bytes)
+                }) {
                     return Ok(());
                 }
                 save(&pending.settings, &pending.path)?;
@@ -273,5 +274,24 @@ mod tests {
         let actual: Settings = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         assert_eq!(actual.favorites, settings.favorites);
         assert_eq!(actual.grid_thumbnail_scale, settings.grid_thumbnail_scale);
+    }
+    #[test]
+    fn unchanged_snapshot_repairs_a_missing_settings_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("settings.json");
+        let settings = snapshot(1.5);
+        let ctx = eframe::egui::Context::default();
+        let mut writer = Writer::default();
+        writer.queue(settings.clone(), path.clone(), ctx.clone());
+        writer.flush();
+        std::fs::remove_file(&path).unwrap();
+        writer.queue(settings, path.clone(), ctx);
+        writer.flush();
+        assert_eq!(
+            serde_json::from_slice::<Settings>(&std::fs::read(path).unwrap())
+                .unwrap()
+                .ui_zoom,
+            1.5
+        );
     }
 }

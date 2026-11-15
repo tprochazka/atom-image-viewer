@@ -1711,21 +1711,21 @@ impl Viewer {
                             .hint_text("Úplná cesta ke složce"),
                     );
                     panel_focus_item(ui, &private_path, true);
-                    let add_private = ui.button("Přidat chráněnou složku");
+                    let lane = crate::thumbnails::path_lane(Path::new(self.new_private.trim()));
+                    let pending = self.private_validation_lanes.contains(&lane);
+                    let add_private = ui.add_enabled(
+                        !pending && !self.new_private.trim().is_empty(),
+                        egui::Button::new("Přidat chráněnou složku"),
+                    );
                     panel_focus_item(ui, &add_private, false);
                     if add_private.clicked() {
-                        match privacy::validate_directory(std::path::Path::new(&self.new_private)) {
-                            Ok(p) => {
-                                if !self.config.privacy.protected_folders.contains(&p) {
-                                    self.config.privacy.protected_folders.push(p);
-                                }
-                                self.new_private.clear();
-                                self.save();
-                            }
-                            Err(e) => self.status = e.to_string(),
-                        };
+                        self.validate_private_directory();
                     }
-                    *self.policy.write().unwrap() = privacy::snapshot(&self.config.privacy, true);
+                    if pending {
+                        ui.spinner();
+                        ui.label("Ověřování složky…");
+                    }
+                    self.sync_unlocked_privacy_policy();
                     let keys = shortcuts::bindings(&self.config.shortcuts, &Action::Lock)
                         .iter()
                         .map(Binding::display)
