@@ -165,6 +165,26 @@ pub(super) fn route_panel_keys(ctx: &egui::Context, dialog: Dialog) -> bool {
     false
 }
 
+pub(super) fn has_focus(ctx: &egui::Context, dialog: Dialog) -> bool {
+    if !matches!(dialog, Dialog::Settings | Dialog::Slideshow) {
+        return false;
+    }
+    let Some(focused) = ctx.memory(|m| m.focused()) else {
+        return false;
+    };
+    ctx.data(|d| {
+        d.get_temp::<PanelFocusGroups>(panel_focus_id())
+            .is_some_and(|groups| {
+                groups.settings == (dialog == Dialog::Settings)
+                    && groups
+                        .groups
+                        .iter()
+                        .flatten()
+                        .any(|item| item.id == focused)
+            })
+    })
+}
+
 #[derive(Clone)]
 struct ShortcutCapture {
     action: Action,
@@ -1366,18 +1386,26 @@ impl Viewer {
                 ui.heading("Vykreslování");
                 let old_renderer = self.config.renderer;
                 ui.label("Renderer");
-                let renderer = egui::ComboBox::from_id_salt("renderer-preference")
-                    .width(ui.available_width())
-                    .selected_text(old_renderer.label())
-                    .show_ui(ui, |ui| {
+                let renderer = crate::menu_navigation::combo(
+                    ui,
+                    "renderer-preference",
+                    egui::ComboBox::from_id_salt("renderer-preference")
+                        .width(ui.available_width())
+                        .selected_text(old_renderer.label()),
+                    |ui, menu| {
                         for value in [
                             crate::settings::RendererPreference::Auto,
                             crate::settings::RendererPreference::OpenGL,
                             crate::settings::RendererPreference::DirectX12,
                         ] {
-                            ui.selectable_value(&mut self.config.renderer, value, value.label());
+                            menu.item(ui.selectable_value(
+                                &mut self.config.renderer,
+                                value,
+                                value.label(),
+                            ));
                         }
-                    });
+                    },
+                );
                 panel_focus_item(ui, &renderer.response, false);
                 if self.config.renderer != old_renderer {
                     self.save();
@@ -1461,18 +1489,22 @@ impl Viewer {
                 ui.add_enabled_ui(!self.config.reduce_motion, |ui| {
                     ui.label("Při přepínání fotografií:");
                     let old = self.config.transition_style;
-                    let transition = egui::ComboBox::from_id_salt("transition-style")
-                        .width(ui.available_width())
-                        .selected_text(old.label())
-                        .show_ui(ui, |ui| {
+                    let transition = crate::menu_navigation::combo(
+                        ui,
+                        "transition-style",
+                        egui::ComboBox::from_id_salt("transition-style")
+                            .width(ui.available_width())
+                            .selected_text(old.label()),
+                        |ui, menu| {
                             for style in TransitionStyle::ALL {
-                                ui.selectable_value(
+                                menu.item(ui.selectable_value(
                                     &mut self.config.transition_style,
                                     style,
                                     style.label(),
-                                );
+                                ));
                             }
-                        });
+                        },
+                    );
                     panel_focus_item(ui, &transition.response, false);
                     motion_changed |= old != self.config.transition_style;
                     self.config.transition_ms = self.config.transition_ms.clamp(100, 1000);
@@ -2216,23 +2248,23 @@ impl Viewer {
                         let full_path = display_path(&source.root);
                         let title_width = (ui.available_width() - 32.0 - ui.spacing().item_spacing.x).max(1.0);
                         source_title(ui, &full_path, title_width, header_height);
-                        let (menu_response, _) = egui::containers::menu::MenuButton::from_button(
-                            egui::Button::new("").min_size(egui::vec2(32.0, header_height))
-                                .wrap_mode(egui::TextWrapMode::Extend),
-                        ).ui(ui, |ui| {
-                            if source.order == SlideshowOrder::Random && ui.button("Zamíchat").clicked() {
+                        let menu_response = ui.add(egui::Button::new("").min_size(egui::vec2(32.0, header_height)).wrap_mode(egui::TextWrapMode::Extend));
+                        #[cfg(test)]
+                        ui.ctx().data_mut(|data| data.insert_temp(egui::Id::unique(("test-source-menu", i)), menu_response.id));
+                        crate::menu_navigation::popup(&menu_response, None, |ui, menu| {
+                            if source.order == SlideshowOrder::Random && menu.item(ui.button("Zamíchat")).clicked() {
                                 orders.push((source.clone(), true));
                                 ui.close();
                             }
-                            if ui.button("Od začátku").on_hover_text("Vynuluje uloženou pozici této složky bez změny pořadí. Příští výběr začne první položkou; právě otevřený samostatný index zobrazí první fotku hned.").clicked() {
+                            if menu.item(ui.button("Od začátku")).on_hover_text("Vynuluje uloženou pozici této složky bez změny pořadí. Příští výběr začne první položkou; právě otevřený samostatný index zobrazí první fotku hned.").clicked() {
                                 reset = Some(source.root.clone());
                                 ui.close();
                             }
-                            if ui.button("Přeskenovat složku").on_hover_text("Pozastaví současnou prezentaci a otevře tuto složku").clicked() {
+                            if menu.item(ui.button("Přeskenovat složku")).on_hover_text("Pozastaví současnou prezentaci a otevře tuto složku").clicked() {
                                 rescan = Some(source.root.clone());
                                 ui.close();
                             }
-                            if ui.button("Odebrat").clicked() {
+                            if menu.item(ui.button("Odebrat")).clicked() {
                                 remove = Some(i);
                                 ui.close();
                             }
@@ -2269,8 +2301,8 @@ impl Viewer {
                         let previous = (source.order, source.descending);
                         ui.spacing_mut().interact_size.y=32.0;
                         ui.label("Řazení:");
-                        let order = egui::ComboBox::from_id_salt(("source_order", i)).selected_text(source.order.label()).show_ui(ui, |ui| {
-                            for order in SlideshowOrder::ALL { ui.selectable_value(&mut source.order, order, order.label()); }
+                        let order = crate::menu_navigation::combo(ui, ("source_order", i), egui::ComboBox::from_id_salt(("source_order", i)).selected_text(source.order.label()), |ui, menu| {
+                            for order in SlideshowOrder::ALL { menu.item(ui.selectable_value(&mut source.order, order, order.label())); }
                         });
                         panel_focus_item(ui, &order.response, false);
                         let can_descend = !matches!(source.order, SlideshowOrder::Stored | SlideshowOrder::Random | SlideshowOrder::Favorites);
@@ -2601,6 +2633,105 @@ fn source_direction_button(ui: &mut egui::Ui, descending: bool) -> egui::Respons
 #[cfg(test)]
 mod panel_geometry_tests {
     use super::*;
+
+    #[test]
+    fn slideshow_source_menu_keyboard_navigation_does_not_activate_on_focus() {
+        fn frame(app: &mut Viewer, ctx: &egui::Context, key: Option<egui::Key>) {
+            let events = key
+                .into_iter()
+                .flat_map(|key| {
+                    [true, false].map(|pressed| egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    })
+                })
+                .collect();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1200.0, 1000.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    app.keyboard(ui.ctx());
+                    app.side_panel(ui.ctx());
+                },
+            );
+            output.textures_delta.clear();
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let config = Settings {
+            slideshow_sources: vec![SlideshowSource {
+                root: temp.path().join("source"),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
+        let media = media::Worker::start(policy.clone());
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            String::new(),
+            None,
+            false,
+            config,
+            policy,
+            media,
+            temp.path().join("settings.json"),
+        );
+        app.dialog = Dialog::Slideshow;
+        frame(&mut app, &ctx, None);
+        frame(&mut app, &ctx, None);
+        let anchor = ctx
+            .data(|d| d.get_temp::<egui::Id>(egui::Id::unique(("test-source-menu", 0usize))))
+            .unwrap();
+        ctx.memory_mut(|m| m.request_focus(anchor));
+        frame(&mut app, &ctx, None);
+        frame(&mut app, &ctx, Some(egui::Key::Enter));
+        frame(&mut app, &ctx, None);
+        let first = ctx.memory(|m| m.focused()).unwrap();
+        assert_ne!(first, anchor);
+        frame(&mut app, &ctx, Some(egui::Key::ArrowDown));
+        assert_ne!(ctx.memory(|m| m.focused()), Some(first));
+        frame(&mut app, &ctx, Some(egui::Key::ArrowUp));
+        assert_eq!(ctx.memory(|m| m.focused()), Some(first));
+        assert_eq!(app.config.slideshow_sources.len(), 1);
+        frame(&mut app, &ctx, Some(egui::Key::Escape));
+        frame(&mut app, &ctx, None);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(anchor));
+        assert!(app.dialog == Dialog::Slideshow);
+        for key in [egui::Key::ArrowLeft, egui::Key::ArrowRight] {
+            ctx.memory_mut(|m| m.request_focus(anchor));
+            frame(&mut app, &ctx, None);
+            frame(&mut app, &ctx, Some(egui::Key::Enter));
+            frame(&mut app, &ctx, None);
+            frame(&mut app, &ctx, Some(key));
+            frame(&mut app, &ctx, None);
+            assert!(!egui::Popup::is_any_open(&ctx));
+            assert!(app.dialog == Dialog::Slideshow && !app.playing);
+            assert_eq!(app.config.slideshow_sources.len(), 1);
+        }
+        ctx.memory_mut(|m| m.request_focus(anchor));
+        frame(&mut app, &ctx, None);
+        // Name order exposes Reset, Rescan, Remove. Only explicit confirmation removes.
+        frame(&mut app, &ctx, Some(egui::Key::Space));
+        frame(&mut app, &ctx, None);
+        assert!(egui::Popup::is_any_open(&ctx) && !app.playing);
+        frame(&mut app, &ctx, Some(egui::Key::ArrowDown));
+        frame(&mut app, &ctx, Some(egui::Key::ArrowDown));
+        assert_eq!(app.config.slideshow_sources.len(), 1);
+        frame(&mut app, &ctx, Some(egui::Key::Enter));
+        assert!(app.config.slideshow_sources.is_empty());
+        assert!(app.dialog == Dialog::Slideshow);
+    }
 
     #[test]
     fn panel_regions_route_real_keys_and_preserve_editing_arrows() {

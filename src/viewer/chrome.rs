@@ -602,12 +602,6 @@ fn fullscreen_header_width(ctx: &egui::Context, rect: egui::Rect) -> f32 {
     measured.min((rect.width() - 24.0).max(0.0))
 }
 
-#[derive(Clone, Copy)]
-struct OverflowMenuFocus {
-    opened_pass: u64,
-    awaiting_first_item: bool,
-}
-
 pub(super) fn header_has_focus(ctx: &egui::Context) -> bool {
     let Some(focused) = ctx.memory(|memory| memory.focused()) else {
         return false;
@@ -739,8 +733,8 @@ impl Viewer {
                     self.acknowledge_controls_hint();
                 }
                 if !self.config.auto_reveal_panels {
-                    response.context_menu(|ui| {
-                        if ui.button("Skrýt").clicked() {
+                    crate::menu_navigation::context_menu(&response, |ui, menu| {
+                        if menu.item(ui.button("Skrýt")).clicked() {
                             self.config.show_controls_button = false;
                             self.save();
                             ui.close();
@@ -1117,197 +1111,98 @@ impl Viewer {
                                         if settings_button.clicked() {
                                             self.dialog = Dialog::Settings;
                                         }
-                                        // Handle horizontal exits before Popup::show, which
-                                        // otherwise schedules its own focus move for Left.
-                                        let popup_key = egui::Id::unique("overflow-menu-popup-id");
-                                        let previous_popup =
-                                            ctx.data(|data| data.get_temp::<egui::Id>(popup_key));
-                                        let restore_on_escape =
-                                            previous_popup.is_some_and(|popup| {
-                                                egui::Popup::is_id_open(ctx, popup)
-                                            }) && ctx.input(|input| {
-                                                input.key_pressed(egui::Key::Escape)
-                                            });
-                                        if let Some(popup) = previous_popup
-                                            && egui::Popup::is_id_open(ctx, popup)
-                                        {
-                                            let direction = ctx.input_mut(|input| {
-                                                if input.consume_key(
-                                                    egui::Modifiers::NONE,
-                                                    egui::Key::ArrowLeft,
-                                                ) {
-                                                    -1
-                                                } else if input.consume_key(
-                                                    egui::Modifiers::NONE,
-                                                    egui::Key::ArrowRight,
-                                                ) {
-                                                    1
-                                                } else {
-                                                    0
+                                        let overflow_response = ui.button("•••");
+                                        crate::menu_navigation::popup(
+                                            &overflow_response,
+                                            Some([
+                                                header_buttons.last().unwrap().id,
+                                                header_buttons[0].id,
+                                            ]),
+                                            |ui, menu| {
+                                                let first = menu.item(ui.button(shortcut_hint(
+                                                    ui.ctx(),
+                                                    "Otevřít obrázek…",
+                                                    crate::shortcuts::Action::OpenImage,
+                                                )));
+                                                if first.clicked() {
+                                                    self.pick(false, false);
+                                                    ui.close();
                                                 }
-                                            });
-                                            if direction != 0 && !header_buttons.is_empty() {
-                                                egui::Popup::close_id(ctx, popup);
-                                                let target = if direction < 0 {
-                                                    header_buttons.last().unwrap()
-                                                } else {
-                                                    &header_buttons[0]
-                                                };
-                                                target.request_focus();
-                                                self.ui_keyboard_focus = true;
-                                                ctx.memory_mut(|memory| {
-                                                    memory.move_focus(egui::FocusDirection::None)
-                                                });
-                                                target.scroll_to_me(Some(egui::Align::Center));
-                                                ctx.data_mut(|data| {
-                                                    data.remove::<OverflowMenuFocus>(
-                                                        egui::Id::unique(
-                                                            "overflow-menu-keyboard-focus",
-                                                        ),
-                                                    )
-                                                });
-                                            }
-                                        }
-                                        let overflow_button = ui.menu_button("•••", |ui| {
-                                            let first = ui.button(shortcut_hint(
-                                                ui.ctx(),
-                                                "Otevřít obrázek…",
-                                                crate::shortcuts::Action::OpenImage,
-                                            ));
-                                            if first.clicked() {
-                                                self.pick(false, false);
-                                                ui.close();
-                                            }
-                                            if ui
-                                                .button(shortcut_hint(
-                                                    ui.ctx(),
-                                                    "Otevřít složku…",
-                                                    crate::shortcuts::Action::OpenFolder,
-                                                ))
-                                                .clicked()
-                                            {
-                                                self.pick(true, false);
-                                                ui.close();
-                                            }
-                                            ui.separator();
-                                            let settings_item = ui.button(shortcut_hint(
-                                                ui.ctx(),
-                                                "Nastavení",
-                                                crate::shortcuts::Action::Settings,
-                                            ));
-                                            #[cfg(test)]
-                                            ctx.data_mut(|data| {
-                                                data.insert_temp(
-                                                    egui::Id::unique("test-overflow-settings-item"),
-                                                    settings_item.id,
-                                                )
-                                            });
-                                            if settings_item.clicked() {
-                                                self.dialog = Dialog::Settings;
-                                                ui.close();
-                                            }
-                                            if ui
-                                                .button(shortcut_hint(
-                                                    ui.ctx(),
-                                                    "Ovládání",
-                                                    crate::shortcuts::Action::Help,
-                                                ))
-                                                .clicked()
-                                            {
-                                                self.dialog = Dialog::Help;
-                                                ui.close();
-                                            }
-                                            if ui
-                                                .button(if self.unlocked {
-                                                    shortcut_hint(
+                                                if menu
+                                                    .item(ui.button(shortcut_hint(
                                                         ui.ctx(),
-                                                        "Zamknout",
-                                                        crate::shortcuts::Action::Lock,
-                                                    )
-                                                } else {
-                                                    "Odemknout…".to_owned()
-                                                })
-                                                .clicked()
-                                            {
-                                                if self.unlocked {
-                                                    self.lock();
-                                                } else {
-                                                    self.dialog = Dialog::Unlock;
-                                                }
-                                                ui.close();
-                                            }
-                                            if ui
-                                                .button(shortcut_hint(
-                                                    ui.ctx(),
-                                                    "Skrýt ovládání",
-                                                    crate::shortcuts::Action::Overlay,
-                                                ))
-                                                .clicked()
-                                            {
-                                                self.overlay = false;
-                                                ui.close();
-                                            }
-                                            (first, ui.is_sizing_pass())
-                                        });
-                                        let state_id =
-                                            egui::Id::unique("overflow-menu-keyboard-focus");
-                                        let popup_id =
-                                            egui::Popup::menu(&overflow_button.response).get_id();
-                                        ctx.data_mut(|data| data.insert_temp(popup_key, popup_id));
-                                        let open = egui::Popup::is_id_open(ctx, popup_id);
-                                        if restore_on_escape && !open {
-                                            overflow_button.response.request_focus();
-                                            ctx.memory_mut(|memory| {
-                                                memory.move_focus(egui::FocusDirection::None)
-                                            });
-                                            self.ui_keyboard_focus = true;
-                                        }
-                                        if open
-                                            && overflow_button.response.clicked()
-                                            && !overflow_button
-                                                .response
-                                                .clicked_by(egui::PointerButton::Primary)
-                                            && overflow_button.response.has_focus()
-                                        {
-                                            let opened_pass = ctx.cumulative_pass_nr();
-                                            ctx.data_mut(|data| {
-                                                data.insert_temp(
-                                                    state_id,
-                                                    OverflowMenuFocus {
-                                                        opened_pass,
-                                                        awaiting_first_item: true,
-                                                    },
-                                                )
-                                            });
-                                            ctx.request_repaint();
-                                        } else if let Some(mut state) = ctx.data(|data| {
-                                            data.get_temp::<OverflowMenuFocus>(state_id)
-                                        }) {
-                                            if !open {
-                                                ctx.data_mut(|data| {
-                                                    data.remove::<OverflowMenuFocus>(state_id)
-                                                });
-                                            } else if state.awaiting_first_item
-                                                && ctx.cumulative_pass_nr() > state.opened_pass
-                                            {
-                                                if let Some((first, false)) = &overflow_button.inner
-                                                    && first.enabled()
+                                                        "Otevřít složku…",
+                                                        crate::shortcuts::Action::OpenFolder,
+                                                    )))
+                                                    .clicked()
                                                 {
-                                                    first.request_focus();
-                                                    ctx.memory_mut(|memory| {
-                                                        memory
-                                                            .move_focus(egui::FocusDirection::None)
-                                                    });
-                                                    state.awaiting_first_item = false;
-                                                    ctx.data_mut(|data| {
-                                                        data.insert_temp(state_id, state)
-                                                    });
-                                                } else {
-                                                    ctx.request_repaint();
+                                                    self.pick(true, false);
+                                                    ui.close();
                                                 }
-                                            }
-                                        }
-                                        header_buttons.push(overflow_button.response);
+                                                ui.separator();
+                                                let settings_item =
+                                                    menu.item(ui.button(shortcut_hint(
+                                                        ui.ctx(),
+                                                        "Nastavení",
+                                                        crate::shortcuts::Action::Settings,
+                                                    )));
+                                                #[cfg(test)]
+                                                ctx.data_mut(|data| {
+                                                    data.insert_temp(
+                                                        egui::Id::unique(
+                                                            "test-overflow-settings-item",
+                                                        ),
+                                                        settings_item.id,
+                                                    )
+                                                });
+                                                if settings_item.clicked() {
+                                                    self.dialog = Dialog::Settings;
+                                                    ui.close();
+                                                }
+                                                if menu
+                                                    .item(ui.button(shortcut_hint(
+                                                        ui.ctx(),
+                                                        "Ovládání",
+                                                        crate::shortcuts::Action::Help,
+                                                    )))
+                                                    .clicked()
+                                                {
+                                                    self.dialog = Dialog::Help;
+                                                    ui.close();
+                                                }
+                                                if menu
+                                                    .item(ui.button(if self.unlocked {
+                                                        shortcut_hint(
+                                                            ui.ctx(),
+                                                            "Zamknout",
+                                                            crate::shortcuts::Action::Lock,
+                                                        )
+                                                    } else {
+                                                        "Odemknout…".to_owned()
+                                                    }))
+                                                    .clicked()
+                                                {
+                                                    if self.unlocked {
+                                                        self.lock();
+                                                    } else {
+                                                        self.dialog = Dialog::Unlock;
+                                                    }
+                                                    ui.close();
+                                                }
+                                                if menu
+                                                    .item(ui.button(shortcut_hint(
+                                                        ui.ctx(),
+                                                        "Skrýt ovládání",
+                                                        crate::shortcuts::Action::Overlay,
+                                                    )))
+                                                    .clicked()
+                                                {
+                                                    self.overlay = false;
+                                                    ui.close();
+                                                }
+                                            },
+                                        );
+                                        header_buttons.push(overflow_response);
                                     }
                                 });
                                 if focus_header_buttons(ctx, &header_buttons) {
@@ -1751,20 +1646,24 @@ impl Viewer {
                                             &format!("Řazení: {}", self.sort.label()),
                                             false,
                                         );
-                                        egui::Popup::menu(&sort_response).show(|ui| {
-                                            for sort in Sort::ALL {
-                                                if ui
-                                                    .selectable_value(
-                                                        &mut self.sort,
-                                                        sort,
-                                                        sort.label(),
-                                                    )
-                                                    .clicked()
-                                                {
-                                                    ui.close();
+                                        crate::menu_navigation::popup(
+                                            &sort_response,
+                                            None,
+                                            |ui, menu| {
+                                                for sort in Sort::ALL {
+                                                    if menu
+                                                        .item(ui.selectable_value(
+                                                            &mut self.sort,
+                                                            sort,
+                                                            sort.label(),
+                                                        ))
+                                                        .clicked()
+                                                    {
+                                                        ui.close();
+                                                    }
                                                 }
-                                            }
-                                        });
+                                            },
+                                        );
                                         let flipped = icon_button(
                                             ui,
                                             if self.descending {
@@ -1824,7 +1723,11 @@ impl Viewer {
                 open_with_label,
                 false,
             );
-            egui::Popup::menu(&response).show(|ui| {
+            #[cfg(test)]
+            ctx.data_mut(|data| {
+                data.insert_temp(egui::Id::unique("test-open-with-anchor"), response.id)
+            });
+            crate::menu_navigation::popup(&response, None, |ui, menu| {
                 ui.set_min_width(260.0);
                 ui.set_min_height(320.0);
                 let Some(path) = open_path.clone() else {
@@ -1848,7 +1751,7 @@ impl Viewer {
                     ui.label("Načítání aplikací…");
                 } else if let Some(error) = &self.open_with_error {
                     ui.label(error);
-                    if ui.button("Zkusit znovu").clicked() {
+                    if menu.item(ui.button("Zkusit znovu")).clicked() {
                         self.open_with_path = None;
                         ui.ctx().request_repaint();
                     }
@@ -1864,6 +1767,7 @@ impl Viewer {
                                     Vec2::new(ui.available_width(), 30.0),
                                     egui::Sense::click(),
                                 );
+                                let response = menu.item(response);
                                 response.widget_info(|| {
                                     egui::WidgetInfo::labeled(
                                         egui::Role::Button,
@@ -1945,15 +1849,19 @@ impl Viewer {
                                 .iter()
                                 .any(|entry| !entry.handler.recommended && !is_recent(&entry))
                             {
-                                egui::CollapsingHeader::new("Další registrované aplikace")
-                                    .id_salt("open-with-other-apps")
-                                    .show_unindented(ui, |ui| {
-                                        for entry in self.open_with_entries.iter().filter(|entry| {
-                                            !entry.handler.recommended && !is_recent(entry)
-                                        }) {
-                                            row(ui, entry);
-                                        }
-                                    });
+                                let other =
+                                    egui::CollapsingHeader::new("Další registrované aplikace")
+                                        .id_salt("open-with-other-apps")
+                                        .show_unindented(ui, |ui| {
+                                            for entry in
+                                                self.open_with_entries.iter().filter(|entry| {
+                                                    !entry.handler.recommended && !is_recent(entry)
+                                                })
+                                            {
+                                                row(ui, entry);
+                                            }
+                                        });
+                                menu.item(other.header_response);
                             }
                         });
                     if let Some(id) = selected {
@@ -2268,6 +2176,97 @@ mod shortcut_hint_tests {
         frame(&mut app, &ctx, Some(egui::Key::Space));
         assert!(app.ui_collection == crate::gallery::Context::Folder);
     }
+    #[test]
+    fn open_with_menu_focus_waits_for_handlers_and_returns_to_anchor() {
+        fn frame(app: &mut Viewer, ctx: &egui::Context, key: Option<egui::Key>) {
+            let events = key
+                .into_iter()
+                .flat_map(|key| {
+                    [true, false].map(|pressed| egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    })
+                })
+                .collect();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(900.0, 700.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    app.keyboard(ui.ctx());
+                    ui.horizontal(|ui| {
+                        ui.button("Before").on_hover_text("Previous action");
+                        app.open_with_menu(ui);
+                        ui.button("After").on_hover_text("Next action");
+                    });
+                },
+            );
+            output.textures_delta.clear();
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let (ctx, mut app) = hint_viewer(Settings::default(), temp.path().join("settings.json"));
+        let path = temp.path().join("photo.jpg");
+        app.path = Some(path.clone());
+        app.displayed_path = Some(path.clone());
+        app.open_with_path = Some(path);
+        app.open_with_loading = true;
+        frame(&mut app, &ctx, None);
+        frame(&mut app, &ctx, None);
+        let anchor = ctx
+            .data(|d| d.get_temp::<egui::Id>(egui::Id::unique("test-open-with-anchor")))
+            .unwrap();
+        ctx.memory_mut(|m| m.request_focus(anchor));
+        frame(&mut app, &ctx, None);
+        frame(&mut app, &ctx, Some(egui::Key::Enter));
+        frame(&mut app, &ctx, None);
+        assert!(egui::Popup::is_any_open(&ctx));
+        app.open_with_entries = (0..3)
+            .map(|i| OpenWithEntry {
+                handler: crate::open_with::Handler {
+                    id: format!("fixture-{i}"),
+                    name: format!("Application {i}"),
+                    recommended: true,
+                    icon: None,
+                },
+                texture: None,
+            })
+            .collect();
+        app.open_with_loading = false;
+        frame(&mut app, &ctx, None);
+        frame(&mut app, &ctx, None);
+        let first = ctx.memory(|m| m.focused()).unwrap();
+        assert_ne!(first, anchor);
+        frame(&mut app, &ctx, Some(egui::Key::ArrowDown));
+        let second = ctx.memory(|m| m.focused()).unwrap();
+        assert_ne!(first, second);
+        frame(&mut app, &ctx, Some(egui::Key::ArrowUp));
+        assert_eq!(ctx.memory(|m| m.focused()), Some(first));
+        frame(&mut app, &ctx, Some(egui::Key::Escape));
+        frame(&mut app, &ctx, None);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(anchor));
+        assert!(!egui::Popup::is_any_open(&ctx));
+        assert!(!app.playing);
+        for key in [egui::Key::ArrowLeft, egui::Key::ArrowRight] {
+            ctx.memory_mut(|m| m.request_focus(anchor));
+            frame(&mut app, &ctx, None);
+            frame(&mut app, &ctx, Some(egui::Key::Enter));
+            frame(&mut app, &ctx, None);
+            frame(&mut app, &ctx, Some(key));
+            frame(&mut app, &ctx, None);
+            assert!(!egui::Popup::is_any_open(&ctx));
+            assert_ne!(ctx.memory(|m| m.focused()), Some(anchor));
+            assert!(app.dialog == Dialog::None && !app.playing);
+        }
+    }
+
     fn hint_viewer(config: Settings, path: PathBuf) -> (egui::Context, Viewer) {
         let ctx = egui::Context::default();
         let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));

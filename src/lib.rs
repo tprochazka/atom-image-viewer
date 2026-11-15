@@ -38,6 +38,8 @@ pub mod media;
 pub mod media_keys;
 #[cfg(feature = "gui")]
 mod memory_budget;
+#[cfg(feature = "gui")]
+mod menu_navigation;
 pub mod metadata;
 pub mod motion;
 #[cfg(feature = "motion-benchmark")]

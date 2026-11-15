@@ -622,11 +622,10 @@ impl State {
                 crate::widgets::checkbox(ui, &mut self.loupe, "Lupa");
                 ui.add_space(16.0);
                 let old_aspect = self.aspect;
-                egui::ComboBox::from_id_salt("crop-aspect-ratio")
-                    .selected_text(self.aspect.oriented_label(self.aspect_flipped))
-                    .show_ui(ui, |ui| {
+                crate::menu_navigation::combo(ui, "crop-aspect-ratio", egui::ComboBox::from_id_salt("crop-aspect-ratio")
+                    .selected_text(self.aspect.oriented_label(self.aspect_flipped)), |ui, menu| {
                         for ratio in AspectRatio::ALL {
-                            ui.selectable_value(&mut self.aspect, ratio, ratio.oriented_label(self.aspect_flipped));
+                            menu.item(ui.selectable_value(&mut self.aspect, ratio, ratio.oriented_label(self.aspect_flipped)));
                         }
                     }).response.on_hover_text("Poměr stran výřezu; Volný znamená bez zámku.");
                 let flipped = aspect_flip_button(ui, !matches!(self.aspect, AspectRatio::Free | AspectRatio::Square)).on_hover_text("Prohodit orientaci poměru stran").clicked();

@@ -3981,7 +3981,9 @@ impl Viewer {
         }
         if !matches!(self.dialog, Dialog::None | Dialog::Slideshow)
             || ctx.text_edit_focused()
-            || (self.ui_keyboard_focus || chrome::header_has_focus(ctx))
+            || (self.ui_keyboard_focus
+                || chrome::header_has_focus(ctx)
+                || panels::has_focus(ctx, self.dialog))
                 && ctx.egui_wants_keyboard_input()
                 && !(self.gallery.expanded && self.gallery.has_item_focus())
         {
