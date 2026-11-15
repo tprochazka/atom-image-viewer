@@ -56,6 +56,8 @@ pub mod privacy;
 #[cfg(feature = "gui")]
 mod privacy_ui;
 pub mod settings;
+#[cfg(feature = "gui")]
+pub mod settings_writer;
 pub mod shortcuts;
 pub mod slideshow;
 pub mod slideshow_options;

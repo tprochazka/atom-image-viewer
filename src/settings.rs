@@ -77,7 +77,7 @@ fn deserialize_font_size<'de, D: serde::Deserializer<'de>>(
     })
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(default)]
 pub struct Settings {
     pub renderer: RendererPreference,
