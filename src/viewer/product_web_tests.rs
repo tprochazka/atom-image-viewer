@@ -163,7 +163,16 @@ fn render_product_web_screenshots() {
         .clone();
     let portrait = photos
         .iter()
-        .find(|p| image::image_dimensions(p).is_ok_and(|(w, h)| h > w))
+        .find(|p| {
+            p.strip_prefix(&root)
+                .is_ok_and(|relative| relative.starts_with("Modeling"))
+                && image::image_dimensions(p).is_ok_and(|(w, h)| h > w)
+        })
+        .or_else(|| {
+            photos
+                .iter()
+                .find(|p| image::image_dimensions(p).is_ok_and(|(w, h)| h > w))
+        })
         .expect("portrait photo")
         .clone();
     let mut config = WgpuConfiguration::default();
@@ -242,8 +251,25 @@ fn render_product_web_screenshots() {
         );
         app.backdrop.set_state(Some(renderer.clone()));
         ctx.all_styles_mut(|style| style.animation_time = 0.0);
+        let scene_paths: Vec<PathBuf> = match scene {
+            "favorites-grid" => app.config.favorites.clone(),
+            "slideshow-mix" => photos
+                .iter()
+                .filter(|path| {
+                    app.config
+                        .slideshow_sources
+                        .iter()
+                        .any(|source| path.starts_with(&source.root))
+                })
+                .cloned()
+                .collect(),
+            _ => photos.clone(),
+        };
+        assert!(!scene_paths.is_empty(), "scene has no photos: {scene}");
         let photo = if scene == "fullscreen-portrait" {
             &portrait
+        } else if matches!(scene, "favorites-grid" | "slideshow-mix") {
+            &scene_paths[0]
         } else {
             &landscape
         };
@@ -253,7 +279,7 @@ fn render_product_web_screenshots() {
             source_progress: vec![],
             path: Some(photo.clone()),
             next: vec![],
-            total: photos.len() as u64,
+            total: scene_paths.len() as u64,
             collection_total: None,
             position: 0,
             root: root.clone(),
@@ -266,7 +292,7 @@ fn render_product_web_screenshots() {
             &ctx,
             policy,
             root.clone(),
-            photos.clone(),
+            scene_paths.clone(),
             &thumbnails,
             expanded,
             scene == "folder-grid",
@@ -274,10 +300,23 @@ fn render_product_web_screenshots() {
         app.gallery_current = Some(photo.clone());
         if scene == "favorites-grid" {
             app.gallery.context = crate::gallery::Context::Favorites;
+            app.ui_collection = crate::gallery::Context::Favorites;
+            assert!(
+                scene_paths
+                    .iter()
+                    .all(|path| app.config.favorites.contains(path))
+            );
         }
         if scene == "slideshow-mix" {
             app.dialog = Dialog::Slideshow;
             app.gallery.context = crate::gallery::Context::Slideshow;
+            app.ui_collection = crate::gallery::Context::Slideshow;
+            assert!(scene_paths.iter().all(|path| {
+                app.config
+                    .slideshow_sources
+                    .iter()
+                    .any(|source| path.starts_with(&source.root))
+            }));
             app.progress_dialog_open = true;
             app.source_progress = dirs
                 .iter()
@@ -290,7 +329,19 @@ fn render_product_web_screenshots() {
                     )
                 })
                 .collect();
+            assert_eq!(
+                app.source_progress
+                    .iter()
+                    .map(|row| row.total.unwrap())
+                    .sum::<u64>(),
+                scene_paths.len() as u64
+            );
         }
+        assert!(
+            app.ui_collection == app.gallery.context,
+            "header and gallery context differ: {scene}"
+        );
+        assert_eq!(app.view.as_ref().unwrap().total, scene_paths.len() as u64);
         if scene.starts_with("settings") {
             app.dialog = Dialog::Settings;
         }
@@ -353,6 +404,17 @@ fn render_product_web_screenshots() {
             app.photo.is_some(),
             "photo must survive viewer rendering: {scene}"
         );
+        if matches!(scene, "favorites-grid" | "slideshow-mix") {
+            assert!(
+                app.ui_collection == app.gallery.context,
+                "render changed context: {scene}"
+            );
+            assert!(
+                matches!(app.gallery.source.as_ref(), Some(crate::gallery::Source::Paths(paths)) if paths.as_ref() == &scene_paths),
+                "render changed photo selection: {scene}"
+            );
+            assert_eq!(app.view.as_ref().unwrap().total, scene_paths.len() as u64);
+        }
         if scene == "crop" {
             let (background, coordinates) = ctx.data(|data| {
                 (
