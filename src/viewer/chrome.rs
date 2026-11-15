@@ -2366,6 +2366,7 @@ mod shortcut_hint_tests {
             output.textures_delta.clear();
             assert_eq!(app.config.controls_hint_learned, expected);
         }
+        app.settings_writer.flush();
         let saved = std::fs::read(&path).unwrap();
         let restored: Settings = serde_json::from_slice(&saved).unwrap();
         assert!(restored.controls_hint_learned);
@@ -2408,6 +2409,7 @@ mod shortcut_hint_tests {
             output.textures_delta.clear();
             assert_eq!(app.config.controls_hint_learned, expected);
         }
+        app.settings_writer.flush();
         let restored: Settings = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         assert!(restored.controls_hint_learned);
     }
@@ -2492,6 +2494,7 @@ mod shortcut_hint_tests {
         );
         assert!(!app.config.show_controls_button);
         assert_eq!(controls_restore_kind(&app.config), None);
+        app.settings_writer.flush();
         let saved: Settings = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         assert!(!saved.show_controls_button);
     }

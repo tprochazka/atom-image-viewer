@@ -2765,6 +2765,7 @@ mod panel_geometry_tests {
             !app.config.reduce_motion,
             "positive checkbox enables UI animations"
         );
+        app.settings_writer.flush();
         let stored: Settings =
             serde_json::from_slice(&std::fs::read(temp.path().join("settings.json")).unwrap())
                 .unwrap();
@@ -2921,6 +2922,7 @@ mod panel_geometry_tests {
                     },
                 );
                 output.textures_delta.clear();
+                app.settings_writer.flush();
                 handled
             };
             run(None);
@@ -3250,6 +3252,7 @@ mod panel_geometry_tests {
                 },
             );
             output.textures_delta.clear();
+            app.settings_writer.flush();
         };
         frame(vec![]);
         frame(vec![]);
