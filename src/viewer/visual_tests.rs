@@ -593,16 +593,24 @@ fn render_settings_and_slideshow_offscreen() {
     .expect("offscreen GPU");
     eprintln!("Offscreen adapter: {:?}", state.adapter.get_info());
     let mut report = Vec::new();
-    let sizes = if cache_view {
+    let mut sizes = if cache_view {
         vec![(1280u32, 1800u32)]
     } else if focus {
         vec![(1280u32, 1200u32)]
     } else {
         vec![(1280u32, 820u32), (760, 520)]
     };
+    if anchored && !focus && !cache_view && shortcut_focus.is_none() {
+        // One tall case proves the preferred-gap branch without multiplying
+        // the entire font/theme/DPI matrix.
+        sizes.push((1280, 4000));
+    }
     for (width, height) in sizes {
         for dark in [false, true] {
             for font in [14u32, 18, 24] {
+                if height == 4000 && (dark || font != 14) {
+                    continue;
+                }
                 let variants = if !focus && width == 1280 && font == 18 {
                     vec![(1.0_f32, 1.0_f32), (1.5, 1.0), (2.0, 1.0), (1.0, 1.25)]
                 } else {
@@ -674,6 +682,9 @@ fn render_settings_and_slideshow_offscreen() {
                     });
                     let view = target.create_view(&Default::default());
                     for category in 0..6usize {
+                        if height == 4000 && category != 1 {
+                            continue;
+                        }
                         if shortcut_focus.is_some() && category != 4 {
                             continue;
                         }
@@ -807,20 +818,30 @@ fn render_settings_and_slideshow_offscreen() {
                             && panel.bottom() <= content.bottom() + 1.0
                             && panel.right() <= content.right() + 1.0
                             && panel.left() >= content.left();
-                        let minimum = crate::theme::font_size(&ctx, 320.0);
+                        let required = super::panels::visual_panel_required_height(&ctx)
+                            .expect("panel content measurement");
+                        let safe_top = (content.top() + 72.0).min(content.bottom());
+                        let safe_bottom = (content.bottom() - 8.0).max(safe_top);
+                        let preferred_top =
+                            (metadata_rect.bottom() + 12.0).clamp(safe_top, safe_bottom);
+                        let preferred_bottom =
+                            (strip_rect.top() - 12.0).clamp(safe_top, safe_bottom);
+                        let preferred_height = (preferred_bottom - preferred_top).max(0.0);
+                        let expanded = anchored && required > preferred_height + 1.0;
                         let placement_ok = if anchored {
-                            let top = metadata_rect.bottom() + 12.0;
-                            let bottom = strip_rect.top() - 12.0;
-                            if fullscreen || bottom - top >= minimum {
-                                (panel.top() - top).abs() <= 1.0
-                                    && (panel.bottom() - bottom).abs() <= 1.0
+                            if expanded {
+                                let expected_top = (content.top()
+                                    + if fullscreen {
+                                        0.0
+                                    } else {
+                                        app.window_header_height(&ctx)
+                                    })
+                                .min(content.bottom());
+                                (panel.top() - expected_top).abs() <= 1.0
+                                    && (panel.bottom() - content.bottom()).abs() <= 1.0
                             } else {
-                                let safe_top = (content.top() + 72.0).min(content.bottom());
-                                let safe_bottom = (content.bottom() - 8.0).max(safe_top);
-                                let minimum_available = minimum.min(safe_bottom - safe_top);
-                                let covers_band = top > bottom
-                                    || (panel.top() <= top + 1.0 && panel.bottom() >= bottom - 1.0);
-                                panel.height() >= minimum_available - 1.0 && covers_band
+                                (panel.top() - preferred_top).abs() <= 1.0
+                                    && (panel.bottom() - preferred_bottom).abs() <= 1.0
                             }
                         } else {
                             true
@@ -835,6 +856,20 @@ fn render_settings_and_slideshow_offscreen() {
                                 "Panel overflow: width={width} dark={dark} font={font} category={category} dpi={dpi} zoom={zoom}: {panel:?}, content {content:?}"
                             );
                         }
+                        let footer = ctx
+                            .data(|data| {
+                                data.get_temp::<(Option<egui::Rect>, egui::Rect)>(egui::Id::unique(
+                                    "panel-footer-test-rects",
+                                ))
+                            })
+                            .expect("panel footer geometry")
+                            .1;
+                        let footer_ok = panel.contains_rect(footer)
+                            && ctx.layer_id_at(footer.center())
+                                == Some(egui::LayerId::new(
+                                    egui::Order::Foreground,
+                                    egui::Id::unique("viewer-side-panel"),
+                                ));
                         let row = (physical_width * 4).div_ceil(256) * 256;
                         let buffer = state.device.create_buffer(&wgpu::BufferDescriptor {
                             label: Some("settings-readback"),
@@ -883,9 +918,7 @@ fn render_settings_and_slideshow_offscreen() {
                         }
                         // Check the actual raster between the panel and anchors, independently of Area rectangles.
                         // Sample away from antialiased edges and to the right of the synthetic circle.
-                        let equal_band = anchored
-                            && (fullscreen
-                                || strip_rect.top() - metadata_rect.bottom() - 24.0 >= minimum);
+                        let equal_band = anchored && !expanded;
                         let raster_gap_ok = if equal_band {
                             let scale = ctx.pixels_per_point();
                             let x = ((panel.right() - 25.0) * scale).round() as usize;
@@ -902,6 +935,16 @@ fn render_settings_and_slideshow_offscreen() {
                             };
                             is_background(metadata_rect.bottom() + 6.0)
                                 && is_background(panel.bottom() + 6.0)
+                        } else if expanded {
+                            let x = panel.right() - 25.0;
+                            let layer = Some(egui::LayerId::new(
+                                egui::Order::Foreground,
+                                egui::Id::unique("viewer-side-panel"),
+                            ));
+                            [metadata_rect.bottom() + 6.0, strip_rect.top() + 6.0]
+                                .into_iter()
+                                .filter(|y| *y >= panel.top() && *y < panel.bottom())
+                                .all(|y| ctx.layer_id_at(egui::pos2(x, y)) == layer)
                         } else {
                             true
                         };
@@ -911,7 +954,7 @@ fn render_settings_and_slideshow_offscreen() {
                             );
                         }
                         let name = format!(
-                            "{}-{}-{}-{}-dpi{}-zoom{}.png",
+                            "{}-{}-{}-{}-dpi{}-zoom{}{}.png",
                             width,
                             if dark { "dark" } else { "light" },
                             font,
@@ -924,7 +967,8 @@ fn render_settings_and_slideshow_offscreen() {
                                 "slideshow"
                             ][category],
                             dpi,
-                            zoom
+                            zoom,
+                            if height == 4000 { "-h4000" } else { "" }
                         );
                         image::save_buffer(
                             dir.join(&name),
@@ -936,7 +980,7 @@ fn render_settings_and_slideshow_offscreen() {
                         .unwrap();
                         drop(bytes);
                         buffer.unmap();
-                        report.push(serde_json::json!({ "file":name,"width":width,"height":height,"font":font,"dark":dark,"category":category,"panel":[panel.left(),panel.top(),panel.right(),panel.bottom()],"content_bounds":[content.left(),content.top(),content.right(),content.bottom()],"inside":inside,"dpi":dpi,"ui_zoom":zoom,"physical_width":physical_width,"physical_height":physical_height,"blur":false,"anchored":anchored,"placement_ok":placement_ok,"metadata":if anchored { Some([metadata_rect.left(),metadata_rect.top(),metadata_rect.right(),metadata_rect.bottom()]) } else { None },"strip":if anchored { Some([strip_rect.left(),strip_rect.top(),strip_rect.right(),strip_rect.bottom()]) } else { None },"minimum_height":minimum,"raster_gap_ok":raster_gap_ok }));
+                        report.push(serde_json::json!({ "file":name,"width":width,"height":height,"font":font,"dark":dark,"category":category,"panel":[panel.left(),panel.top(),panel.right(),panel.bottom()],"content_bounds":[content.left(),content.top(),content.right(),content.bottom()],"inside":inside,"dpi":dpi,"ui_zoom":zoom,"physical_width":physical_width,"physical_height":physical_height,"blur":false,"anchored":anchored,"placement_ok":placement_ok,"footer_ok":footer_ok,"expanded":expanded,"metadata":if anchored { Some([metadata_rect.left(),metadata_rect.top(),metadata_rect.right(),metadata_rect.bottom()]) } else { None },"strip":if anchored { Some([strip_rect.left(),strip_rect.top(),strip_rect.right(),strip_rect.bottom()]) } else { None },"required_height":required,"raster_gap_ok":raster_gap_ok }));
                     }
                 }
             }
@@ -961,6 +1005,29 @@ fn render_settings_and_slideshow_offscreen() {
         placement_violations, 0,
         "panel placement violations; inspect manifest and PNGs"
     );
+    let footer_violations = report
+        .iter()
+        .filter(|case| case["footer_ok"] == false)
+        .count();
+    assert_eq!(
+        footer_violations, 0,
+        "panel footer must remain visible and accessible"
+    );
+    if anchored && !focus && !cache_view && shortcut_focus.is_none() {
+        let expanded = report
+            .iter()
+            .filter(|case| case["expanded"] == true)
+            .count();
+        let fitting = report
+            .iter()
+            .filter(|case| case["expanded"] == false)
+            .count();
+        eprintln!("Placement coverage: expanded={expanded}, fitting={fitting}");
+        assert!(
+            expanded > 0 && fitting > 0,
+            "both panel layout branches must be exercised"
+        );
+    }
     let raster_violations = report
         .iter()
         .filter(|case| case["raster_gap_ok"] == false)

@@ -563,6 +563,13 @@ struct PanelContentMeasure {
     font_size: f32,
     height: f32,
 }
+#[cfg(test)]
+pub(super) fn visual_panel_required_height(ctx: &egui::Context) -> Option<f32> {
+    ctx.data(|data| {
+        data.get_temp::<PanelContentMeasure>(egui::Id::unique("side-panel-content-measure"))
+    })
+    .map(|measure| measure.height)
+}
 fn current_panel_anchor(ctx: &egui::Context, key: &str) -> Option<egui::Rect> {
     ctx.data(|d| d.get_temp::<(u64, egui::Rect)>(egui::Id::unique(key)))
         .filter(|(pass, _)| *pass == ctx.cumulative_pass_nr())
