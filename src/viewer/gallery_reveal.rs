@@ -220,6 +220,7 @@ mod tests {
             ..Default::default()
         };
         let policy = Arc::new(RwLock::new(privacy::PrivacySnapshot {
+            epoch: 0,
             folders: vec![],
             unlocked: true,
         }));

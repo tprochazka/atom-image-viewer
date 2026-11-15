@@ -17,6 +17,7 @@ fn graceful_shutdown_recycles_synthetic_file_before_undo_deadline() -> anyhow::R
         .join(format!("atom-shutdown-{:032x}.jpg", rand::random::<u128>()));
     std::fs::write(&file, b"synthetic deletion test; not a photograph")?;
     let policy = Arc::new(RwLock::new(PrivacySnapshot {
+        epoch: 0,
         folders: vec![],
         unlocked: true,
     }));
@@ -57,6 +58,7 @@ fn committed_delete_repairs_catalog_without_a_prior_stage_event() -> anyhow::Res
     std::fs::write(&file, b"synthetic pixels")?;
     Catalog::build(&root, false, |_| {}, &AtomicBool::new(false))?;
     let policy = Arc::new(RwLock::new(PrivacySnapshot {
+        epoch: 0,
         folders: vec![],
         unlocked: true,
     }));
@@ -109,6 +111,7 @@ fn undo_before_shutdown_can_repair_the_active_index_before_library_exit() -> any
     }
     Catalog::build(&root, false, |_| {}, &AtomicBool::new(false))?;
     let policy = Arc::new(RwLock::new(PrivacySnapshot {
+        epoch: 0,
         folders: vec![],
         unlocked: false,
     }));

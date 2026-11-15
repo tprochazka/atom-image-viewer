@@ -4253,6 +4253,7 @@ mod tests {
         };
         let ctx = egui::Context::default();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
             unlocked: true,
             folders: vec![],
         }));
@@ -4340,6 +4341,7 @@ mod tests {
     }
     fn unlocked() -> RwLock<PrivacySnapshot> {
         RwLock::new(PrivacySnapshot {
+            epoch: 0,
             folders: vec![],
             unlocked: false,
         })
@@ -4447,6 +4449,7 @@ mod tests {
         synthetic_catalog(&private, 3);
         std::fs::create_dir(&missing).unwrap();
         let policy = RwLock::new(PrivacySnapshot {
+            epoch: 0,
             folders: vec![private.clone()],
             unlocked: false,
         });
@@ -4460,6 +4463,7 @@ mod tests {
         let page = opened.page(&req, &policy).unwrap();
         assert_eq!((page.total, page.unavailable, page.items.len()), (3, 1, 3));
         *policy.write().unwrap() = PrivacySnapshot {
+            epoch: 0,
             folders: vec![public],
             unlocked: false,
         };
@@ -4488,6 +4492,7 @@ mod tests {
         let local = PathBuf::from(r"C:\local.jpg");
         let remote = PathBuf::from(r"\\fake-server\share\blocked.jpg");
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
             folders: vec![PathBuf::from("protected")],
             unlocked: false,
         }));
@@ -4539,6 +4544,7 @@ mod tests {
         let local = PathBuf::from("local.jpg");
         let paths = Arc::new(vec![network.clone(), local.clone()]);
         let policy = RwLock::new(PrivacySnapshot {
+            epoch: 0,
             folders: vec![],
             unlocked: false,
         });
@@ -5893,6 +5899,7 @@ mod tests {
     fn hidden_strip_does_not_start_collection_wide_private_favorites_resolution() {
         let ctx = egui::Context::default();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
             folders: vec![PathBuf::from("private")],
             unlocked: false,
         }));

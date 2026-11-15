@@ -5471,6 +5471,7 @@ mod tests {
         };
         ready
             .send(media::Ready {
+                authorization: None,
                 id: request.id,
                 path: request.path,
                 photo: Ok(fixture_photo(false)),
@@ -5672,6 +5673,7 @@ mod tests {
         let next = next.canonicalize().unwrap();
         let ctx = egui::Context::default();
         let policy = Arc::new(RwLock::new(privacy::PrivacySnapshot {
+            epoch: 0,
             folders: vec![],
             unlocked: false,
         }));
@@ -6350,6 +6352,7 @@ mod tests {
         );
         ready
             .send(media::Ready {
+                authorization: None,
                 id: current_id - 1,
                 path: old,
                 photo: Ok(fixture_photo(false)),
@@ -6359,6 +6362,7 @@ mod tests {
         assert!(viewer.photo_in_flight && viewer.photo.is_none());
         ready
             .send(media::Ready {
+                authorization: None,
                 id: current_id,
                 path: new.clone(),
                 photo: Ok(fixture_photo(false)),
@@ -6381,11 +6385,13 @@ mod tests {
         ));
         let id = viewer.photo_request;
         *viewer.policy.write().unwrap() = privacy::PrivacySnapshot {
+            epoch: 0,
             folders: vec![temp.path().to_path_buf()],
             unlocked: false,
         };
         ready
             .send(media::Ready {
+                authorization: None,
                 id,
                 path,
                 photo: Ok(fixture_photo(false)),
@@ -6450,6 +6456,7 @@ mod tests {
         viewer.loading_started = Some(Instant::now() - Duration::from_millis(200));
         ready
             .send(media::Ready {
+                authorization: None,
                 id: request.id,
                 path,
                 photo: Ok(fixture_photo(false)),
@@ -6496,6 +6503,7 @@ mod tests {
         });
         ready
             .send(media::Ready {
+                authorization: None,
                 id: request.id,
                 path: path.clone(),
                 photo: Ok(fixture_photo(false)),
@@ -6519,6 +6527,7 @@ mod tests {
         };
         ready
             .send(media::Ready {
+                authorization: None,
                 id: request.id,
                 path,
                 photo: Err("quality failed".into()),
@@ -6535,6 +6544,7 @@ mod tests {
     fn shuffle_status_tracks_each_reply_even_if_stale_or_failed() {
         let temp = tempfile::tempdir().unwrap();
         let policy = Arc::new(RwLock::new(privacy::PrivacySnapshot {
+            epoch: 0,
             folders: vec![],
             unlocked: false,
         }));
@@ -6615,6 +6625,7 @@ mod tests {
             })
             .collect();
         let policy = Arc::new(RwLock::new(privacy::PrivacySnapshot {
+            epoch: 0,
             folders: vec![],
             unlocked: false,
         }));
@@ -6690,6 +6701,7 @@ mod tests {
             let temp = tempfile::tempdir().unwrap();
             let settings = Settings::default();
             let policy = Arc::new(RwLock::new(privacy::PrivacySnapshot {
+                epoch: 0,
                 folders: if locked {
                     vec![temp.path().join("protected")]
                 } else {
@@ -7198,6 +7210,7 @@ mod tests {
         let root = root.canonicalize().unwrap();
         let ctx = egui::Context::default();
         let policy = Arc::new(RwLock::new(privacy::PrivacySnapshot {
+            epoch: 0,
             folders: vec![],
             unlocked: false,
         }));
@@ -7258,6 +7271,7 @@ mod tests {
         let root = root.canonicalize().unwrap();
         let ctx = egui::Context::default();
         let policy = Arc::new(RwLock::new(privacy::PrivacySnapshot {
+            epoch: 0,
             folders: vec![],
             unlocked: false,
         }));
@@ -7654,6 +7668,7 @@ mod tests {
         let path = dir.join("photo.png");
         image::RgbaImage::new(2, 2).save(&path).unwrap();
         let policy = Arc::new(RwLock::new(privacy::PrivacySnapshot {
+            epoch: 0,
             folders: vec![],
             unlocked: false,
         }));

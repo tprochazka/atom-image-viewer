@@ -1901,6 +1901,7 @@ mod tests {
         std::fs::create_dir(&root).unwrap();
         let ctx = egui::Context::default();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
             unlocked: true,
             folders: vec![],
         }));
@@ -2002,6 +2003,7 @@ mod tests {
         std::fs::create_dir(&private).unwrap();
         let ctx = egui::Context::default();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
             unlocked: true,
             folders: vec![],
         }));
@@ -2094,6 +2096,7 @@ mod tests {
         let allowed = root.join("licensed");
         std::fs::create_dir(&allowed).unwrap();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
             unlocked: true,
             folders: vec![],
         }));
@@ -2113,6 +2116,7 @@ mod tests {
         let hidden = dir.path().join("match-hidden");
         std::fs::create_dir(&hidden).unwrap();
         let policy = PrivacySnapshot {
+            epoch: 0,
             unlocked: false,
             folders: vec![hidden.clone()],
         };
@@ -2132,6 +2136,7 @@ mod tests {
     fn stale_search_reply_is_ignored() {
         let ctx = egui::Context::default();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
             unlocked: true,
             folders: vec![],
         }));
@@ -2157,6 +2162,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ctx = egui::Context::default();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
             unlocked: true,
             folders: vec![],
         }));
@@ -2192,6 +2198,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ctx = egui::Context::default();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
             unlocked: true,
             folders: vec![],
         }));
@@ -2256,6 +2263,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ctx = egui::Context::default();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
             unlocked: true,
             folders: vec![],
         }));
@@ -2308,6 +2316,7 @@ mod tests {
         let path = dir.path().to_path_buf();
         let ctx = egui::Context::default();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
             unlocked: true,
             folders: vec![],
         }));
@@ -2351,6 +2360,7 @@ mod tests {
         std::fs::create_dir(&public).unwrap();
         std::fs::create_dir(&secret).unwrap();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
             unlocked: false,
             folders: vec![secret.clone()],
         }));
@@ -2493,6 +2503,7 @@ mod tests {
         std::fs::create_dir(&first).unwrap();
         std::fs::create_dir(&second).unwrap();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
             unlocked: true,
             folders: vec![],
         }));
@@ -2516,6 +2527,7 @@ mod tests {
         let secret = dir.path().join("secret");
         std::fs::create_dir(&secret).unwrap();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
             unlocked: false,
             folders: vec![secret.clone()],
         }));
@@ -2549,6 +2561,7 @@ mod tests {
     #[test]
     fn latest_path_request_wins() {
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
             unlocked: true,
             folders: vec![],
         }));
@@ -2581,6 +2594,7 @@ mod tests {
     fn open_drawer_renders_while_root_is_pending() {
         let ctx = egui::Context::default();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
             unlocked: true,
             folders: vec![],
         }));

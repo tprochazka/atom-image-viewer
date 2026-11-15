@@ -174,6 +174,7 @@ impl Drop for Verifier {
                     token: u64::MAX,
                     paths: Vec::new(),
                     snapshot: PrivacySnapshot {
+                        epoch: 0,
                         folders: Vec::new(),
                         unlocked: false,
                     },
@@ -204,6 +205,7 @@ mod tests {
             Arc::new(|| {}),
         );
         let snapshot = PrivacySnapshot {
+            epoch: 0,
             folders: vec![PathBuf::from("secret")],
             unlocked: false,
         };

@@ -1762,6 +1762,7 @@ fn capture_landscape_portrait_fadezoom_sequence() {
     }
     ready_tx
         .send(media::Ready {
+            authorization: None,
             id: request.id,
             path: request.path,
             photo: Ok(portrait_photo),

@@ -4,6 +4,7 @@ use std::{fs, io::Cursor};
 
 fn rotate_jpeg(path: &std::path::Path, clockwise: bool) -> anyhow::Result<()> {
     let policy = std::sync::RwLock::new(atom_image_viewer::privacy::PrivacySnapshot {
+        epoch: 0,
         folders: vec![],
         unlocked: false,
     });

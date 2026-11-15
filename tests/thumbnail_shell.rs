@@ -35,6 +35,7 @@ fn shell_thumbnails_and_generation_cancellation() {
         .save(&png)
         .unwrap();
     let policy = Arc::new(RwLock::new(PrivacySnapshot {
+        epoch: 0,
         folders: vec![],
         unlocked: false,
     }));
