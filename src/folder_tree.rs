@@ -92,6 +92,11 @@ fn search_folders(
     }
     (matches, false)
 }
+struct NavigationControl {
+    response: egui::Response,
+    text_edit: bool,
+}
+
 pub struct FolderTree {
     pub open: bool,
     width: f32,
@@ -100,6 +105,7 @@ pub struct FolderTree {
     keyboard_cursor: Option<PathBuf>,
     keyboard_scroll: bool,
     keyboard_anchor: Option<PathBuf>,
+    navigation_controls: Vec<NavigationControl>,
     denied: HashSet<PathBuf>,
     failed: HashSet<PathBuf>,
     truncated: HashSet<PathBuf>,
@@ -222,6 +228,7 @@ impl FolderTree {
             keyboard_cursor: None,
             keyboard_scroll: false,
             keyboard_anchor: None,
+            navigation_controls: Vec::new(),
             denied: HashSet::new(),
             failed: HashSet::new(),
             truncated: HashSet::new(),
@@ -542,6 +549,114 @@ impl FolderTree {
     pub fn has_keyboard_focus(&self, ctx: &egui::Context) -> bool {
         self.open && ctx.memory(|memory| memory.has_focus(Self::keyboard_id()))
     }
+    pub fn has_navigation_focus(&self, ctx: &egui::Context) -> bool {
+        self.has_keyboard_focus(ctx)
+            || self.open
+                && ctx
+                    .memory(|m| m.focused())
+                    .is_some_and(|id| self.navigation_controls.iter().any(|c| c.response.id == id))
+    }
+    fn navigation_control(
+        controls: &mut Vec<NavigationControl>,
+        response: egui::Response,
+        text_edit: bool,
+    ) -> egui::Response {
+        if response.enabled() && response.sense.is_focusable() {
+            if response.has_focus() {
+                response.scroll_to_me(None);
+            }
+            controls.push(NavigationControl {
+                response: response.clone(),
+                text_edit,
+            });
+        }
+        response
+    }
+    fn parent_target(&self) -> Option<PathBuf> {
+        self.root
+            .as_ref()
+            .filter(|r| !self.denied.contains(*r) && !self.failed.contains(*r))?
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+    }
+    fn request_parent(&mut self) {
+        if self.pending_parent.is_none()
+            && let Some(parent) = self.parent_target()
+            && self.enqueue(parent.clone(), JobKind::Parent)
+        {
+            self.pending_parent = Some(parent);
+        }
+    }
+    fn focus_control(&self, ctx: &egui::Context, id: egui::Id) {
+        ctx.memory_mut(|m| {
+            m.request_focus(id);
+            m.move_focus(egui::FocusDirection::None);
+        });
+    }
+    fn controls_keys(&mut self, ctx: &egui::Context) -> bool {
+        let focused = ctx.memory(|m| m.focused());
+        let Some(control) = self
+            .navigation_controls
+            .iter()
+            .find(|c| Some(c.response.id) == focused)
+        else {
+            return false;
+        };
+        let current = control.response.rect;
+        let key = ctx.input_mut(|i| {
+            [
+                egui::Key::ArrowUp,
+                egui::Key::ArrowDown,
+                egui::Key::ArrowLeft,
+                egui::Key::ArrowRight,
+            ]
+            .into_iter()
+            .filter(|k| {
+                !control.text_edit || matches!(k, egui::Key::ArrowUp | egui::Key::ArrowDown)
+            })
+            .find(|key| i.consume_key(egui::Modifiers::NONE, *key))
+        });
+        let Some(key) = key else {
+            return false;
+        };
+        ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+        let horizontal = matches!(key, egui::Key::ArrowLeft | egui::Key::ArrowRight);
+        let forward = matches!(key, egui::Key::ArrowDown | egui::Key::ArrowRight);
+        let next = self
+            .navigation_controls
+            .iter()
+            .filter(|c| Some(c.response.id) != focused)
+            .filter_map(|c| {
+                let delta = c.response.rect.center() - current.center();
+                let primary =
+                    if horizontal { delta.x } else { delta.y } * if forward { 1.0 } else { -1.0 };
+                let cross = if horizontal {
+                    delta.y.abs()
+                } else {
+                    delta.x.abs()
+                };
+                (primary > 1.0
+                    && (!horizontal
+                        || cross <= current.height().max(c.response.rect.height()) * 0.6))
+                    .then_some((
+                        c.response.id,
+                        if horizontal {
+                            primary + cross * 2.0
+                        } else {
+                            primary * 1000.0 + cross
+                        },
+                    ))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((id, _)) = next {
+            self.focus_control(ctx, id);
+        } else if key == egui::Key::ArrowDown {
+            self.keyboard_scroll = true;
+            self.focus_control(ctx, Self::keyboard_id());
+        }
+        true
+    }
     fn visible_folders(&self) -> Vec<PathBuf> {
         if self.show_favorites {
             return self
@@ -571,8 +686,21 @@ impl FolderTree {
         result
     }
     pub fn handle_tree_keys(&mut self, ctx: &egui::Context) {
-        if !self.has_keyboard_focus(ctx) || ctx.text_edit_focused() || egui::Popup::is_any_open(ctx)
+        if !self.has_navigation_focus(ctx) || egui::Popup::is_any_open(ctx) {
+            return;
+        }
+        if !ctx.text_edit_focused()
+            && crate::shortcuts::consume(
+                ctx,
+                &crate::shortcuts::current(ctx),
+                crate::shortcuts::Action::ParentFolder,
+                false,
+            )
         {
+            self.request_parent();
+            return;
+        }
+        if self.controls_keys(ctx) || !self.has_keyboard_focus(ctx) || ctx.text_edit_focused() {
             return;
         }
         let mut keys = Vec::new();
@@ -612,6 +740,9 @@ impl FolderTree {
                 );
             }
         });
+        if !keys.is_empty() {
+            ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+        }
         for key in keys {
             let visible = self.visible_folders();
             let Some(index) = self
@@ -625,7 +756,19 @@ impl FolderTree {
             let path = visible[index].clone();
             match key {
                 egui::Key::ArrowUp => {
-                    self.keyboard_cursor = Some(visible[index.saturating_sub(1)].clone())
+                    if index == 0 {
+                        if let Some(control) = self.navigation_controls.iter().max_by(|a, b| {
+                            a.response
+                                .rect
+                                .center()
+                                .y
+                                .total_cmp(&b.response.rect.center().y)
+                        }) {
+                            self.focus_control(ctx, control.response.id);
+                        }
+                    } else {
+                        self.keyboard_cursor = Some(visible[index - 1].clone());
+                    }
                 }
                 egui::Key::ArrowDown => {
                     self.keyboard_cursor = Some(visible[(index + 1).min(visible.len() - 1)].clone())
@@ -785,6 +928,7 @@ impl FolderTree {
             .cloned()
             .or_else(|| visible_folders.first().cloned());
         let width = self.width(bounds);
+        let mut controls = Vec::new();
         egui::Area::new(egui::Id::unique("folder-drawer"))
             .order(egui::Order::Foreground)
             .fixed_pos(bounds.left_top() + egui::vec2(visible - width, 0.0))
@@ -862,6 +1006,11 @@ impl FolderTree {
                                                     !self.show_favorites,
                                                     "Složky",
                                                 );
+                                                Self::navigation_control(
+                                                    &mut controls,
+                                                    folder.clone(),
+                                                    false,
+                                                );
                                                 if folder.clicked() && self.show_favorites {
                                                     self.show_favorites = false;
                                                     self.schedule_search();
@@ -870,6 +1019,11 @@ impl FolderTree {
                                                     ui,
                                                     self.show_favorites,
                                                     "Oblíbené",
+                                                );
+                                                Self::navigation_control(
+                                                    &mut controls,
+                                                    favorite.clone(),
+                                                    false,
                                                 );
                                                 if favorite.clicked() && !self.show_favorites {
                                                     self.show_favorites = true;
@@ -909,12 +1063,22 @@ impl FolderTree {
                                                 };
                                                 let search =
                                                     Self::header_icon(ui, true, &search_help);
+                                                Self::navigation_control(
+                                                    &mut controls,
+                                                    search.clone(),
+                                                    false,
+                                                );
                                                 if search.clicked() {
                                                     self.search_open = true;
                                                     self.search_focus = true;
                                                 }
                                                 let refresh =
                                                     Self::header_icon(ui, false, "Obnovit");
+                                                Self::navigation_control(
+                                                    &mut controls,
+                                                    refresh.clone(),
+                                                    false,
+                                                );
                                                 if refresh.clicked() {
                                                     self.reset();
                                                 }
@@ -942,7 +1106,11 @@ impl FolderTree {
                                 .max_rect(close_rect)
                                 .layout(egui::Layout::top_down(egui::Align::Min)),
                             |ui| {
-                                let close = Self::close_button(ui);
+                                let close = Self::navigation_control(
+                                    &mut controls,
+                                    Self::close_button(ui),
+                                    false,
+                                );
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| {
                                     d.insert_temp(
@@ -972,6 +1140,7 @@ impl FolderTree {
                                         .id(egui::Id::unique("folder-search-input"))
                                         .hint_text("Hledat složku"),
                                 );
+                                Self::navigation_control(&mut controls, response.clone(), true);
                                 if self.search_focus {
                                     response.request_focus();
                                     self.search_focus = false;
@@ -979,10 +1148,22 @@ impl FolderTree {
                                 if response.changed() {
                                     self.schedule_search();
                                 }
-                                if Self::search_arrow(ui, false).clicked() {
+                                if Self::navigation_control(
+                                    &mut controls,
+                                    Self::search_arrow(ui, false),
+                                    false,
+                                )
+                                .clicked()
+                                {
                                     self.move_search(false);
                                 }
-                                if Self::search_arrow(ui, true).clicked() {
+                                if Self::navigation_control(
+                                    &mut controls,
+                                    Self::search_arrow(ui, true),
+                                    false,
+                                )
+                                .clicked()
+                                {
                                     self.move_search(true);
                                 }
                                 let n = self.search_results.len();
@@ -1009,6 +1190,7 @@ impl FolderTree {
                                         .id(egui::Id::unique("folder-path-input"))
                                         .hint_text("Cesta ke složce"),
                                 );
+                                Self::navigation_control(&mut controls, response.clone(), true);
                                 if response.lost_focus()
                                     && ui.input(|i| i.key_pressed(egui::Key::Enter))
                                 {
@@ -1017,13 +1199,13 @@ impl FolderTree {
                                 }
                                 let favorite =
                                     current.is_some_and(|p| self.favorites.iter().any(|f| f == p));
-                                if Self::star_button(
+                                let star = Self::star_button(
                                     ui,
                                     favorite,
                                     "Přidat / odebrat aktuální složku z oblíbených",
                                 )
-                                .on_hover_text("Přidat / odebrat aktuální složku z oblíbených")
-                                .clicked()
+                                .on_hover_text("Přidat / odebrat aktuální složku z oblíbených");
+                                if Self::navigation_control(&mut controls, star, false).clicked()
                                     && let Some(path) = current
                                 {
                                     if favorite {
@@ -1037,24 +1219,14 @@ impl FolderTree {
                                     }
                                 }
                             });
-                            let parent = root.as_ref().and_then(|root| {
-                                if self.denied.contains(root) || self.failed.contains(root) {
-                                    None
-                                } else {
-                                    root.parent()
-                                        .filter(|p| !p.as_os_str().is_empty())
-                                        .map(Path::to_path_buf)
-                                }
-                            });
+                            let parent = self.parent_target();
                             ui.horizontal(|ui| {
                                 let enabled = parent.is_some() && self.pending_parent.is_none();
                                 let response =
                                     ui.add_enabled_ui(enabled, Self::parent_button).inner;
-                                if response.clicked()
-                                    && let Some(parent) = parent
-                                    && self.enqueue(parent.clone(), JobKind::Parent)
-                                {
-                                    self.pending_parent = Some(parent);
+                                Self::navigation_control(&mut controls, response.clone(), false);
+                                if response.clicked() {
+                                    self.request_parent();
                                 }
                             });
                         }
@@ -1095,6 +1267,34 @@ impl FolderTree {
                         }
                     });
             });
+        self.navigation_controls = controls;
+        if let Some(control) = self
+            .navigation_controls
+            .iter()
+            .find(|c| c.response.has_focus())
+        {
+            if !control.text_edit {
+                ctx.layer_painter(control.response.layer_id)
+                    .with_clip_rect(control.response.interact_rect)
+                    .rect_stroke(
+                        control.response.rect.shrink(0.5),
+                        4.0,
+                        egui::Stroke::new(1.5, egui::Color32::WHITE),
+                        egui::StrokeKind::Inside,
+                    );
+            }
+            ctx.memory_mut(|m| {
+                m.set_focus_lock_filter(
+                    control.response.id,
+                    egui::EventFilter {
+                        horizontal_arrows: true,
+                        vertical_arrows: true,
+                        tab: true,
+                        ..Default::default()
+                    },
+                )
+            });
+        }
     }
     fn search_arrow(ui: &mut egui::Ui, next: bool) -> egui::Response {
         let label = if next {
@@ -1142,10 +1342,22 @@ impl FolderTree {
         ui.add(button)
     }
     fn parent_button(ui: &mut egui::Ui) -> egui::Response {
-        let label = "Nadřazená složka";
+        let keys = crate::shortcuts::bindings(
+            &crate::shortcuts::current(ui.ctx()),
+            &crate::shortcuts::Action::ParentFolder,
+        )
+        .iter()
+        .map(crate::shortcuts::Binding::display)
+        .collect::<Vec<_>>()
+        .join(" / ");
+        let label = if keys.is_empty() {
+            "Nadřazená složka".to_owned()
+        } else {
+            format!("Nadřazená složka · {keys}")
+        };
         let (rect, response) = ui.allocate_exact_size(egui::vec2(32.0, 28.0), egui::Sense::click());
         response
-            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &label));
         #[cfg(test)]
         ui.ctx()
             .data_mut(|d| d.insert_temp(egui::Id::unique("folder-parent-test-rect"), rect));
@@ -1434,6 +1646,138 @@ impl Drop for FolderTree {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn tree_arrows_reach_toolbar_and_parent_shortcut_is_rebindable_without_breaking_text() {
+        fn frame(
+            tree: &mut FolderTree,
+            ctx: &egui::Context,
+            policy: &Arc<RwLock<PrivacySnapshot>>,
+            root: &Path,
+            key: Option<egui::Key>,
+        ) {
+            let events = key
+                .into_iter()
+                .flat_map(|key| {
+                    [true, false].map(|pressed| egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    })
+                })
+                .collect();
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(900.0, 700.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    tree.handle_tree_keys(ui.ctx());
+                    tree.show(ui.ctx(), policy, Some(root), ui.ctx().content_rect(), true);
+                },
+            );
+            out.textures_delta.clear();
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("child");
+        std::fs::create_dir(&root).unwrap();
+        let ctx = egui::Context::default();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            unlocked: true,
+            folders: vec![],
+        }));
+        let mut tree = FolderTree::new(ctx.clone(), policy.clone());
+        tree.set_product_paths(root.clone(), &[root.join("photo.jpg")]);
+        tree.open = true;
+        for _ in 0..3 {
+            frame(&mut tree, &ctx, &policy, &root, None);
+        }
+        tree.request_tree_focus(&ctx, Some(&root));
+        frame(&mut tree, &ctx, &policy, &root, None);
+        let parent_rect = ctx
+            .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("folder-parent-test-rect")))
+            .unwrap();
+        let parent_id = tree
+            .navigation_controls
+            .iter()
+            .find(|c| c.response.rect == parent_rect)
+            .unwrap()
+            .response
+            .id;
+        frame(&mut tree, &ctx, &policy, &root, Some(egui::Key::ArrowUp));
+        assert_eq!(ctx.memory(|m| m.focused()), Some(parent_id));
+        assert!(tree.has_navigation_focus(&ctx));
+        frame(&mut tree, &ctx, &policy, &root, Some(egui::Key::ArrowUp));
+        assert_eq!(
+            ctx.memory(|m| m.focused()),
+            Some(egui::Id::unique("folder-path-input"))
+        );
+        let text = tree.path_input.clone();
+        frame(&mut tree, &ctx, &policy, &root, Some(egui::Key::Backspace));
+        assert_ne!(
+            tree.path_input, text,
+            "Backspace must still edit the address"
+        );
+        assert_eq!(tree.root.as_ref(), Some(&root));
+        assert!(tree.pending_parent.is_none());
+        frame(&mut tree, &ctx, &policy, &root, Some(egui::Key::ArrowUp));
+        assert_ne!(
+            ctx.memory(|m| m.focused()),
+            Some(egui::Id::unique("folder-path-input"))
+        );
+        assert!(tree.has_navigation_focus(&ctx));
+        frame(&mut tree, &ctx, &policy, &root, Some(egui::Key::ArrowRight));
+        assert!(
+            !tree.show_favorites,
+            "arrows focus tabs without activating them"
+        );
+        for _ in 0..5 {
+            if tree.has_keyboard_focus(&ctx) {
+                break;
+            }
+            frame(&mut tree, &ctx, &policy, &root, Some(egui::Key::ArrowDown));
+        }
+        assert!(tree.has_keyboard_focus(&ctx));
+        for key in [egui::Key::Backspace, egui::Key::F8] {
+            tree.root = Some(root.clone());
+            tree.request_tree_focus(&ctx, Some(&root));
+            frame(&mut tree, &ctx, &policy, &root, None);
+            if key == egui::Key::F8 {
+                let mut overrides = crate::shortcuts::Overrides::new();
+                overrides.insert(
+                    crate::shortcuts::Action::ParentFolder,
+                    vec![crate::shortcuts::Binding {
+                        key: "F8".into(),
+                        ..Default::default()
+                    }],
+                );
+                crate::shortcuts::publish(&ctx, &overrides);
+                frame(&mut tree, &ctx, &policy, &root, Some(egui::Key::Backspace));
+                assert_eq!(
+                    tree.root.as_ref(),
+                    Some(&root),
+                    "old binding must stop navigating"
+                );
+            }
+            frame(&mut tree, &ctx, &policy, &root, Some(key));
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while tree.root.as_deref() != Some(dir.path()) && Instant::now() < deadline {
+                frame(&mut tree, &ctx, &policy, &root, None);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert_eq!(tree.root.as_deref(), Some(dir.path()));
+            assert!(
+                tree.take_choice().is_none(),
+                "parent icon changes tree root, not the active photo folder"
+            );
+        }
+    }
 
     #[test]
     fn keyboard_navigates_visible_folders_and_enter_chooses_without_arrow_selection() {

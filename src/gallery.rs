@@ -1780,7 +1780,7 @@ impl State {
             && self
                 .folder_tree
                 .as_ref()
-                .is_some_and(|tree| tree.has_keyboard_focus(ctx))
+                .is_some_and(|tree| tree.has_navigation_focus(ctx))
     }
     pub fn handle_tree_keys(&mut self, ctx: &egui::Context) {
         if self.has_open_folder_tree()
@@ -2310,9 +2310,14 @@ impl State {
         }
         if self.tree_focus_pending && self.has_open_folder_tree() {
             let focused = ctx.memory(|memory| memory.focused());
-            if self.pending_tree_origin.is_some_and(|origin| {
-                focused.is_some() && focused != origin && !self.has_tree_focus(ctx)
-            }) {
+            let drawer_control_focused = self.folder_tree.as_ref().is_some_and(|tree| {
+                tree.has_navigation_focus(ctx) && !tree.has_keyboard_focus(ctx)
+            });
+            if drawer_control_focused
+                || self.pending_tree_origin.is_some_and(|origin| {
+                    focused.is_some() && focused != origin && !self.has_tree_focus(ctx)
+                })
+            {
                 self.tree_focus_pending = false;
                 self.pending_tree_origin = None;
             } else if let Some(tree) = &mut self.folder_tree {
@@ -2581,7 +2586,7 @@ impl State {
                         let mut scroll = if full {
                             egui::ScrollArea::vertical()
                                 .animated(!reduce_motion)
-                                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
                                 .auto_shrink([false, false])
                         } else {
                             // Keep the scrollbar handle opaque, but let the photo
@@ -2596,7 +2601,14 @@ impl State {
                             ui.spacing_mut().scroll.bar_inner_margin=5.0;
                             ui.spacing_mut().scroll.bar_outer_margin=0.0;
                             egui::ScrollArea::horizontal()
-                                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                                // Our strip spring resets native motion while navigating.
+                                // Derive visibility from the actual extent so those resets
+                                // cannot restart the scrollbar's entrance animation.
+                                .scroll_bar_visibility(if total as f32 * step.x + 2.0 * padding > ui.available_width() {
+                                    egui::scroll_area::ScrollBarVisibility::AlwaysVisible
+                                } else {
+                                    egui::scroll_area::ScrollBarVisibility::AlwaysHidden
+                                })
                         };
                         let reveal_grid_focus = full && self.grid_anchor.is_none() && !self.center && self.focus_selection;
                         if full {
@@ -5301,6 +5313,61 @@ mod tests {
                     .any(|slot| slot.key.path == std::path::Path::new("100.jpg"))
             );
             assert_eq!(Some(new.rect), state.selection_frame);
+        }
+    }
+
+    #[test]
+    fn gallery_and_strip_hide_scrollbars_when_all_photos_fit() {
+        for expanded in [false, true] {
+            for total in [0, 1, 240] {
+                let ctx = egui::Context::default();
+                let marker = egui::Color32::from_rgb(31, 172, 219);
+                for theme in [egui::Theme::Dark, egui::Theme::Light] {
+                    ctx.style_mut_of(theme, |s| {
+                        s.spacing.scroll.floating = false;
+                        s.visuals.widgets.inactive.bg_fill = marker;
+                        s.visuals.widgets.inactive.fg_stroke.color = marker;
+                    });
+                }
+                let policy = Arc::new(unlocked());
+                let mut state =
+                    State::visual_fixture(&ctx, policy.clone(), PathBuf::from("synthetic"));
+                state.expanded = expanded;
+                state.was_expanded = expanded;
+                state.folder_tree.as_mut().unwrap().open = false;
+                let items = state.page.as_ref().unwrap().items.clone();
+                state.page.as_mut().unwrap().items = (0..total)
+                    .map(|index| {
+                        let mut item = items[index as usize % items.len()].clone();
+                        item.index = index;
+                        item
+                    })
+                    .collect();
+                state.page.as_mut().unwrap().total = total;
+                let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
+                let mut bars = 0;
+                for frame in 0..10 {
+                    let mut out = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(bounds),
+                            time: Some(1.0 + frame as f64 * 0.1),
+                            ..Default::default()
+                        },
+                        |ui| {
+                            state.show(ui.ctx(), &policy, None, true, false, bounds, false);
+                        },
+                    );
+                    bars = out.shapes.iter().filter(|shape| matches!(&shape.shape, egui::Shape::Rect(r)
+                        if r.fill == marker && if expanded { r.rect.width() <= 12.0 && r.rect.height() > 1.0 && r.rect.right() > bounds.right() - 20.0 }
+                        else { r.rect.height() <= 12.0 && r.rect.width() > 1.0 && r.rect.bottom() > bounds.bottom() - STRIP_HEIGHT })).count();
+                    out.textures_delta.clear();
+                }
+                assert_eq!(
+                    bars > 0,
+                    total == 240,
+                    "expanded={expanded}, total={total}, bars={bars}"
+                );
+            }
         }
     }
 

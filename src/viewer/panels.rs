@@ -325,6 +325,7 @@ const SHORTCUT_GROUPS: &[(&str, &[Action])] = &[
             Action::GalleryDown,
             Action::Activate,
             Action::FolderSearch,
+            Action::ParentFolder,
         ],
     ),
     (

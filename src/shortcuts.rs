@@ -37,6 +37,7 @@ pub enum Action {
     GalleryDown,
     Activate,
     FolderSearch,
+    ParentFolder,
 }
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default)]
@@ -48,7 +49,7 @@ pub struct Binding {
 }
 pub type Overrides = BTreeMap<Action, Vec<Binding>>;
 impl Action {
-    pub const ALL: [Action; 33] = [
+    pub const ALL: [Action; 34] = [
         Action::Close,
         Action::Fullscreen,
         Action::OpenImage,
@@ -82,6 +83,7 @@ impl Action {
         Action::GalleryDown,
         Action::Activate,
         Action::FolderSearch,
+        Action::ParentFolder,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -118,6 +120,7 @@ impl Action {
             Self::GalleryDown => "Galerie dolů",
             Self::Activate => "Potvrdit",
             Self::FolderSearch => "Hledat složku",
+            Self::ParentFolder => "Nadřazená složka",
         }
     }
     pub fn default_bindings(self) -> Vec<Binding> {
@@ -347,6 +350,10 @@ impl Action {
                 ctrl: false,
                 shift: false,
                 alt: false,
+            }],
+            Self::ParentFolder => vec![Binding {
+                key: "Backspace".into(),
+                ..Default::default()
             }],
         }
     }
@@ -711,6 +718,21 @@ mod tests {
         assert_eq!(Action::FolderPanel.default_bindings().len(), 2);
         assert_eq!(Action::Previous.default_bindings().len(), 2);
         assert_eq!(Action::Next.default_bindings().len(), 2);
+        let backspace = Binding {
+            key: "Backspace".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            Action::ParentFolder.default_bindings(),
+            vec![backspace.clone()]
+        );
+        assert!(validate_assignment(&Overrides::new(), Action::Help, &backspace).is_err());
+        let mut overrides = Overrides::new();
+        overrides.insert(Action::ParentFolder, vec![]);
+        assert!(validate_assignment(&overrides, Action::Help, &backspace).is_ok());
+        let json = serde_json::to_string(&overrides).unwrap();
+        let restored: Overrides = serde_json::from_str(&json).unwrap();
+        assert!(bindings(&restored, &Action::ParentFolder).is_empty());
     }
     #[test]
     fn conflicts_disabled_overrides_and_settings_migration_round_trip() {

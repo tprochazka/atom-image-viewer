@@ -3883,11 +3883,6 @@ impl Viewer {
         if panels::route_panel_keys(ctx, self.dialog) {
             return;
         }
-        // Text entry (including shortcut search) owns keys while focused. A user
-        // may have rebound even a global action to an ordinary typing key.
-        if ctx.text_edit_focused() {
-            return;
-        }
         if self.dialog == Dialog::None
             && self.crop_session.is_none()
             && !egui::Popup::is_any_open(ctx)
@@ -3899,6 +3894,11 @@ impl Viewer {
             {
                 return;
             }
+        }
+        // The drawer handles only vertical navigation in its single-line fields.
+        // Text entry still owns typing (including Backspace) before global actions.
+        if ctx.text_edit_focused() {
+            return;
         }
         macro_rules! key {
             ($action:ident) => {
@@ -5610,32 +5610,80 @@ mod tests {
     fn f4_focuses_folder_tree_and_arrows_do_not_move_grid() {
         let (temp, mut app, _, _) = quality_fixture();
         let root = temp.path().canonicalize().unwrap();
+        app.config.reduce_motion = true;
         app.ui_collection = crate::gallery::Context::Folder;
-        app.gallery.context = crate::gallery::Context::Folder;
+        app.gallery =
+            crate::gallery::State::visual_fixture(&app.ctx, app.policy.clone(), root.clone());
         app.gallery.set_folder_options(Some(root.clone()), false);
+        app.gallery.close_folder_tree();
         app.path = Some(root.join("photo.jpg"));
         let ctx = app.ctx.clone();
-        let frame = |app: &mut Viewer, key: egui::Key| {
+        let frame = |app: &mut Viewer, key: Option<egui::Key>| {
             let mut output = ctx.run_ui(
                 egui::RawInput {
-                    events: vec![egui::Event::Key {
-                        key,
-                        physical_key: None,
-                        pressed: true,
-                        repeat: false,
-                        modifiers: egui::Modifiers::NONE,
-                    }],
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1200.0, 800.0),
+                    )),
+                    events: key
+                        .into_iter()
+                        .flat_map(|key| {
+                            [true, false].map(|pressed| egui::Event::Key {
+                                key,
+                                physical_key: None,
+                                pressed,
+                                repeat: false,
+                                modifiers: egui::Modifiers::NONE,
+                            })
+                        })
+                        .collect(),
                     ..Default::default()
                 },
-                |ui| app.keyboard(ui.ctx()),
+                |ui| {
+                    app.keyboard(ui.ctx());
+                    app.gallery.show(
+                        ui.ctx(),
+                        &app.policy,
+                        app.path.clone(),
+                        true,
+                        false,
+                        ui.ctx().content_rect(),
+                        false,
+                    );
+                },
             );
             output.textures_delta.clear();
         };
-        frame(&mut app, egui::Key::F4);
+        for _ in 0..2 {
+            frame(&mut app, None);
+        }
+        frame(&mut app, Some(egui::Key::F4));
+        frame(&mut app, None);
         assert!(app.gallery.has_open_folder_tree());
         assert!(app.gallery.has_tree_focus(&ctx));
         let selected = app.gallery.selection;
-        frame(&mut app, egui::Key::ArrowRight);
+        frame(&mut app, Some(egui::Key::ArrowRight));
+        assert_eq!(app.gallery.selection, selected);
+        frame(&mut app, Some(egui::Key::ArrowUp));
+        let parent = ctx.memory(|m| m.focused());
+        frame(&mut app, Some(egui::Key::ArrowUp));
+        assert_eq!(
+            ctx.memory(|m| m.focused()),
+            Some(egui::Id::unique("folder-path-input"))
+        );
+        assert!(ctx.text_edit_focused());
+        frame(&mut app, Some(egui::Key::ArrowUp));
+        assert_ne!(
+            ctx.memory(|m| m.focused()),
+            Some(egui::Id::unique("folder-path-input"))
+        );
+        assert_ne!(ctx.memory(|m| m.focused()), parent);
+        assert!(app.gallery.has_tree_focus(&ctx));
+        frame(&mut app, Some(egui::Key::Space));
+        assert!(
+            !app.playing,
+            "drawer buttons own Space before slideshow playback"
+        );
         assert_eq!(app.gallery.selection, selected);
     }
 
