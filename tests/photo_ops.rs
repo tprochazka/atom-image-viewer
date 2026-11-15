@@ -2,6 +2,14 @@ use atom_image_viewer::{files, metadata};
 use image::{GenericImageView, ImageBuffer, Rgb, codecs::jpeg::JpegEncoder};
 use std::{fs, io::Cursor};
 
+fn rotate_jpeg(path: &std::path::Path, clockwise: bool) -> anyhow::Result<()> {
+    let policy = std::sync::RwLock::new(atom_image_viewer::privacy::PrivacySnapshot {
+        folders: vec![],
+        unlocked: false,
+    });
+    metadata::rotate_jpeg(path, clockwise, path, &policy)
+}
+
 #[test]
 fn incomplete_jpeg_is_rejected_without_replacing_the_file() {
     let dir = tempfile::tempdir().unwrap();
@@ -12,7 +20,7 @@ fn incomplete_jpeg_is_rejected_without_replacing_the_file() {
         jpeg()[..30].to_vec(),
     ] {
         fs::write(&path, &bytes).unwrap();
-        assert!(metadata::rotate_jpeg(&path, true).is_err());
+        assert!(rotate_jpeg(&path, true).is_err());
         assert_eq!(fs::read(&path).unwrap(), bytes);
     }
 }
@@ -91,7 +99,7 @@ fn four_rotations_preserve_image_data_and_restore_all_orientations() {
         let clockwise = [0, 6, 7, 8, 5, 2, 3, 4, 1];
         let mut expected = initial as u32;
         for _ in 0..4 {
-            metadata::rotate_jpeg(&path, true).unwrap();
+            rotate_jpeg(&path, true).unwrap();
             expected = clockwise[expected as usize];
             let actual = fs::read(&path).unwrap();
             assert_eq!(metadata::read(&path).orientation, expected);
@@ -103,8 +111,8 @@ fn four_rotations_preserve_image_data_and_restore_all_orientations() {
             assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
         }
         assert_eq!(expected, initial as u32);
-        metadata::rotate_jpeg(&path, false).unwrap();
-        metadata::rotate_jpeg(&path, true).unwrap();
+        rotate_jpeg(&path, false).unwrap();
+        rotate_jpeg(&path, true).unwrap();
         assert_eq!(metadata::read(&path).orientation, initial as u32);
     }
 }
@@ -147,7 +155,7 @@ fn malformed_inputs_fail_without_changing_original() {
     }];
     for bytes in malformed {
         fs::write(&path, &bytes).unwrap();
-        assert!(metadata::rotate_jpeg(&path, true).is_err());
+        assert!(rotate_jpeg(&path, true).is_err());
         assert_eq!(fs::read(&path).unwrap(), bytes);
     }
 }

@@ -220,7 +220,22 @@ pub fn jpeg_with_orientation(bytes: &[u8], orientation: u16) -> Result<Vec<u8>> 
     Ok(out)
 }
 
-pub fn rotate_jpeg(path: &Path, clockwise: bool) -> Result<()> {
+pub fn rotate_jpeg(
+    path: &Path,
+    clockwise: bool,
+    sidecar: &Path,
+    policy: &std::sync::RwLock<crate::privacy::PrivacySnapshot>,
+) -> Result<()> {
+    rotate_jpeg_impl(path, clockwise, sidecar, policy, || {})
+}
+
+pub(crate) fn rotate_jpeg_impl(
+    path: &Path,
+    clockwise: bool,
+    sidecar: &Path,
+    policy: &std::sync::RwLock<crate::privacy::PrivacySnapshot>,
+    mut before_publish: impl FnMut(),
+) -> Result<()> {
     let meta = fs::symlink_metadata(path)?;
     ensure!(
         meta.is_file() && !meta.file_type().is_symlink(),
@@ -243,7 +258,23 @@ pub fn rotate_jpeg(path: &Path, clockwise: bool) -> Result<()> {
     let times = fs::FileTimes::new().set_modified(meta.modified()?);
     tmp.as_file().set_times(times)?;
     tmp.as_file().sync_all()?;
-    crate::files::persist_replacing(tmp, path, || {
+    #[cfg(windows)]
+    let mut tmp = tmp;
+    #[cfg(not(windows))]
+    let tmp = tmp;
+    #[cfg(windows)]
+    let mut delays = [5, 10, 20, 40, 80].into_iter();
+    loop {
+        before_publish();
+        let guard = policy
+            .read()
+            .map_err(|_| anyhow::anyhow!("Zásady soukromí nejsou dostupné"))?;
+        ensure!(
+            guard.allows(path)
+                && guard.allows(sidecar)
+                && guard.allows(path.parent().context("Chybí složka")?),
+            "Přístup je blokován ochranou soukromí"
+        );
         let now = fs::symlink_metadata(path)?;
         ensure!(
             now.is_file()
@@ -252,6 +283,21 @@ pub fn rotate_jpeg(path: &Path, clockwise: bool) -> Result<()> {
                 && now.modified()? == meta.modified()?,
             "Soubor mezitím změnila jiná aplikace"
         );
-        Ok(())
-    })
+        let result = tmp.persist(path);
+        drop(guard);
+        match result {
+            Ok(_) => return Ok(()),
+            Err(error) => {
+                #[cfg(windows)]
+                if matches!(error.error.raw_os_error(), Some(5 | 32 | 33))
+                    && let Some(ms) = delays.next()
+                {
+                    tmp = error.file;
+                    std::thread::sleep(std::time::Duration::from_millis(ms));
+                    continue;
+                }
+                return Err(error.error.into());
+            }
+        }
+    }
 }

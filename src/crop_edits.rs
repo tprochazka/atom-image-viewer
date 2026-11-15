@@ -297,6 +297,29 @@ pub fn rotate_jpeg_preserving_crop(
     expected_crop: Option<Bounds>,
     policy: &RwLock<PrivacySnapshot>,
 ) -> Result<()> {
+    rotate_jpeg_preserving_crop_impl(
+        source,
+        clockwise,
+        identity,
+        original,
+        orientation,
+        expected_crop,
+        policy,
+        || {},
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rotate_jpeg_preserving_crop_impl(
+    source: &Path,
+    clockwise: bool,
+    identity: &SourceIdentity,
+    original: [u32; 2],
+    orientation: u8,
+    expected_crop: Option<Bounds>,
+    policy: &RwLock<PrivacySnapshot>,
+    before_publish: impl FnMut(),
+) -> Result<()> {
     use image::ImageDecoder;
     let path = sidecar_path(source)?;
     allowed(policy, source, &path)?;
@@ -340,7 +363,7 @@ pub fn rotate_jpeg_preserving_crop(
         crate::crop::source_identity(source)? == *identity,
         "Fotografie se od načtení změnila"
     );
-    crate::metadata::rotate_jpeg(source, clockwise)?;
+    crate::metadata::rotate_jpeg_impl(source, clockwise, &path, policy, before_publish)?;
     let update = (|| -> Result<()> {
         let updated_identity = crate::crop::source_identity(source)?;
         let updated_orientation =
@@ -709,6 +732,121 @@ mod tests {
             ),
             ([4, 3], [8, 6], 1, Some(original))
         );
+    }
+    #[test]
+    fn rotation_lock_before_publish_preserves_source_and_sidecar() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        image::RgbImage::new(8, 6).save(&path).unwrap();
+        let policy = std::sync::Arc::new(RwLock::new(PrivacySnapshot {
+            folders: vec![dir.path().to_owned()],
+            unlocked: true,
+        }));
+        let id = crate::crop::source_identity(&path).unwrap();
+        let crop = Bounds {
+            x: 1,
+            y: 1,
+            width: 4,
+            height: 3,
+        };
+        save(
+            &path,
+            &id,
+            [8, 6],
+            1,
+            crop,
+            &policy,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        let side = sidecar_path(&path).unwrap();
+        let original = fs::read(&path).unwrap();
+        let original_side = fs::read(&side).unwrap();
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+        let worker_path = path.clone();
+        let worker_policy = policy.clone();
+        let worker = std::thread::spawn(move || {
+            rotate_jpeg_preserving_crop_impl(
+                &worker_path,
+                true,
+                &id,
+                [8, 6],
+                1,
+                Some(crop),
+                &worker_policy,
+                || {
+                    ready_tx.send(()).unwrap();
+                    resume_rx.recv().unwrap();
+                },
+            )
+        });
+        ready_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        policy.write().unwrap().unlocked = false;
+        resume_tx.send(()).unwrap();
+        assert!(worker.join().unwrap().is_err());
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(fs::read(&side).unwrap(), original_side);
+    }
+    #[cfg(windows)]
+    #[test]
+    fn rotation_lock_before_retry_preserves_source_and_sidecar() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        image::RgbImage::new(8, 6).save(&path).unwrap();
+        let policy = RwLock::new(PrivacySnapshot {
+            folders: vec![dir.path().to_owned()],
+            unlocked: true,
+        });
+        let id = crate::crop::source_identity(&path).unwrap();
+        let crop = Bounds {
+            x: 1,
+            y: 1,
+            width: 4,
+            height: 3,
+        };
+        save(
+            &path,
+            &id,
+            [8, 6],
+            1,
+            crop,
+            &policy,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        let side = sidecar_path(&path).unwrap();
+        let original = fs::read(&path).unwrap();
+        let original_side = fs::read(&side).unwrap();
+        let permissions = fs::metadata(&path).unwrap().permissions();
+        let mut attempts = 0;
+        let result = rotate_jpeg_preserving_crop_impl(
+            &path,
+            true,
+            &id,
+            [8, 6],
+            1,
+            Some(crop),
+            &policy,
+            || {
+                attempts += 1;
+                if attempts == 1 {
+                    let mut readonly = permissions.clone();
+                    readonly.set_readonly(true);
+                    fs::set_permissions(&path, readonly).unwrap();
+                } else {
+                    fs::set_permissions(&path, permissions.clone()).unwrap();
+                    policy.write().unwrap().unlocked = false;
+                }
+            },
+        );
+        fs::set_permissions(&path, permissions).unwrap();
+        assert!(result.is_err());
+        assert_eq!(attempts, 2);
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(fs::read(&side).unwrap(), original_side);
     }
     #[test]
     fn rotation_rejects_stale_or_locked_state_before_changing_source() {
