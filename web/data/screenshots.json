@@ -25,13 +25,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "2e309fd76c79797ee2f1819ce5f4acf6f1c4e7dc",
-      "rustSourceSha256AtProcessing": "eee76e46a14d49a782c3707db716fe38e713f92efcdb222388945f3a78e2970e",
-      "rawManifestMtimeUtc": "2026-11-15T04:35:30.269345+00:00",
+      "gitHeadAtProcessing": "da9b6ea4f5ff80de9f32381121fd225679e6e8e5",
+      "rustSourceSha256AtProcessing": "8e64825c86c3118c8460b3c269acdcc1cf259d4446d2b4a8089d476e3b899e93",
+      "rawManifestMtimeUtc": "2026-11-15T16:51:54.029035+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "2e309fd76c79797ee2f1819ce5f4acf6f1c4e7dc",
-      "rustSourceSha256AtCapture": "eee76e46a14d49a782c3707db716fe38e713f92efcdb222388945f3a78e2970e",
+      "gitHeadAtCapture": "da9b6ea4f5ff80de9f32381121fd225679e6e8e5",
+      "rustSourceSha256AtCapture": "8e64825c86c3118c8460b3c269acdcc1cf259d4446d2b4a8089d476e3b899e93",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -1679,11 +1679,6 @@
           "sha256": "96662992415ae6658759d0b22f5da82257bec104aa565479f76822b44d018904"
         },
         {
-          "demoPath": "Zvirata/bulk-040-155-southern-yellow-billed-hornbill-in-etosha-national-park-photo-by.jpg",
-          "id": "zvirata-bulk-040-155-southern-yellow-billed-hornbill-in-etosha-nation",
-          "sha256": "dc4955dce0dadd5cfacca955d983fbe5e5ab794fb5b58a5a66b1b22007838d31"
-        },
-        {
           "demoPath": "Zvirata/bulk-041-063-northern-emerald-toucanet-in-los-quetzales-national-park-photo-b.jpg",
           "id": "zvirata-bulk-041-063-northern-emerald-toucanet-in-los-quetzales-natio",
           "sha256": "44d473858fba8780b04293dfa23ab353aa04b37ca42482f2f91d96333178c4b8"
@@ -1734,11 +1729,11 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T04:35:30.604782+00:00",
+      "capturedAtUtc": "2026-11-15T16:51:54.368061+00:00",
       "rawManifestSha256": "cd7d1f416841c3e2335917694b55fcb6004e89e4f07e18a0cd65e8d08cad5cd7",
       "rawCaptureSha256": {
         "photo-strip.png": "6d57191ac60aea03379a23b15404eb97f57957238a49526073cf4408329d827a",
-        "folder-grid.png": "d5ad4bd779bfcd808459520b5c5cb54ab3e0ecfaa68ae4c043fa6d02f0178b9e",
+        "folder-grid.png": "5d1a0951c381217632542f2e99c5ea7154cd6c1a6ca8df2d54ddfce0a2cf529b",
         "favorites-grid.png": "52a751cf58f43ba413867545627cfbaf9cbab9e68a43c98723e857a60ab8c4ee",
         "slideshow-mix.png": "94ed6fba5a4ef09ac887bc58a6fbb970355b9c3d72323fc58cf4fca483a9be8a",
         "crop.png": "a426a05769bfeb6a0bc8c14d7a305a7fa4a06c0dada6934564a40808079e4b17",
@@ -1753,8 +1748,8 @@
     "id": "folder-grid",
     "src": "assets/screenshots/folder-grid.webp",
     "thumbnail": "assets/screenshots/folder-grid-thumb.webp",
-    "sha256": "3f5556f270f013fa300041335604bfd2cb0cf1defdfb34e8852444175823debc",
-    "thumbnailSha256": "a87ab933728bca50d606b81edc9a39c5ed2a9246bd4eccc34412215695d18631",
+    "sha256": "2165d357b6235c4c29dd3271cbd5e716908afb03631d1cbb90f603be619a7031",
+    "thumbnailSha256": "d8b0fbae36d15bfcda75b2a575838c7b9ecb0710edb79e0bd9292b4799902c2d",
     "category": "organize",
     "title": {
       "cs": "Složky a galerie",
@@ -1775,13 +1770,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "2e309fd76c79797ee2f1819ce5f4acf6f1c4e7dc",
-      "rustSourceSha256AtProcessing": "eee76e46a14d49a782c3707db716fe38e713f92efcdb222388945f3a78e2970e",
-      "rawManifestMtimeUtc": "2026-11-15T04:35:30.269345+00:00",
+      "gitHeadAtProcessing": "da9b6ea4f5ff80de9f32381121fd225679e6e8e5",
+      "rustSourceSha256AtProcessing": "8e64825c86c3118c8460b3c269acdcc1cf259d4446d2b4a8089d476e3b899e93",
+      "rawManifestMtimeUtc": "2026-11-15T16:51:54.029035+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "2e309fd76c79797ee2f1819ce5f4acf6f1c4e7dc",
-      "rustSourceSha256AtCapture": "eee76e46a14d49a782c3707db716fe38e713f92efcdb222388945f3a78e2970e",
+      "gitHeadAtCapture": "da9b6ea4f5ff80de9f32381121fd225679e6e8e5",
+      "rustSourceSha256AtCapture": "8e64825c86c3118c8460b3c269acdcc1cf259d4446d2b4a8089d476e3b899e93",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -3429,11 +3424,6 @@
           "sha256": "96662992415ae6658759d0b22f5da82257bec104aa565479f76822b44d018904"
         },
         {
-          "demoPath": "Zvirata/bulk-040-155-southern-yellow-billed-hornbill-in-etosha-national-park-photo-by.jpg",
-          "id": "zvirata-bulk-040-155-southern-yellow-billed-hornbill-in-etosha-nation",
-          "sha256": "dc4955dce0dadd5cfacca955d983fbe5e5ab794fb5b58a5a66b1b22007838d31"
-        },
-        {
           "demoPath": "Zvirata/bulk-041-063-northern-emerald-toucanet-in-los-quetzales-national-park-photo-b.jpg",
           "id": "zvirata-bulk-041-063-northern-emerald-toucanet-in-los-quetzales-natio",
           "sha256": "44d473858fba8780b04293dfa23ab353aa04b37ca42482f2f91d96333178c4b8"
@@ -3484,11 +3474,11 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T04:35:30.604782+00:00",
+      "capturedAtUtc": "2026-11-15T16:51:54.368061+00:00",
       "rawManifestSha256": "cd7d1f416841c3e2335917694b55fcb6004e89e4f07e18a0cd65e8d08cad5cd7",
       "rawCaptureSha256": {
         "photo-strip.png": "6d57191ac60aea03379a23b15404eb97f57957238a49526073cf4408329d827a",
-        "folder-grid.png": "d5ad4bd779bfcd808459520b5c5cb54ab3e0ecfaa68ae4c043fa6d02f0178b9e",
+        "folder-grid.png": "5d1a0951c381217632542f2e99c5ea7154cd6c1a6ca8df2d54ddfce0a2cf529b",
         "favorites-grid.png": "52a751cf58f43ba413867545627cfbaf9cbab9e68a43c98723e857a60ab8c4ee",
         "slideshow-mix.png": "94ed6fba5a4ef09ac887bc58a6fbb970355b9c3d72323fc58cf4fca483a9be8a",
         "crop.png": "a426a05769bfeb6a0bc8c14d7a305a7fa4a06c0dada6934564a40808079e4b17",
@@ -3525,13 +3515,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "2e309fd76c79797ee2f1819ce5f4acf6f1c4e7dc",
-      "rustSourceSha256AtProcessing": "eee76e46a14d49a782c3707db716fe38e713f92efcdb222388945f3a78e2970e",
-      "rawManifestMtimeUtc": "2026-11-15T04:35:30.269345+00:00",
+      "gitHeadAtProcessing": "da9b6ea4f5ff80de9f32381121fd225679e6e8e5",
+      "rustSourceSha256AtProcessing": "8e64825c86c3118c8460b3c269acdcc1cf259d4446d2b4a8089d476e3b899e93",
+      "rawManifestMtimeUtc": "2026-11-15T16:51:54.029035+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "2e309fd76c79797ee2f1819ce5f4acf6f1c4e7dc",
-      "rustSourceSha256AtCapture": "eee76e46a14d49a782c3707db716fe38e713f92efcdb222388945f3a78e2970e",
+      "gitHeadAtCapture": "da9b6ea4f5ff80de9f32381121fd225679e6e8e5",
+      "rustSourceSha256AtCapture": "8e64825c86c3118c8460b3c269acdcc1cf259d4446d2b4a8089d476e3b899e93",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -5179,11 +5169,6 @@
           "sha256": "96662992415ae6658759d0b22f5da82257bec104aa565479f76822b44d018904"
         },
         {
-          "demoPath": "Zvirata/bulk-040-155-southern-yellow-billed-hornbill-in-etosha-national-park-photo-by.jpg",
-          "id": "zvirata-bulk-040-155-southern-yellow-billed-hornbill-in-etosha-nation",
-          "sha256": "dc4955dce0dadd5cfacca955d983fbe5e5ab794fb5b58a5a66b1b22007838d31"
-        },
-        {
           "demoPath": "Zvirata/bulk-041-063-northern-emerald-toucanet-in-los-quetzales-national-park-photo-b.jpg",
           "id": "zvirata-bulk-041-063-northern-emerald-toucanet-in-los-quetzales-natio",
           "sha256": "44d473858fba8780b04293dfa23ab353aa04b37ca42482f2f91d96333178c4b8"
@@ -5234,11 +5219,11 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T04:35:30.604782+00:00",
+      "capturedAtUtc": "2026-11-15T16:51:54.368061+00:00",
       "rawManifestSha256": "cd7d1f416841c3e2335917694b55fcb6004e89e4f07e18a0cd65e8d08cad5cd7",
       "rawCaptureSha256": {
         "photo-strip.png": "6d57191ac60aea03379a23b15404eb97f57957238a49526073cf4408329d827a",
-        "folder-grid.png": "d5ad4bd779bfcd808459520b5c5cb54ab3e0ecfaa68ae4c043fa6d02f0178b9e",
+        "folder-grid.png": "5d1a0951c381217632542f2e99c5ea7154cd6c1a6ca8df2d54ddfce0a2cf529b",
         "favorites-grid.png": "52a751cf58f43ba413867545627cfbaf9cbab9e68a43c98723e857a60ab8c4ee",
         "slideshow-mix.png": "94ed6fba5a4ef09ac887bc58a6fbb970355b9c3d72323fc58cf4fca483a9be8a",
         "crop.png": "a426a05769bfeb6a0bc8c14d7a305a7fa4a06c0dada6934564a40808079e4b17",
@@ -5275,13 +5260,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "2e309fd76c79797ee2f1819ce5f4acf6f1c4e7dc",
-      "rustSourceSha256AtProcessing": "eee76e46a14d49a782c3707db716fe38e713f92efcdb222388945f3a78e2970e",
-      "rawManifestMtimeUtc": "2026-11-15T04:35:30.269345+00:00",
+      "gitHeadAtProcessing": "da9b6ea4f5ff80de9f32381121fd225679e6e8e5",
+      "rustSourceSha256AtProcessing": "8e64825c86c3118c8460b3c269acdcc1cf259d4446d2b4a8089d476e3b899e93",
+      "rawManifestMtimeUtc": "2026-11-15T16:51:54.029035+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "2e309fd76c79797ee2f1819ce5f4acf6f1c4e7dc",
-      "rustSourceSha256AtCapture": "eee76e46a14d49a782c3707db716fe38e713f92efcdb222388945f3a78e2970e",
+      "gitHeadAtCapture": "da9b6ea4f5ff80de9f32381121fd225679e6e8e5",
+      "rustSourceSha256AtCapture": "8e64825c86c3118c8460b3c269acdcc1cf259d4446d2b4a8089d476e3b899e93",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -6929,11 +6914,6 @@
           "sha256": "96662992415ae6658759d0b22f5da82257bec104aa565479f76822b44d018904"
         },
         {
-          "demoPath": "Zvirata/bulk-040-155-southern-yellow-billed-hornbill-in-etosha-national-park-photo-by.jpg",
-          "id": "zvirata-bulk-040-155-southern-yellow-billed-hornbill-in-etosha-nation",
-          "sha256": "dc4955dce0dadd5cfacca955d983fbe5e5ab794fb5b58a5a66b1b22007838d31"
-        },
-        {
           "demoPath": "Zvirata/bulk-041-063-northern-emerald-toucanet-in-los-quetzales-national-park-photo-b.jpg",
           "id": "zvirata-bulk-041-063-northern-emerald-toucanet-in-los-quetzales-natio",
           "sha256": "44d473858fba8780b04293dfa23ab353aa04b37ca42482f2f91d96333178c4b8"
@@ -6984,11 +6964,11 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T04:35:30.604782+00:00",
+      "capturedAtUtc": "2026-11-15T16:51:54.368061+00:00",
       "rawManifestSha256": "cd7d1f416841c3e2335917694b55fcb6004e89e4f07e18a0cd65e8d08cad5cd7",
       "rawCaptureSha256": {
         "photo-strip.png": "6d57191ac60aea03379a23b15404eb97f57957238a49526073cf4408329d827a",
-        "folder-grid.png": "d5ad4bd779bfcd808459520b5c5cb54ab3e0ecfaa68ae4c043fa6d02f0178b9e",
+        "folder-grid.png": "5d1a0951c381217632542f2e99c5ea7154cd6c1a6ca8df2d54ddfce0a2cf529b",
         "favorites-grid.png": "52a751cf58f43ba413867545627cfbaf9cbab9e68a43c98723e857a60ab8c4ee",
         "slideshow-mix.png": "94ed6fba5a4ef09ac887bc58a6fbb970355b9c3d72323fc58cf4fca483a9be8a",
         "crop.png": "a426a05769bfeb6a0bc8c14d7a305a7fa4a06c0dada6934564a40808079e4b17",
@@ -7025,13 +7005,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "2e309fd76c79797ee2f1819ce5f4acf6f1c4e7dc",
-      "rustSourceSha256AtProcessing": "eee76e46a14d49a782c3707db716fe38e713f92efcdb222388945f3a78e2970e",
-      "rawManifestMtimeUtc": "2026-11-15T04:35:30.269345+00:00",
+      "gitHeadAtProcessing": "da9b6ea4f5ff80de9f32381121fd225679e6e8e5",
+      "rustSourceSha256AtProcessing": "8e64825c86c3118c8460b3c269acdcc1cf259d4446d2b4a8089d476e3b899e93",
+      "rawManifestMtimeUtc": "2026-11-15T16:51:54.029035+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "2e309fd76c79797ee2f1819ce5f4acf6f1c4e7dc",
-      "rustSourceSha256AtCapture": "eee76e46a14d49a782c3707db716fe38e713f92efcdb222388945f3a78e2970e",
+      "gitHeadAtCapture": "da9b6ea4f5ff80de9f32381121fd225679e6e8e5",
+      "rustSourceSha256AtCapture": "8e64825c86c3118c8460b3c269acdcc1cf259d4446d2b4a8089d476e3b899e93",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -8679,11 +8659,6 @@
           "sha256": "96662992415ae6658759d0b22f5da82257bec104aa565479f76822b44d018904"
         },
         {
-          "demoPath": "Zvirata/bulk-040-155-southern-yellow-billed-hornbill-in-etosha-national-park-photo-by.jpg",
-          "id": "zvirata-bulk-040-155-southern-yellow-billed-hornbill-in-etosha-nation",
-          "sha256": "dc4955dce0dadd5cfacca955d983fbe5e5ab794fb5b58a5a66b1b22007838d31"
-        },
-        {
           "demoPath": "Zvirata/bulk-041-063-northern-emerald-toucanet-in-los-quetzales-national-park-photo-b.jpg",
           "id": "zvirata-bulk-041-063-northern-emerald-toucanet-in-los-quetzales-natio",
           "sha256": "44d473858fba8780b04293dfa23ab353aa04b37ca42482f2f91d96333178c4b8"
@@ -8734,11 +8709,11 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T04:35:30.604782+00:00",
+      "capturedAtUtc": "2026-11-15T16:51:54.368061+00:00",
       "rawManifestSha256": "cd7d1f416841c3e2335917694b55fcb6004e89e4f07e18a0cd65e8d08cad5cd7",
       "rawCaptureSha256": {
         "photo-strip.png": "6d57191ac60aea03379a23b15404eb97f57957238a49526073cf4408329d827a",
-        "folder-grid.png": "d5ad4bd779bfcd808459520b5c5cb54ab3e0ecfaa68ae4c043fa6d02f0178b9e",
+        "folder-grid.png": "5d1a0951c381217632542f2e99c5ea7154cd6c1a6ca8df2d54ddfce0a2cf529b",
         "favorites-grid.png": "52a751cf58f43ba413867545627cfbaf9cbab9e68a43c98723e857a60ab8c4ee",
         "slideshow-mix.png": "94ed6fba5a4ef09ac887bc58a6fbb970355b9c3d72323fc58cf4fca483a9be8a",
         "crop.png": "a426a05769bfeb6a0bc8c14d7a305a7fa4a06c0dada6934564a40808079e4b17",
@@ -8775,13 +8750,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "2e309fd76c79797ee2f1819ce5f4acf6f1c4e7dc",
-      "rustSourceSha256AtProcessing": "eee76e46a14d49a782c3707db716fe38e713f92efcdb222388945f3a78e2970e",
-      "rawManifestMtimeUtc": "2026-11-15T04:35:30.269345+00:00",
+      "gitHeadAtProcessing": "da9b6ea4f5ff80de9f32381121fd225679e6e8e5",
+      "rustSourceSha256AtProcessing": "8e64825c86c3118c8460b3c269acdcc1cf259d4446d2b4a8089d476e3b899e93",
+      "rawManifestMtimeUtc": "2026-11-15T16:51:54.029035+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "2e309fd76c79797ee2f1819ce5f4acf6f1c4e7dc",
-      "rustSourceSha256AtCapture": "eee76e46a14d49a782c3707db716fe38e713f92efcdb222388945f3a78e2970e",
+      "gitHeadAtCapture": "da9b6ea4f5ff80de9f32381121fd225679e6e8e5",
+      "rustSourceSha256AtCapture": "8e64825c86c3118c8460b3c269acdcc1cf259d4446d2b4a8089d476e3b899e93",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -10429,11 +10404,6 @@
           "sha256": "96662992415ae6658759d0b22f5da82257bec104aa565479f76822b44d018904"
         },
         {
-          "demoPath": "Zvirata/bulk-040-155-southern-yellow-billed-hornbill-in-etosha-national-park-photo-by.jpg",
-          "id": "zvirata-bulk-040-155-southern-yellow-billed-hornbill-in-etosha-nation",
-          "sha256": "dc4955dce0dadd5cfacca955d983fbe5e5ab794fb5b58a5a66b1b22007838d31"
-        },
-        {
           "demoPath": "Zvirata/bulk-041-063-northern-emerald-toucanet-in-los-quetzales-national-park-photo-b.jpg",
           "id": "zvirata-bulk-041-063-northern-emerald-toucanet-in-los-quetzales-natio",
           "sha256": "44d473858fba8780b04293dfa23ab353aa04b37ca42482f2f91d96333178c4b8"
@@ -10484,11 +10454,11 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T04:35:30.604782+00:00",
+      "capturedAtUtc": "2026-11-15T16:51:54.368061+00:00",
       "rawManifestSha256": "cd7d1f416841c3e2335917694b55fcb6004e89e4f07e18a0cd65e8d08cad5cd7",
       "rawCaptureSha256": {
         "photo-strip.png": "6d57191ac60aea03379a23b15404eb97f57957238a49526073cf4408329d827a",
-        "folder-grid.png": "d5ad4bd779bfcd808459520b5c5cb54ab3e0ecfaa68ae4c043fa6d02f0178b9e",
+        "folder-grid.png": "5d1a0951c381217632542f2e99c5ea7154cd6c1a6ca8df2d54ddfce0a2cf529b",
         "favorites-grid.png": "52a751cf58f43ba413867545627cfbaf9cbab9e68a43c98723e857a60ab8c4ee",
         "slideshow-mix.png": "94ed6fba5a4ef09ac887bc58a6fbb970355b9c3d72323fc58cf4fca483a9be8a",
         "crop.png": "a426a05769bfeb6a0bc8c14d7a305a7fa4a06c0dada6934564a40808079e4b17",
@@ -10525,13 +10495,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "2e309fd76c79797ee2f1819ce5f4acf6f1c4e7dc",
-      "rustSourceSha256AtProcessing": "eee76e46a14d49a782c3707db716fe38e713f92efcdb222388945f3a78e2970e",
-      "rawManifestMtimeUtc": "2026-11-15T04:35:30.269345+00:00",
+      "gitHeadAtProcessing": "da9b6ea4f5ff80de9f32381121fd225679e6e8e5",
+      "rustSourceSha256AtProcessing": "8e64825c86c3118c8460b3c269acdcc1cf259d4446d2b4a8089d476e3b899e93",
+      "rawManifestMtimeUtc": "2026-11-15T16:51:54.029035+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "2e309fd76c79797ee2f1819ce5f4acf6f1c4e7dc",
-      "rustSourceSha256AtCapture": "eee76e46a14d49a782c3707db716fe38e713f92efcdb222388945f3a78e2970e",
+      "gitHeadAtCapture": "da9b6ea4f5ff80de9f32381121fd225679e6e8e5",
+      "rustSourceSha256AtCapture": "8e64825c86c3118c8460b3c269acdcc1cf259d4446d2b4a8089d476e3b899e93",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -12179,11 +12149,6 @@
           "sha256": "96662992415ae6658759d0b22f5da82257bec104aa565479f76822b44d018904"
         },
         {
-          "demoPath": "Zvirata/bulk-040-155-southern-yellow-billed-hornbill-in-etosha-national-park-photo-by.jpg",
-          "id": "zvirata-bulk-040-155-southern-yellow-billed-hornbill-in-etosha-nation",
-          "sha256": "dc4955dce0dadd5cfacca955d983fbe5e5ab794fb5b58a5a66b1b22007838d31"
-        },
-        {
           "demoPath": "Zvirata/bulk-041-063-northern-emerald-toucanet-in-los-quetzales-national-park-photo-b.jpg",
           "id": "zvirata-bulk-041-063-northern-emerald-toucanet-in-los-quetzales-natio",
           "sha256": "44d473858fba8780b04293dfa23ab353aa04b37ca42482f2f91d96333178c4b8"
@@ -12234,11 +12199,11 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T04:35:30.604782+00:00",
+      "capturedAtUtc": "2026-11-15T16:51:54.368061+00:00",
       "rawManifestSha256": "cd7d1f416841c3e2335917694b55fcb6004e89e4f07e18a0cd65e8d08cad5cd7",
       "rawCaptureSha256": {
         "photo-strip.png": "6d57191ac60aea03379a23b15404eb97f57957238a49526073cf4408329d827a",
-        "folder-grid.png": "d5ad4bd779bfcd808459520b5c5cb54ab3e0ecfaa68ae4c043fa6d02f0178b9e",
+        "folder-grid.png": "5d1a0951c381217632542f2e99c5ea7154cd6c1a6ca8df2d54ddfce0a2cf529b",
         "favorites-grid.png": "52a751cf58f43ba413867545627cfbaf9cbab9e68a43c98723e857a60ab8c4ee",
         "slideshow-mix.png": "94ed6fba5a4ef09ac887bc58a6fbb970355b9c3d72323fc58cf4fca483a9be8a",
         "crop.png": "a426a05769bfeb6a0bc8c14d7a305a7fa4a06c0dada6934564a40808079e4b17",
@@ -12275,13 +12240,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "2e309fd76c79797ee2f1819ce5f4acf6f1c4e7dc",
-      "rustSourceSha256AtProcessing": "eee76e46a14d49a782c3707db716fe38e713f92efcdb222388945f3a78e2970e",
-      "rawManifestMtimeUtc": "2026-11-15T04:35:30.269345+00:00",
+      "gitHeadAtProcessing": "da9b6ea4f5ff80de9f32381121fd225679e6e8e5",
+      "rustSourceSha256AtProcessing": "8e64825c86c3118c8460b3c269acdcc1cf259d4446d2b4a8089d476e3b899e93",
+      "rawManifestMtimeUtc": "2026-11-15T16:51:54.029035+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "2e309fd76c79797ee2f1819ce5f4acf6f1c4e7dc",
-      "rustSourceSha256AtCapture": "eee76e46a14d49a782c3707db716fe38e713f92efcdb222388945f3a78e2970e",
+      "gitHeadAtCapture": "da9b6ea4f5ff80de9f32381121fd225679e6e8e5",
+      "rustSourceSha256AtCapture": "8e64825c86c3118c8460b3c269acdcc1cf259d4446d2b4a8089d476e3b899e93",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -13929,11 +13894,6 @@
           "sha256": "96662992415ae6658759d0b22f5da82257bec104aa565479f76822b44d018904"
         },
         {
-          "demoPath": "Zvirata/bulk-040-155-southern-yellow-billed-hornbill-in-etosha-national-park-photo-by.jpg",
-          "id": "zvirata-bulk-040-155-southern-yellow-billed-hornbill-in-etosha-nation",
-          "sha256": "dc4955dce0dadd5cfacca955d983fbe5e5ab794fb5b58a5a66b1b22007838d31"
-        },
-        {
           "demoPath": "Zvirata/bulk-041-063-northern-emerald-toucanet-in-los-quetzales-national-park-photo-b.jpg",
           "id": "zvirata-bulk-041-063-northern-emerald-toucanet-in-los-quetzales-natio",
           "sha256": "44d473858fba8780b04293dfa23ab353aa04b37ca42482f2f91d96333178c4b8"
@@ -13984,11 +13944,11 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T04:35:30.604782+00:00",
+      "capturedAtUtc": "2026-11-15T16:51:54.368061+00:00",
       "rawManifestSha256": "cd7d1f416841c3e2335917694b55fcb6004e89e4f07e18a0cd65e8d08cad5cd7",
       "rawCaptureSha256": {
         "photo-strip.png": "6d57191ac60aea03379a23b15404eb97f57957238a49526073cf4408329d827a",
-        "folder-grid.png": "d5ad4bd779bfcd808459520b5c5cb54ab3e0ecfaa68ae4c043fa6d02f0178b9e",
+        "folder-grid.png": "5d1a0951c381217632542f2e99c5ea7154cd6c1a6ca8df2d54ddfce0a2cf529b",
         "favorites-grid.png": "52a751cf58f43ba413867545627cfbaf9cbab9e68a43c98723e857a60ab8c4ee",
         "slideshow-mix.png": "94ed6fba5a4ef09ac887bc58a6fbb970355b9c3d72323fc58cf4fca483a9be8a",
         "crop.png": "a426a05769bfeb6a0bc8c14d7a305a7fa4a06c0dada6934564a40808079e4b17",
@@ -14025,13 +13985,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "2e309fd76c79797ee2f1819ce5f4acf6f1c4e7dc",
-      "rustSourceSha256AtProcessing": "eee76e46a14d49a782c3707db716fe38e713f92efcdb222388945f3a78e2970e",
-      "rawManifestMtimeUtc": "2026-11-15T04:35:30.269345+00:00",
+      "gitHeadAtProcessing": "da9b6ea4f5ff80de9f32381121fd225679e6e8e5",
+      "rustSourceSha256AtProcessing": "8e64825c86c3118c8460b3c269acdcc1cf259d4446d2b4a8089d476e3b899e93",
+      "rawManifestMtimeUtc": "2026-11-15T16:51:54.029035+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "2e309fd76c79797ee2f1819ce5f4acf6f1c4e7dc",
-      "rustSourceSha256AtCapture": "eee76e46a14d49a782c3707db716fe38e713f92efcdb222388945f3a78e2970e",
+      "gitHeadAtCapture": "da9b6ea4f5ff80de9f32381121fd225679e6e8e5",
+      "rustSourceSha256AtCapture": "8e64825c86c3118c8460b3c269acdcc1cf259d4446d2b4a8089d476e3b899e93",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -15679,11 +15639,6 @@
           "sha256": "96662992415ae6658759d0b22f5da82257bec104aa565479f76822b44d018904"
         },
         {
-          "demoPath": "Zvirata/bulk-040-155-southern-yellow-billed-hornbill-in-etosha-national-park-photo-by.jpg",
-          "id": "zvirata-bulk-040-155-southern-yellow-billed-hornbill-in-etosha-nation",
-          "sha256": "dc4955dce0dadd5cfacca955d983fbe5e5ab794fb5b58a5a66b1b22007838d31"
-        },
-        {
           "demoPath": "Zvirata/bulk-041-063-northern-emerald-toucanet-in-los-quetzales-national-park-photo-b.jpg",
           "id": "zvirata-bulk-041-063-northern-emerald-toucanet-in-los-quetzales-natio",
           "sha256": "44d473858fba8780b04293dfa23ab353aa04b37ca42482f2f91d96333178c4b8"
@@ -15734,11 +15689,11 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T04:35:30.604782+00:00",
+      "capturedAtUtc": "2026-11-15T16:51:54.368061+00:00",
       "rawManifestSha256": "cd7d1f416841c3e2335917694b55fcb6004e89e4f07e18a0cd65e8d08cad5cd7",
       "rawCaptureSha256": {
         "photo-strip.png": "6d57191ac60aea03379a23b15404eb97f57957238a49526073cf4408329d827a",
-        "folder-grid.png": "d5ad4bd779bfcd808459520b5c5cb54ab3e0ecfaa68ae4c043fa6d02f0178b9e",
+        "folder-grid.png": "5d1a0951c381217632542f2e99c5ea7154cd6c1a6ca8df2d54ddfce0a2cf529b",
         "favorites-grid.png": "52a751cf58f43ba413867545627cfbaf9cbab9e68a43c98723e857a60ab8c4ee",
         "slideshow-mix.png": "94ed6fba5a4ef09ac887bc58a6fbb970355b9c3d72323fc58cf4fca483a9be8a",
         "crop.png": "a426a05769bfeb6a0bc8c14d7a305a7fa4a06c0dada6934564a40808079e4b17",
