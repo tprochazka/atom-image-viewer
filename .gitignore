@@ -9,4 +9,7 @@
 *.sqlite-shm
 .lumenview*
 /.local/
+/web/downloads/
+/web/data/release.json
+/web/data/release.js
 __pycache__/

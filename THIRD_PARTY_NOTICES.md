@@ -32,3 +32,16 @@ SOURCE.zip obsahuje verzované zdroje tohoto projektu a sestavovací skripty.
 Závislosti a jejich přesné verze a kontrolní součty určuje Cargo.lock.
 Tento lokální balíček nepředstavuje dokončený audit všech podmínek závislostí
 pro externí distribuci.
+
+## Fotografie pro produktový web a demo
+
+Fotografie v `web/assets/photos/` nejsou přelicencovány pod GPL aplikace.
+Zachovávají si jednotlivé licence a autory uvedené v
+`web/data/photo-credits.html`, `.md`, `.csv` a `demo-photos.json`.
+Sada obsahuje veřejná díla, CC0, CC BY a CC BY-SA fotografie z Wikimedia
+Commons; konkrétní verze licence i původní stránky jsou uvedeny u každého
+souboru. Webové náhledy mohou měnit rozměry nebo zobrazený výřez.
+Tyto fotografie jsou také součástmi offscreen snímků rozhraní v
+`web/assets/screenshots/`; příslušné kredity a licence zůstávají v platnosti.
+Použití snímků ani zdrojového archivu neznamená podporu aplikace ze strany
+autorů, zobrazených osob nebo Wikimedia Commons.
