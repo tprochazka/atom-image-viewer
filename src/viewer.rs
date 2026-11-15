@@ -458,7 +458,6 @@ struct Viewer {
     rotation: Option<RotationAnimation>,
     config: Settings,
     theme: crate::theme::ThemeState,
-    glass_cache: glass::GlassCache,
     backdrop: backdrop::Backdrop,
     photo_viewport: egui::Rect,
     fit_viewport: egui::Rect,
@@ -678,7 +677,6 @@ impl Viewer {
         let (send, events) = mpsc::channel();
         let mut app = Self {
             rotation: None,
-            glass_cache: glass::GlassCache::default(),
             backdrop: backdrop::Backdrop::default(),
             photo_viewport: egui::Rect::NOTHING,
             fit_viewport: egui::Rect::NOTHING,
@@ -2973,7 +2971,6 @@ impl Viewer {
             loader.select(None, &self.ctx);
         }
         self.playback_feedback = None;
-        self.glass_cache.clear();
         self.backdrop.clear();
         self.source_progress_token = self.source_progress_token.wrapping_add(1);
         self.source_progress.clear();
@@ -4621,23 +4618,6 @@ impl eframe::App for Viewer {
         if self.crop_session.is_some() {
             self.crop_navigation(ui, photo_viewport);
         }
-        let glass_allowed = self
-            .displayed_path
-            .as_ref()
-            .filter(|p| self.allowed(p))
-            .filter(|p| self.path.as_ref() == Some(*p));
-        self.glass_cache.update(
-            &ctx,
-            glass_allowed.map(|p| p.as_path()),
-            self.displayed_pixels.clone(),
-            self.config.glass_panels
-                && glass_allowed.is_some()
-                && self.first_drawn
-                && (self.controls_painting() || self.crop_session.is_some())
-                && !self.gallery.expanded
-                && self.gallery_reveal.is_none()
-                && self.transition.is_none(),
-        );
         ui.painter().rect_filled(canvas_rect, 0, Color32::BLACK);
         let r = ui.allocate_rect(rect, egui::Sense::click_and_drag());
         let text_focused = ctx.text_edit_focused();

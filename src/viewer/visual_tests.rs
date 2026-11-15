@@ -1189,8 +1189,6 @@ fn render_header_and_folder_tree_offscreen() {
             (*pixels).clone(),
             egui::TextureOptions::LINEAR,
         );
-        app.glass_cache
-            .seed_test_texture(photo_texture.clone(), path.clone());
         app.path = Some(path.clone());
         app.displayed_path = Some(path);
         app.photo = Some(Arc::new(crate::media::Photo {

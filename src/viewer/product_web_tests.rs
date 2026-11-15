@@ -368,10 +368,6 @@ fn render_product_web_screenshots() {
             _ => (1440, 900),
         };
         let mut frame = eframe::Frame::_new_kittest();
-        let requires_cpu = matches!(
-            scene,
-            "photo-strip" | "crop" | "title-window-small" | "title-window-wide"
-        );
         let requires_gpu = matches!(scene, "slideshow-mix" | "settings-dark" | "settings-light");
         let warm = temp.path().join("warmup.png");
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -379,9 +375,7 @@ fn render_product_web_screenshots() {
             render_visual_frame(&ctx, &renderer, width, height, &warm, |_ctx, ui| {
                 eframe::App::ui(&mut app, ui, &mut frame);
             });
-            if (!requires_cpu || app.glass_cache.ready_for(photo))
-                && (!requires_gpu || app.backdrop.texture().is_some())
-            {
+            if !requires_gpu || app.backdrop.texture().is_some() {
                 break;
             }
             assert!(
@@ -439,7 +433,7 @@ fn render_product_web_screenshots() {
         if scene.starts_with("title-window-") {
             continue;
         }
-        manifest.push(serde_json::json!({ "file": filename, "scene": scene, "theme": if dark {"dark"} else {"light"}, "width": width, "height": height, "photo": photo.strip_prefix(&root).unwrap().to_string_lossy(), "glass": true, "cpuBlurVerified": app.glass_cache.ready_for(photo), "gpuBlurVerified": app.backdrop.texture().is_some() }));
+        manifest.push(serde_json::json!({ "file": filename, "scene": scene, "theme": if dark {"dark"} else {"light"}, "width": width, "height": height, "photo": photo.strip_prefix(&root).unwrap().to_string_lossy(), "glass": true, "toolbarBackdrop": "translucent", "gpuBlurVerified": app.backdrop.texture().is_some() }));
     }
     std::fs::write(
         out.join("manifest.json"),

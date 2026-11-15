@@ -371,7 +371,7 @@ mod tests {
         }
     }
     #[test]
-    fn gallery_morph_does_not_project_final_photo_into_toolbar_glass() {
+    fn toolbar_surface_stays_identical_through_gallery_reveal_completion() {
         let mut h = fixture();
         capture(&mut h);
         let ctx = h.app.ctx.clone();
@@ -381,13 +381,7 @@ mod tests {
         h.app.photo = Some(photo([12, 8], Color32::GREEN));
         h.app.config.glass_panels = true;
         h.app.photo_viewport = ctx.content_rect();
-        let blur = ctx.load_texture(
-            "target-blur",
-            egui::ColorImage::filled([4, 4], Color32::GREEN),
-            Default::default(),
-        );
-        let blur_id = blur.id();
-        h.app.glass_cache.seed_test_texture(blur, path);
+        let mut surfaces = Vec::new();
         for revealing in [true, false] {
             if !revealing {
                 h.app.gallery_reveal = None;
@@ -407,17 +401,13 @@ mod tests {
                     );
                 },
             );
-            let paints_blur = output.shapes.iter().any(|s| match &s.shape {
-                egui::Shape::Mesh(m) => m.texture_id == blur_id,
-                egui::Shape::Rect(r) => r.fill_texture_id() == blur_id,
-                _ => false,
-            });
+            surfaces.push(output.shapes.clone());
             output.textures_delta.clear();
-            assert_eq!(
-                paints_blur, !revealing,
-                "final photo blur belongs only to settled detail"
-            );
         }
+        assert_eq!(
+            surfaces[0], surfaces[1],
+            "toolbar must not change material at reveal completion"
+        );
     }
 
     #[test]
@@ -546,14 +536,6 @@ mod tests {
                 h.app
                     .tick_gallery_reveal(ctx.cumulative_frame_nr(), Instant::now(), true);
                 h.app.photo_viewport = ctx.content_rect();
-                let blur = ctx.load_texture(
-                    "morph-final-blur",
-                    egui::ColorImage::filled([4, 4], Color32::from_rgb(40, 180, 200)),
-                    Default::default(),
-                );
-                h.app
-                    .glass_cache
-                    .seed_test_texture(blur, h.item.path.clone());
                 for (index, progress) in [0.0, 0.2, 0.4, 0.6, 0.8, 0.99].into_iter().enumerate() {
                     h.app.gallery_reveal.as_mut().unwrap().clock.elapsed =
                         Duration::from_secs_f32(progress * 0.4);
