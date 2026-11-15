@@ -18,7 +18,7 @@ pub(crate) struct RevealSnapshot {
     pub _textures: Vec<egui::TextureHandle>,
 }
 const GRID_PADDING: f32 = 10.0;
-const GRID_HEADER_HEIGHT: f32 = 30.0;
+const GRID_HEADER_HEIGHT: f32 = 32.0;
 const MAX_VISIBLE_THUMBNAILS: usize = 512;
 const TEXTURE_BUDGET: usize = 96 * 1024 * 1024;
 const CACHE_ADAPTER_ID: &str = "thumbnail-cache-adapter";
@@ -1482,6 +1482,11 @@ impl State {
         self.requested = None;
         self.center = true;
     }
+    #[cfg(test)]
+    pub(crate) fn visual_search_query(&mut self, query: &str) {
+        self.search_query = query.to_owned();
+        self.worker = None;
+    }
     pub fn show_names(&self) -> bool {
         self.show_names
     }
@@ -1498,7 +1503,11 @@ impl State {
         self.sort_change.take()
     }
     fn filename_search_input(&mut self, ui: &mut egui::Ui, width: f32) {
-        let height = ui.spacing().interact_size.y.max(GRID_HEADER_HEIGHT);
+        let height = ui
+            .spacing()
+            .interact_size
+            .y
+            .max(GRID_HEADER_HEIGHT.max(32.0));
         let response = ui.add_sized(
             egui::vec2(width.max(40.0), height),
             egui::TextEdit::singleline(&mut self.search_query)
@@ -1536,7 +1545,7 @@ impl State {
     }
     fn header_controls(&mut self, ui: &mut egui::Ui, count_slot: f32) {
         let row_height =
-            (ui.text_style_height(&egui::TextStyle::Body) + 12.0).max(GRID_HEADER_HEIGHT);
+            (ui.text_style_height(&egui::TextStyle::Body) + 12.0).max(GRID_HEADER_HEIGHT.max(32.0));
         let scale = egui::TextStyle::Body.resolve(ui.style()).size / 14.0;
         let label_width = |text: &str| {
             ui.painter()
@@ -1602,26 +1611,27 @@ impl State {
                                 ui.disable();
                             }
                             let old = self.sort_options;
-                            egui::ComboBox::from_id_salt("gallery-sort")
-                                .selected_text(format!("Řazení: {}", self.sort_options.0.label()))
-                                .width((width - 38.0 * scale).max(20.0))
-                                .wrap_mode(egui::TextWrapMode::Truncate)
-                                .show_ui(ui, |ui| {
+                            crate::menu_navigation::combo(
+                                ui,
+                                "gallery-sort-navigation",
+                                egui::ComboBox::from_id_salt("gallery-sort")
+                                    .selected_text(format!(
+                                        "Řazení: {}",
+                                        self.sort_options.0.label()
+                                    ))
+                                    .width((width - 38.0 * scale).max(20.0))
+                                    .wrap_mode(egui::TextWrapMode::Truncate),
+                                |ui, menu| {
                                     for sort in crate::library::Sort::ALL {
-                                        ui.selectable_value(
+                                        menu.item(ui.selectable_value(
                                             &mut self.sort_options.0,
                                             sort,
                                             sort.label(),
-                                        );
+                                        ));
                                     }
-                                });
-                            if ui
-                                .button(if self.sort_options.1 { "↓" } else { "↑" })
-                                .on_hover_text(if self.sort_options.1 {
-                                    "Sestupně"
-                                } else {
-                                    "Vzestupně"
-                                })
+                                },
+                            );
+                            if crate::widgets::sort_direction_button(ui, self.sort_options.1)
                                 .clicked()
                             {
                                 self.sort_options.1 = !self.sort_options.1;
@@ -1731,7 +1741,7 @@ impl State {
                     0.0
                 };
         let row_height =
-            (ui.text_style_height(&egui::TextStyle::Body) + 12.0).max(GRID_HEADER_HEIGHT);
+            (ui.text_style_height(&egui::TextStyle::Body) + 12.0).max(GRID_HEADER_HEIGHT.max(32.0));
         let response = ui.scope_builder(
             egui::UiBuilder::new()
                 .max_rect(egui::Rect::from_min_size(
@@ -1760,8 +1770,9 @@ impl State {
                                 let path = folder
                                     .map(crate::path_display::display_path)
                                     .unwrap_or_default();
-                                let label = ui.add_sized(
-                                    egui::vec2(path_width, row_height),
+                                ui.set_min_width(path_width);
+                                ui.set_max_width(path_width);
+                                let label = ui.add(
                                     egui::Label::new(
                                         egui::RichText::new(&path)
                                             .color(ui.visuals().weak_text_color()),
@@ -3089,6 +3100,28 @@ impl State {
             bounds
         };
         if self.source.is_none() {
+            if self.expanded {
+                // The header layout depends on width/font/options, not on the
+                // folder reply. Measure and paint it now so the drawer starts
+                // at the same height before and after an asynchronous load.
+                egui::Area::new(egui::Id::unique("gallery-panel"))
+                    .order(egui::Order::Foreground)
+                    .constrain(false)
+                    .fade_in(false)
+                    .fixed_pos(bounds.min)
+                    .show(ctx, |ui| {
+                        ui.set_min_width(bounds.width().max(1.0));
+                        ui.set_max_width(bounds.width().max(1.0));
+                        let right = grid_cards_right(
+                            ui.max_rect().left(),
+                            ui.available_width(),
+                            self.grid_scale,
+                            ui.spacing().scroll.allocated_width(),
+                        );
+                        self.grid_header(ui, right, folder_current.as_deref());
+                        drawer_top = ui.cursor().top();
+                    });
+            }
             if self.expanded
                 && folder_mode
                 && let Some(tree) = &mut self.folder_tree

@@ -212,6 +212,7 @@ fn render_product_web_screenshots() {
         let settings = Settings {
             fullscreen: scene.starts_with("fullscreen"),
             glass_panels: true,
+            grid_show_names: scene == "folder-grid",
             reduce_motion: true,
             animate_opening: false,
             controls_hint_learned: true,
@@ -297,6 +298,7 @@ fn render_product_web_screenshots() {
             expanded,
             scene == "folder-grid",
         );
+        app.gallery.restore_show_names(app.config.grid_show_names);
         app.gallery_current = Some(photo.clone());
         if scene == "favorites-grid" {
             app.gallery.context = crate::gallery::Context::Favorites;

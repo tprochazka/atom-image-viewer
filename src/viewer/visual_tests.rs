@@ -1802,3 +1802,69 @@ fn capture_landscape_portrait_fadezoom_sequence() {
     .unwrap();
     std::fs::write(out.join("PROVENANCE.txt"), "Synthetic 1600x900 landscape and 900x1600 portrait gradients. Offscreen DX12 WGPU frames render the complete eframe::App::ui. The test seeds the landscape as displayed, invokes Viewer::request(portrait), holds the real media channel result while capturing five waiting UI frames, then sends a fake successful Ready for the portrait. loading_started is reset to a controlled 50ms age before every capture to select the existing <150ms fast-result path despite GPU readback time. FadeZoom is captured at controlled 20ms elapsed increments with the automatic transition clock held. This is an offscreen app render, not a native-window or desktop capture and not measured frame pacing.\n").unwrap();
 }
+
+#[test]
+#[ignore = "offscreen GPU review of filename search, names and responsive header"]
+fn render_grid_names_search_offscreen() {
+    let out = PathBuf::from(".local/grid-names-search-visual");
+    std::fs::create_dir_all(&out).unwrap();
+    let mut config = WgpuConfiguration::default();
+    let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup else {
+        unreachable!()
+    };
+    setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    let WgpuSetup::CreateNew(copy) = config.wgpu_setup.clone() else {
+        unreachable!()
+    };
+    let instance = wgpu::Instance::new(copy.instance_descriptor);
+    let renderer = pollster::block_on(RenderState::create(
+        &config,
+        &instance,
+        None,
+        RendererOptions::default(),
+    ))
+    .unwrap();
+    for (width, font) in [(1440, 14.0), (900, 14.0), (760, 24.0)] {
+        for query in ["", "photo-1"] {
+            let temp = tempfile::tempdir().unwrap();
+            let ctx = egui::Context::default();
+            let settings = Settings {
+                font_size: font,
+                theme_mode: crate::settings::ThemeMode::Dark,
+                palette_source: crate::settings::PaletteSource::Original,
+                ..Default::default()
+            };
+            crate::theme::ThemeState::default().update(&ctx, &settings, true);
+            let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, true)));
+            let mut state = crate::gallery::State::visual_fixture(
+                &ctx,
+                policy.clone(),
+                temp.path().to_path_buf(),
+            );
+            state.restore_show_names(true);
+            if !query.is_empty() {
+                state.visual_search_query(query);
+            }
+            let path = out.join(format!(
+                "grid-{width}-{font}-{}.png",
+                if query.is_empty() { "names" } else { "search" }
+            ));
+            let deadline = Instant::now() + Duration::from_secs(4);
+            loop {
+                render_visual_frame(&ctx, &renderer, width, 900, &path, |ctx, ui| {
+                    ui.painter()
+                        .rect_filled(ctx.content_rect(), 0, Color32::BLACK);
+                    state.show(ctx, &policy, None, true, true, ctx.content_rect(), true);
+                });
+                if state.test_grid_page_ready() {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "search page did not become ready"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+}

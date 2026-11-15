@@ -2672,38 +2672,7 @@ fn slideshow_play_button(ui: &mut egui::Ui, playing: bool) -> egui::Response {
 }
 
 fn source_direction_button(ui: &mut egui::Ui, descending: bool) -> egui::Response {
-    let response = ui
-        .add_sized([32.0, 32.0], egui::Button::new(""))
-        .on_hover_text(if descending {
-            "Sestupně — změnit na vzestupně"
-        } else {
-            "Vzestupně — změnit na sestupně"
-        });
-    let c = response.rect.center();
-    let direction = if descending { 1.0 } else { -1.0 };
-    let stroke = egui::Stroke::new(1.5, ui.visuals().text_color());
-    ui.painter().line_segment(
-        [
-            c + egui::vec2(0.0, -6.0 * direction),
-            c + egui::vec2(0.0, 6.0 * direction),
-        ],
-        stroke,
-    );
-    ui.painter().line_segment(
-        [
-            c + egui::vec2(-4.0, 2.0 * direction),
-            c + egui::vec2(0.0, 6.0 * direction),
-        ],
-        stroke,
-    );
-    ui.painter().line_segment(
-        [
-            c + egui::vec2(4.0, 2.0 * direction),
-            c + egui::vec2(0.0, 6.0 * direction),
-        ],
-        stroke,
-    );
-    response
+    crate::widgets::sort_direction_button(ui, descending)
 }
 
 #[cfg(test)]

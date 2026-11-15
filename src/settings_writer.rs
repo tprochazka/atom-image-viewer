@@ -172,17 +172,20 @@ mod tests {
         let writes = Arc::new(Mutex::new(Vec::new()));
         let saved = writes.clone();
         let calls = AtomicUsize::new(0);
-        let mut writer = Writer::with_save(Arc::new(move |settings, _| {
+        let temp = tempfile::tempdir().unwrap();
+        let mut writer = Writer::with_save(Arc::new(move |settings, path| {
             if calls.fetch_add(1, Ordering::SeqCst) == 0 {
                 entered_tx.send(()).unwrap();
                 release.lock().unwrap().recv().unwrap();
             }
+            std::fs::write(path, serde_json::to_vec_pretty(settings).unwrap())
+                .map_err(|error| error.to_string())?;
             saved.lock().unwrap().push(settings.ui_zoom);
             Ok(())
         }));
         assert!(writer.worker.is_none());
         let ctx = eframe::egui::Context::default();
-        let path = PathBuf::from("unused");
+        let path = temp.path().join("settings.json");
         writer.queue(snapshot(1.0), path.clone(), ctx.clone());
         entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
         let start = Instant::now();
