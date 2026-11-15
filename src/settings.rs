@@ -94,6 +94,7 @@ pub struct Settings {
     pub transition_ms: u32,
     pub reduce_motion: bool,
     pub thumbnail_fill: bool,
+    pub fit_between_panels: bool,
     pub thumbnail_cache_auto: bool,
     pub thumbnail_cache_mib: u32,
     pub glass_panels: bool,
@@ -131,6 +132,7 @@ impl Default for Settings {
             transition_ms: 250,
             reduce_motion: false,
             thumbnail_fill: true,
+            fit_between_panels: false,
             thumbnail_cache_auto: true,
             thumbnail_cache_mib: 256,
             glass_panels: true,
@@ -572,6 +574,27 @@ mod tests {
         assert!(restored.bottom_action_labels);
         assert!(!restored.thumbnail_cache_auto);
         assert_eq!(restored.thumbnail_cache_mib, 512);
+    }
+
+    #[test]
+    fn fit_between_panels_defaults_off_and_round_trips() {
+        use super::Settings;
+        assert!(!Settings::default().fit_between_panels);
+        assert!(
+            !serde_json::from_str::<Settings>(r#"{"ui_zoom":1.2}"#)
+                .unwrap()
+                .fit_between_panels
+        );
+        let settings = Settings {
+            fit_between_panels: true,
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&settings).unwrap();
+        assert!(
+            serde_json::from_str::<Settings>(&json)
+                .unwrap()
+                .fit_between_panels
+        );
     }
 
     #[test]

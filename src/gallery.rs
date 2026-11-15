@@ -655,6 +655,7 @@ impl State {
             sizes.insert(path.clone(), 512);
         }
         let mut tree = crate::folder_tree::FolderTree::new(ctx.clone(), policy);
+        tree.set_product_paths(root.clone(), &paths);
         tree.open = tree_open;
         let (tx, _commands) = mpsc::channel();
         let (_sender, rx) = mpsc::channel();

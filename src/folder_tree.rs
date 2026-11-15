@@ -130,6 +130,8 @@ pub struct FolderTree {
     search_index: usize,
     search_truncated: bool,
     search_scroll: Option<PathBuf>,
+    #[cfg(test)]
+    product_children: Option<HashMap<PathBuf, Vec<PathBuf>>>,
 }
 impl FolderTree {
     pub fn new(ctx: egui::Context, policy: Arc<RwLock<PrivacySnapshot>>) -> Self {
@@ -247,9 +249,18 @@ impl FolderTree {
             search_index: 0,
             search_truncated: false,
             search_scroll: None,
+            #[cfg(test)]
+            product_children: None,
         }
     }
     fn request(&mut self, path: PathBuf) {
+        #[cfg(test)]
+        if let Some(children) = &self.product_children {
+            self.children
+                .entry(path.clone())
+                .or_insert_with(|| children.get(&path).cloned().unwrap_or_default());
+            return;
+        }
         if self.children.contains_key(&path)
             || self.pending.contains(&path)
             || self.denied.contains(&path)
@@ -260,6 +271,29 @@ impl FolderTree {
         if self.enqueue(path.clone(), JobKind::Listing) {
             self.pending.insert(path);
         }
+    }
+    #[cfg(test)]
+    pub(crate) fn set_product_paths(&mut self, root: PathBuf, paths: &[PathBuf]) {
+        let mut children: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
+        for path in paths {
+            let mut current = path.parent();
+            while let Some(child) = current {
+                if child == root || !child.starts_with(&root) {
+                    break;
+                }
+                let parent = child.parent().expect("child below root").to_path_buf();
+                let list = children.entry(parent).or_default();
+                if !list.iter().any(|p| p == child) {
+                    list.push(child.to_path_buf());
+                }
+                current = child.parent();
+            }
+        }
+        for list in children.values_mut() {
+            list.sort();
+        }
+        self.root = Some(root);
+        self.product_children = Some(children);
     }
     fn enqueue(&self, path: PathBuf, kind: JobKind) -> bool {
         let (lock, cv) = &*self.slot;
@@ -1205,6 +1239,24 @@ impl Drop for FolderTree {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn product_tree_uses_only_supplied_paths_without_directory_listing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        std::fs::create_dir(root.join("private-folder")).unwrap();
+        let allowed = root.join("licensed");
+        std::fs::create_dir(&allowed).unwrap();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            unlocked: true,
+            folders: vec![],
+        }));
+        let mut tree = FolderTree::new(egui::Context::default(), policy);
+        tree.set_product_paths(root.clone(), &[allowed.join("photo.jpg")]);
+        tree.request(root.clone());
+        assert_eq!(tree.children.get(&root).unwrap(), &vec![allowed]);
+        assert!(tree.slot.0.lock().unwrap().jobs.is_empty());
+    }
 
     #[test]
     fn search_is_bounded_filters_privacy_and_cancels() {

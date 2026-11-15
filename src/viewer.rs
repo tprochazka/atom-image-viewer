@@ -366,6 +366,7 @@ struct Viewer {
     glass_cache: glass::GlassCache,
     backdrop: backdrop::Backdrop,
     photo_viewport: egui::Rect,
+    fit_viewport: egui::Rect,
     ui_collection: crate::gallery::Context,
     hover_panels: chrome::HoverPanels,
     ui_keyboard_focus: bool,
@@ -581,6 +582,7 @@ impl Viewer {
             glass_cache: glass::GlassCache::default(),
             backdrop: backdrop::Backdrop::default(),
             photo_viewport: egui::Rect::NOTHING,
+            fit_viewport: egui::Rect::NOTHING,
             ui_collection: crate::gallery::Context::Folder,
             hover_panels: chrome::HoverPanels::default(),
             ui_keyboard_focus: false,
@@ -796,7 +798,7 @@ impl Viewer {
             && self.allowed(&backdrop.path)
         {
             let rect = Self::photo_rect(
-                viewport,
+                self.geometry_viewport(viewport, backdrop.fit),
                 backdrop.original,
                 self.ctx.pixels_per_point(),
                 backdrop.fit,
@@ -880,7 +882,7 @@ impl Viewer {
                 return;
             }
             let rect = Self::photo_rect(
-                viewport,
+                self.geometry_viewport(viewport, fit),
                 original,
                 self.ctx.pixels_per_point(),
                 fit,
@@ -914,6 +916,48 @@ impl Viewer {
             zoom
         };
         egui::Rect::from_center_size(viewport.center() + pan, native * factor)
+    }
+    fn fit_area(
+        canvas: egui::Rect,
+        enabled: bool,
+        fullscreen: bool,
+        dock_height: f32,
+    ) -> egui::Rect {
+        if !enabled {
+            return canvas;
+        }
+        let top = if fullscreen {
+            chrome::HEADER + 24.0
+        } else {
+            0.0
+        };
+        let bottom = crate::gallery::STRIP_HEIGHT + 5.0 + dock_height;
+        let available = (canvas.height() - 1.0).max(0.0);
+        let top = top.min(available);
+        let bottom = bottom.min((available - top).max(0.0));
+        egui::Rect::from_min_max(
+            canvas.min + egui::vec2(0.0, top),
+            canvas.max - egui::vec2(0.0, bottom),
+        )
+    }
+    fn geometry_viewport(&self, canvas: egui::Rect, fit: bool) -> egui::Rect {
+        if fit && self.fit_viewport.is_positive() {
+            self.fit_viewport
+        } else {
+            canvas
+        }
+    }
+    fn leave_fit(&mut self, dpi: f32) {
+        if !self.fit {
+            return;
+        }
+        if let Some(photo) = &self.photo {
+            let fit = self.geometry_viewport(self.photo_viewport, true);
+            let native = Vec2::new(photo.original[0] as f32, photo.original[1] as f32) / dpi;
+            self.zoom = (fit.width() / native.x).min(fit.height() / native.y);
+            self.pan += fit.center() - self.photo_viewport.center();
+        }
+        self.fit = false;
     }
     #[allow(clippy::too_many_arguments)]
     fn paint_layer(
@@ -1010,7 +1054,7 @@ impl Viewer {
             return false;
         };
         let rect = Self::photo_rect(
-            viewport,
+            self.geometry_viewport(viewport, previous.fit),
             previous.original,
             ui.ctx().pixels_per_point(),
             previous.fit,
@@ -1046,7 +1090,7 @@ impl Viewer {
             * std::f32::consts::FRAC_PI_2
             * if rotation.clockwise { 1.0 } else { -1.0 };
         let rect = Self::photo_rect(
-            viewport,
+            self.geometry_viewport(viewport, frame.fit),
             frame.original,
             ui.ctx().pixels_per_point(),
             frame.fit,
@@ -1060,7 +1104,8 @@ impl Viewer {
                 original.x * cos.abs() + original.y * sin.abs(),
                 original.x * sin.abs() + original.y * cos.abs(),
             );
-            original * (viewport.width() / bounds.x).min(viewport.height() / bounds.y)
+            let fit_viewport = self.geometry_viewport(viewport, true);
+            original * (fit_viewport.width() / bounds.x).min(fit_viewport.height() / bounds.y)
         } else {
             rect.size()
         };
@@ -1137,7 +1182,7 @@ impl Viewer {
         });
         if self.motion_workload.is_some_and(|w| w.two_layers) {
             let rect = Self::photo_rect(
-                viewport,
+                self.geometry_viewport(viewport, true),
                 photo.original,
                 ui.ctx().pixels_per_point(),
                 true,
@@ -1163,7 +1208,7 @@ impl Viewer {
             .filter(|p| self.motion_workload.is_none() && self.allowed(&p.path))
         {
             let rect = Self::photo_rect(
-                viewport,
+                self.geometry_viewport(viewport, previous.fit),
                 previous.original,
                 ui.ctx().pixels_per_point(),
                 previous.fit,
@@ -1184,7 +1229,7 @@ impl Viewer {
         }
         let rect = if let Some(w) = self.motion_workload {
             let base = Self::photo_rect(
-                viewport,
+                self.geometry_viewport(viewport, true),
                 photo.original,
                 ui.ctx().pixels_per_point(),
                 true,
@@ -1201,7 +1246,7 @@ impl Viewer {
             )
         } else {
             Self::photo_rect(
-                viewport,
+                self.geometry_viewport(viewport, self.fit),
                 photo.original,
                 ui.ctx().pixels_per_point(),
                 self.fit,
@@ -1277,7 +1322,7 @@ impl Viewer {
             .filter(|p| self.allowed(&p.path))
         {
             let rect = Self::photo_rect(
-                viewport,
+                self.geometry_viewport(viewport, previous.fit),
                 previous.original,
                 ui.ctx().pixels_per_point(),
                 previous.fit,
@@ -1297,7 +1342,7 @@ impl Viewer {
             );
         }
         let rect = Self::photo_rect(
-            viewport,
+            self.geometry_viewport(viewport, self.fit),
             photo.original,
             ui.ctx().pixels_per_point(),
             self.fit,
@@ -3713,15 +3758,8 @@ impl Viewer {
         while repeated!(ZoomOut) {
             zoom_steps.push(1.0 / 1.2);
         }
-        if !zoom_steps.is_empty()
-            && let (Some(_), Some(photo)) = (&self.texture, &self.photo)
-        {
-            if self.fit {
-                let native = Vec2::new(photo.original[0] as f32, photo.original[1] as f32)
-                    / ctx.pixels_per_point();
-                let viewport = ctx.content_rect();
-                self.zoom = (viewport.width() / native.x).min(viewport.height() / native.y);
-            }
+        if !zoom_steps.is_empty() && self.texture.is_some() && self.photo.is_some() {
+            self.leave_fit(ctx.pixels_per_point());
             for step in zoom_steps {
                 self.zoom = (self.zoom * step).clamp(0.01, 32.0);
             }
@@ -4138,15 +4176,7 @@ impl eframe::App for Viewer {
         } else {
             egui::Rect::from_min_max(
                 canvas_rect.min + egui::vec2(0.0, self.window_header_height(&ctx)),
-                canvas_rect.max
-                    - egui::vec2(
-                        0.0,
-                        if self.overlay && self.crop_session.is_none() {
-                            240.0_f32.min(canvas_rect.height() * 0.4)
-                        } else {
-                            0.0
-                        },
-                    ),
+                canvas_rect.max,
             )
         };
         let photo_viewport = if self.crop_session.is_some() {
@@ -4168,6 +4198,15 @@ impl eframe::App for Viewer {
             rect
         };
         self.photo_viewport = photo_viewport;
+        let dock_height = ui.spacing().interact_size.y.max(
+            ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y,
+        ) + 12.0;
+        self.fit_viewport = Self::fit_area(
+            rect,
+            self.config.fit_between_panels && self.crop_session.is_none(),
+            self.config.fullscreen,
+            dock_height,
+        );
         if self.crop_session.is_some() {
             self.crop_navigation(ui, photo_viewport);
         }
@@ -4239,12 +4278,7 @@ impl eframe::App for Viewer {
         {
             self.finish_transition();
         }
-        if !self.gallery.expanded
-            && let (Some(_texture), Some(photo)) = (&self.texture, &self.photo)
-        {
-            let native = Vec2::new(photo.original[0] as f32, photo.original[1] as f32)
-                / ctx.pixels_per_point();
-            let fit = (rect.width() / native.x).min(rect.height() / native.y);
+        if !self.gallery.expanded && self.texture.is_some() && self.photo.is_some() {
             if r.hovered()
                 && self.dialog == Dialog::None
                 && !self.gallery.expanded
@@ -4252,10 +4286,7 @@ impl eframe::App for Viewer {
             {
                 let scroll = ctx.input(|i| i.smooth_scroll_delta.y);
                 if scroll != 0.0 {
-                    if self.fit {
-                        self.zoom = fit;
-                        self.fit = false;
-                    }
+                    self.leave_fit(ctx.pixels_per_point());
                     self.zoom = (self.zoom * (scroll * 0.002).exp()).clamp(0.01, 32.0);
                 }
             }
@@ -6248,6 +6279,206 @@ mod tests {
             assert_eq!(new.a(), 0);
         }
     }
+    #[test]
+    fn fit_area_keeps_default_canvas_and_reserves_stable_panel_space() {
+        let canvas = egui::Rect::from_min_size(egui::pos2(0.0, 48.0), egui::vec2(1200.0, 752.0));
+        for fullscreen in [false, true] {
+            // The default is independent of panel visibility (including H and hover).
+            assert_eq!(Viewer::fit_area(canvas, false, fullscreen, 48.0), canvas);
+            let bounded = Viewer::fit_area(canvas, true, fullscreen, 48.0);
+            assert_eq!(bounded.left(), canvas.left());
+            assert_eq!(bounded.right(), canvas.right());
+            assert_eq!(
+                bounded.top(),
+                canvas.top()
+                    + if fullscreen {
+                        chrome::HEADER + 24.0
+                    } else {
+                        0.0
+                    }
+            );
+            assert_eq!(
+                bounded.bottom(),
+                canvas.bottom() - crate::gallery::STRIP_HEIGHT - 53.0
+            );
+            assert!(bounded.is_positive());
+        }
+        let tiny = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(20.0, 30.0));
+        assert!(Viewer::fit_area(tiny, true, true, 80.0).is_positive());
+    }
+
+    #[test]
+    fn default_fit_is_unchanged_by_panel_toggle_in_both_window_modes() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        set_fixture_photo(&mut viewer, temp.path().join("photo.jpg"));
+        let ctx = viewer.ctx.clone();
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
+        let mut frame = eframe::Frame::_new_kittest();
+        for fullscreen in [false, true] {
+            viewer.config.fullscreen = fullscreen;
+            let mut seen = Vec::new();
+            for overlay in [false, true, false] {
+                viewer.overlay = overlay;
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(bounds),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        eframe::App::ui(&mut viewer, ui, &mut frame);
+                    },
+                );
+                output.textures_delta.clear();
+                seen.push((viewer.photo_viewport, viewer.fit_viewport));
+            }
+            assert_eq!(seen[0], seen[1]);
+            assert_eq!(seen[1], seen[2]);
+            assert_eq!(seen[0].0, seen[0].1);
+        }
+    }
+
+    #[test]
+    fn leaving_fit_preserves_image_geometry_for_manual_zoom() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        set_fixture_photo(&mut viewer, temp.path().join("photo.jpg"));
+        let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
+        for enabled in [false, true] {
+            for fullscreen in [false, true] {
+                viewer.photo_viewport = canvas;
+                viewer.fit_viewport = Viewer::fit_area(canvas, enabled, fullscreen, 48.0);
+                viewer.fit = true;
+                viewer.pan = egui::vec2(12.0, -5.0);
+                let before = Viewer::photo_rect(
+                    viewer.fit_viewport,
+                    [8000, 6000],
+                    1.5,
+                    true,
+                    1.0,
+                    viewer.pan,
+                );
+                viewer.leave_fit(1.5);
+                let after =
+                    Viewer::photo_rect(canvas, [8000, 6000], 1.5, false, viewer.zoom, viewer.pan);
+                assert!((before.center() - after.center()).length() < 0.001);
+                assert!((before.size() - after.size()).length() < 0.001);
+                assert!(!viewer.fit);
+            }
+        }
+    }
+
+    #[test]
+    fn feedback_backdrop_uses_same_fit_geometry_as_photo() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        let path = temp.path().join("photo.jpg");
+        set_fixture_photo(&mut viewer, path.clone());
+        let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
+        viewer.photo_viewport = canvas;
+        viewer.fit_viewport = Viewer::fit_area(canvas, true, true, 48.0);
+        let previous = PreviousFrame {
+            texture: viewer.texture.as_ref().unwrap().clone(),
+            original: [8000, 6000],
+            path,
+            fit: true,
+            zoom: 1.0,
+            pan: Vec2::ZERO,
+        };
+        viewer.feedback = Some(Feedback {
+            kind: motion::FeedbackKind::Discard,
+            started: Instant::now(),
+            frame: Some(previous.clone()),
+            backdrop: Some(previous),
+        });
+        let ctx = viewer.ctx.clone();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(canvas),
+                ..Default::default()
+            },
+            |ui| viewer.paint_feedback(ui, canvas),
+        );
+        output.textures_delta.clear();
+        let mesh = output
+            .shapes
+            .iter()
+            .find_map(|item| match &item.shape {
+                egui::Shape::Mesh(mesh) => Some(mesh),
+                _ => None,
+            })
+            .expect("backdrop mesh");
+        let actual = egui::Rect::from_min_max(
+            egui::pos2(
+                mesh.vertices
+                    .iter()
+                    .map(|v| v.pos.x)
+                    .fold(f32::INFINITY, f32::min),
+                mesh.vertices
+                    .iter()
+                    .map(|v| v.pos.y)
+                    .fold(f32::INFINITY, f32::min),
+            ),
+            egui::pos2(
+                mesh.vertices
+                    .iter()
+                    .map(|v| v.pos.x)
+                    .fold(f32::NEG_INFINITY, f32::max),
+                mesh.vertices
+                    .iter()
+                    .map(|v| v.pos.y)
+                    .fold(f32::NEG_INFINITY, f32::max),
+            ),
+        );
+        let expected = Viewer::photo_rect(
+            viewer.fit_viewport,
+            [8000, 6000],
+            ctx.pixels_per_point(),
+            true,
+            1.0,
+            Vec2::ZERO,
+        );
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn manual_zoom_layer_is_clipped_to_canvas_not_fit_area() {
+        let ctx = egui::Context::default();
+        let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
+        let fit = Viewer::fit_area(canvas, true, true, 48.0);
+        let texture = ctx.load_texture(
+            "fit-clip-test",
+            egui::ColorImage::new([2, 2], vec![Color32::WHITE; 4]),
+            egui::TextureOptions::LINEAR,
+        );
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(canvas),
+                ..Default::default()
+            },
+            |ui| {
+                Viewer::paint_layer(
+                    ui.painter(),
+                    canvas,
+                    &texture,
+                    canvas.expand(50.0),
+                    1.0,
+                    1.0,
+                    0.0,
+                    false,
+                    false,
+                );
+            },
+        );
+        output.textures_delta.clear();
+        assert!(fit.bottom() < canvas.bottom());
+        assert!(
+            output
+                .shapes
+                .iter()
+                .any(|shape| shape.clip_rect == canvas
+                    && matches!(shape.shape, egui::Shape::Mesh(_))),
+            "image is clipped to the full canvas"
+        );
+    }
+
     #[test]
     fn image_geometry_keeps_aspect_and_fit_across_dpi() {
         let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));

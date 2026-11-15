@@ -867,7 +867,11 @@ impl Viewer {
                 ui.multiply_opacity(alpha);
                 ui.set_min_size(header.size());
                 ui.set_max_size(header.size());
-                self.glass_background(ui, header);
+                if full {
+                    self.glass_background(ui, header);
+                } else {
+                    self.glass_background_with_radius(ui, header, 0);
+                }
                 let drag = ui.interact(
                     header,
                     egui::Id::unique("window-drag"),
@@ -1387,7 +1391,9 @@ impl Viewer {
                                     {
                                         self.navigate(1);
                                     }
+                                    ui.add_space(4.0);
                                     ui.separator();
+                                    ui.add_space(4.0);
                                     if icon_button(
                                         ui,
                                         Icon::Fit,
@@ -1415,7 +1421,7 @@ impl Viewer {
                                     )
                                     .clicked()
                                     {
-                                        self.fit = false;
+                                        self.leave_fit(ctx.pixels_per_point());
                                         self.zoom = (self.zoom / 1.18).max(0.01);
                                     }
                                     if icon_button(
@@ -1427,10 +1433,12 @@ impl Viewer {
                                     )
                                     .clicked()
                                     {
-                                        self.fit = false;
+                                        self.leave_fit(ctx.pixels_per_point());
                                         self.zoom = (self.zoom * 1.18).min(64.0);
                                     }
+                                    ui.add_space(4.0);
                                     ui.separator();
+                                    ui.add_space(4.0);
                                     let star = self
                                         .path
                                         .as_ref()
@@ -1487,7 +1495,9 @@ impl Viewer {
                                             }
                                         },
                                     );
+                                    ui.add_space(4.0);
                                     ui.separator();
+                                    ui.add_space(4.0);
                                     if icon_button(
                                         ui,
                                         Icon::Rotate,
@@ -1518,7 +1528,9 @@ impl Viewer {
                                             }
                                         },
                                     );
+                                    ui.add_space(4.0);
                                     ui.separator();
+                                    ui.add_space(4.0);
                                     ui.add_enabled_ui(
                                         !self.copy_pending
                                             && self.displayed_pixels.is_some()
@@ -1538,7 +1550,9 @@ impl Viewer {
                                         },
                                     );
                                     self.open_with_menu(ui);
+                                    ui.add_space(4.0);
                                     ui.separator();
+                                    ui.add_space(4.0);
                                     if self.collection_active {
                                         if icon_button(
                                             ui,
@@ -2074,6 +2088,97 @@ mod shortcut_hint_tests {
         );
         hover.update(rect, None, false, false, 6.0);
         assert!(!hover.top && !hover.bottom);
+    }
+
+    #[test]
+    fn window_header_background_is_identical_when_maximized() {
+        fn background(maximized: bool, fullscreen: bool) -> (egui::epaint::RectShape, egui::Rect) {
+            fn find(
+                shape: &egui::Shape,
+                rect: egui::Rect,
+                fill: Color32,
+            ) -> Option<egui::epaint::RectShape> {
+                match shape {
+                    egui::Shape::Rect(shape) if shape.rect == rect && shape.fill == fill => {
+                        Some(shape.clone())
+                    }
+                    egui::Shape::Vec(shapes) => {
+                        shapes.iter().find_map(|shape| find(shape, rect, fill))
+                    }
+                    _ => None,
+                }
+            }
+            let temp = tempfile::tempdir().unwrap();
+            let ctx = egui::Context::default();
+            let config = Settings {
+                fullscreen,
+                glass_panels: true,
+                reduce_motion: true,
+                theme_mode: crate::settings::ThemeMode::Dark,
+                ..Default::default()
+            };
+            let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
+            let media = media::Worker::start(policy.clone());
+            let mut app = Viewer::new_in_context(
+                ctx.clone(),
+                0,
+                String::new(),
+                None,
+                false,
+                config,
+                policy,
+                media,
+                temp.path().join("settings.json"),
+            );
+            app.hover_panels.top_alpha = 1.0;
+            let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
+            let mut result = None;
+            for frame in 0..3 {
+                let mut input = egui::RawInput {
+                    screen_rect: Some(bounds),
+                    time: Some(frame as f64 * 0.1),
+                    events: vec![egui::Event::PointerMoved(egui::pos2(500.0, 500.0))],
+                    ..Default::default()
+                };
+                input
+                    .viewports
+                    .get_mut(&egui::ViewportId::ROOT)
+                    .unwrap()
+                    .maximized = Some(maximized);
+                let mut output = ctx.run_ui(input, |ui| {
+                    assert_eq!(ui.ctx().input(|i| i.viewport().maximized), Some(maximized));
+                    app.native_header(ui.ctx(), bounds, true);
+                });
+                let header = egui::Rect::from_min_size(
+                    bounds.min
+                        + if fullscreen {
+                            egui::vec2(12.0, 12.0)
+                        } else {
+                            Vec2::ZERO
+                        },
+                    egui::vec2(
+                        if fullscreen {
+                            fullscreen_header_width(&ctx, bounds)
+                        } else {
+                            bounds.width()
+                        },
+                        app.window_header_height(&ctx),
+                    ),
+                );
+                let fill = crate::theme::glass_tint(&ctx);
+                result = output.shapes.iter().find_map(|clipped| {
+                    find(&clipped.shape, header, fill).map(|shape| (shape, clipped.clip_rect))
+                });
+                output.textures_delta.clear();
+            }
+            result.expect("rounded glass header background")
+        }
+        let restored = background(false, false);
+        let maximized = background(true, false);
+        assert_eq!(restored, maximized);
+        assert_eq!(restored.0.corner_radius, egui::CornerRadius::ZERO);
+        let floating = background(false, true);
+        assert_eq!(floating.0.corner_radius, egui::CornerRadius::same(14));
     }
 
     #[test]

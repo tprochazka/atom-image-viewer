@@ -1038,6 +1038,16 @@ impl Viewer {
             });
             Self::settings_card(ui, |ui| {
                 ui.heading("Panely");
+                if settings_checkbox(
+                    ui,
+                    &mut self.config.fit_between_panels,
+                    "Přizpůsobit fotografii mezi panely",
+                )
+                .changed()
+                {
+                    self.save();
+                }
+                ui.label("Při přizpůsobení ponechá místo pro horní nabídku a spodní ovládání. Ruční přiblížení a posun mohou využít celou plochu.");
                 let mut changed =
                     settings_checkbox(ui, &mut self.config.glass_panels, "Průhledné panely")
                         .changed();

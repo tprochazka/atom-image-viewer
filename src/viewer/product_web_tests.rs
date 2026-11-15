@@ -193,6 +193,8 @@ fn render_product_web_screenshots() {
         ("settings-light", false),
         ("fullscreen-landscape", true),
         ("fullscreen-portrait", true),
+        ("title-window-small", true),
+        ("title-window-wide", true),
     ] {
         let temp = tempfile::tempdir().unwrap();
         let ctx = egui::Context::default();
@@ -307,13 +309,21 @@ fn render_product_web_screenshots() {
             });
         }
         let filename = format!("{scene}.png");
+        let (width, height) = match scene {
+            "title-window-small" => (807, 600),
+            "title-window-wide" => (1600, 1000),
+            _ => (1440, 900),
+        };
         let mut frame = eframe::Frame::_new_kittest();
-        let requires_cpu = matches!(scene, "photo-strip" | "crop");
+        let requires_cpu = matches!(
+            scene,
+            "photo-strip" | "crop" | "title-window-small" | "title-window-wide"
+        );
         let requires_gpu = matches!(scene, "slideshow-mix" | "settings-dark" | "settings-light");
         let warm = temp.path().join("warmup.png");
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
-            render_visual_frame(&ctx, &renderer, 1440, 900, &warm, |_ctx, ui| {
+            render_visual_frame(&ctx, &renderer, width, height, &warm, |_ctx, ui| {
                 eframe::App::ui(&mut app, ui, &mut frame);
             });
             if (!requires_cpu || app.glass_cache.ready_for(photo))
@@ -330,8 +340,8 @@ fn render_product_web_screenshots() {
         render_visual_frame(
             &ctx,
             &renderer,
-            1440,
-            900,
+            width,
+            height,
             &out.join(&filename),
             |_ctx, ui| {
                 eframe::App::ui(&mut app, ui, &mut frame);
@@ -362,7 +372,10 @@ fn render_product_web_screenshots() {
                 "real-photo crop controls must be in title bar"
             );
         }
-        manifest.push(serde_json::json!({ "file": filename, "scene": scene, "theme": if dark {"dark"} else {"light"}, "width": 1440, "height": 900, "photo": photo.strip_prefix(&root).unwrap().to_string_lossy(), "glass": true, "cpuBlurVerified": app.glass_cache.ready_for(photo), "gpuBlurVerified": app.backdrop.texture().is_some() }));
+        if scene.starts_with("title-window-") {
+            continue;
+        }
+        manifest.push(serde_json::json!({ "file": filename, "scene": scene, "theme": if dark {"dark"} else {"light"}, "width": width, "height": height, "photo": photo.strip_prefix(&root).unwrap().to_string_lossy(), "glass": true, "cpuBlurVerified": app.glass_cache.ready_for(photo), "gpuBlurVerified": app.backdrop.texture().is_some() }));
     }
     std::fs::write(
         out.join("manifest.json"),

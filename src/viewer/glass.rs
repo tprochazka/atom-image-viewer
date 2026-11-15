@@ -271,6 +271,9 @@ impl Viewer {
         }
     }
     pub(super) fn glass_background(&self, ui: &egui::Ui, rect: egui::Rect) {
+        self.glass_background_with_radius(ui, rect, 14);
+    }
+    pub(super) fn glass_background_with_radius(&self, ui: &egui::Ui, rect: egui::Rect, radius: u8) {
         let painter = ui.painter().with_clip_rect(rect);
         if self.config.glass_panels {
             if !self.gallery.expanded
@@ -282,7 +285,11 @@ impl Viewer {
                 && self.photo_viewport.is_positive()
             {
                 let image_rect = Self::photo_rect(
-                    self.photo_viewport,
+                    if self.crop_session.is_some() {
+                        self.photo_viewport
+                    } else {
+                        self.geometry_viewport(self.photo_viewport, self.fit)
+                    },
                     photo.original,
                     ui.ctx().pixels_per_point(),
                     self.fit,
@@ -298,13 +305,13 @@ impl Viewer {
                 if clip.is_positive() {
                     egui::Image::from_texture(texture)
                         .uv(image_uv(image_rect, clip))
-                        .corner_radius(14)
+                        .corner_radius(radius)
                         .paint_at(ui, clip);
                 }
             }
-            painter.rect_filled(rect, 14, crate::theme::glass_tint(ui.ctx()));
+            painter.rect_filled(rect, radius, crate::theme::glass_tint(ui.ctx()));
         } else {
-            painter.rect_filled(rect, 14, crate::theme::surface(ui.ctx()));
+            painter.rect_filled(rect, radius, crate::theme::surface(ui.ctx()));
         }
     }
 }
@@ -385,6 +392,40 @@ mod tests {
             let contains = jobs.iter().any(|job| matches!(&job.primitive, egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == id));
             assert_eq!(contains, expected, "gallery={gallery}");
         }
+        viewer.fit_viewport =
+            egui::Rect::from_min_max(egui::pos2(0.0, 100.0), egui::pos2(800.0, 500.0));
+        let image_rect =
+            Viewer::photo_rect(viewer.fit_viewport, [800, 600], 1.0, true, 1.0, Vec2::ZERO);
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(viewer.photo_viewport),
+                ..Default::default()
+            },
+            |ui| viewer.glass_background(ui, image_rect),
+        );
+        let jobs = ctx.tessellate(std::mem::take(&mut output.shapes), output.pixels_per_point);
+        output.textures_delta.clear();
+        let mesh = jobs
+            .iter()
+            .find_map(|job| match &job.primitive {
+                egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == id => Some(mesh),
+                _ => None,
+            })
+            .expect("glass photo mesh");
+        let min_u = mesh
+            .vertices
+            .iter()
+            .map(|v| v.uv.x)
+            .fold(f32::INFINITY, f32::min);
+        let max_u = mesh
+            .vertices
+            .iter()
+            .map(|v| v.uv.x)
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            min_u.abs() < 0.01 && (max_u - 1.0).abs() < 0.01,
+            "glass UV must align to the fitted photo: {min_u}..{max_u}"
+        );
     }
     #[test]
     fn app_ui_defers_glass_until_visible_opening_finishes_and_clears_on_hide() {
