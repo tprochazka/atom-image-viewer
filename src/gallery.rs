@@ -548,6 +548,7 @@ pub struct State {
     favorite_folders: Vec<PathBuf>,
     virtual_origin: u64,
     toolbar_focus: bool,
+    tree_focus_pending: bool,
     folder_root: Option<PathBuf>,
     folder_recursive: bool,
     recursive_change: Option<bool>,
@@ -772,6 +773,7 @@ impl Default for State {
             favorite_folders: Vec::new(),
             virtual_origin: 0,
             toolbar_focus: false,
+            tree_focus_pending: false,
             folder_root: None,
             folder_recursive: false,
             recursive_change: None,
@@ -1596,6 +1598,80 @@ impl State {
     pub fn has_item_focus(&self) -> bool {
         self.item_focused
     }
+    pub fn has_tree_focus(&self, ctx: &egui::Context) -> bool {
+        self.has_open_folder_tree()
+            && self
+                .folder_tree
+                .as_ref()
+                .is_some_and(|tree| tree.has_keyboard_focus(ctx))
+    }
+    pub fn handle_tree_keys(&mut self, ctx: &egui::Context) {
+        if self.has_open_folder_tree()
+            && let Some(tree) = &mut self.folder_tree
+        {
+            tree.handle_tree_keys(ctx);
+        }
+    }
+    pub fn request_tree_focus(&mut self, ctx: &egui::Context) {
+        if self.has_open_folder_tree()
+            && let Some(tree) = &mut self.folder_tree
+        {
+            self.item_focused = false;
+            self.focus_selection = false;
+            self.tree_focus_pending = false;
+            tree.request_tree_focus(ctx, self.folder_root.as_deref());
+        }
+    }
+    pub fn request_grid_focus(&mut self) {
+        self.tree_focus_pending = false;
+        self.item_focused = false;
+        self.focus_selection = true;
+    }
+    pub fn request_first_grid_item(&mut self) {
+        self.selection = Some(0);
+        self.center = true;
+        self.request_grid_focus();
+    }
+    pub fn route_region_tab(&mut self, ctx: &egui::Context, toolbar_focused: bool) -> bool {
+        if !self.expanded || ctx.text_edit_focused() || egui::Popup::is_any_open(ctx) {
+            return false;
+        }
+        let tree_focused = self.has_tree_focus(ctx);
+        if !tree_focused && !self.item_focused && !toolbar_focused {
+            return false;
+        }
+        let modifiers = ctx.input(|input| input.modifiers);
+        if modifiers.ctrl || modifiers.alt || modifiers.mac_cmd {
+            return false;
+        }
+        let key_modifiers = if modifiers.shift {
+            egui::Modifiers::SHIFT
+        } else {
+            egui::Modifiers::NONE
+        };
+        if !ctx.input_mut(|input| input.consume_key(key_modifiers, egui::Key::Tab)) {
+            return false;
+        }
+        if tree_focused {
+            if modifiers.shift {
+                self.request_grid_focus();
+            } else {
+                self.toolbar_focus = true;
+            }
+        } else if self.item_focused {
+            if !modifiers.shift && self.has_open_folder_tree() {
+                self.request_tree_focus(ctx);
+            } else {
+                self.item_focused = false;
+                self.toolbar_focus = true;
+            }
+        } else if modifiers.shift && self.has_open_folder_tree() {
+            self.request_tree_focus(ctx);
+        } else {
+            self.request_grid_focus();
+        }
+        true
+    }
     pub fn key_with_shortcuts(
         &mut self,
         ctx: &egui::Context,
@@ -1678,6 +1754,7 @@ impl State {
             tree.reset_width();
         }
         tree.open = opening;
+        self.tree_focus_pending = opening;
         self.expanded = true;
     }
     pub fn set_folder_options(&mut self, root: Option<PathBuf>, recursive: bool) {
@@ -2033,6 +2110,9 @@ impl State {
         bounds: egui::Rect,
         glass_panels: bool,
     ) -> (Option<Item>, Option<Context>) {
+        if self.tree_focus_pending && self.has_open_folder_tree() {
+            self.request_tree_focus(ctx);
+        }
         self.advance_favorites_verification(ctx, policy);
         self.poll(ctx, policy);
         if self.was_expanded && !self.expanded {
@@ -2273,9 +2353,10 @@ impl State {
                             };
                             ui.spacing_mut().scroll.floating=false;
                             ui.spacing_mut().scroll.bar_width=10.0;
-                            ui.spacing_mut().scroll.bar_inner_margin=1.0;
+                            ui.spacing_mut().scroll.bar_inner_margin=5.0;
                             ui.spacing_mut().scroll.bar_outer_margin=0.0;
                             egui::ScrollArea::horizontal()
+                                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                         };
                         if full {
                             if let Some((index, y)) = self.grid_anchor.take() {
@@ -2447,13 +2528,14 @@ impl State {
                                         ).on_hover_text(description);
                                     if self.focus_selection && self.selection == Some(item.index) {
                                         response.request_focus();
+                                        ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
                                         self.focus_selection = false;
                                     }
                                     if response.gained_focus() {
                                         self.selection = Some(item.index);
                                     }
                                     if response.has_focus() {
-                                        ctx.memory_mut(|m|m.set_focus_lock_filter(response.id,egui::EventFilter {vertical_arrows:true,horizontal_arrows:true,..Default::default()}));
+                                        ctx.memory_mut(|m|m.set_focus_lock_filter(response.id,egui::EventFilter {vertical_arrows:true,horizontal_arrows:true,tab:true,..Default::default()}));
                                     }
                                     self.item_focused |= response.has_focus();
                                     ui.painter().rect_filled(
@@ -4392,6 +4474,228 @@ mod tests {
         state.start_playback_grid();
         assert_eq!(state.strip_shift, 0);
     }
+    #[test]
+    fn tab_cycles_regions_without_changing_selected_photo() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().canonicalize().unwrap();
+        let paths = Arc::new(
+            (0..4)
+                .map(|i| folder.join(format!("{i}.jpg")))
+                .collect::<Vec<_>>(),
+        );
+        let ctx = egui::Context::default();
+        let policy = Arc::new(unlocked());
+        let mut state = State {
+            context: Context::Folder,
+            expanded: true,
+            ..Default::default()
+        };
+        state.set_folder_options(Some(folder), false);
+        state.set_source(Source::Paths(paths.clone()));
+        state.selection = Some(2);
+        state.focus_selection = true;
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1024.0, 768.0));
+        let header_id = std::cell::Cell::new(None);
+        let frame = |state: &mut State, tab: Option<bool>| {
+            let mods = if tab == Some(true) {
+                egui::Modifiers::SHIFT
+            } else {
+                egui::Modifiers::NONE
+            };
+            let events = tab
+                .map(|_| {
+                    vec![
+                        egui::Event::ModifiersChanged(mods),
+                        egui::Event::Key {
+                            key: egui::Key::Tab,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers: mods,
+                        },
+                        egui::Event::Key {
+                            key: egui::Key::Tab,
+                            physical_key: None,
+                            pressed: false,
+                            repeat: false,
+                            modifiers: mods,
+                        },
+                    ]
+                })
+                .unwrap_or_default();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let header_focused = header_id
+                        .get()
+                        .is_some_and(|id| ui.ctx().memory(|memory| memory.has_focus(id)));
+                    state.route_region_tab(ui.ctx(), header_focused);
+                    let header = ui.button("Toolbar");
+                    header_id.set(Some(header.id));
+                    if state.take_toolbar_focus() {
+                        header.request_focus();
+                        ui.ctx()
+                            .memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+                    }
+                    if header.has_focus() {
+                        ui.ctx().memory_mut(|memory| {
+                            memory.set_focus_lock_filter(
+                                header.id,
+                                egui::EventFilter {
+                                    tab: true,
+                                    ..Default::default()
+                                },
+                            )
+                        });
+                    }
+                    state.show(ui.ctx(), &policy, None, true, false, bounds, false);
+                },
+            );
+            output.textures_delta.clear();
+        };
+        for _ in 0..4 {
+            frame(&mut state, None);
+        }
+        assert!(state.has_item_focus());
+        frame(&mut state, Some(false));
+        assert!(ctx.memory(|memory| memory.has_focus(header_id.get().unwrap())));
+        assert_eq!(state.selection, Some(2));
+        frame(&mut state, Some(false));
+        assert!(state.has_item_focus());
+        frame(&mut state, Some(true));
+        assert!(ctx.memory(|memory| memory.has_focus(header_id.get().unwrap())));
+        assert_eq!(state.selection, Some(2));
+        state.toggle_folder_tree(&ctx, &policy);
+        state.request_grid_focus();
+        for _ in 0..4 {
+            frame(&mut state, None);
+        }
+        assert!(state.has_item_focus());
+        frame(&mut state, Some(false));
+        assert!(state.has_tree_focus(&ctx), "grid Tab enters sidebar");
+        frame(&mut state, Some(false));
+        assert!(
+            ctx.memory(|memory| memory.has_focus(header_id.get().unwrap())),
+            "sidebar Tab enters toolbar"
+        );
+        frame(&mut state, Some(true));
+        assert!(state.has_tree_focus(&ctx), "Shift+Tab returns to sidebar");
+        frame(&mut state, Some(true));
+        frame(&mut state, None);
+        assert!(
+            state.has_item_focus(),
+            "Shift+Tab returns to grid: selection={:?}, pending={}, focused={:?}, tree={}, header={:?}",
+            state.selection,
+            state.focus_selection,
+            ctx.memory(|m| m.focused()),
+            state.has_tree_focus(&ctx),
+            header_id.get()
+        );
+        assert_eq!(state.selection, Some(2));
+        frame(&mut state, Some(true));
+        assert!(
+            ctx.memory(|memory| memory.has_focus(header_id.get().unwrap())),
+            "grid Shift+Tab enters toolbar"
+        );
+        frame(&mut state, Some(false));
+        assert!(state.has_item_focus(), "toolbar Tab enters grid");
+        assert_eq!(state.selection, Some(2));
+    }
+
+    #[test]
+    fn filmstrip_scrollbar_remains_visible_during_navigation_without_hover() {
+        use crate::slideshow::{PlaybackPreview, PreviewPhoto};
+        let ctx = egui::Context::default();
+        let marker = egui::Color32::from_rgb(31, 172, 219);
+        for theme in [egui::Theme::Dark, egui::Theme::Light] {
+            ctx.style_mut_of(theme, |style| {
+                style.visuals.widgets.inactive.bg_fill = marker;
+                style.visuals.widgets.inactive.fg_stroke.color = marker;
+            });
+        }
+        let policy = Arc::new(unlocked());
+        let (tx, _commands) = mpsc::channel();
+        let (_send, rx) = mpsc::channel();
+        let mut state = State {
+            worker: Some(Worker { tx, rx }),
+            ..Default::default()
+        };
+        let snapshot = |current: i32| {
+            Arc::new(PlaybackPreview {
+                photos: (-40..=40)
+                    .map(|offset| PreviewPhoto {
+                        root: PathBuf::from("root"),
+                        path: PathBuf::from(format!("{}.jpg", current + offset)),
+                        position: (current + offset) as u64,
+                        offset,
+                    })
+                    .collect(),
+                current_index: 40,
+                truncated: false,
+            })
+        };
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1024.0, 768.0));
+        let mut clock = 0.0;
+        for current in [100, 101, 100] {
+            state.replace_playback(snapshot(current), current as u64);
+            for frame in 0..30 {
+                clock += 0.1;
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(bounds),
+                        time: Some(clock),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        state.show(ui.ctx(), &policy, None, false, false, bounds, false);
+                    },
+                );
+                output.textures_delta.clear();
+                if frame > 0 {
+                    let bars: Vec<_> = output
+                        .shapes
+                        .iter()
+                        .filter_map(|shape| match &shape.shape {
+                            egui::Shape::Rect(rect)
+                                if rect.fill == marker
+                                    && rect.rect.bottom() > bounds.bottom() - STRIP_HEIGHT
+                                    && rect.rect.height() > 1.0
+                                    && rect.rect.height() <= 11.0 =>
+                            {
+                                Some(rect.rect)
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    assert!(
+                        !bars.is_empty(),
+                        "visible scrollbar handle missing with current={current}, shapes={:?}",
+                        output
+                            .shapes
+                            .iter()
+                            .filter_map(|s| match &s.shape {
+                                egui::Shape::Rect(r)
+                                    if r.rect.bottom() > bounds.bottom() - STRIP_HEIGHT =>
+                                    Some((r.rect, r.fill)),
+                                _ => None,
+                            })
+                            .collect::<Vec<_>>()
+                    );
+                    assert!(bars.iter().all(|bar| bar.bottom() <= bounds.bottom() + 0.1));
+                    let thumbnail = state.selection_frame.expect("selected thumbnail");
+                    assert!(
+                        bars.iter().any(|bar| bar.top() - thumbnail.bottom() >= 4.9),
+                        "bar needs clearance below thumbnails: bars={bars:?}, thumbnail={thumbnail:?}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn unrelated_playback_preview_snaps_to_current_without_old_strip_motion() {
         use crate::slideshow::{PlaybackPreview, PreviewPhoto};

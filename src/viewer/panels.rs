@@ -2,6 +2,169 @@ use super::*;
 
 use crate::shortcuts::{self, Action, Binding};
 
+#[derive(Clone, Copy)]
+struct PanelFocusItem {
+    id: egui::Id,
+    edits_arrows: bool,
+    rect: egui::Rect,
+}
+#[derive(Clone, Default)]
+struct PanelFocusGroups {
+    settings: bool,
+    current: usize,
+    groups: Vec<Vec<PanelFocusItem>>,
+}
+
+fn panel_focus_work_id() -> egui::Id {
+    egui::Id::unique("side-panel-focus-work")
+}
+fn panel_focus_id() -> egui::Id {
+    egui::Id::unique("side-panel-focus-groups")
+}
+fn panel_focus_region(ctx: &egui::Context, region: usize) {
+    ctx.data_mut(|data| {
+        data.get_temp_mut_or_default::<PanelFocusGroups>(panel_focus_work_id())
+            .current = region;
+    });
+}
+fn panel_focus_item(ui: &egui::Ui, response: &egui::Response, edits_arrows: bool) {
+    if !response.enabled() || !response.sense.is_focusable() {
+        return;
+    }
+    if response.gained_focus() {
+        response.scroll_to_me(Some(egui::Align::Center));
+    }
+    ui.ctx().data_mut(|data| {
+        let groups = data.get_temp_mut_or_default::<PanelFocusGroups>(panel_focus_work_id());
+        if let Some(group) = groups.groups.get_mut(groups.current)
+            && !group.iter().any(|item| item.id == response.id)
+        {
+            group.push(PanelFocusItem {
+                id: response.id,
+                edits_arrows,
+                rect: response.rect,
+            });
+        }
+    });
+}
+pub(super) fn route_panel_keys(ctx: &egui::Context, dialog: Dialog) -> bool {
+    if !matches!(dialog, Dialog::Settings | Dialog::Slideshow) || egui::Popup::is_any_open(ctx) {
+        return false;
+    }
+    let Some(groups) = ctx.data(|data| data.get_temp::<PanelFocusGroups>(panel_focus_id())) else {
+        return false;
+    };
+    if groups.settings != (dialog == Dialog::Settings) {
+        return false;
+    }
+    let groups: Vec<_> = groups
+        .groups
+        .iter()
+        .filter(|group| !group.is_empty())
+        .collect();
+    if groups.is_empty() {
+        return false;
+    }
+    let focused = ctx.memory(|memory| memory.focused());
+    let location = focused.and_then(|id| {
+        groups
+            .iter()
+            .enumerate()
+            .find_map(|(g, items)| items.iter().position(|item| item.id == id).map(|i| (g, i)))
+    });
+    let shift = egui::Modifiers {
+        shift: true,
+        ..Default::default()
+    };
+    let tab = ctx.input_mut(|input| {
+        if input.consume_key(shift, egui::Key::Tab) {
+            Some(-1)
+        } else if input.consume_key(egui::Modifiers::NONE, egui::Key::Tab) {
+            Some(1)
+        } else {
+            None
+        }
+    });
+    let target = if let Some(direction) = tab {
+        let group = location.map_or(if direction > 0 { groups.len() - 1 } else { 0 }, |(g, _)| g);
+        let next = (group as isize + direction).rem_euclid(groups.len() as isize) as usize;
+        Some(groups[next][0].id)
+    } else if let Some((g, i)) = location {
+        let editing = groups[g][i].edits_arrows || ctx.text_edit_focused();
+        let key = ctx.input_mut(|input| {
+            let keys: &[egui::Key] = if editing {
+                &[egui::Key::ArrowUp, egui::Key::ArrowDown]
+            } else {
+                &[
+                    egui::Key::ArrowLeft,
+                    egui::Key::ArrowRight,
+                    egui::Key::ArrowUp,
+                    egui::Key::ArrowDown,
+                ]
+            };
+            keys.iter()
+                .copied()
+                .find(|key| input.consume_key(egui::Modifiers::NONE, *key))
+        });
+        key.map(|key| {
+            let forward = matches!(key, egui::Key::ArrowRight | egui::Key::ArrowDown);
+            let current = groups[g][i].rect;
+            let horizontal = matches!(key, egui::Key::ArrowLeft | egui::Key::ArrowRight);
+            let neighbor = groups[g]
+                .iter()
+                .filter(|item| item.id != groups[g][i].id)
+                .filter_map(|item| {
+                    let delta = item.rect.center() - current.center();
+                    let primary = if horizontal { delta.x } else { delta.y }
+                        * if forward { 1.0 } else { -1.0 };
+                    let cross = if horizontal {
+                        delta.y.abs()
+                    } else {
+                        delta.x.abs()
+                    };
+                    if primary <= 1.0
+                        || (horizontal && cross > current.height().max(item.rect.height()) * 0.6)
+                    {
+                        return None;
+                    }
+                    Some((item.id, primary + cross * 2.0))
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((id, _)) = neighbor {
+                id
+            } else {
+                if groups.len() == 3
+                    && dialog == Dialog::Settings
+                    && g == 1
+                    && key == egui::Key::ArrowLeft
+                {
+                    return groups[0][0].id;
+                }
+                let next = if forward {
+                    (g + 1) % groups.len()
+                } else {
+                    (g + groups.len() - 1) % groups.len()
+                };
+                if forward {
+                    groups[next][0].id
+                } else {
+                    groups[next].last().unwrap().id
+                }
+            }
+        })
+    } else {
+        None
+    };
+    if let Some(id) = target {
+        ctx.memory_mut(|memory| {
+            memory.request_focus(id);
+            memory.move_focus(egui::FocusDirection::None);
+        });
+        return true;
+    }
+    false
+}
+
 #[derive(Clone)]
 struct ShortcutCapture {
     action: Action,
@@ -267,6 +430,8 @@ pub(super) fn settings_slider(
             .fixed_decimals(decimals)
             .suffix(format!(" {unit}")),
     );
+    panel_focus_item(&child, &slider, true);
+    panel_focus_item(&child, &number, true);
     number.widget_info(|| {
         let mut info = egui::WidgetInfo::drag_value(child.is_enabled(), *value);
         info.label = Some(format!("{label} — hodnota"));
@@ -282,7 +447,9 @@ pub(super) fn settings_slider(
     slider.changed() || number.changed()
 }
 fn settings_checkbox(ui: &mut egui::Ui, value: &mut bool, label: &str) -> egui::Response {
-    crate::widgets::checkbox(ui, value, label)
+    let response = crate::widgets::checkbox(ui, value, label);
+    panel_focus_item(ui, &response, false);
+    response
 }
 fn settings_segments<T: Copy + PartialEq>(
     ui: &mut egui::Ui,
@@ -331,6 +498,7 @@ fn settings_segments<T: Copy + PartialEq>(
                             .corner_radius(7)
                             .wrap_mode(egui::TextWrapMode::Extend),
                     );
+                    panel_focus_item(ui, &response, false);
                     if response.has_focus() {
                         ui.painter().rect_stroke(
                             response.rect.shrink(1.0),
@@ -374,16 +542,26 @@ fn panel_vertical_band(
     fullscreen: bool,
     metadata: Option<egui::Rect>,
     strip: Option<egui::Rect>,
-    minimum: f32,
+    needed: f32,
+    title_height: f32,
 ) -> (f32, f32) {
-    // Both panel types use the current HUD/strip anchors. Only a small window
-    // may expand beyond that preferred band; fullscreen keeps the equal gaps.
-    settings_vertical_band(
-        bounds,
-        metadata,
-        strip,
-        if fullscreen { 0.0 } else { minimum },
-    )
+    let (top, bottom) = settings_vertical_band(bounds, metadata, strip, 0.0);
+    if needed > bottom - top + 1.0 {
+        let safe_top =
+            (bounds.top() + if fullscreen { 0.0 } else { title_height }).min(bounds.bottom());
+        (safe_top, bounds.bottom())
+    } else {
+        (top, bottom)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PanelContentMeasure {
+    settings: bool,
+    category: usize,
+    width: f32,
+    font_size: f32,
+    height: f32,
 }
 fn current_panel_anchor(ctx: &egui::Context, key: &str) -> Option<egui::Rect> {
     ctx.data(|d| d.get_temp::<(u64, egui::Rect)>(egui::Id::unique(key)))
@@ -724,21 +902,57 @@ impl Viewer {
     pub(super) fn side_panel(&mut self, ctx: &egui::Context) -> egui::Rect {
         let bounds = ctx.content_rect();
         let settings = self.dialog == Dialog::Settings;
+        let close_region = if settings {
+            2
+        } else {
+            self.config.slideshow_sources.len() + 1
+        };
+        let group_count = if settings { 3 } else { close_region + 2 };
+        ctx.data_mut(|data| {
+            data.insert_temp(
+                panel_focus_work_id(),
+                PanelFocusGroups {
+                    settings,
+                    current: 0,
+                    groups: vec![Vec::new(); group_count],
+                },
+            )
+        });
         let width =
             (if settings { 700.0_f32 } else { 650.0_f32 }).min((bounds.width() - 16.0).max(1.0));
+        let category = ctx.data(|d| {
+            d.get_temp::<usize>(egui::Id::unique("settings-category"))
+                .unwrap_or(0)
+        });
+        let measure_id = egui::Id::unique("side-panel-content-measure");
+        let font_size = crate::theme::font_size(ctx, 14.0);
+        let needed = ctx
+            .data(|d| d.get_temp::<PanelContentMeasure>(measure_id))
+            .filter(|m| {
+                m.settings == settings
+                    && m.category == category
+                    && m.width == width
+                    && m.font_size == font_size
+            })
+            .map_or(0.0, |m| m.height);
+        let metadata = Some(stable_panel_metadata_anchor(
+            ctx,
+            bounds,
+            self.config.fullscreen,
+            settings,
+            current_panel_anchor(ctx, "settings-metadata-rect"),
+        ));
+        let strip = current_panel_anchor(ctx, "settings-filmstrip-rect");
+        let (preferred_top, preferred_bottom) =
+            settings_vertical_band(bounds, metadata, strip, 0.0);
         let (top, bottom) = panel_vertical_band(
             bounds,
             settings,
             self.config.fullscreen,
-            Some(stable_panel_metadata_anchor(
-                ctx,
-                bounds,
-                self.config.fullscreen,
-                settings,
-                current_panel_anchor(ctx, "settings-metadata-rect"),
-            )),
-            current_panel_anchor(ctx, "settings-filmstrip-rect"),
-            crate::theme::font_size(ctx, 320.0),
+            metadata,
+            strip,
+            needed,
+            self.window_header_height(ctx),
         );
         let height = (bottom - top).max(1.0);
         let mut close = false;
@@ -773,7 +987,10 @@ impl Viewer {
                     ui.set_min_height(32.0);
                     ui.heading(if settings { "Nastavení" } else { "Prezentace" });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        close = crate::folder_tree::FolderTree::close_button(ui).clicked();
+                        panel_focus_region(ctx, close_region);
+                        let response = crate::folder_tree::FolderTree::close_button(ui);
+                        panel_focus_item(ui, &response, false);
+                        close = response.clicked();
                     });
                 });
                 header.separator();
@@ -784,6 +1001,14 @@ impl Viewer {
                 );
                 footer.set_clip_rect(footer.clip_rect().intersect(inner));
                 let playing = self.playing && self.collection_active;
+                panel_focus_region(
+                    ctx,
+                    if settings {
+                        close_region
+                    } else {
+                        close_region + 1
+                    },
+                );
                 if panel_footer(&mut footer, &self.status, settings, playing) {
                     if settings {
                         close = true;
@@ -811,6 +1036,7 @@ impl Viewer {
                 body.set_max_size(body_rect.size());
                 body.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                 let body_height = body_rect.height();
+                let mut needed_body_height = 0.0_f32;
                 if settings {
                     let category_id = egui::Id::unique("settings-category");
                     let mut category = ctx.data(|d| d.get_temp::<usize>(category_id).unwrap_or(0));
@@ -825,7 +1051,7 @@ impl Viewer {
                                 egui::Layout::top_down(egui::Align::Min),
                                 |ui| {
                                     ui.set_width(nav_width);
-                                    egui::ScrollArea::vertical()
+                                    let navigation = egui::ScrollArea::vertical()
                                         .id_salt("settings-navigation")
                                         .max_height(body_height)
                                         .auto_shrink([false, false])
@@ -833,6 +1059,7 @@ impl Viewer {
                                             egui::Frame::new()
                                                 .inner_margin(egui::Margin::symmetric(8, 0))
                                                 .show(ui, |ui| {
+                                                    panel_focus_region(ctx, 0);
                                                     ui.set_max_width((nav_width - 16.0).max(1.0));
                                                     ui.set_width((nav_width - 16.0).max(1.0));
                                                     for (index, title) in [
@@ -864,6 +1091,8 @@ impl Viewer {
                                                     }
                                                 });
                                         });
+                                    needed_body_height =
+                                        needed_body_height.max(navigation.content_size.y);
                                 },
                             );
                             ui.separator();
@@ -873,23 +1102,27 @@ impl Viewer {
                                 |ui| {
                                     ui.set_width(body_width);
                                     ui.set_max_width(body_width);
-                                    egui::ScrollArea::vertical()
+                                    let contents = egui::ScrollArea::vertical()
                                         .id_salt(("settings-body", category))
                                         .max_height(body_height)
                                         .auto_shrink([false, false])
                                         .show(ui, |ui| {
+                                            panel_focus_region(ctx, 1);
                                             let width = (ui.available_width() - 20.0).max(1.0);
                                             ui.set_width(width);
                                             ui.set_max_width(width);
                                             self.settings_panel_body(ui, category);
                                         });
+                                    needed_body_height =
+                                        needed_body_height.max(contents.content_size.y);
                                 },
                             );
                         },
                     );
                     ctx.data_mut(|d| d.insert_temp(category_id, category));
                 } else {
-                    egui::ScrollArea::vertical()
+                    panel_focus_region(ctx, 0);
+                    let contents = egui::ScrollArea::vertical()
                         .id_salt("side-panel-body")
                         .max_height(body_height)
                         .auto_shrink([false, false])
@@ -898,8 +1131,43 @@ impl Viewer {
                             ui.set_max_width((body_rect.width() - 20.0).max(1.0));
                             self.slideshow_panel_body(ui);
                         });
+                    needed_body_height = contents.content_size.y;
                 }
+                let needed_height = 28.0
+                    + header.min_rect().height()
+                    + footer.min_rect().height()
+                    + 2.0 * ui.spacing().item_spacing.y
+                    + needed_body_height;
+                let measured_category = ctx.data(|d| {
+                    d.get_temp::<usize>(egui::Id::unique("settings-category"))
+                        .unwrap_or(0)
+                });
+                let measurement = PanelContentMeasure {
+                    settings,
+                    category: measured_category,
+                    width,
+                    font_size,
+                    height: needed_height,
+                };
+                #[cfg(test)]
+                ctx.data_mut(|d| {
+                    d.insert_temp(
+                        egui::Id::unique("test-side-panel-body"),
+                        (body_rect, needed_body_height),
+                    )
+                });
+                let preferred_height = preferred_bottom - preferred_top;
+                if (needed > preferred_height + 1.0) != (needed_height > preferred_height + 1.0) {
+                    ctx.request_discard("side panel content changes available band");
+                }
+                ctx.data_mut(|d| d.insert_temp(measure_id, measurement));
             });
+        ctx.data_mut(|data| {
+            if let Some(groups) = data.get_temp::<PanelFocusGroups>(panel_focus_work_id()) {
+                data.insert_temp(panel_focus_id(), groups);
+            }
+            data.remove::<PanelFocusGroups>(panel_focus_work_id());
+        });
         // The gallery and transport dock are also foreground Areas. Their
         // creation/click order must never cover this panel or intercept its footer.
         if !egui::Popup::is_any_open(ctx) {
@@ -997,6 +1265,7 @@ impl Viewer {
                                 let response = ui
                                     .color_edit_button_srgb(&mut self.config.base_color)
                                     .on_hover_text("Vlastní barva");
+                                panel_focus_item(ui, &response, false);
                                 if egui::Popup::is_id_open(ui.ctx(), popup_id) {
                                     ui.ctx().move_to_top(egui::LayerId::new(
                                         egui::Order::Foreground,
@@ -1090,7 +1359,7 @@ impl Viewer {
                 ui.heading("Vykreslování");
                 let old_renderer = self.config.renderer;
                 ui.label("Renderer");
-                egui::ComboBox::from_id_salt("renderer-preference")
+                let renderer = egui::ComboBox::from_id_salt("renderer-preference")
                     .width(ui.available_width())
                     .selected_text(old_renderer.label())
                     .show_ui(ui, |ui| {
@@ -1102,6 +1371,7 @@ impl Viewer {
                             ui.selectable_value(&mut self.config.renderer, value, value.label());
                         }
                     });
+                panel_focus_item(ui, &renderer.response, false);
                 if self.config.renderer != old_renderer {
                     self.save();
                 }
@@ -1184,7 +1454,7 @@ impl Viewer {
                 ui.add_enabled_ui(!self.config.reduce_motion, |ui| {
                     ui.label("Při přepínání fotografií:");
                     let old = self.config.transition_style;
-                    egui::ComboBox::from_id_salt("transition-style")
+                    let transition = egui::ComboBox::from_id_salt("transition-style")
                         .width(ui.available_width())
                         .selected_text(old.label())
                         .show_ui(ui, |ui| {
@@ -1196,6 +1466,7 @@ impl Viewer {
                                 );
                             }
                         });
+                    panel_focus_item(ui, &transition.response, false);
                     motion_changed |= old != self.config.transition_style;
                     self.config.transition_ms = self.config.transition_ms.clamp(100, 1000);
                     let mut duration = self.config.transition_ms as f64;
@@ -1230,7 +1501,9 @@ impl Viewer {
                 ui.add_space(8.0);
                 ui.label(RichText::new("Windows a výchozí aplikace").strong());
                 ui.label("Zaregistrujte podporované formáty; výchozí aplikaci vyberete v nastavení Windows.");
-                if ui.button("Zaregistrovat formáty").clicked() {
+                let register = ui.button("Zaregistrovat formáty");
+                panel_focus_item(ui, &register, false);
+                if register.clicked() {
                     self.status = match crate::windows::register() {
                         Ok(()) => {
                             "Registrace hotová. Výchozí aplikaci zvolte v Nastavení Windows.".into()
@@ -1238,7 +1511,9 @@ impl Viewer {
                         Err(e) => e.to_string(),
                     };
                 }
-                if ui.button("Otevřít výchozí aplikace Windows").clicked()
+                let defaults = ui.button("Otevřít výchozí aplikace Windows");
+                panel_focus_item(ui, &defaults, false);
+                if defaults.clicked()
                     && let Err(e) = crate::windows::open_default_apps()
                 {
                     self.status = e.to_string();
@@ -1254,20 +1529,24 @@ impl Viewer {
                 if self.config.privacy.pin_hash.is_none() {
                     ui.label("Nejprve nastavte záložní PIN (alespoň 6 číslic).");
                     ui.label("Nový PIN");
-                    ui.add(
+                    let pin = ui.add(
                         egui::TextEdit::singleline(&mut self.pin)
                             .desired_width(ui.available_width())
                             .password(true)
                             .hint_text("Nový PIN"),
                     );
+                    panel_focus_item(ui, &pin, true);
                     ui.label("PIN znovu");
-                    ui.add(
+                    let confirmation = ui.add(
                         egui::TextEdit::singleline(&mut self.pin_confirm)
                             .desired_width(ui.available_width())
                             .password(true)
                             .hint_text("PIN znovu"),
                     );
-                    if ui.button("Nastavit PIN").clicked() {
+                    panel_focus_item(ui, &confirmation, true);
+                    let set_pin = ui.button("Nastavit PIN");
+                    panel_focus_item(ui, &set_pin, false);
+                    if set_pin.clicked() {
                         if self.pin == self.pin_confirm {
                             match privacy::set_pin(&mut self.config.privacy, &self.pin) {
                                 Ok(()) => {
@@ -1299,7 +1578,9 @@ impl Viewer {
                     for (i, p) in self.config.privacy.protected_folders.iter().enumerate() {
                         ui.horizontal(|ui| {
                             ui.label(display_path(p));
-                            if ui.small_button("Odebrat").clicked() {
+                            let response = ui.small_button("Odebrat");
+                            panel_focus_item(ui, &response, false);
+                            if response.clicked() {
                                 remove = Some(i);
                             }
                         });
@@ -1309,12 +1590,15 @@ impl Viewer {
                         self.save();
                     }
                     ui.label("Úplná cesta ke složce");
-                    ui.add(
+                    let private_path = ui.add(
                         egui::TextEdit::singleline(&mut self.new_private)
                             .desired_width(ui.available_width())
                             .hint_text("Úplná cesta ke složce"),
                     );
-                    if ui.button("Přidat chráněnou složku").clicked() {
+                    panel_focus_item(ui, &private_path, true);
+                    let add_private = ui.button("Přidat chráněnou složku");
+                    panel_focus_item(ui, &add_private, false);
+                    if add_private.clicked() {
                         match privacy::validate_directory(std::path::Path::new(&self.new_private)) {
                             Ok(p) => {
                                 if !self.config.privacy.protected_folders.contains(&p) {
@@ -1337,12 +1621,16 @@ impl Viewer {
                     } else {
                         format!("Zamknout nyní · {keys}")
                     };
-                    if ui.button(lock_label).clicked() {
+                    let lock = ui.button(lock_label);
+                    panel_focus_item(ui, &lock, false);
+                    if lock.clicked() {
                         self.lock();
                     }
                 } else {
                     ui.label("Seznam chráněných složek je skrytý.");
-                    if ui.button("Odemknout pro úpravy").clicked() {
+                    let unlock = ui.button("Odemknout pro úpravy");
+                    panel_focus_item(ui, &unlock, false);
+                    if unlock.clicked() {
                         self.dialog = Dialog::Unlock;
                     }
                 }
@@ -1352,7 +1640,18 @@ impl Viewer {
     }
 
     fn shortcut_settings(&mut self, ui: &mut egui::Ui) {
-        use super::chrome::{Icon, icon_button};
+        use super::chrome::Icon;
+        fn focus_icon_button(
+            ui: &mut egui::Ui,
+            icon: Icon,
+            label: &str,
+            help: &str,
+            selected: bool,
+        ) -> egui::Response {
+            let response = super::chrome::icon_button(ui, icon, label, help, selected);
+            panel_focus_item(ui, &response, false);
+            response
+        }
         let search_id = egui::Id::unique("shortcut-search");
         let mut query = ui
             .ctx()
@@ -1360,19 +1659,20 @@ impl Viewer {
         ui.heading("Klávesové zkratky");
         ui.horizontal(|ui| {
             let search_width = (ui.available_width() - 42.0).max(20.0);
-            ui.add_sized(
+            let search = ui.add_sized(
                 [search_width, 32.0],
                 egui::TextEdit::singleline(&mut query).hint_text("Hledat akci nebo zkratku…"),
             );
-            if icon_button(
+            panel_focus_item(ui, &search, true);
+            let reset = focus_icon_button(
                 ui,
                 Icon::Reset,
                 "",
                 "Obnovit všechny výchozí zkratky",
                 false,
-            )
-            .clicked()
-            {
+            );
+            panel_focus_item(ui, &reset, false);
+            if reset.clicked() {
                 request_shortcut_reset(ui.ctx(), None);
             }
         });
@@ -1439,6 +1739,7 @@ impl Viewer {
                                         .truncate()
                                         .fill(panel_card_fill(ui.ctx())),
                                 );
+                                panel_focus_item(ui, &response, false);
                                 response.widget_info(|| {
                                     egui::WidgetInfo::labeled(
                                         egui::Role::Button,
@@ -1463,7 +1764,7 @@ impl Viewer {
                                         )
                                     });
                                 }
-                                if icon_button(
+                                if focus_icon_button(
                                     ui,
                                     Icon::Trash,
                                     "",
@@ -1478,7 +1779,7 @@ impl Viewer {
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
-                                            if icon_button(
+                                            if focus_icon_button(
                                                 ui,
                                                 Icon::Reset,
                                                 "",
@@ -1492,7 +1793,7 @@ impl Viewer {
                                             {
                                                 request_shortcut_reset(ui.ctx(), Some(action));
                                             }
-                                            if icon_button(
+                                            if focus_icon_button(
                                                 ui,
                                                 Icon::Plus,
                                                 "",
@@ -1523,7 +1824,7 @@ impl Viewer {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if icon_button(
+                                    if focus_icon_button(
                                         ui,
                                         Icon::Reset,
                                         "",
@@ -1534,7 +1835,7 @@ impl Viewer {
                                     {
                                         request_shortcut_reset(ui.ctx(), Some(action));
                                     }
-                                    if icon_button(
+                                    if focus_icon_button(
                                         ui,
                                         Icon::Plus,
                                         "",
@@ -1831,7 +2132,9 @@ impl Viewer {
             ui.label(format!("Aktivní složka: {}", display_path(parent)));
         }
         ui.separator();
-        if ui.button("Přidat složku…").clicked() {
+        let add_folder = ui.button("Přidat složku…");
+        panel_focus_item(ui, &add_folder, false);
+        if add_folder.clicked() {
             self.pick(true, true);
         }
         let allowed: Vec<bool> = self
@@ -1865,6 +2168,7 @@ impl Viewer {
             if !allowed[i] {
                 continue;
             }
+            panel_focus_region(ui.ctx(), i + 1);
             let current = active_root
                 .as_ref()
                 .is_some_and(|root| same_folder(root, &source.root));
@@ -1894,12 +2198,14 @@ impl Viewer {
                     ui.horizontal(|ui| {
                         let header_height = source_header_height(ui);
                         ui.spacing_mut().interact_size.y = header_height;
-                        changed |= ui.scope(|ui| {
+                        let enabled = ui.scope(|ui| {
                             let contrast = ui.visuals().text_color();
                             ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::new(1.5, contrast);
                             ui.visuals_mut().selection.bg_fill = crate::theme::accent(ui.ctx());
                             crate::widgets::checkbox_sized(ui, &mut source.enabled, "", [26.0, header_height])
-                        }).inner.on_hover_text("Zapnout nebo vypnout zdroj").changed();
+                        }).inner.on_hover_text("Zapnout nebo vypnout zdroj");
+                        panel_focus_item(ui, &enabled, false);
+                        changed |= enabled.changed();
                         let full_path = display_path(&source.root);
                         let title_width = (ui.available_width() - 32.0 - ui.spacing().item_spacing.x).max(1.0);
                         source_title(ui, &full_path, title_width, header_height);
@@ -1924,6 +2230,7 @@ impl Viewer {
                                 ui.close();
                             }
                         });
+                        panel_focus_item(ui, &menu_response, false);
                         for offset in [-5.0, 0.0, 5.0] {
                             ui.painter().circle_filled(menu_response.rect.center() + egui::vec2(0.0, offset), 1.5, ui.visuals().text_color());
                         }
@@ -1945,7 +2252,9 @@ impl Viewer {
                     ui.horizontal_wrapped(|ui| {
                         ui.allocate_ui_with_layout(egui::vec2(170.0 * scale, row_height), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.label("Váha:");
-                        changed |= ui.add(egui::DragValue::new(&mut source.weight).range(0..=1000)).changed();
+                        let weight = ui.add(egui::DragValue::new(&mut source.weight).range(0..=1000));
+                        panel_focus_item(ui, &weight, true);
+                        changed |= weight.changed();
                         let percent = if source.enabled && total > 0 { 100.0 * source.weight as f64 / total as f64 } else { 0.0 };
                         ui.label(format!("{percent:.1} %"));
                         });
@@ -1953,12 +2262,15 @@ impl Viewer {
                         let previous = (source.order, source.descending);
                         ui.spacing_mut().interact_size.y=32.0;
                         ui.label("Řazení:");
-                        egui::ComboBox::from_id_salt(("source_order", i)).selected_text(source.order.label()).show_ui(ui, |ui| {
+                        let order = egui::ComboBox::from_id_salt(("source_order", i)).selected_text(source.order.label()).show_ui(ui, |ui| {
                             for order in SlideshowOrder::ALL { ui.selectable_value(&mut source.order, order, order.label()); }
                         });
+                        panel_focus_item(ui, &order.response, false);
                         let can_descend = !matches!(source.order, SlideshowOrder::Stored | SlideshowOrder::Random | SlideshowOrder::Favorites);
                         if previous.0 != source.order && !can_descend { source.descending = false; }
-                        if ui.add_enabled_ui(can_descend, |ui| source_direction_button(ui, source.descending)).inner.clicked() {
+                        let direction = ui.add_enabled_ui(can_descend, |ui| source_direction_button(ui, source.descending)).inner;
+                        panel_focus_item(ui, &direction, false);
+                        if direction.clicked() {
                             source.descending = !source.descending;
                         }
                         if previous != (source.order, source.descending) { orders.push((source.clone(), false)); }
@@ -2020,12 +2332,16 @@ impl Viewer {
         if total == 0 {
             ui.label("Zaškrtněte alespoň jednu složku a nastavte jí nenulovou váhu.");
         }
-        crate::widgets::checkbox(
+        panel_focus_region(ui.ctx(), 0);
+        let include_exif = crate::widgets::checkbox(
             ui,
             &mut self.include_exif,
             "Nový sken: číst EXIF data pořízení (pomalejší)",
         );
-        if ui.button("Zrušit probíhající sken").clicked() {
+        panel_focus_item(ui, &include_exif, false);
+        let cancel_scan = ui.button("Zrušit probíhající sken");
+        panel_focus_item(ui, &cancel_scan, false);
+        if cancel_scan.clicked() {
             self.library.cancel.store(true, Ordering::Relaxed);
         }
     }
@@ -2042,6 +2358,7 @@ fn navigation_button(ui: &mut egui::Ui, selected: bool, title: &str) -> egui::Re
         [ui.available_width(), (galley.size().y + 12.0).max(34.0)],
         egui::Button::selectable(selected, ""),
     );
+    panel_focus_item(ui, &response, false);
     ui.painter().galley(
         egui::pos2(
             response.rect.left() + 12.0,
@@ -2181,6 +2498,7 @@ fn panel_footer(ui: &mut egui::Ui, status: &str, settings: bool, playing: bool) 
             } else {
                 slideshow_play_button(ui, playing)
             };
+            panel_focus_item(ui, &response, false);
             clicked = response.clicked();
             button_rect = response.rect;
         },
@@ -2278,6 +2596,278 @@ mod panel_geometry_tests {
     use super::*;
 
     #[test]
+    fn panel_regions_route_real_keys_and_preserve_editing_arrows() {
+        for dialog in [Dialog::Settings, Dialog::Slideshow] {
+            let temp = tempfile::tempdir().unwrap();
+            let ctx = egui::Context::default();
+            let sources = (0..2)
+                .map(|index| SlideshowSource {
+                    root: temp.path().join(format!("source-{index}")),
+                    ..Default::default()
+                })
+                .collect();
+            let config = Settings {
+                fullscreen: false,
+                slideshow_sources: sources,
+                ..Default::default()
+            };
+            let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
+            let media = media::Worker::start(policy.clone());
+            let mut app = Viewer::new_in_context(
+                ctx.clone(),
+                0,
+                String::new(),
+                None,
+                false,
+                config,
+                policy,
+                media,
+                temp.path().join("settings.json"),
+            );
+            app.dialog = dialog;
+            let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 900.0));
+            let mut run = |event: Option<egui::Event>| {
+                let mut handled = false;
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(bounds),
+                        events: event.into_iter().collect(),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        handled |= route_panel_keys(ui.ctx(), app.dialog);
+                        app.side_panel(ui.ctx());
+                        ui.ctx().data_mut(|data| {
+                            data.insert_temp(
+                                egui::Id::unique("test-panel-tab-no-action"),
+                                (app.dialog == dialog, app.playing),
+                            )
+                        });
+                    },
+                );
+                output.textures_delta.clear();
+                handled
+            };
+            run(None);
+            let all: PanelFocusGroups = ctx.data(|data| data.get_temp(panel_focus_id()).unwrap());
+            let groups: Vec<_> = all
+                .groups
+                .into_iter()
+                .filter(|group| !group.is_empty())
+                .collect();
+            assert_eq!(groups.len(), if dialog == Dialog::Settings { 3 } else { 5 });
+            ctx.memory_mut(|memory| memory.request_focus(groups[0][0].id));
+            run(None);
+            let key = |key, shift| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers {
+                    shift,
+                    ..Default::default()
+                },
+            };
+            assert!(run(Some(key(egui::Key::Tab, false))));
+            assert_eq!(ctx.memory(|memory| memory.focused()), Some(groups[1][0].id));
+            assert!(run(Some(key(egui::Key::Tab, true))));
+            assert_eq!(ctx.memory(|memory| memory.focused()), Some(groups[0][0].id));
+            for step in 1..=groups.len() {
+                assert!(run(Some(key(egui::Key::Tab, false))));
+                assert_eq!(
+                    ctx.memory(|memory| memory.focused()),
+                    Some(groups[step % groups.len()][0].id)
+                );
+            }
+            let (still_open, playing): (bool, bool) = ctx.data(|data| {
+                data.get_temp(egui::Id::unique("test-panel-tab-no-action"))
+                    .unwrap()
+            });
+            assert!(
+                still_open && !playing,
+                "Tab must not activate Close or Play"
+            );
+            if dialog == Dialog::Settings {
+                ctx.memory_mut(|memory| memory.request_focus(groups[2][0].id));
+                run(None);
+                assert!(run(Some(key(egui::Key::Tab, true))));
+                assert_eq!(ctx.memory(|memory| memory.focused()), Some(groups[1][0].id));
+                assert!(run(Some(key(egui::Key::ArrowLeft, false))));
+                assert_eq!(ctx.memory(|memory| memory.focused()), Some(groups[0][0].id));
+                let slider = groups[1]
+                    .iter()
+                    .find(|item| item.edits_arrows)
+                    .expect("settings slider")
+                    .id;
+                ctx.memory_mut(|memory| memory.request_focus(slider));
+                run(None);
+                assert!(
+                    !run(Some(key(egui::Key::ArrowRight, false))),
+                    "slider retains its arrow"
+                );
+                assert!(run(Some(key(egui::Key::ArrowDown, false))));
+                assert_ne!(ctx.memory(|memory| memory.focused()), Some(slider));
+                ctx.memory_mut(|memory| memory.request_focus(groups[0][1].id));
+                run(None);
+                run(Some(key(egui::Key::Enter, false)));
+                assert_eq!(
+                    ctx.data(|data| data.get_temp::<usize>(egui::Id::unique("settings-category"))),
+                    Some(1)
+                );
+                ctx.memory_mut(|memory| memory.request_focus(groups[0][2].id));
+                run(None);
+                run(Some(key(egui::Key::Space, false)));
+                assert_eq!(
+                    ctx.data(|data| data.get_temp::<usize>(egui::Id::unique("settings-category"))),
+                    Some(2)
+                );
+                run(None);
+                let files: PanelFocusGroups =
+                    ctx.data(|data| data.get_temp(panel_focus_id()).unwrap());
+                ctx.memory_mut(|memory| memory.request_focus(files.groups[1][0].id));
+                run(None);
+                run(Some(key(egui::Key::Space, false)));
+                let saved: Settings = serde_json::from_slice(
+                    &std::fs::read(temp.path().join("settings.json")).unwrap(),
+                )
+                .unwrap();
+                assert!(
+                    saved.delete_permanently,
+                    "space should activate the focused checkbox"
+                );
+                ctx.data_mut(|data| {
+                    data.insert_temp(egui::Id::unique("settings-category"), 3usize)
+                });
+                run(None);
+                let privacy: PanelFocusGroups =
+                    ctx.data(|data| data.get_temp(panel_focus_id()).unwrap());
+                let pin = privacy.groups[1][0].id;
+                ctx.memory_mut(|memory| memory.request_focus(pin));
+                run(None);
+                assert!(ctx.text_edit_focused());
+                assert!(
+                    !run(Some(key(egui::Key::ArrowLeft, false))),
+                    "PIN editor retains caret arrow"
+                );
+                assert!(run(Some(key(egui::Key::ArrowDown, false))));
+                assert_eq!(
+                    ctx.memory(|memory| memory.focused()),
+                    Some(privacy.groups[1][1].id)
+                );
+                assert!(run(Some(key(egui::Key::Tab, false))));
+                assert_eq!(
+                    ctx.memory(|memory| memory.focused()),
+                    Some(privacy.groups[2][0].id)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn actual_panel_expands_before_scrolling_at_short_heights() {
+        for dialog in [Dialog::Settings, Dialog::Slideshow] {
+            for fullscreen in [false, true] {
+                for font_size in [14.0, 24.0] {
+                    let temp = tempfile::tempdir().unwrap();
+                    let ctx = egui::Context::default();
+                    let sources = (0..3)
+                        .map(|n| {
+                            let root = temp.path().join(format!("source-{n}"));
+                            std::fs::create_dir(&root).unwrap();
+                            SlideshowSource {
+                                root,
+                                ..Default::default()
+                            }
+                        })
+                        .collect();
+                    let settings = Settings {
+                        fullscreen,
+                        font_size,
+                        slideshow_sources: sources,
+                        ..Default::default()
+                    };
+                    let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
+                    let media = media::Worker::start(policy.clone());
+                    let mut app = Viewer::new_in_context(
+                        ctx.clone(),
+                        0,
+                        String::new(),
+                        None,
+                        false,
+                        settings,
+                        policy,
+                        media,
+                        temp.path().join("settings.json"),
+                    );
+                    app.dialog = dialog;
+                    for height in [480.0, 4000.0] {
+                        let bounds =
+                            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, height));
+                        let metadata = egui::Rect::from_min_max(
+                            egui::pos2(900.0, 76.0),
+                            egui::pos2(1260.0, 150.0),
+                        );
+                        let strip =
+                            egui::Rect::from_min_max(egui::pos2(0.0, height - 120.0), bounds.max);
+                        let mut rect = egui::Rect::NOTHING;
+                        for _ in 0..3 {
+                            let mut output = ctx.run_ui(
+                                egui::RawInput {
+                                    screen_rect: Some(bounds),
+                                    ..Default::default()
+                                },
+                                |ui| {
+                                    let pass = ui.ctx().cumulative_pass_nr();
+                                    ui.ctx().data_mut(|data| {
+                                        data.insert_temp(
+                                            egui::Id::unique("settings-metadata-rect"),
+                                            (pass, metadata),
+                                        );
+                                        data.insert_temp(
+                                            egui::Id::unique("settings-filmstrip-rect"),
+                                            (pass, strip),
+                                        );
+                                    });
+                                    rect = app.side_panel(ui.ctx());
+                                },
+                            );
+                            output.textures_delta.clear();
+                        }
+                        let (body, content): (egui::Rect, f32) = ctx.data(|data| {
+                            data.get_temp(egui::Id::unique("test-side-panel-body"))
+                                .unwrap()
+                        });
+                        if height == 480.0 {
+                            assert!(
+                                (rect.top()
+                                    - if fullscreen {
+                                        0.0
+                                    } else {
+                                        app.window_header_height(&ctx)
+                                    })
+                                .abs()
+                                    < 1.0,
+                                "{rect:?}"
+                            );
+                            assert!((rect.bottom() - height).abs() < 1.0, "{rect:?}");
+                            assert!(
+                                content > body.height(),
+                                "short panel must still scroll: {content} / {body:?}"
+                            );
+                        } else {
+                            assert!(
+                                (rect.top() - 162.0).abs() < 1.0
+                                    && (rect.bottom() - (height - 132.0)).abs() < 1.0,
+                                "{rect:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn shortcut_groups_cover_actions_once_and_search_labels_or_bindings() {
         let actions: Vec<_> = SHORTCUT_GROUPS
             .iter()
@@ -2307,20 +2897,36 @@ mod panel_geometry_tests {
         let metadata = egui::Rect::from_min_max(egui::pos2(900.0, 76.0), egui::pos2(1260.0, 150.0));
         let strip = egui::Rect::from_min_max(egui::pos2(0.0, 700.0), egui::pos2(1280.0, 820.0));
         assert_eq!(
-            panel_vertical_band(bounds, true, false, Some(metadata), Some(strip), 320.0),
+            panel_vertical_band(bounds, true, false, Some(metadata), Some(strip), 0.0, 48.0),
             (162.0, 688.0)
         );
         assert_eq!(
-            panel_vertical_band(bounds, true, false, None, None, 320.0),
+            panel_vertical_band(bounds, true, false, None, None, 0.0, 48.0),
             (72.0, 812.0)
         );
         assert_eq!(
-            panel_vertical_band(bounds, false, false, Some(metadata), Some(strip), 320.0),
+            panel_vertical_band(bounds, false, false, Some(metadata), Some(strip), 0.0, 48.0),
             (162.0, 688.0)
         );
         assert_eq!(
-            panel_vertical_band(bounds, true, true, Some(metadata), Some(strip), 320.0),
+            panel_vertical_band(bounds, true, true, Some(metadata), Some(strip), 0.0, 48.0),
             (162.0, 688.0)
+        );
+        assert_eq!(
+            panel_vertical_band(
+                bounds,
+                true,
+                false,
+                Some(metadata),
+                Some(strip),
+                527.1,
+                48.0
+            ),
+            (48.0, 820.0)
+        );
+        assert_eq!(
+            panel_vertical_band(bounds, true, true, Some(metadata), Some(strip), 527.1, 48.0),
+            (0.0, 820.0)
         );
         let short_strip =
             egui::Rect::from_min_max(egui::pos2(0.0, 350.0), egui::pos2(1280.0, 820.0));
@@ -2446,9 +3052,10 @@ mod panel_geometry_tests {
             temp.path().join("settings.json"),
         );
         app.dialog = Dialog::Settings;
-        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 820.0));
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 4000.0));
         let metadata = egui::Rect::from_min_max(egui::pos2(900.0, 76.0), egui::pos2(1260.0, 150.0));
-        let strip = egui::Rect::from_min_max(egui::pos2(0.0, 700.0), egui::pos2(1280.0, 820.0));
+        let strip = egui::Rect::from_min_max(egui::pos2(0.0, 3800.0), egui::pos2(1280.0, 4000.0));
+        let mut panel = egui::Rect::NOTHING;
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(bounds),
@@ -2461,28 +3068,28 @@ mod panel_geometry_tests {
                     d.insert_temp(egui::Id::unique("settings-metadata-rect"), (pass, metadata));
                     d.insert_temp(egui::Id::unique("settings-filmstrip-rect"), (pass, strip));
                 });
-                let panel = app.side_panel(ctx);
-                assert!(
-                    (panel.top() - 162.0).abs() < 1.0 && (panel.bottom() - 688.0).abs() < 1.0,
-                    "{panel:?}"
-                );
+                panel = app.side_panel(ctx);
             },
         );
         output.textures_delta.clear();
+        assert!(
+            (panel.top() - 162.0).abs() < 1.0 && (panel.bottom() - 3788.0).abs() < 1.0,
+            "{panel:?}"
+        );
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(bounds),
                 ..Default::default()
             },
             |ui| {
-                let panel = app.side_panel(ui.ctx());
-                assert!(
-                    (panel.top() - 162.0).abs() < 1.0 && (panel.bottom() - 812.0).abs() < 1.0,
-                    "metadata reservation should persist, while stale strip is ignored: {panel:?}"
-                );
+                panel = app.side_panel(ui.ctx());
             },
         );
         output.textures_delta.clear();
+        assert!(
+            (panel.top() - 162.0).abs() < 1.0 && (panel.bottom() - 3992.0).abs() < 1.0,
+            "metadata reservation should persist, while stale strip is ignored: {panel:?}"
+        );
     }
 
     #[test]
@@ -2509,13 +3116,15 @@ mod panel_geometry_tests {
                     temp.path().join("settings.json"),
                 );
                 app.dialog = panel;
-                let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 820.0));
+                let bounds =
+                    egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 4000.0));
                 let metadata =
                     egui::Rect::from_min_max(egui::pos2(900.0, 76.0), egui::pos2(1260.0, 150.0));
                 let strip =
-                    egui::Rect::from_min_max(egui::pos2(0.0, 700.0), egui::pos2(1280.0, 820.0));
+                    egui::Rect::from_min_max(egui::pos2(0.0, 3800.0), egui::pos2(1280.0, 4000.0));
                 let mut bands = Vec::new();
                 for visible in [initially_visible, !initially_visible] {
+                    let mut band = None;
                     let mut output = ctx.run_ui(
                         egui::RawInput {
                             screen_rect: Some(bounds),
@@ -2537,13 +3146,18 @@ mod panel_geometry_tests {
                                 );
                             });
                             let rect = app.side_panel(ctx);
-                            bands.push((rect.top(), rect.bottom()));
+                            band = Some((rect.top(), rect.bottom()));
                         },
                     );
                     output.textures_delta.clear();
+                    bands.push(band.unwrap());
                 }
                 assert_eq!(bands[0], bands[1]);
                 let resized = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0));
+                let mut panel_rect = egui::Rect::NOTHING;
+                let mut anchor_rect = egui::Rect::NOTHING;
+                let new_metadata =
+                    egui::Rect::from_min_max(egui::pos2(600.0, 76.0), egui::pos2(880.0, 200.0));
                 let mut output = ctx.run_ui(
                     egui::RawInput {
                         screen_rect: Some(resized),
@@ -2552,23 +3166,25 @@ mod panel_geometry_tests {
                     |ui| {
                         let ctx = ui.ctx();
                         let pass = ctx.cumulative_pass_nr();
-                        let new_metadata = egui::Rect::from_min_max(
-                            egui::pos2(600.0, 76.0),
-                            egui::pos2(880.0, 200.0),
-                        );
                         ctx.data_mut(|data| {
                             data.insert_temp(
                                 egui::Id::unique("settings-metadata-rect"),
                                 (pass, new_metadata),
                             )
                         });
-                        let rect = app.side_panel(ctx);
-                        assert!(
-                            (rect.top() - 212.0).abs() < 1.0 && rect.bottom() <= resized.bottom()
-                        );
+                        panel_rect = app.side_panel(ctx);
+                        let anchor = ctx.data(|data| {
+                            data.get_temp::<PanelMetadataAnchor>(egui::Id::unique(
+                                "side-panel-metadata-reservation",
+                            ))
+                            .unwrap()
+                        });
+                        anchor_rect = anchor.rect;
                     },
                 );
                 output.textures_delta.clear();
+                assert!(panel_rect.top() >= 0.0 && panel_rect.bottom() <= resized.bottom());
+                assert_eq!(anchor_rect, new_metadata);
             }
         }
     }

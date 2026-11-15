@@ -97,6 +97,9 @@ pub struct FolderTree {
     width: f32,
     root: Option<PathBuf>,
     current: Option<PathBuf>,
+    keyboard_cursor: Option<PathBuf>,
+    keyboard_scroll: bool,
+    keyboard_anchor: Option<PathBuf>,
     denied: HashSet<PathBuf>,
     failed: HashSet<PathBuf>,
     truncated: HashSet<PathBuf>,
@@ -216,6 +219,9 @@ impl FolderTree {
             width: 300.0,
             root: None,
             current: None,
+            keyboard_cursor: None,
+            keyboard_scroll: false,
+            keyboard_anchor: None,
             denied: HashSet::new(),
             failed: HashSet::new(),
             truncated: HashSet::new(),
@@ -510,6 +516,139 @@ impl FolderTree {
     pub fn take_choice(&mut self) -> Option<PathBuf> {
         self.choice.take()
     }
+    fn keyboard_id() -> egui::Id {
+        egui::Id::unique("folder-tree-keyboard-focus")
+    }
+    pub fn request_tree_focus(&mut self, ctx: &egui::Context, active: Option<&Path>) {
+        self.show_favorites = false;
+        self.keyboard_cursor = active
+            .map(Path::to_path_buf)
+            .or_else(|| self.current.clone());
+        self.keyboard_scroll = true;
+        ctx.memory_mut(|memory| {
+            memory.request_focus(Self::keyboard_id());
+            memory.move_focus(egui::FocusDirection::None);
+            memory.set_focus_lock_filter(
+                Self::keyboard_id(),
+                egui::EventFilter {
+                    tab: true,
+                    vertical_arrows: true,
+                    horizontal_arrows: true,
+                    ..Default::default()
+                },
+            );
+        });
+    }
+    pub fn has_keyboard_focus(&self, ctx: &egui::Context) -> bool {
+        self.open && ctx.memory(|memory| memory.has_focus(Self::keyboard_id()))
+    }
+    fn visible_folders(&self) -> Vec<PathBuf> {
+        if self.show_favorites {
+            return self
+                .favorites
+                .iter()
+                .filter(|p| self.valid_favorites.contains(*p))
+                .cloned()
+                .collect();
+        }
+        let Some(root) = self
+            .root
+            .as_ref()
+            .filter(|p| !self.denied.contains(*p) && !self.failed.contains(*p))
+        else {
+            return Vec::new();
+        };
+        let mut result = Vec::new();
+        let mut stack = vec![root.clone()];
+        while let Some(path) = stack.pop() {
+            if self.expanded.contains(&path)
+                && let Some(children) = self.children.get(&path)
+            {
+                stack.extend(children.iter().rev().cloned());
+            }
+            result.push(path);
+        }
+        result
+    }
+    pub fn handle_tree_keys(&mut self, ctx: &egui::Context) {
+        if !self.has_keyboard_focus(ctx) || ctx.text_edit_focused() || egui::Popup::is_any_open(ctx)
+        {
+            return;
+        }
+        let mut keys = Vec::new();
+        ctx.input_mut(|input| {
+            input.events.retain(|event| {
+                if let egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } = event
+                    && !modifiers.ctrl
+                    && !modifiers.alt
+                    && !modifiers.mac_cmd
+                    && matches!(
+                        key,
+                        egui::Key::ArrowUp
+                            | egui::Key::ArrowDown
+                            | egui::Key::ArrowLeft
+                            | egui::Key::ArrowRight
+                            | egui::Key::Plus
+                            | egui::Key::Minus
+                            | egui::Key::Enter
+                    )
+                {
+                    keys.push(*key);
+                    return false;
+                }
+                true
+            });
+            if keys
+                .iter()
+                .any(|k| matches!(k, egui::Key::Plus | egui::Key::Minus))
+            {
+                input.events.retain(
+                    |event| !matches!(event, egui::Event::Text(text) if text == "+" || text == "-"),
+                );
+            }
+        });
+        for key in keys {
+            let visible = self.visible_folders();
+            let Some(index) = self
+                .keyboard_cursor
+                .as_ref()
+                .and_then(|cursor| visible.iter().position(|p| p == cursor))
+                .or_else(|| (!visible.is_empty()).then_some(0))
+            else {
+                continue;
+            };
+            let path = visible[index].clone();
+            match key {
+                egui::Key::ArrowUp => {
+                    self.keyboard_cursor = Some(visible[index.saturating_sub(1)].clone())
+                }
+                egui::Key::ArrowDown => {
+                    self.keyboard_cursor = Some(visible[(index + 1).min(visible.len() - 1)].clone())
+                }
+                egui::Key::ArrowRight | egui::Key::Plus if !self.show_favorites => {
+                    self.expanded.insert(path.clone());
+                    self.request(path);
+                }
+                egui::Key::ArrowLeft | egui::Key::Minus if !self.show_favorites => {
+                    if !self.expanded.remove(&path)
+                        && key == egui::Key::ArrowLeft
+                        && let Some(parent) =
+                            path.parent().filter(|p| visible.iter().any(|v| v == p))
+                    {
+                        self.keyboard_cursor = Some(parent.to_path_buf());
+                    }
+                }
+                egui::Key::Enter => self.choice = Some(path),
+                _ => {}
+            }
+            self.keyboard_scroll = true;
+        }
+    }
     pub fn set_favorites(&mut self, favorites: Vec<PathBuf>) {
         if self.favorites != favorites {
             self.valid_favorites.retain(|p| favorites.contains(p));
@@ -638,12 +777,26 @@ impl FolderTree {
         {
             self.request(root.clone());
         }
+        let visible_folders = self.visible_folders();
+        self.keyboard_anchor = self
+            .keyboard_cursor
+            .as_ref()
+            .filter(|p| visible_folders.contains(*p))
+            .cloned()
+            .or_else(|| visible_folders.first().cloned());
         let width = self.width(bounds);
         egui::Area::new(egui::Id::unique("folder-drawer"))
             .order(egui::Order::Foreground)
             .fixed_pos(bounds.left_top() + egui::vec2(visible - width, 0.0))
             .constrain(false)
             .show(ctx, |ui| {
+                if self.keyboard_anchor.is_none() {
+                    ui.interact(
+                        ui.max_rect(),
+                        Self::keyboard_id(),
+                        egui::Sense::focusable_noninteractive(),
+                    );
+                }
                 ui.set_clip_rect(ui.clip_rect().intersect(bounds).intersect(
                     egui::Rect::from_min_max(
                         bounds.min,
@@ -1115,6 +1268,31 @@ impl FolderTree {
             egui::Sense::click(),
         );
         let selected = self.current.as_deref() == Some(path);
+        let keyboard_row = self.keyboard_anchor.as_deref() == Some(path);
+        if keyboard_row {
+            let focus = ui.interact(
+                rect,
+                Self::keyboard_id(),
+                egui::Sense::focusable_noninteractive(),
+            );
+            if self.has_keyboard_focus(ui.ctx()) {
+                ui.memory_mut(|memory| {
+                    memory.set_focus_lock_filter(
+                        Self::keyboard_id(),
+                        egui::EventFilter {
+                            tab: true,
+                            vertical_arrows: true,
+                            horizontal_arrows: true,
+                            ..Default::default()
+                        },
+                    )
+                });
+                if self.keyboard_scroll && self.keyboard_cursor.as_deref() == Some(path) {
+                    focus.scroll_to_me(Some(egui::Align::Center));
+                    self.keyboard_scroll = false;
+                }
+            }
+        }
         let search_hit = self.search_results.contains(&path.to_path_buf());
         let active_hit = self
             .search_results
@@ -1129,6 +1307,21 @@ impl FolderTree {
                 ui.visuals().widgets.hovered.weak_bg_fill
             };
             ui.painter().rect_filled(rect, 5.0, fill);
+        }
+        if keyboard_row && self.has_keyboard_focus(ui.ctx()) {
+            ui.painter().rect_stroke(
+                rect.shrink(1.0),
+                5.0,
+                egui::Stroke::new(
+                    2.0,
+                    if selected {
+                        crate::theme::on_accent(ui.ctx())
+                    } else {
+                        crate::theme::accent_text(ui.ctx())
+                    },
+                ),
+                egui::StrokeKind::Inside,
+            );
         }
         let indent = depth.min(12) as f32 * 14.0;
         let arrow = egui::Rect::from_min_size(
@@ -1203,6 +1396,8 @@ impl FolderTree {
             self.search_scroll = None;
         }
         if response.on_hover_text(path.display().to_string()).clicked() && !arrow_clicked {
+            self.keyboard_cursor = Some(path.to_path_buf());
+            ui.memory_mut(|memory| memory.request_focus(Self::keyboard_id()));
             self.choice = Some(path.to_path_buf());
         }
     }
@@ -1239,6 +1434,101 @@ impl Drop for FolderTree {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn keyboard_navigates_visible_folders_and_enter_chooses_without_arrow_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let first = root.join("first");
+        let child = first.join("child");
+        let second = root.join("second");
+        let private = root.join("private");
+        std::fs::create_dir(&private).unwrap();
+        let ctx = egui::Context::default();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            unlocked: true,
+            folders: vec![],
+        }));
+        let mut tree = FolderTree::new(ctx.clone(), policy.clone());
+        tree.set_product_paths(root.clone(), &[child.join("a.jpg"), second.join("b.jpg")]);
+        tree.open = true;
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(760.0, 700.0));
+        let frame = |tree: &mut FolderTree, key: Option<egui::Key>| {
+            let events = key
+                .into_iter()
+                .map(|key| egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                })
+                .collect();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    tree.handle_tree_keys(ui.ctx());
+                    tree.show(ui.ctx(), &policy, Some(&root), bounds, true);
+                },
+            );
+            output.textures_delta.clear();
+        };
+        frame(&mut tree, None);
+        tree.request_tree_focus(&ctx, Some(&root));
+        frame(&mut tree, None);
+        assert!(tree.has_keyboard_focus(&ctx));
+        frame(&mut tree, Some(egui::Key::ArrowDown));
+        assert_eq!(tree.keyboard_cursor.as_ref(), Some(&first));
+        assert!(
+            tree.has_keyboard_focus(&ctx),
+            "tree focus lost after moving cursor"
+        );
+        assert_eq!(tree.current.as_ref(), Some(&root));
+        assert!(tree.take_choice().is_none());
+        frame(&mut tree, Some(egui::Key::Plus));
+        assert!(tree.expanded.contains(&first));
+        frame(&mut tree, Some(egui::Key::ArrowDown));
+        assert_eq!(tree.keyboard_cursor.as_ref(), Some(&child));
+        frame(&mut tree, Some(egui::Key::ArrowLeft));
+        assert_eq!(tree.keyboard_cursor.as_ref(), Some(&first));
+        frame(&mut tree, Some(egui::Key::Minus));
+        assert!(!tree.expanded.contains(&first));
+        frame(&mut tree, Some(egui::Key::ArrowDown));
+        assert_eq!(tree.keyboard_cursor.as_ref(), Some(&second));
+        assert!(!tree.visible_folders().contains(&private));
+        frame(&mut tree, Some(egui::Key::Enter));
+        assert_eq!(tree.take_choice(), Some(second));
+
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("folder-path-input")));
+        frame(&mut tree, None);
+        let previous_cursor = tree.keyboard_cursor.clone();
+        let mut retained = false;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(bounds),
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Minus,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            },
+            |ui| {
+                tree.handle_tree_keys(ui.ctx());
+                retained = ui.input(|input| input.key_pressed(egui::Key::Minus));
+                tree.show(ui.ctx(), &policy, Some(&root), bounds, true);
+            },
+        );
+        output.textures_delta.clear();
+        assert!(retained, "the path input must retain its keys");
+        assert_eq!(tree.keyboard_cursor, previous_cursor);
+    }
 
     #[test]
     fn product_tree_uses_only_supplied_paths_without_directory_listing() {

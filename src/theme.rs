@@ -114,7 +114,7 @@ fn current(ctx: &egui::Context) -> Palette {
         .unwrap_or_default()
 }
 pub fn font_size(ctx: &egui::Context, base: f32) -> f32 {
-    base * current(ctx).font_size / 14.0
+    base.max(14.0) * current(ctx).font_size / 14.0
 }
 pub fn surface(ctx: &egui::Context) -> Color32 {
     current(ctx).surface
@@ -238,7 +238,7 @@ impl ThemeState {
             style.spacing.icon_width_inner = 14.0;
             style.text_styles = egui::Style::default().text_styles;
             for font in style.text_styles.values_mut() {
-                font.size *= size / 14.0;
+                font.size = font.size.max(14.0) * size / 14.0;
             }
         });
         ctx.data_mut(|data| data.insert_temp(palette_id(), palette));
@@ -289,6 +289,33 @@ fn read_system() -> Option<SystemColors> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn text_styles_and_explicit_small_text_respect_body_size() {
+        let ctx = egui::Context::default();
+        let mut state = ThemeState::default();
+        let mut settings = Settings::default();
+        for size in [14.0, 18.0, 24.0] {
+            settings.font_size = size;
+            settings.ui_zoom = 1.7;
+            state.update(&ctx, &settings, false);
+            for theme in [egui::Theme::Light, egui::Theme::Dark] {
+                let style = ctx.style_of(theme);
+                for text_style in [
+                    egui::TextStyle::Small,
+                    egui::TextStyle::Body,
+                    egui::TextStyle::Button,
+                    egui::TextStyle::Monospace,
+                ] {
+                    assert_eq!(style.text_styles[&text_style].size, size);
+                }
+                assert!(style.text_styles[&egui::TextStyle::Heading].size > size);
+            }
+            assert_eq!(font_size(&ctx, 12.0), size);
+            assert_eq!(font_size(&ctx, 13.0), size);
+            assert_eq!(font_size(&ctx, 14.0), size);
+            assert!(font_size(&ctx, 16.0) > size);
+        }
+    }
     #[cfg(windows)]
     #[test]
     #[ignore = "queries native Windows colors across repeated background WinRT apartments"]

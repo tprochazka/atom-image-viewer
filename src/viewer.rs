@@ -2322,6 +2322,14 @@ impl Viewer {
             descending: self.descending,
         });
     }
+    fn open_folder_from_tree(&mut self, folder: PathBuf) {
+        self.ui_collection = crate::gallery::Context::Folder;
+        self.open_active_folder(folder, None);
+        self.gallery.request_first_grid_item();
+        self.gallery.context = crate::gallery::Context::Folder;
+        self.gallery.expanded = true;
+        self.overlay = true;
+    }
     fn open_catalog(&mut self, root: PathBuf, scan: bool) {
         self.content_requested = true;
         self.ui_collection = crate::gallery::Context::Slideshow;
@@ -3643,10 +3651,22 @@ impl Viewer {
             self.dialog = Dialog::None;
             return;
         }
+        if panels::route_panel_keys(ctx, self.dialog) {
+            return;
+        }
         // Text entry (including shortcut search) owns keys while focused. A user
         // may have rebound even a global action to an ordinary typing key.
         if ctx.text_edit_focused() {
             return;
+        }
+        if self.dialog == Dialog::None && !egui::Popup::is_any_open(ctx) {
+            self.gallery.handle_tree_keys(ctx);
+            if self
+                .gallery
+                .route_region_tab(ctx, chrome::header_has_focus(ctx))
+            {
+                return;
+            }
         }
         macro_rules! key {
             ($action:ident) => {
@@ -3709,6 +3729,9 @@ impl Viewer {
             if !was_expanded && self.gallery.expanded {
                 self.gallery_expand();
             }
+            if self.gallery.has_open_folder_tree() {
+                self.gallery.request_tree_focus(ctx);
+            }
             return;
         }
         // Gallery switches modes even if a header control owns keyboard focus.
@@ -3719,6 +3742,9 @@ impl Viewer {
             } else {
                 self.gallery_expand();
             }
+            return;
+        }
+        if self.gallery.has_tree_focus(ctx) {
             return;
         }
         if !matches!(self.dialog, Dialog::None | Dialog::Slideshow)
@@ -4592,11 +4618,7 @@ impl eframe::App for Viewer {
                 }
             }
             if let Some(folder) = self.gallery.take_folder_choice() {
-                self.ui_collection = crate::gallery::Context::Folder;
-                self.open_active_folder(folder, None);
-                self.gallery.context = crate::gallery::Context::Folder;
-                self.gallery.expanded = true;
-                self.overlay = true;
+                self.open_folder_from_tree(folder);
             }
             if !was_expanded && self.gallery.expanded {
                 self.playback_request = None;
@@ -5082,6 +5104,106 @@ mod tests {
                 released.textures_delta.clear();
             }
         }
+    }
+
+    #[test]
+    fn tree_folder_choice_opens_first_photo_and_focuses_first_grid_item() {
+        let temp = tempfile::tempdir().unwrap();
+        let old = temp.path().join("old");
+        let next = temp.path().join("next");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&next).unwrap();
+        for path in [old.join("old.png"), next.join("a.png"), next.join("b.png")] {
+            image::RgbImage::from_pixel(2, 2, image::Rgb([20, 40, 60]))
+                .save(path)
+                .unwrap();
+        }
+        let old = old.canonicalize().unwrap();
+        let next = next.canonicalize().unwrap();
+        let ctx = egui::Context::default();
+        let policy = Arc::new(RwLock::new(privacy::PrivacySnapshot {
+            folders: vec![],
+            unlocked: false,
+        }));
+        let media = media::Worker::new(ctx.clone(), policy.clone());
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            String::new(),
+            None,
+            false,
+            Settings::default(),
+            policy,
+            media,
+            temp.path().join("profile/settings.json"),
+        );
+        app.config.reduce_motion = true;
+        app.open(old.clone());
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while (app.busy || app.photo_in_flight || app.path.is_none()) && Instant::now() < deadline {
+            app.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(app.path, Some(old.join("old.png")));
+        app.gallery.expanded = true;
+        app.gallery.selection = Some(7);
+        app.open_folder_from_tree(next.clone());
+        let mut frame = eframe::Frame::_new_kittest();
+        while Instant::now() < deadline {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1024.0, 768.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| eframe::App::ui(&mut app, ui, &mut frame),
+            );
+            output.textures_delta.clear();
+            if app.displayed_path.as_ref() == Some(&next.join("a.png"))
+                && app.gallery.has_item_focus()
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(app.displayed_path, Some(next.join("a.png")));
+        assert_eq!(app.gallery.selection, Some(0));
+        assert!(app.gallery.has_item_focus());
+    }
+
+    #[test]
+    fn f4_focuses_folder_tree_and_arrows_do_not_move_grid() {
+        let (temp, mut app, _, _) = quality_fixture();
+        let root = temp.path().canonicalize().unwrap();
+        app.ui_collection = crate::gallery::Context::Folder;
+        app.gallery.context = crate::gallery::Context::Folder;
+        app.gallery.set_folder_options(Some(root.clone()), false);
+        app.path = Some(root.join("photo.jpg"));
+        let ctx = app.ctx.clone();
+        let frame = |app: &mut Viewer, key: egui::Key| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events: vec![egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                    ..Default::default()
+                },
+                |ui| app.keyboard(ui.ctx()),
+            );
+            output.textures_delta.clear();
+        };
+        frame(&mut app, egui::Key::F4);
+        assert!(app.gallery.has_open_folder_tree());
+        assert!(app.gallery.has_tree_focus(&ctx));
+        let selected = app.gallery.selection;
+        frame(&mut app, egui::Key::ArrowRight);
+        assert_eq!(app.gallery.selection, selected);
     }
 
     #[test]
@@ -5939,10 +6061,18 @@ mod tests {
 
     #[test]
     fn native_side_panels_stay_below_header_and_inside_window() {
-        for (width, height) in [(1280.0, 820.0), (760.0, 520.0), (1920.0, 1080.0)] {
+        for (width, height, fullscreen) in [
+            (1280.0, 820.0, true),
+            (760.0, 520.0, true),
+            (760.0, 520.0, false),
+            (1920.0, 1080.0, false),
+            (1280.0, 4000.0, true),
+            (1280.0, 4000.0, false),
+        ] {
             let temp = tempfile::tempdir().unwrap();
             let ctx = egui::Context::default();
             let config = Settings {
+                fullscreen,
                 slideshow_sources: vec![
                     crate::settings::SlideshowSource {
                         root: temp.path().join(
@@ -5979,6 +6109,7 @@ mod tests {
                 ctx.data_mut(|d| d.insert_temp(egui::Id::unique("settings-category"), category));
                 for frame in 0..3 {
                     let mut footer = egui::Pos2::ZERO;
+                    let mut panel_rect = egui::Rect::NOTHING;
                     let mut output = ctx.run_ui(
                         egui::RawInput {
                             screen_rect: Some(egui::Rect::from_min_size(
@@ -5995,26 +6126,76 @@ mod tests {
                                     ui.set_min_size(egui::vec2(width, 150.0));
                                 });
                             ui.ctx().move_to_top(strip.response.layer_id);
+                            let pass = ui.ctx().cumulative_pass_nr();
+                            ui.ctx().data_mut(|data| {
+                                data.insert_temp(
+                                    egui::Id::unique("settings-metadata-rect"),
+                                    (
+                                        pass,
+                                        egui::Rect::from_min_max(
+                                            egui::pos2(width - 300.0, 76.0),
+                                            egui::pos2(width - 20.0, 150.0),
+                                        ),
+                                    ),
+                                );
+                                data.insert_temp(
+                                    egui::Id::unique("settings-filmstrip-rect"),
+                                    (
+                                        pass,
+                                        egui::Rect::from_min_max(
+                                            egui::pos2(0.0, height - 150.0),
+                                            egui::pos2(width, height),
+                                        ),
+                                    ),
+                                );
+                            });
                             let panel = app.side_panel(ui.ctx());
                             footer = egui::pos2(panel.center().x, panel.bottom() - 45.0);
-                            assert!(panel.top() >= 71.0, "panel overlaps header: {panel:?}");
-                            assert!(
-                                panel.bottom() <= height + 1.0,
-                                "panel overflows bottom: {panel:?}"
-                            );
-                            assert!(
-                                panel.right() <= width + 1.0
-                                    && panel.width()
-                                        <= (if dialog == Dialog::Settings {
-                                            703.0
-                                        } else {
-                                            653.0
-                                        }),
-                                "panel overflows width: {panel:?}"
-                            );
+                            panel_rect = panel;
                         },
                     );
                     output.textures_delta.clear();
+                    let safe_top = if fullscreen {
+                        0.0
+                    } else {
+                        app.window_header_height(&ctx)
+                    };
+                    assert!(
+                        panel_rect.top() >= safe_top - 1.0,
+                        "panel overlaps header: {panel_rect:?}"
+                    );
+                    assert!(
+                        panel_rect.bottom() <= height + 1.0,
+                        "panel overflows bottom: {panel_rect:?}"
+                    );
+                    assert!(
+                        panel_rect.right() <= width + 1.0
+                            && panel_rect.width()
+                                <= if dialog == Dialog::Settings {
+                                    703.0
+                                } else {
+                                    653.0
+                                },
+                        "panel overflows width: {panel_rect:?}"
+                    );
+                    assert!(
+                        panel_rect.contains(footer),
+                        "footer outside panel: {panel_rect:?}"
+                    );
+                    if frame > 0 && height == 520.0 && dialog == Dialog::Settings && category == 0 {
+                        assert!(
+                            (panel_rect.top() - safe_top).abs() < 1.0
+                                && (panel_rect.bottom() - height).abs() < 1.0,
+                            "short panel should expand: {panel_rect:?}"
+                        );
+                    }
+                    if frame > 0 && height == 4000.0 {
+                        assert!(
+                            (panel_rect.top() - 162.0).abs() < 1.0
+                                && (panel_rect.bottom() - (height - 162.0)).abs() < 1.0,
+                            "fitting panel should preserve gaps: {panel_rect:?}"
+                        );
+                    }
                     if frame > 0 {
                         assert_eq!(
                             ctx.layer_id_at(footer),

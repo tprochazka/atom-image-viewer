@@ -602,6 +602,70 @@ fn fullscreen_header_width(ctx: &egui::Context, rect: egui::Rect) -> f32 {
     measured.min((rect.width() - 24.0).max(0.0))
 }
 
+pub(super) fn header_has_focus(ctx: &egui::Context) -> bool {
+    let focused = ctx.memory(|memory| memory.focused());
+    ctx.data(|data| {
+        data.get_temp::<Vec<egui::Id>>(egui::Id::unique("header-keyboard-buttons"))
+            .is_some_and(|ids| focused.is_some_and(|id| ids.contains(&id)))
+    })
+}
+
+fn focus_header_buttons(ctx: &egui::Context, buttons: &[egui::Response]) -> bool {
+    ctx.data_mut(|data| {
+        data.insert_temp(
+            egui::Id::unique("header-keyboard-buttons"),
+            buttons.iter().map(|button| button.id).collect::<Vec<_>>(),
+        );
+    });
+    let Some(current) = buttons.iter().position(egui::Response::has_focus) else {
+        return false;
+    };
+    ctx.memory_mut(|memory| {
+        memory.set_focus_lock_filter(
+            buttons[current].id,
+            egui::EventFilter {
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                tab: true,
+                ..Default::default()
+            },
+        );
+    });
+    if egui::Popup::is_any_open(ctx) {
+        return false;
+    }
+    let direction = ctx.input_mut(|input| {
+        if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft) {
+            -1
+        } else if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight) {
+            1
+        } else {
+            0
+        }
+    });
+    if direction == 0 {
+        return false;
+    }
+    let next = (current as isize + direction).rem_euclid(buttons.len() as isize) as usize;
+    buttons[next].request_focus();
+    ctx.memory_mut(|memory| {
+        // The destination's lock filter takes effect only after it has held focus
+        // for a pass. Cancel egui's pending spatial move in this pass as well.
+        memory.move_focus(egui::FocusDirection::None);
+        memory.set_focus_lock_filter(
+            buttons[next].id,
+            egui::EventFilter {
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                tab: true,
+                ..Default::default()
+            },
+        );
+    });
+    buttons[next].scroll_to_me(Some(egui::Align::Center));
+    true
+}
+
 impl Viewer {
     pub(super) fn window_header_height(&self, ctx: &egui::Context) -> f32 {
         if self.crop_session.is_none() || self.config.fullscreen {
@@ -887,6 +951,7 @@ impl Viewer {
                 egui::Frame::new().inner_margin(6).show(ui, |ui| {
                     ui.set_min_width(header.width() - 12.0);
                     ui.horizontal_centered(|ui| {
+                        let mut header_buttons = Vec::new();
                         let controls_width =
                             (header.width() - 12.0 - if full { 0.0 } else { 150.0 }).max(0.0);
                         let scroll = egui::ScrollArea::horizontal()
@@ -968,11 +1033,7 @@ impl Viewer {
                                                             "Slidy",
                                                         ),
                                                     ];
-                                                    let mut move_focus = None;
-                                                    let mut responses = Vec::new();
-                                                    for (index, (kind, icon, label, short)) in
-                                                        options.into_iter().enumerate()
-                                                    {
+                                                    for (kind, icon, label, short) in options {
                                                         let response = icon_button_styled(
                                                             ui,
                                                             icon,
@@ -981,39 +1042,11 @@ impl Viewer {
                                                             self.ui_collection == kind,
                                                             true,
                                                         );
-                                                        if response.has_focus() {
-                                                            let delta = ui.input_mut(|input| {
-                                                                if input.consume_key(
-                                                                    egui::Modifiers::NONE,
-                                                                    egui::Key::ArrowLeft,
-                                                                ) {
-                                                                    -1
-                                                                } else if input.consume_key(
-                                                                    egui::Modifiers::NONE,
-                                                                    egui::Key::ArrowRight,
-                                                                ) {
-                                                                    1
-                                                                } else {
-                                                                    0
-                                                                }
-                                                            });
-                                                            if delta != 0 {
-                                                                move_focus = Some(
-                                                                    (index as i32 + delta)
-                                                                        .rem_euclid(3)
-                                                                        as usize,
-                                                                );
-                                                            }
-                                                        }
                                                         if response.clicked() {
                                                             self.ui_keyboard_focus = true;
                                                             self.choose_collection(kind);
                                                         }
-                                                        responses.push((kind, response));
-                                                    }
-                                                    if let Some(index) = move_focus {
-                                                        responses[index].1.request_focus();
-                                                        self.choose_collection(responses[index].0);
+                                                        header_buttons.push(response);
                                                     }
                                                 });
                                             });
@@ -1035,7 +1068,11 @@ impl Viewer {
                                         );
                                         if self.gallery.take_toolbar_focus() {
                                             gallery_button.request_focus();
+                                            ctx.memory_mut(|memory| {
+                                                memory.move_focus(egui::FocusDirection::None)
+                                            });
                                         }
+                                        header_buttons.push(gallery_button.clone());
                                         if gallery_button.clicked() {
                                             if self.gallery.expanded {
                                                 self.gallery.expanded = false;
@@ -1047,29 +1084,29 @@ impl Viewer {
                                     }
                                     if controls {
                                         ui.add_space(12.0);
-                                        if icon_button(
+                                        let fullscreen_button = icon_button(
                                             ui,
                                             Icon::Fullscreen,
                                             "Celá obrazovka",
                                             "Celá obrazovka · F11",
                                             full,
-                                        )
-                                        .clicked()
-                                        {
+                                        );
+                                        header_buttons.push(fullscreen_button.clone());
+                                        if fullscreen_button.clicked() {
                                             self.set_fullscreen(ctx, !full);
                                         }
-                                        if icon_button(
+                                        let settings_button = icon_button(
                                             ui,
                                             Icon::Sliders,
                                             "Nastavení",
                                             "Nastavení",
                                             self.dialog == Dialog::Settings,
-                                        )
-                                        .clicked()
-                                        {
+                                        );
+                                        header_buttons.push(settings_button.clone());
+                                        if settings_button.clicked() {
                                             self.dialog = Dialog::Settings;
                                         }
-                                        ui.menu_button("•••", |ui| {
+                                        let overflow_button = ui.menu_button("•••", |ui| {
                                             if ui
                                                 .button(shortcut_hint(
                                                     ui.ctx(),
@@ -1146,8 +1183,24 @@ impl Viewer {
                                                 ui.close();
                                             }
                                         });
+                                        header_buttons.push(overflow_button.response);
                                     }
                                 });
+                                if focus_header_buttons(ctx, &header_buttons) {
+                                    self.ui_keyboard_focus = true;
+                                }
+                                if header_has_focus(ctx)
+                                    && self.gallery.expanded
+                                    && !egui::Popup::is_any_open(ctx)
+                                    && ctx.input_mut(|input| {
+                                        input.consume_key(
+                                            egui::Modifiers::NONE,
+                                            egui::Key::ArrowDown,
+                                        )
+                                    })
+                                {
+                                    self.gallery.reopen_current(self.path.as_ref());
+                                }
                                 if full {
                                     let width = content.response.rect.width() + 12.0;
                                     let id = egui::Id::unique("fullscreen-header-content-width");
@@ -1810,6 +1863,85 @@ impl Viewer {
 #[cfg(test)]
 mod shortcut_hint_tests {
     use super::*;
+
+    #[test]
+    fn header_arrows_only_focus_and_enter_or_space_activate() {
+        fn frame(app: &mut Viewer, ctx: &egui::Context, key: Option<egui::Key>) {
+            let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 800.0));
+            let events = key.map_or_else(Vec::new, |key| {
+                [true, false]
+                    .into_iter()
+                    .map(|pressed| egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    })
+                    .collect()
+            });
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.native_header(ui.ctx(), bounds, true),
+            );
+            output.textures_delta.clear();
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let settings = Settings {
+            fullscreen: false,
+            auto_reveal_panels: false,
+            ..Default::default()
+        };
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
+        let media = media::Worker::start(policy.clone());
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            String::new(),
+            None,
+            false,
+            settings,
+            policy,
+            media,
+            temp.path().join("settings.json"),
+        );
+        app.overlay = true;
+        app.gallery.expanded = true;
+        frame(&mut app, &ctx, None);
+        frame(&mut app, &ctx, None);
+        let ids = ctx.data(|data| {
+            data.get_temp::<Vec<egui::Id>>(egui::Id::unique("header-keyboard-buttons"))
+                .unwrap()
+        });
+        assert_eq!(ids.len(), 7);
+        ctx.memory_mut(|memory| memory.request_focus(ids[3]));
+        frame(&mut app, &ctx, None);
+        for index in [2, 1, 0] {
+            frame(&mut app, &ctx, Some(egui::Key::ArrowLeft));
+            assert_eq!(ctx.memory(|memory| memory.focused()), Some(ids[index]));
+            assert!(app.ui_collection == crate::gallery::Context::Folder);
+            assert!(app.gallery.expanded);
+        }
+        for index in 1..=7 {
+            frame(&mut app, &ctx, Some(egui::Key::ArrowRight));
+            assert_eq!(ctx.memory(|memory| memory.focused()), Some(ids[index % 7]));
+            assert!(app.ui_collection == crate::gallery::Context::Folder);
+            assert!(!egui::Popup::is_any_open(&ctx));
+        }
+        ctx.memory_mut(|memory| memory.request_focus(ids[1]));
+        frame(&mut app, &ctx, None);
+        frame(&mut app, &ctx, Some(egui::Key::Enter));
+        assert!(app.ui_collection == crate::gallery::Context::Favorites);
+        ctx.memory_mut(|memory| memory.request_focus(ids[0]));
+        frame(&mut app, &ctx, None);
+        frame(&mut app, &ctx, Some(egui::Key::Space));
+        assert!(app.ui_collection == crate::gallery::Context::Folder);
+    }
     fn hint_viewer(config: Settings, path: PathBuf) -> (egui::Context, Viewer) {
         let ctx = egui::Context::default();
         let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
