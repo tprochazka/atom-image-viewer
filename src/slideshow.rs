@@ -2523,7 +2523,18 @@ mod tests {
         ] {
             cleanup(&roots);
             let mix = open(&roots, weights, &policy);
-            let preview = mix.preview(0, expected.len() - 1, &policy).unwrap();
+            // Exact ordering is not a wall-clock test. The foreground budget
+            // may legitimately return a shorter prefix after 20 ms under load.
+            let preview = mix
+                .preview_on_worker(
+                    0,
+                    expected.len() - 1,
+                    &policy,
+                    std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                    0,
+                )
+                .unwrap();
+            assert!(!preview.truncated);
             let actual: Vec<_> = preview
                 .photos
                 .iter()
