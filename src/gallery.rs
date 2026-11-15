@@ -2563,6 +2563,7 @@ impl State {
                         let rows = if full { total.div_ceil(columns) } else { 1 };
                         let mut scroll = if full {
                             egui::ScrollArea::vertical()
+                                .animated(!reduce_motion)
                                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                                 .auto_shrink([false, false])
                         } else {
@@ -2580,6 +2581,7 @@ impl State {
                             egui::ScrollArea::horizontal()
                                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                         };
+                        let reveal_grid_focus = full && self.grid_anchor.is_none() && !self.center && self.focus_selection;
                         if full {
                             if let Some((index, y)) = self.grid_anchor.take() {
                                 reset_strip_motion(ctx, self.grid_scroll_id);
@@ -2591,17 +2593,6 @@ impl State {
                                     ((index / columns) as f32 * step.y + padding - if prepared || self.playback_grid {padding} else {height / 2.0}).max(0.0),
                                 );
                                 self.center = false;
-                            } else if self.focus_selection && let (Some(index), Some(rect)) = (self.selection, self.grid_rect) {
-                                let top = (index / columns) as f32 * step.y + padding;
-                                let bottom = top + cell.y;
-                                let offset = if top < self.grid_offset {
-                                    top
-                                } else if bottom > self.grid_offset + rect.height() {
-                                    bottom - rect.height()
-                                } else {
-                                    self.grid_offset
-                                };
-                                scroll = scroll.vertical_scroll_offset(offset.max(0.0));
                             }
                         } else {
                             let hovered = self.strip_rect.is_some_and(|rect| {
@@ -2670,6 +2661,13 @@ impl State {
                                 };
                                 let (all, _) =
                                     ui.allocate_exact_size(content, egui::Sense::hover());
+                                if reveal_grid_focus && let Some(index) = self.selection {
+                                    let target = egui::Rect::from_min_size(
+                                        all.min + egui::vec2(padding_x + (index % columns) as f32 * step.x,
+                                            padding + (index / columns) as f32 * step.y), cell);
+                                    ui.scroll_to_rect_animation(target, None, egui::style::ScrollAnimation::new(
+                                        5000.0, egui::emath::Rangef::new(0.10, 0.20)));
+                                }
                                 let (first, last) = if full {
                                     (
                                         (((vis.min.y-padding).max(0.0) / step.y).floor() as u64)
@@ -6148,6 +6146,94 @@ mod tests {
                 count.left() >= bounds.left() && count.right() <= bounds.right(),
                 "{width}: {count:?}"
             );
+        }
+    }
+
+    #[test]
+    fn grid_keyboard_return_after_scrolling_animates_quickly_and_respects_reduced_motion() {
+        for reduce_motion in [false, true] {
+            let ctx = egui::Context::default();
+            let policy = Arc::new(unlocked());
+            let mut state = State::visual_fixture(&ctx, policy.clone(), PathBuf::from("synthetic"));
+            state.folder_tree.as_mut().unwrap().open = false;
+            state.was_expanded = true;
+            let frame = |state: &mut State, time: f64, key: Option<egui::Key>| {
+                let events = key
+                    .into_iter()
+                    .flat_map(|key| {
+                        [true, false].map(|pressed| egui::Event::Key {
+                            key,
+                            physical_key: None,
+                            pressed,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        })
+                    })
+                    .collect();
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(800.0, 500.0),
+                        )),
+                        time: Some(time),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        state.key_with_shortcuts(ui.ctx(), &crate::shortcuts::Overrides::default());
+                        state.show(
+                            ui.ctx(),
+                            &policy,
+                            None,
+                            reduce_motion,
+                            false,
+                            ui.ctx().content_rect(),
+                            false,
+                        );
+                    },
+                );
+                output.textures_delta.clear();
+            };
+            for i in 0..3 {
+                frame(&mut state, 1.0 + i as f64 / 60.0, None);
+            }
+            assert!(state.item_focused);
+            // The user has scrolled away, while the original card retains keyboard focus.
+            state.grid_anchor = Some((state.columns, 0.0));
+            state.center = false;
+            frame(&mut state, 1.05, None);
+            let scrolled = state.grid_offset;
+            assert!(scrolled > 50.0 && state.item_focused);
+            frame(&mut state, 1.07, Some(egui::Key::ArrowRight));
+            assert_eq!(state.selection, Some(1));
+            if !reduce_motion {
+                assert!(
+                    state.grid_offset > scrolled * 0.8,
+                    "first frame must not jump: {} from {scrolled}",
+                    state.grid_offset
+                );
+                frame(&mut state, 1.12, None);
+                assert!(
+                    state.grid_offset > 1.0 && state.grid_offset < scrolled,
+                    "expected intermediate frame, got {} from {scrolled}",
+                    state.grid_offset
+                );
+            } else {
+                assert!(
+                    state.grid_offset <= GRID_PADDING,
+                    "reduced motion must reveal immediately"
+                );
+            }
+            for i in 0..12 {
+                frame(&mut state, 1.13 + i as f64 / 60.0, None);
+            }
+            assert!(
+                state.grid_offset <= GRID_PADDING,
+                "must finish promptly, got {}",
+                state.grid_offset
+            );
+            assert!(state.item_focused && state.selection == Some(1));
         }
     }
 
