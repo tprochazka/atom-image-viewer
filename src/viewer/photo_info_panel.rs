@@ -56,18 +56,19 @@ fn info_rows(ui: &mut egui::Ui, id: &'static str, fields: &[(String, String)]) {
         .spacing(egui::vec2(12.0, 6.0))
         .show(ui, |ui| {
             for (name, value) in fields {
-                ui.add_sized(
-                    [label_width, 0.0],
-                    egui::Label::new(RichText::new(name).strong())
-                        .wrap()
-                        .halign(egui::Align::Min),
+                ui.allocate_ui_with_layout(
+                    egui::vec2(label_width, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.add(egui::Label::new(RichText::new(name).strong()).wrap());
+                    },
                 );
-                ui.add_sized(
-                    [value_width, 0.0],
-                    egui::Label::new(value)
-                        .wrap()
-                        .selectable(true)
-                        .halign(egui::Align::Min),
+                ui.allocate_ui_with_layout(
+                    egui::vec2(value_width, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.add(egui::Label::new(value).wrap().selectable(true));
+                    },
                 );
                 ui.end_row();
             }
