@@ -3,8 +3,8 @@
     "id": "photo-strip",
     "src": "assets/screenshots/photo-strip.webp",
     "thumbnail": "assets/screenshots/photo-strip-thumb.webp",
-    "sha256": "dce6160400cefcb341597a98fba3727bfac317900ba4743af55761e27cfae75f",
-    "thumbnailSha256": "154646da49482412636e5713b2ebd268da18445029758edc26a73dc066fe698e",
+    "sha256": "ca609143a3bff094d52a134a64864fcae8c4892dee0bec73df2bc9ef9468c363",
+    "thumbnailSha256": "e847bcff8fd6185b66d750f8b5894b06d683297f0227b72801b0a54d3252d875",
     "category": "browse",
     "title": {
       "cs": "Fotografie a filmový pás",
@@ -25,13 +25,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "4774694ffd3bbe512b9fc2708b2fddc9f632a8a8",
-      "rustSourceSha256AtProcessing": "800e13a1a205e55f51b8e4817411d3ddb7a000b6fedc1225bdb793bdab81b8d2",
-      "rawManifestMtimeUtc": "2026-11-15T00:48:47.726039+00:00",
+      "gitHeadAtProcessing": "efcef11b835949182c5891f1550d2ab21b588199",
+      "rustSourceSha256AtProcessing": "cefc01436ff26de736cfa9ca2d0c2154fd74d920497ec4d5f3ce0923a46e5618",
+      "rawManifestMtimeUtc": "2026-11-15T02:10:50.745542+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "4774694ffd3bbe512b9fc2708b2fddc9f632a8a8",
-      "rustSourceSha256AtCapture": "800e13a1a205e55f51b8e4817411d3ddb7a000b6fedc1225bdb793bdab81b8d2",
+      "gitHeadAtCapture": "efcef11b835949182c5891f1550d2ab21b588199",
+      "rustSourceSha256AtCapture": "cefc01436ff26de736cfa9ca2d0c2154fd74d920497ec4d5f3ce0923a46e5618",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -514,19 +514,9 @@
           "sha256": "a02212e1036086960cd956698f8440aa1babd89c04a165deca669716349863de"
         },
         {
-          "demoPath": "Modeling/unsplash-001-brunette-woman-near-brick-wall.jpg",
-          "id": "modeling-unsplash-001-brunette-woman-near-brick-wall",
-          "sha256": "8b44677b7a421e5b1ed5219e4c4ade19ed9236a220867707a5f6d755e3e40a99"
-        },
-        {
           "demoPath": "Modeling/unsplash-002-brunette-woman-portrait.jpg",
           "id": "modeling-unsplash-002-brunette-woman-portrait",
           "sha256": "2c039e18647821409f73509d07fdfe4c7d1320d98ab81a8d75a615340b6b3939"
-        },
-        {
-          "demoPath": "Modeling/unsplash-003-chic-and-glamorous.jpg",
-          "id": "modeling-unsplash-003-chic-and-glamorous",
-          "sha256": "fd16c4c18297850b47b216583dd709f4df2774777f4d97bb9800aac39431b8c3"
         },
         {
           "demoPath": "Modeling/unsplash-004-daring.jpg",
@@ -544,24 +534,9 @@
           "sha256": "327860cae5716fe50ae4afa806f373969cddedd471005766860d72247b0eb42f"
         },
         {
-          "demoPath": "Modeling/unsplash-007-doing-her-hair.jpg",
-          "id": "modeling-unsplash-007-doing-her-hair",
-          "sha256": "d51366477af9460d26afb81ed3bcebc2af3c7adb84388b48387c060ee9f407fb"
-        },
-        {
-          "demoPath": "Modeling/unsplash-008-expresion.jpg",
-          "id": "modeling-unsplash-008-expresion",
-          "sha256": "9ada622f400d45a00651280a1eafaffb3fb8672ea929e021c2ee21442b03c8bc"
-        },
-        {
           "demoPath": "Modeling/unsplash-009-fashionable-woman-and-bokeh.jpg",
           "id": "modeling-unsplash-009-fashionable-woman-and-bokeh",
           "sha256": "cd76439af9a48dc58a19ce4fe0279da9de84d27629f45ba5bb487ebd7ab2bba4"
-        },
-        {
-          "demoPath": "Modeling/unsplash-010-first-shoot.jpg",
-          "id": "modeling-unsplash-010-first-shoot",
-          "sha256": "8e92b15dc685c8d203be3e64b406f8dc435c89bb7b2ec342ef155bd76549aa78"
         },
         {
           "demoPath": "Modeling/unsplash-011-helsinki-woman-in-hat.jpg",
@@ -569,34 +544,14 @@
           "sha256": "7ddaf86f4370cc3bd0785a96fad2315eecc9820044a1e5c96b75ad51a8794671"
         },
         {
-          "demoPath": "Modeling/unsplash-012-hiding-behind-leaves.jpg",
-          "id": "modeling-unsplash-012-hiding-behind-leaves",
-          "sha256": "60a2c2264ac0e9d9eb5a15486862d03c9ec4cc4a907974e94f40480a3f98d439"
-        },
-        {
           "demoPath": "Modeling/unsplash-013-hooded-woman-in-snow.jpg",
           "id": "modeling-unsplash-013-hooded-woman-in-snow",
           "sha256": "94c5954b9263a8f58c369edd3148813d2ac7b5e61aab0ca8991ab902ad8b7d13"
         },
         {
-          "demoPath": "Modeling/unsplash-014-i-love-portraits.jpg",
-          "id": "modeling-unsplash-014-i-love-portraits",
-          "sha256": "a6d6425ee76defdb6b30e79cafb94ba77c1efe9ce312208e20e9908cb7261549"
-        },
-        {
           "demoPath": "Modeling/unsplash-015-last-look-from-florida.jpg",
           "id": "modeling-unsplash-015-last-look-from-florida",
           "sha256": "b72e6a63d23dc6c5626ca3d8e16734cd18f16c3032cd7d602cdb4f48588079a9"
-        },
-        {
-          "demoPath": "Modeling/unsplash-016-laughing-in-journey-t-shirt.jpg",
-          "id": "modeling-unsplash-016-laughing-in-journey-t-shirt",
-          "sha256": "e5c519d85f3ca4901e6530d70f3a166fbbe11afbcb95fc015a9374fdaf8fb476"
-        },
-        {
-          "demoPath": "Modeling/unsplash-017-laughing-woman-in-jean-jacket.jpg",
-          "id": "modeling-unsplash-017-laughing-woman-in-jean-jacket",
-          "sha256": "8103c81ff9bb6b77b78548901254682dfd9077fb0b72d188549af3dd83203fee"
         },
         {
           "demoPath": "Modeling/unsplash-018-lonely-and-alone.jpg",
@@ -617,11 +572,6 @@
           "demoPath": "Modeling/unsplash-021-outdoor-portrait.jpg",
           "id": "modeling-unsplash-021-outdoor-portrait",
           "sha256": "ae84d2c29a4d699f4427c27de1d036455e2978697735a3fa169a9080f7f2f65d"
-        },
-        {
-          "demoPath": "Modeling/unsplash-022-pixie-cut.jpg",
-          "id": "modeling-unsplash-022-pixie-cut",
-          "sha256": "44fb05de1980cfc95c6aebbb63c7bf29efaf84548d69ead249e79d991cc834c6"
         },
         {
           "demoPath": "Modeling/unsplash-023-quiet-moments.jpg",
@@ -1784,16 +1734,16 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T00:48:48.112561+00:00",
+      "capturedAtUtc": "2026-11-15T02:10:51.081047+00:00",
       "rawManifestSha256": "cd7d1f416841c3e2335917694b55fcb6004e89e4f07e18a0cd65e8d08cad5cd7",
       "rawCaptureSha256": {
-        "photo-strip.png": "1272d97f599d47e73c62ce12fb831b426d62840c9ece1f82f0d8170b9de6bfbf",
-        "folder-grid.png": "b290f795468979b31e98fde52f57fdb4303c15d4dc21e3f11acbb65048e7e602",
-        "favorites-grid.png": "c85cc9c28682ff0d88319820f9c9a875331e7a7ae7ef5db59b8962533143e764",
-        "slideshow-mix.png": "a46e444446774d273c53dc7ea780dfb857ddf98f0fc050387f277e1121645e3f",
-        "crop.png": "1a56c3d4b77f15d7ed547cdee668761d653c48a65f5d4a651ae205321d2df6f3",
-        "settings-dark.png": "65a74aa3435053bbfb6169786eb91d43f90c40713d36f10250bbf9bd29446e7e",
-        "settings-light.png": "936c41ea0f345b7b89da21e87910987ed8a4e76e05350395abad5de50f025f50",
+        "photo-strip.png": "6d57191ac60aea03379a23b15404eb97f57957238a49526073cf4408329d827a",
+        "folder-grid.png": "110855e9dc16a2f25f64d99ab119c89c2533ea864654ec23796a9cef75bb9d6d",
+        "favorites-grid.png": "7f0f1391ed99c98c49323d715cbd73c5c29e479bb6526a9a1c624b129be0cfb1",
+        "slideshow-mix.png": "1242e5bd43272ef755bee8c672c408eaadac1ab2636fe079dce3e1b13b1a34f2",
+        "crop.png": "2e0c599f7c1dcee459cef9e720be5821962b21dd5b517dc33750e8d262f9faa7",
+        "settings-dark.png": "6106ea47c748a70456a80b45e2ee54b7965d7e4ea6c26ce0a8d8c5f6b2f53c62",
+        "settings-light.png": "822321638c19cc006d7cc1cb232f6a76c1a9628af123a58223802de784c3807f",
         "fullscreen-landscape.png": "214003f48742be67d60cbdcb4248c16d6de9919bf92fbabd8fdd852574c1a17d",
         "fullscreen-portrait.png": "399c686b63ae67722e31c3828877f69013b88e6deaed62792b168c3226d2701c"
       }
@@ -1803,8 +1753,8 @@
     "id": "folder-grid",
     "src": "assets/screenshots/folder-grid.webp",
     "thumbnail": "assets/screenshots/folder-grid-thumb.webp",
-    "sha256": "0f14133e83d2ff38cce4841a41c28d90b3377180b03643fc93131f01a7b28c43",
-    "thumbnailSha256": "877d6f61d1a8e9e88f16a55fa1c23ad1980cc597ca4734f8f446ed84a251e9c6",
+    "sha256": "bbbe173742d3ac457c7400bb72dc9232c974a9532533d0f553f99b4b63cb3ddb",
+    "thumbnailSha256": "7c73d92ebc887deca4ff04ff37f1c276c1ad0b0fed75adcabdc08ae563690a8e",
     "category": "organize",
     "title": {
       "cs": "Složky a galerie",
@@ -1825,13 +1775,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "4774694ffd3bbe512b9fc2708b2fddc9f632a8a8",
-      "rustSourceSha256AtProcessing": "800e13a1a205e55f51b8e4817411d3ddb7a000b6fedc1225bdb793bdab81b8d2",
-      "rawManifestMtimeUtc": "2026-11-15T00:48:47.726039+00:00",
+      "gitHeadAtProcessing": "efcef11b835949182c5891f1550d2ab21b588199",
+      "rustSourceSha256AtProcessing": "cefc01436ff26de736cfa9ca2d0c2154fd74d920497ec4d5f3ce0923a46e5618",
+      "rawManifestMtimeUtc": "2026-11-15T02:10:50.745542+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "4774694ffd3bbe512b9fc2708b2fddc9f632a8a8",
-      "rustSourceSha256AtCapture": "800e13a1a205e55f51b8e4817411d3ddb7a000b6fedc1225bdb793bdab81b8d2",
+      "gitHeadAtCapture": "efcef11b835949182c5891f1550d2ab21b588199",
+      "rustSourceSha256AtCapture": "cefc01436ff26de736cfa9ca2d0c2154fd74d920497ec4d5f3ce0923a46e5618",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -2314,19 +2264,9 @@
           "sha256": "a02212e1036086960cd956698f8440aa1babd89c04a165deca669716349863de"
         },
         {
-          "demoPath": "Modeling/unsplash-001-brunette-woman-near-brick-wall.jpg",
-          "id": "modeling-unsplash-001-brunette-woman-near-brick-wall",
-          "sha256": "8b44677b7a421e5b1ed5219e4c4ade19ed9236a220867707a5f6d755e3e40a99"
-        },
-        {
           "demoPath": "Modeling/unsplash-002-brunette-woman-portrait.jpg",
           "id": "modeling-unsplash-002-brunette-woman-portrait",
           "sha256": "2c039e18647821409f73509d07fdfe4c7d1320d98ab81a8d75a615340b6b3939"
-        },
-        {
-          "demoPath": "Modeling/unsplash-003-chic-and-glamorous.jpg",
-          "id": "modeling-unsplash-003-chic-and-glamorous",
-          "sha256": "fd16c4c18297850b47b216583dd709f4df2774777f4d97bb9800aac39431b8c3"
         },
         {
           "demoPath": "Modeling/unsplash-004-daring.jpg",
@@ -2344,24 +2284,9 @@
           "sha256": "327860cae5716fe50ae4afa806f373969cddedd471005766860d72247b0eb42f"
         },
         {
-          "demoPath": "Modeling/unsplash-007-doing-her-hair.jpg",
-          "id": "modeling-unsplash-007-doing-her-hair",
-          "sha256": "d51366477af9460d26afb81ed3bcebc2af3c7adb84388b48387c060ee9f407fb"
-        },
-        {
-          "demoPath": "Modeling/unsplash-008-expresion.jpg",
-          "id": "modeling-unsplash-008-expresion",
-          "sha256": "9ada622f400d45a00651280a1eafaffb3fb8672ea929e021c2ee21442b03c8bc"
-        },
-        {
           "demoPath": "Modeling/unsplash-009-fashionable-woman-and-bokeh.jpg",
           "id": "modeling-unsplash-009-fashionable-woman-and-bokeh",
           "sha256": "cd76439af9a48dc58a19ce4fe0279da9de84d27629f45ba5bb487ebd7ab2bba4"
-        },
-        {
-          "demoPath": "Modeling/unsplash-010-first-shoot.jpg",
-          "id": "modeling-unsplash-010-first-shoot",
-          "sha256": "8e92b15dc685c8d203be3e64b406f8dc435c89bb7b2ec342ef155bd76549aa78"
         },
         {
           "demoPath": "Modeling/unsplash-011-helsinki-woman-in-hat.jpg",
@@ -2369,34 +2294,14 @@
           "sha256": "7ddaf86f4370cc3bd0785a96fad2315eecc9820044a1e5c96b75ad51a8794671"
         },
         {
-          "demoPath": "Modeling/unsplash-012-hiding-behind-leaves.jpg",
-          "id": "modeling-unsplash-012-hiding-behind-leaves",
-          "sha256": "60a2c2264ac0e9d9eb5a15486862d03c9ec4cc4a907974e94f40480a3f98d439"
-        },
-        {
           "demoPath": "Modeling/unsplash-013-hooded-woman-in-snow.jpg",
           "id": "modeling-unsplash-013-hooded-woman-in-snow",
           "sha256": "94c5954b9263a8f58c369edd3148813d2ac7b5e61aab0ca8991ab902ad8b7d13"
         },
         {
-          "demoPath": "Modeling/unsplash-014-i-love-portraits.jpg",
-          "id": "modeling-unsplash-014-i-love-portraits",
-          "sha256": "a6d6425ee76defdb6b30e79cafb94ba77c1efe9ce312208e20e9908cb7261549"
-        },
-        {
           "demoPath": "Modeling/unsplash-015-last-look-from-florida.jpg",
           "id": "modeling-unsplash-015-last-look-from-florida",
           "sha256": "b72e6a63d23dc6c5626ca3d8e16734cd18f16c3032cd7d602cdb4f48588079a9"
-        },
-        {
-          "demoPath": "Modeling/unsplash-016-laughing-in-journey-t-shirt.jpg",
-          "id": "modeling-unsplash-016-laughing-in-journey-t-shirt",
-          "sha256": "e5c519d85f3ca4901e6530d70f3a166fbbe11afbcb95fc015a9374fdaf8fb476"
-        },
-        {
-          "demoPath": "Modeling/unsplash-017-laughing-woman-in-jean-jacket.jpg",
-          "id": "modeling-unsplash-017-laughing-woman-in-jean-jacket",
-          "sha256": "8103c81ff9bb6b77b78548901254682dfd9077fb0b72d188549af3dd83203fee"
         },
         {
           "demoPath": "Modeling/unsplash-018-lonely-and-alone.jpg",
@@ -2417,11 +2322,6 @@
           "demoPath": "Modeling/unsplash-021-outdoor-portrait.jpg",
           "id": "modeling-unsplash-021-outdoor-portrait",
           "sha256": "ae84d2c29a4d699f4427c27de1d036455e2978697735a3fa169a9080f7f2f65d"
-        },
-        {
-          "demoPath": "Modeling/unsplash-022-pixie-cut.jpg",
-          "id": "modeling-unsplash-022-pixie-cut",
-          "sha256": "44fb05de1980cfc95c6aebbb63c7bf29efaf84548d69ead249e79d991cc834c6"
         },
         {
           "demoPath": "Modeling/unsplash-023-quiet-moments.jpg",
@@ -3584,16 +3484,16 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T00:48:48.112561+00:00",
+      "capturedAtUtc": "2026-11-15T02:10:51.081047+00:00",
       "rawManifestSha256": "cd7d1f416841c3e2335917694b55fcb6004e89e4f07e18a0cd65e8d08cad5cd7",
       "rawCaptureSha256": {
-        "photo-strip.png": "1272d97f599d47e73c62ce12fb831b426d62840c9ece1f82f0d8170b9de6bfbf",
-        "folder-grid.png": "b290f795468979b31e98fde52f57fdb4303c15d4dc21e3f11acbb65048e7e602",
-        "favorites-grid.png": "c85cc9c28682ff0d88319820f9c9a875331e7a7ae7ef5db59b8962533143e764",
-        "slideshow-mix.png": "a46e444446774d273c53dc7ea780dfb857ddf98f0fc050387f277e1121645e3f",
-        "crop.png": "1a56c3d4b77f15d7ed547cdee668761d653c48a65f5d4a651ae205321d2df6f3",
-        "settings-dark.png": "65a74aa3435053bbfb6169786eb91d43f90c40713d36f10250bbf9bd29446e7e",
-        "settings-light.png": "936c41ea0f345b7b89da21e87910987ed8a4e76e05350395abad5de50f025f50",
+        "photo-strip.png": "6d57191ac60aea03379a23b15404eb97f57957238a49526073cf4408329d827a",
+        "folder-grid.png": "110855e9dc16a2f25f64d99ab119c89c2533ea864654ec23796a9cef75bb9d6d",
+        "favorites-grid.png": "7f0f1391ed99c98c49323d715cbd73c5c29e479bb6526a9a1c624b129be0cfb1",
+        "slideshow-mix.png": "1242e5bd43272ef755bee8c672c408eaadac1ab2636fe079dce3e1b13b1a34f2",
+        "crop.png": "2e0c599f7c1dcee459cef9e720be5821962b21dd5b517dc33750e8d262f9faa7",
+        "settings-dark.png": "6106ea47c748a70456a80b45e2ee54b7965d7e4ea6c26ce0a8d8c5f6b2f53c62",
+        "settings-light.png": "822321638c19cc006d7cc1cb232f6a76c1a9628af123a58223802de784c3807f",
         "fullscreen-landscape.png": "214003f48742be67d60cbdcb4248c16d6de9919bf92fbabd8fdd852574c1a17d",
         "fullscreen-portrait.png": "399c686b63ae67722e31c3828877f69013b88e6deaed62792b168c3226d2701c"
       }
@@ -3603,8 +3503,8 @@
     "id": "favorites-grid",
     "src": "assets/screenshots/favorites-grid.webp",
     "thumbnail": "assets/screenshots/favorites-grid-thumb.webp",
-    "sha256": "82dcb460092fecadc8eb691a0c9ec0a9404bf685599267607d073a2f53959f5a",
-    "thumbnailSha256": "9689ec029e0bc66b10a9ff21c301895974248b4b5966311ddbe2695752cf11b9",
+    "sha256": "e419653e383b09d0cd0ea07d057c5834f7f9c61cfa73580c09cdcc4d89e7367c",
+    "thumbnailSha256": "ce8805f3159b3a126ad462af0e65afc58f154d998166cde55ff6b74819605073",
     "category": "organize",
     "title": {
       "cs": "Oblíbené fotografie",
@@ -3625,13 +3525,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "4774694ffd3bbe512b9fc2708b2fddc9f632a8a8",
-      "rustSourceSha256AtProcessing": "800e13a1a205e55f51b8e4817411d3ddb7a000b6fedc1225bdb793bdab81b8d2",
-      "rawManifestMtimeUtc": "2026-11-15T00:48:47.726039+00:00",
+      "gitHeadAtProcessing": "efcef11b835949182c5891f1550d2ab21b588199",
+      "rustSourceSha256AtProcessing": "cefc01436ff26de736cfa9ca2d0c2154fd74d920497ec4d5f3ce0923a46e5618",
+      "rawManifestMtimeUtc": "2026-11-15T02:10:50.745542+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "4774694ffd3bbe512b9fc2708b2fddc9f632a8a8",
-      "rustSourceSha256AtCapture": "800e13a1a205e55f51b8e4817411d3ddb7a000b6fedc1225bdb793bdab81b8d2",
+      "gitHeadAtCapture": "efcef11b835949182c5891f1550d2ab21b588199",
+      "rustSourceSha256AtCapture": "cefc01436ff26de736cfa9ca2d0c2154fd74d920497ec4d5f3ce0923a46e5618",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -4114,19 +4014,9 @@
           "sha256": "a02212e1036086960cd956698f8440aa1babd89c04a165deca669716349863de"
         },
         {
-          "demoPath": "Modeling/unsplash-001-brunette-woman-near-brick-wall.jpg",
-          "id": "modeling-unsplash-001-brunette-woman-near-brick-wall",
-          "sha256": "8b44677b7a421e5b1ed5219e4c4ade19ed9236a220867707a5f6d755e3e40a99"
-        },
-        {
           "demoPath": "Modeling/unsplash-002-brunette-woman-portrait.jpg",
           "id": "modeling-unsplash-002-brunette-woman-portrait",
           "sha256": "2c039e18647821409f73509d07fdfe4c7d1320d98ab81a8d75a615340b6b3939"
-        },
-        {
-          "demoPath": "Modeling/unsplash-003-chic-and-glamorous.jpg",
-          "id": "modeling-unsplash-003-chic-and-glamorous",
-          "sha256": "fd16c4c18297850b47b216583dd709f4df2774777f4d97bb9800aac39431b8c3"
         },
         {
           "demoPath": "Modeling/unsplash-004-daring.jpg",
@@ -4144,24 +4034,9 @@
           "sha256": "327860cae5716fe50ae4afa806f373969cddedd471005766860d72247b0eb42f"
         },
         {
-          "demoPath": "Modeling/unsplash-007-doing-her-hair.jpg",
-          "id": "modeling-unsplash-007-doing-her-hair",
-          "sha256": "d51366477af9460d26afb81ed3bcebc2af3c7adb84388b48387c060ee9f407fb"
-        },
-        {
-          "demoPath": "Modeling/unsplash-008-expresion.jpg",
-          "id": "modeling-unsplash-008-expresion",
-          "sha256": "9ada622f400d45a00651280a1eafaffb3fb8672ea929e021c2ee21442b03c8bc"
-        },
-        {
           "demoPath": "Modeling/unsplash-009-fashionable-woman-and-bokeh.jpg",
           "id": "modeling-unsplash-009-fashionable-woman-and-bokeh",
           "sha256": "cd76439af9a48dc58a19ce4fe0279da9de84d27629f45ba5bb487ebd7ab2bba4"
-        },
-        {
-          "demoPath": "Modeling/unsplash-010-first-shoot.jpg",
-          "id": "modeling-unsplash-010-first-shoot",
-          "sha256": "8e92b15dc685c8d203be3e64b406f8dc435c89bb7b2ec342ef155bd76549aa78"
         },
         {
           "demoPath": "Modeling/unsplash-011-helsinki-woman-in-hat.jpg",
@@ -4169,34 +4044,14 @@
           "sha256": "7ddaf86f4370cc3bd0785a96fad2315eecc9820044a1e5c96b75ad51a8794671"
         },
         {
-          "demoPath": "Modeling/unsplash-012-hiding-behind-leaves.jpg",
-          "id": "modeling-unsplash-012-hiding-behind-leaves",
-          "sha256": "60a2c2264ac0e9d9eb5a15486862d03c9ec4cc4a907974e94f40480a3f98d439"
-        },
-        {
           "demoPath": "Modeling/unsplash-013-hooded-woman-in-snow.jpg",
           "id": "modeling-unsplash-013-hooded-woman-in-snow",
           "sha256": "94c5954b9263a8f58c369edd3148813d2ac7b5e61aab0ca8991ab902ad8b7d13"
         },
         {
-          "demoPath": "Modeling/unsplash-014-i-love-portraits.jpg",
-          "id": "modeling-unsplash-014-i-love-portraits",
-          "sha256": "a6d6425ee76defdb6b30e79cafb94ba77c1efe9ce312208e20e9908cb7261549"
-        },
-        {
           "demoPath": "Modeling/unsplash-015-last-look-from-florida.jpg",
           "id": "modeling-unsplash-015-last-look-from-florida",
           "sha256": "b72e6a63d23dc6c5626ca3d8e16734cd18f16c3032cd7d602cdb4f48588079a9"
-        },
-        {
-          "demoPath": "Modeling/unsplash-016-laughing-in-journey-t-shirt.jpg",
-          "id": "modeling-unsplash-016-laughing-in-journey-t-shirt",
-          "sha256": "e5c519d85f3ca4901e6530d70f3a166fbbe11afbcb95fc015a9374fdaf8fb476"
-        },
-        {
-          "demoPath": "Modeling/unsplash-017-laughing-woman-in-jean-jacket.jpg",
-          "id": "modeling-unsplash-017-laughing-woman-in-jean-jacket",
-          "sha256": "8103c81ff9bb6b77b78548901254682dfd9077fb0b72d188549af3dd83203fee"
         },
         {
           "demoPath": "Modeling/unsplash-018-lonely-and-alone.jpg",
@@ -4217,11 +4072,6 @@
           "demoPath": "Modeling/unsplash-021-outdoor-portrait.jpg",
           "id": "modeling-unsplash-021-outdoor-portrait",
           "sha256": "ae84d2c29a4d699f4427c27de1d036455e2978697735a3fa169a9080f7f2f65d"
-        },
-        {
-          "demoPath": "Modeling/unsplash-022-pixie-cut.jpg",
-          "id": "modeling-unsplash-022-pixie-cut",
-          "sha256": "44fb05de1980cfc95c6aebbb63c7bf29efaf84548d69ead249e79d991cc834c6"
         },
         {
           "demoPath": "Modeling/unsplash-023-quiet-moments.jpg",
@@ -5384,16 +5234,16 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T00:48:48.112561+00:00",
+      "capturedAtUtc": "2026-11-15T02:10:51.081047+00:00",
       "rawManifestSha256": "cd7d1f416841c3e2335917694b55fcb6004e89e4f07e18a0cd65e8d08cad5cd7",
       "rawCaptureSha256": {
-        "photo-strip.png": "1272d97f599d47e73c62ce12fb831b426d62840c9ece1f82f0d8170b9de6bfbf",
-        "folder-grid.png": "b290f795468979b31e98fde52f57fdb4303c15d4dc21e3f11acbb65048e7e602",
-        "favorites-grid.png": "c85cc9c28682ff0d88319820f9c9a875331e7a7ae7ef5db59b8962533143e764",
-        "slideshow-mix.png": "a46e444446774d273c53dc7ea780dfb857ddf98f0fc050387f277e1121645e3f",
-        "crop.png": "1a56c3d4b77f15d7ed547cdee668761d653c48a65f5d4a651ae205321d2df6f3",
-        "settings-dark.png": "65a74aa3435053bbfb6169786eb91d43f90c40713d36f10250bbf9bd29446e7e",
-        "settings-light.png": "936c41ea0f345b7b89da21e87910987ed8a4e76e05350395abad5de50f025f50",
+        "photo-strip.png": "6d57191ac60aea03379a23b15404eb97f57957238a49526073cf4408329d827a",
+        "folder-grid.png": "110855e9dc16a2f25f64d99ab119c89c2533ea864654ec23796a9cef75bb9d6d",
+        "favorites-grid.png": "7f0f1391ed99c98c49323d715cbd73c5c29e479bb6526a9a1c624b129be0cfb1",
+        "slideshow-mix.png": "1242e5bd43272ef755bee8c672c408eaadac1ab2636fe079dce3e1b13b1a34f2",
+        "crop.png": "2e0c599f7c1dcee459cef9e720be5821962b21dd5b517dc33750e8d262f9faa7",
+        "settings-dark.png": "6106ea47c748a70456a80b45e2ee54b7965d7e4ea6c26ce0a8d8c5f6b2f53c62",
+        "settings-light.png": "822321638c19cc006d7cc1cb232f6a76c1a9628af123a58223802de784c3807f",
         "fullscreen-landscape.png": "214003f48742be67d60cbdcb4248c16d6de9919bf92fbabd8fdd852574c1a17d",
         "fullscreen-portrait.png": "399c686b63ae67722e31c3828877f69013b88e6deaed62792b168c3226d2701c"
       }
@@ -5403,8 +5253,8 @@
     "id": "slideshow-mix",
     "src": "assets/screenshots/slideshow-mix.webp",
     "thumbnail": "assets/screenshots/slideshow-mix-thumb.webp",
-    "sha256": "688e3a72e1801912982faabfb057e0d21964f4cc0402b7825cdae7ed1afcb605",
-    "thumbnailSha256": "9f0c46a4b6b8a516069069d6c3bd74eefac96e62094a22cb3010053ed17c601d",
+    "sha256": "ba8bd660716d1c9bc72eaf9705f14b5b854d1222df9fa288b94a65c7e09b8b99",
+    "thumbnailSha256": "53096f90b6938e812698f65ad9863eee1d42d2f182f32e90096381b22df876a9",
     "category": "slideshow",
     "title": {
       "cs": "Prezentace z více složek",
@@ -5425,13 +5275,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "4774694ffd3bbe512b9fc2708b2fddc9f632a8a8",
-      "rustSourceSha256AtProcessing": "800e13a1a205e55f51b8e4817411d3ddb7a000b6fedc1225bdb793bdab81b8d2",
-      "rawManifestMtimeUtc": "2026-11-15T00:48:47.726039+00:00",
+      "gitHeadAtProcessing": "efcef11b835949182c5891f1550d2ab21b588199",
+      "rustSourceSha256AtProcessing": "cefc01436ff26de736cfa9ca2d0c2154fd74d920497ec4d5f3ce0923a46e5618",
+      "rawManifestMtimeUtc": "2026-11-15T02:10:50.745542+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "4774694ffd3bbe512b9fc2708b2fddc9f632a8a8",
-      "rustSourceSha256AtCapture": "800e13a1a205e55f51b8e4817411d3ddb7a000b6fedc1225bdb793bdab81b8d2",
+      "gitHeadAtCapture": "efcef11b835949182c5891f1550d2ab21b588199",
+      "rustSourceSha256AtCapture": "cefc01436ff26de736cfa9ca2d0c2154fd74d920497ec4d5f3ce0923a46e5618",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -5914,19 +5764,9 @@
           "sha256": "a02212e1036086960cd956698f8440aa1babd89c04a165deca669716349863de"
         },
         {
-          "demoPath": "Modeling/unsplash-001-brunette-woman-near-brick-wall.jpg",
-          "id": "modeling-unsplash-001-brunette-woman-near-brick-wall",
-          "sha256": "8b44677b7a421e5b1ed5219e4c4ade19ed9236a220867707a5f6d755e3e40a99"
-        },
-        {
           "demoPath": "Modeling/unsplash-002-brunette-woman-portrait.jpg",
           "id": "modeling-unsplash-002-brunette-woman-portrait",
           "sha256": "2c039e18647821409f73509d07fdfe4c7d1320d98ab81a8d75a615340b6b3939"
-        },
-        {
-          "demoPath": "Modeling/unsplash-003-chic-and-glamorous.jpg",
-          "id": "modeling-unsplash-003-chic-and-glamorous",
-          "sha256": "fd16c4c18297850b47b216583dd709f4df2774777f4d97bb9800aac39431b8c3"
         },
         {
           "demoPath": "Modeling/unsplash-004-daring.jpg",
@@ -5944,24 +5784,9 @@
           "sha256": "327860cae5716fe50ae4afa806f373969cddedd471005766860d72247b0eb42f"
         },
         {
-          "demoPath": "Modeling/unsplash-007-doing-her-hair.jpg",
-          "id": "modeling-unsplash-007-doing-her-hair",
-          "sha256": "d51366477af9460d26afb81ed3bcebc2af3c7adb84388b48387c060ee9f407fb"
-        },
-        {
-          "demoPath": "Modeling/unsplash-008-expresion.jpg",
-          "id": "modeling-unsplash-008-expresion",
-          "sha256": "9ada622f400d45a00651280a1eafaffb3fb8672ea929e021c2ee21442b03c8bc"
-        },
-        {
           "demoPath": "Modeling/unsplash-009-fashionable-woman-and-bokeh.jpg",
           "id": "modeling-unsplash-009-fashionable-woman-and-bokeh",
           "sha256": "cd76439af9a48dc58a19ce4fe0279da9de84d27629f45ba5bb487ebd7ab2bba4"
-        },
-        {
-          "demoPath": "Modeling/unsplash-010-first-shoot.jpg",
-          "id": "modeling-unsplash-010-first-shoot",
-          "sha256": "8e92b15dc685c8d203be3e64b406f8dc435c89bb7b2ec342ef155bd76549aa78"
         },
         {
           "demoPath": "Modeling/unsplash-011-helsinki-woman-in-hat.jpg",
@@ -5969,34 +5794,14 @@
           "sha256": "7ddaf86f4370cc3bd0785a96fad2315eecc9820044a1e5c96b75ad51a8794671"
         },
         {
-          "demoPath": "Modeling/unsplash-012-hiding-behind-leaves.jpg",
-          "id": "modeling-unsplash-012-hiding-behind-leaves",
-          "sha256": "60a2c2264ac0e9d9eb5a15486862d03c9ec4cc4a907974e94f40480a3f98d439"
-        },
-        {
           "demoPath": "Modeling/unsplash-013-hooded-woman-in-snow.jpg",
           "id": "modeling-unsplash-013-hooded-woman-in-snow",
           "sha256": "94c5954b9263a8f58c369edd3148813d2ac7b5e61aab0ca8991ab902ad8b7d13"
         },
         {
-          "demoPath": "Modeling/unsplash-014-i-love-portraits.jpg",
-          "id": "modeling-unsplash-014-i-love-portraits",
-          "sha256": "a6d6425ee76defdb6b30e79cafb94ba77c1efe9ce312208e20e9908cb7261549"
-        },
-        {
           "demoPath": "Modeling/unsplash-015-last-look-from-florida.jpg",
           "id": "modeling-unsplash-015-last-look-from-florida",
           "sha256": "b72e6a63d23dc6c5626ca3d8e16734cd18f16c3032cd7d602cdb4f48588079a9"
-        },
-        {
-          "demoPath": "Modeling/unsplash-016-laughing-in-journey-t-shirt.jpg",
-          "id": "modeling-unsplash-016-laughing-in-journey-t-shirt",
-          "sha256": "e5c519d85f3ca4901e6530d70f3a166fbbe11afbcb95fc015a9374fdaf8fb476"
-        },
-        {
-          "demoPath": "Modeling/unsplash-017-laughing-woman-in-jean-jacket.jpg",
-          "id": "modeling-unsplash-017-laughing-woman-in-jean-jacket",
-          "sha256": "8103c81ff9bb6b77b78548901254682dfd9077fb0b72d188549af3dd83203fee"
         },
         {
           "demoPath": "Modeling/unsplash-018-lonely-and-alone.jpg",
@@ -6017,11 +5822,6 @@
           "demoPath": "Modeling/unsplash-021-outdoor-portrait.jpg",
           "id": "modeling-unsplash-021-outdoor-portrait",
           "sha256": "ae84d2c29a4d699f4427c27de1d036455e2978697735a3fa169a9080f7f2f65d"
-        },
-        {
-          "demoPath": "Modeling/unsplash-022-pixie-cut.jpg",
-          "id": "modeling-unsplash-022-pixie-cut",
-          "sha256": "44fb05de1980cfc95c6aebbb63c7bf29efaf84548d69ead249e79d991cc834c6"
         },
         {
           "demoPath": "Modeling/unsplash-023-quiet-moments.jpg",
@@ -7184,16 +6984,16 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T00:48:48.112561+00:00",
+      "capturedAtUtc": "2026-11-15T02:10:51.081047+00:00",
       "rawManifestSha256": "cd7d1f416841c3e2335917694b55fcb6004e89e4f07e18a0cd65e8d08cad5cd7",
       "rawCaptureSha256": {
-        "photo-strip.png": "1272d97f599d47e73c62ce12fb831b426d62840c9ece1f82f0d8170b9de6bfbf",
-        "folder-grid.png": "b290f795468979b31e98fde52f57fdb4303c15d4dc21e3f11acbb65048e7e602",
-        "favorites-grid.png": "c85cc9c28682ff0d88319820f9c9a875331e7a7ae7ef5db59b8962533143e764",
-        "slideshow-mix.png": "a46e444446774d273c53dc7ea780dfb857ddf98f0fc050387f277e1121645e3f",
-        "crop.png": "1a56c3d4b77f15d7ed547cdee668761d653c48a65f5d4a651ae205321d2df6f3",
-        "settings-dark.png": "65a74aa3435053bbfb6169786eb91d43f90c40713d36f10250bbf9bd29446e7e",
-        "settings-light.png": "936c41ea0f345b7b89da21e87910987ed8a4e76e05350395abad5de50f025f50",
+        "photo-strip.png": "6d57191ac60aea03379a23b15404eb97f57957238a49526073cf4408329d827a",
+        "folder-grid.png": "110855e9dc16a2f25f64d99ab119c89c2533ea864654ec23796a9cef75bb9d6d",
+        "favorites-grid.png": "7f0f1391ed99c98c49323d715cbd73c5c29e479bb6526a9a1c624b129be0cfb1",
+        "slideshow-mix.png": "1242e5bd43272ef755bee8c672c408eaadac1ab2636fe079dce3e1b13b1a34f2",
+        "crop.png": "2e0c599f7c1dcee459cef9e720be5821962b21dd5b517dc33750e8d262f9faa7",
+        "settings-dark.png": "6106ea47c748a70456a80b45e2ee54b7965d7e4ea6c26ce0a8d8c5f6b2f53c62",
+        "settings-light.png": "822321638c19cc006d7cc1cb232f6a76c1a9628af123a58223802de784c3807f",
         "fullscreen-landscape.png": "214003f48742be67d60cbdcb4248c16d6de9919bf92fbabd8fdd852574c1a17d",
         "fullscreen-portrait.png": "399c686b63ae67722e31c3828877f69013b88e6deaed62792b168c3226d2701c"
       }
@@ -7203,8 +7003,8 @@
     "id": "crop",
     "src": "assets/screenshots/crop.webp",
     "thumbnail": "assets/screenshots/crop-thumb.webp",
-    "sha256": "b562bb573dc2a0572212e608b6909c997cda9b2b2fc0994949fc47bd8d6a2401",
-    "thumbnailSha256": "e8c991ba8aabc74b54a09ef1cf0b7af19fbf99e445c2fb5fcee61844d24ed546",
+    "sha256": "8981ba66df537d9d4e0a2a3ef303988e9cde146182267f6b7135f530e3110f3e",
+    "thumbnailSha256": "4b6b18a119bd6ee5beaabc6624763c5a900fe04669aa8528e9e034077da2d81a",
     "category": "edit",
     "title": {
       "cs": "Ořez fotografie",
@@ -7225,13 +7025,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "4774694ffd3bbe512b9fc2708b2fddc9f632a8a8",
-      "rustSourceSha256AtProcessing": "800e13a1a205e55f51b8e4817411d3ddb7a000b6fedc1225bdb793bdab81b8d2",
-      "rawManifestMtimeUtc": "2026-11-15T00:48:47.726039+00:00",
+      "gitHeadAtProcessing": "efcef11b835949182c5891f1550d2ab21b588199",
+      "rustSourceSha256AtProcessing": "cefc01436ff26de736cfa9ca2d0c2154fd74d920497ec4d5f3ce0923a46e5618",
+      "rawManifestMtimeUtc": "2026-11-15T02:10:50.745542+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "4774694ffd3bbe512b9fc2708b2fddc9f632a8a8",
-      "rustSourceSha256AtCapture": "800e13a1a205e55f51b8e4817411d3ddb7a000b6fedc1225bdb793bdab81b8d2",
+      "gitHeadAtCapture": "efcef11b835949182c5891f1550d2ab21b588199",
+      "rustSourceSha256AtCapture": "cefc01436ff26de736cfa9ca2d0c2154fd74d920497ec4d5f3ce0923a46e5618",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -7714,19 +7514,9 @@
           "sha256": "a02212e1036086960cd956698f8440aa1babd89c04a165deca669716349863de"
         },
         {
-          "demoPath": "Modeling/unsplash-001-brunette-woman-near-brick-wall.jpg",
-          "id": "modeling-unsplash-001-brunette-woman-near-brick-wall",
-          "sha256": "8b44677b7a421e5b1ed5219e4c4ade19ed9236a220867707a5f6d755e3e40a99"
-        },
-        {
           "demoPath": "Modeling/unsplash-002-brunette-woman-portrait.jpg",
           "id": "modeling-unsplash-002-brunette-woman-portrait",
           "sha256": "2c039e18647821409f73509d07fdfe4c7d1320d98ab81a8d75a615340b6b3939"
-        },
-        {
-          "demoPath": "Modeling/unsplash-003-chic-and-glamorous.jpg",
-          "id": "modeling-unsplash-003-chic-and-glamorous",
-          "sha256": "fd16c4c18297850b47b216583dd709f4df2774777f4d97bb9800aac39431b8c3"
         },
         {
           "demoPath": "Modeling/unsplash-004-daring.jpg",
@@ -7744,24 +7534,9 @@
           "sha256": "327860cae5716fe50ae4afa806f373969cddedd471005766860d72247b0eb42f"
         },
         {
-          "demoPath": "Modeling/unsplash-007-doing-her-hair.jpg",
-          "id": "modeling-unsplash-007-doing-her-hair",
-          "sha256": "d51366477af9460d26afb81ed3bcebc2af3c7adb84388b48387c060ee9f407fb"
-        },
-        {
-          "demoPath": "Modeling/unsplash-008-expresion.jpg",
-          "id": "modeling-unsplash-008-expresion",
-          "sha256": "9ada622f400d45a00651280a1eafaffb3fb8672ea929e021c2ee21442b03c8bc"
-        },
-        {
           "demoPath": "Modeling/unsplash-009-fashionable-woman-and-bokeh.jpg",
           "id": "modeling-unsplash-009-fashionable-woman-and-bokeh",
           "sha256": "cd76439af9a48dc58a19ce4fe0279da9de84d27629f45ba5bb487ebd7ab2bba4"
-        },
-        {
-          "demoPath": "Modeling/unsplash-010-first-shoot.jpg",
-          "id": "modeling-unsplash-010-first-shoot",
-          "sha256": "8e92b15dc685c8d203be3e64b406f8dc435c89bb7b2ec342ef155bd76549aa78"
         },
         {
           "demoPath": "Modeling/unsplash-011-helsinki-woman-in-hat.jpg",
@@ -7769,34 +7544,14 @@
           "sha256": "7ddaf86f4370cc3bd0785a96fad2315eecc9820044a1e5c96b75ad51a8794671"
         },
         {
-          "demoPath": "Modeling/unsplash-012-hiding-behind-leaves.jpg",
-          "id": "modeling-unsplash-012-hiding-behind-leaves",
-          "sha256": "60a2c2264ac0e9d9eb5a15486862d03c9ec4cc4a907974e94f40480a3f98d439"
-        },
-        {
           "demoPath": "Modeling/unsplash-013-hooded-woman-in-snow.jpg",
           "id": "modeling-unsplash-013-hooded-woman-in-snow",
           "sha256": "94c5954b9263a8f58c369edd3148813d2ac7b5e61aab0ca8991ab902ad8b7d13"
         },
         {
-          "demoPath": "Modeling/unsplash-014-i-love-portraits.jpg",
-          "id": "modeling-unsplash-014-i-love-portraits",
-          "sha256": "a6d6425ee76defdb6b30e79cafb94ba77c1efe9ce312208e20e9908cb7261549"
-        },
-        {
           "demoPath": "Modeling/unsplash-015-last-look-from-florida.jpg",
           "id": "modeling-unsplash-015-last-look-from-florida",
           "sha256": "b72e6a63d23dc6c5626ca3d8e16734cd18f16c3032cd7d602cdb4f48588079a9"
-        },
-        {
-          "demoPath": "Modeling/unsplash-016-laughing-in-journey-t-shirt.jpg",
-          "id": "modeling-unsplash-016-laughing-in-journey-t-shirt",
-          "sha256": "e5c519d85f3ca4901e6530d70f3a166fbbe11afbcb95fc015a9374fdaf8fb476"
-        },
-        {
-          "demoPath": "Modeling/unsplash-017-laughing-woman-in-jean-jacket.jpg",
-          "id": "modeling-unsplash-017-laughing-woman-in-jean-jacket",
-          "sha256": "8103c81ff9bb6b77b78548901254682dfd9077fb0b72d188549af3dd83203fee"
         },
         {
           "demoPath": "Modeling/unsplash-018-lonely-and-alone.jpg",
@@ -7817,11 +7572,6 @@
           "demoPath": "Modeling/unsplash-021-outdoor-portrait.jpg",
           "id": "modeling-unsplash-021-outdoor-portrait",
           "sha256": "ae84d2c29a4d699f4427c27de1d036455e2978697735a3fa169a9080f7f2f65d"
-        },
-        {
-          "demoPath": "Modeling/unsplash-022-pixie-cut.jpg",
-          "id": "modeling-unsplash-022-pixie-cut",
-          "sha256": "44fb05de1980cfc95c6aebbb63c7bf29efaf84548d69ead249e79d991cc834c6"
         },
         {
           "demoPath": "Modeling/unsplash-023-quiet-moments.jpg",
@@ -8984,16 +8734,16 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T00:48:48.112561+00:00",
+      "capturedAtUtc": "2026-11-15T02:10:51.081047+00:00",
       "rawManifestSha256": "cd7d1f416841c3e2335917694b55fcb6004e89e4f07e18a0cd65e8d08cad5cd7",
       "rawCaptureSha256": {
-        "photo-strip.png": "1272d97f599d47e73c62ce12fb831b426d62840c9ece1f82f0d8170b9de6bfbf",
-        "folder-grid.png": "b290f795468979b31e98fde52f57fdb4303c15d4dc21e3f11acbb65048e7e602",
-        "favorites-grid.png": "c85cc9c28682ff0d88319820f9c9a875331e7a7ae7ef5db59b8962533143e764",
-        "slideshow-mix.png": "a46e444446774d273c53dc7ea780dfb857ddf98f0fc050387f277e1121645e3f",
-        "crop.png": "1a56c3d4b77f15d7ed547cdee668761d653c48a65f5d4a651ae205321d2df6f3",
-        "settings-dark.png": "65a74aa3435053bbfb6169786eb91d43f90c40713d36f10250bbf9bd29446e7e",
-        "settings-light.png": "936c41ea0f345b7b89da21e87910987ed8a4e76e05350395abad5de50f025f50",
+        "photo-strip.png": "6d57191ac60aea03379a23b15404eb97f57957238a49526073cf4408329d827a",
+        "folder-grid.png": "110855e9dc16a2f25f64d99ab119c89c2533ea864654ec23796a9cef75bb9d6d",
+        "favorites-grid.png": "7f0f1391ed99c98c49323d715cbd73c5c29e479bb6526a9a1c624b129be0cfb1",
+        "slideshow-mix.png": "1242e5bd43272ef755bee8c672c408eaadac1ab2636fe079dce3e1b13b1a34f2",
+        "crop.png": "2e0c599f7c1dcee459cef9e720be5821962b21dd5b517dc33750e8d262f9faa7",
+        "settings-dark.png": "6106ea47c748a70456a80b45e2ee54b7965d7e4ea6c26ce0a8d8c5f6b2f53c62",
+        "settings-light.png": "822321638c19cc006d7cc1cb232f6a76c1a9628af123a58223802de784c3807f",
         "fullscreen-landscape.png": "214003f48742be67d60cbdcb4248c16d6de9919bf92fbabd8fdd852574c1a17d",
         "fullscreen-portrait.png": "399c686b63ae67722e31c3828877f69013b88e6deaed62792b168c3226d2701c"
       }
@@ -9003,8 +8753,8 @@
     "id": "settings-dark",
     "src": "assets/screenshots/settings-dark.webp",
     "thumbnail": "assets/screenshots/settings-dark-thumb.webp",
-    "sha256": "3fb7e30cd7dd29b3ca929c33d38c9798ed6f7e2e234471d80ccb4e6a396ffa9d",
-    "thumbnailSha256": "99a9189d14038df3a5a0b3c91e3721d1e3b5ec289c8b5213ccaf43c2db3f8841",
+    "sha256": "29013cc43a12a3fba3fdfb029b3973ec240d7615de2ca4ea7dc66be4a3bb5e9e",
+    "thumbnailSha256": "2cac955a0b7169cfb1790271bc888e420519e1a44f21ad244eec2e311f0a4e0a",
     "category": "customize",
     "title": {
       "cs": "Tmavý vzhled",
@@ -9025,13 +8775,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "4774694ffd3bbe512b9fc2708b2fddc9f632a8a8",
-      "rustSourceSha256AtProcessing": "800e13a1a205e55f51b8e4817411d3ddb7a000b6fedc1225bdb793bdab81b8d2",
-      "rawManifestMtimeUtc": "2026-11-15T00:48:47.726039+00:00",
+      "gitHeadAtProcessing": "efcef11b835949182c5891f1550d2ab21b588199",
+      "rustSourceSha256AtProcessing": "cefc01436ff26de736cfa9ca2d0c2154fd74d920497ec4d5f3ce0923a46e5618",
+      "rawManifestMtimeUtc": "2026-11-15T02:10:50.745542+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "4774694ffd3bbe512b9fc2708b2fddc9f632a8a8",
-      "rustSourceSha256AtCapture": "800e13a1a205e55f51b8e4817411d3ddb7a000b6fedc1225bdb793bdab81b8d2",
+      "gitHeadAtCapture": "efcef11b835949182c5891f1550d2ab21b588199",
+      "rustSourceSha256AtCapture": "cefc01436ff26de736cfa9ca2d0c2154fd74d920497ec4d5f3ce0923a46e5618",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -9514,19 +9264,9 @@
           "sha256": "a02212e1036086960cd956698f8440aa1babd89c04a165deca669716349863de"
         },
         {
-          "demoPath": "Modeling/unsplash-001-brunette-woman-near-brick-wall.jpg",
-          "id": "modeling-unsplash-001-brunette-woman-near-brick-wall",
-          "sha256": "8b44677b7a421e5b1ed5219e4c4ade19ed9236a220867707a5f6d755e3e40a99"
-        },
-        {
           "demoPath": "Modeling/unsplash-002-brunette-woman-portrait.jpg",
           "id": "modeling-unsplash-002-brunette-woman-portrait",
           "sha256": "2c039e18647821409f73509d07fdfe4c7d1320d98ab81a8d75a615340b6b3939"
-        },
-        {
-          "demoPath": "Modeling/unsplash-003-chic-and-glamorous.jpg",
-          "id": "modeling-unsplash-003-chic-and-glamorous",
-          "sha256": "fd16c4c18297850b47b216583dd709f4df2774777f4d97bb9800aac39431b8c3"
         },
         {
           "demoPath": "Modeling/unsplash-004-daring.jpg",
@@ -9544,24 +9284,9 @@
           "sha256": "327860cae5716fe50ae4afa806f373969cddedd471005766860d72247b0eb42f"
         },
         {
-          "demoPath": "Modeling/unsplash-007-doing-her-hair.jpg",
-          "id": "modeling-unsplash-007-doing-her-hair",
-          "sha256": "d51366477af9460d26afb81ed3bcebc2af3c7adb84388b48387c060ee9f407fb"
-        },
-        {
-          "demoPath": "Modeling/unsplash-008-expresion.jpg",
-          "id": "modeling-unsplash-008-expresion",
-          "sha256": "9ada622f400d45a00651280a1eafaffb3fb8672ea929e021c2ee21442b03c8bc"
-        },
-        {
           "demoPath": "Modeling/unsplash-009-fashionable-woman-and-bokeh.jpg",
           "id": "modeling-unsplash-009-fashionable-woman-and-bokeh",
           "sha256": "cd76439af9a48dc58a19ce4fe0279da9de84d27629f45ba5bb487ebd7ab2bba4"
-        },
-        {
-          "demoPath": "Modeling/unsplash-010-first-shoot.jpg",
-          "id": "modeling-unsplash-010-first-shoot",
-          "sha256": "8e92b15dc685c8d203be3e64b406f8dc435c89bb7b2ec342ef155bd76549aa78"
         },
         {
           "demoPath": "Modeling/unsplash-011-helsinki-woman-in-hat.jpg",
@@ -9569,34 +9294,14 @@
           "sha256": "7ddaf86f4370cc3bd0785a96fad2315eecc9820044a1e5c96b75ad51a8794671"
         },
         {
-          "demoPath": "Modeling/unsplash-012-hiding-behind-leaves.jpg",
-          "id": "modeling-unsplash-012-hiding-behind-leaves",
-          "sha256": "60a2c2264ac0e9d9eb5a15486862d03c9ec4cc4a907974e94f40480a3f98d439"
-        },
-        {
           "demoPath": "Modeling/unsplash-013-hooded-woman-in-snow.jpg",
           "id": "modeling-unsplash-013-hooded-woman-in-snow",
           "sha256": "94c5954b9263a8f58c369edd3148813d2ac7b5e61aab0ca8991ab902ad8b7d13"
         },
         {
-          "demoPath": "Modeling/unsplash-014-i-love-portraits.jpg",
-          "id": "modeling-unsplash-014-i-love-portraits",
-          "sha256": "a6d6425ee76defdb6b30e79cafb94ba77c1efe9ce312208e20e9908cb7261549"
-        },
-        {
           "demoPath": "Modeling/unsplash-015-last-look-from-florida.jpg",
           "id": "modeling-unsplash-015-last-look-from-florida",
           "sha256": "b72e6a63d23dc6c5626ca3d8e16734cd18f16c3032cd7d602cdb4f48588079a9"
-        },
-        {
-          "demoPath": "Modeling/unsplash-016-laughing-in-journey-t-shirt.jpg",
-          "id": "modeling-unsplash-016-laughing-in-journey-t-shirt",
-          "sha256": "e5c519d85f3ca4901e6530d70f3a166fbbe11afbcb95fc015a9374fdaf8fb476"
-        },
-        {
-          "demoPath": "Modeling/unsplash-017-laughing-woman-in-jean-jacket.jpg",
-          "id": "modeling-unsplash-017-laughing-woman-in-jean-jacket",
-          "sha256": "8103c81ff9bb6b77b78548901254682dfd9077fb0b72d188549af3dd83203fee"
         },
         {
           "demoPath": "Modeling/unsplash-018-lonely-and-alone.jpg",
@@ -9617,11 +9322,6 @@
           "demoPath": "Modeling/unsplash-021-outdoor-portrait.jpg",
           "id": "modeling-unsplash-021-outdoor-portrait",
           "sha256": "ae84d2c29a4d699f4427c27de1d036455e2978697735a3fa169a9080f7f2f65d"
-        },
-        {
-          "demoPath": "Modeling/unsplash-022-pixie-cut.jpg",
-          "id": "modeling-unsplash-022-pixie-cut",
-          "sha256": "44fb05de1980cfc95c6aebbb63c7bf29efaf84548d69ead249e79d991cc834c6"
         },
         {
           "demoPath": "Modeling/unsplash-023-quiet-moments.jpg",
@@ -10784,16 +10484,16 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T00:48:48.112561+00:00",
+      "capturedAtUtc": "2026-11-15T02:10:51.081047+00:00",
       "rawManifestSha256": "cd7d1f416841c3e2335917694b55fcb6004e89e4f07e18a0cd65e8d08cad5cd7",
       "rawCaptureSha256": {
-        "photo-strip.png": "1272d97f599d47e73c62ce12fb831b426d62840c9ece1f82f0d8170b9de6bfbf",
-        "folder-grid.png": "b290f795468979b31e98fde52f57fdb4303c15d4dc21e3f11acbb65048e7e602",
-        "favorites-grid.png": "c85cc9c28682ff0d88319820f9c9a875331e7a7ae7ef5db59b8962533143e764",
-        "slideshow-mix.png": "a46e444446774d273c53dc7ea780dfb857ddf98f0fc050387f277e1121645e3f",
-        "crop.png": "1a56c3d4b77f15d7ed547cdee668761d653c48a65f5d4a651ae205321d2df6f3",
-        "settings-dark.png": "65a74aa3435053bbfb6169786eb91d43f90c40713d36f10250bbf9bd29446e7e",
-        "settings-light.png": "936c41ea0f345b7b89da21e87910987ed8a4e76e05350395abad5de50f025f50",
+        "photo-strip.png": "6d57191ac60aea03379a23b15404eb97f57957238a49526073cf4408329d827a",
+        "folder-grid.png": "110855e9dc16a2f25f64d99ab119c89c2533ea864654ec23796a9cef75bb9d6d",
+        "favorites-grid.png": "7f0f1391ed99c98c49323d715cbd73c5c29e479bb6526a9a1c624b129be0cfb1",
+        "slideshow-mix.png": "1242e5bd43272ef755bee8c672c408eaadac1ab2636fe079dce3e1b13b1a34f2",
+        "crop.png": "2e0c599f7c1dcee459cef9e720be5821962b21dd5b517dc33750e8d262f9faa7",
+        "settings-dark.png": "6106ea47c748a70456a80b45e2ee54b7965d7e4ea6c26ce0a8d8c5f6b2f53c62",
+        "settings-light.png": "822321638c19cc006d7cc1cb232f6a76c1a9628af123a58223802de784c3807f",
         "fullscreen-landscape.png": "214003f48742be67d60cbdcb4248c16d6de9919bf92fbabd8fdd852574c1a17d",
         "fullscreen-portrait.png": "399c686b63ae67722e31c3828877f69013b88e6deaed62792b168c3226d2701c"
       }
@@ -10803,8 +10503,8 @@
     "id": "settings-light",
     "src": "assets/screenshots/settings-light.webp",
     "thumbnail": "assets/screenshots/settings-light-thumb.webp",
-    "sha256": "86115cc565176bb0ba5baa89209dff67beceec678cabec9d0dd01db010a583bf",
-    "thumbnailSha256": "15885c1133a55974a607c0ed56d72d75574de0d3e0ba82483e52c8106cee14a7",
+    "sha256": "bd0a6a49997d6e6d50d2bd18fce5c55e9cd2629ba630dbb31af2558bcecfee5d",
+    "thumbnailSha256": "630331192f64b7c6e4469a7f7867619883c7dda72e88878cdee7eb8224fde02c",
     "category": "customize",
     "title": {
       "cs": "Světlý vzhled",
@@ -10825,13 +10525,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "4774694ffd3bbe512b9fc2708b2fddc9f632a8a8",
-      "rustSourceSha256AtProcessing": "800e13a1a205e55f51b8e4817411d3ddb7a000b6fedc1225bdb793bdab81b8d2",
-      "rawManifestMtimeUtc": "2026-11-15T00:48:47.726039+00:00",
+      "gitHeadAtProcessing": "efcef11b835949182c5891f1550d2ab21b588199",
+      "rustSourceSha256AtProcessing": "cefc01436ff26de736cfa9ca2d0c2154fd74d920497ec4d5f3ce0923a46e5618",
+      "rawManifestMtimeUtc": "2026-11-15T02:10:50.745542+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "4774694ffd3bbe512b9fc2708b2fddc9f632a8a8",
-      "rustSourceSha256AtCapture": "800e13a1a205e55f51b8e4817411d3ddb7a000b6fedc1225bdb793bdab81b8d2",
+      "gitHeadAtCapture": "efcef11b835949182c5891f1550d2ab21b588199",
+      "rustSourceSha256AtCapture": "cefc01436ff26de736cfa9ca2d0c2154fd74d920497ec4d5f3ce0923a46e5618",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -11314,19 +11014,9 @@
           "sha256": "a02212e1036086960cd956698f8440aa1babd89c04a165deca669716349863de"
         },
         {
-          "demoPath": "Modeling/unsplash-001-brunette-woman-near-brick-wall.jpg",
-          "id": "modeling-unsplash-001-brunette-woman-near-brick-wall",
-          "sha256": "8b44677b7a421e5b1ed5219e4c4ade19ed9236a220867707a5f6d755e3e40a99"
-        },
-        {
           "demoPath": "Modeling/unsplash-002-brunette-woman-portrait.jpg",
           "id": "modeling-unsplash-002-brunette-woman-portrait",
           "sha256": "2c039e18647821409f73509d07fdfe4c7d1320d98ab81a8d75a615340b6b3939"
-        },
-        {
-          "demoPath": "Modeling/unsplash-003-chic-and-glamorous.jpg",
-          "id": "modeling-unsplash-003-chic-and-glamorous",
-          "sha256": "fd16c4c18297850b47b216583dd709f4df2774777f4d97bb9800aac39431b8c3"
         },
         {
           "demoPath": "Modeling/unsplash-004-daring.jpg",
@@ -11344,24 +11034,9 @@
           "sha256": "327860cae5716fe50ae4afa806f373969cddedd471005766860d72247b0eb42f"
         },
         {
-          "demoPath": "Modeling/unsplash-007-doing-her-hair.jpg",
-          "id": "modeling-unsplash-007-doing-her-hair",
-          "sha256": "d51366477af9460d26afb81ed3bcebc2af3c7adb84388b48387c060ee9f407fb"
-        },
-        {
-          "demoPath": "Modeling/unsplash-008-expresion.jpg",
-          "id": "modeling-unsplash-008-expresion",
-          "sha256": "9ada622f400d45a00651280a1eafaffb3fb8672ea929e021c2ee21442b03c8bc"
-        },
-        {
           "demoPath": "Modeling/unsplash-009-fashionable-woman-and-bokeh.jpg",
           "id": "modeling-unsplash-009-fashionable-woman-and-bokeh",
           "sha256": "cd76439af9a48dc58a19ce4fe0279da9de84d27629f45ba5bb487ebd7ab2bba4"
-        },
-        {
-          "demoPath": "Modeling/unsplash-010-first-shoot.jpg",
-          "id": "modeling-unsplash-010-first-shoot",
-          "sha256": "8e92b15dc685c8d203be3e64b406f8dc435c89bb7b2ec342ef155bd76549aa78"
         },
         {
           "demoPath": "Modeling/unsplash-011-helsinki-woman-in-hat.jpg",
@@ -11369,34 +11044,14 @@
           "sha256": "7ddaf86f4370cc3bd0785a96fad2315eecc9820044a1e5c96b75ad51a8794671"
         },
         {
-          "demoPath": "Modeling/unsplash-012-hiding-behind-leaves.jpg",
-          "id": "modeling-unsplash-012-hiding-behind-leaves",
-          "sha256": "60a2c2264ac0e9d9eb5a15486862d03c9ec4cc4a907974e94f40480a3f98d439"
-        },
-        {
           "demoPath": "Modeling/unsplash-013-hooded-woman-in-snow.jpg",
           "id": "modeling-unsplash-013-hooded-woman-in-snow",
           "sha256": "94c5954b9263a8f58c369edd3148813d2ac7b5e61aab0ca8991ab902ad8b7d13"
         },
         {
-          "demoPath": "Modeling/unsplash-014-i-love-portraits.jpg",
-          "id": "modeling-unsplash-014-i-love-portraits",
-          "sha256": "a6d6425ee76defdb6b30e79cafb94ba77c1efe9ce312208e20e9908cb7261549"
-        },
-        {
           "demoPath": "Modeling/unsplash-015-last-look-from-florida.jpg",
           "id": "modeling-unsplash-015-last-look-from-florida",
           "sha256": "b72e6a63d23dc6c5626ca3d8e16734cd18f16c3032cd7d602cdb4f48588079a9"
-        },
-        {
-          "demoPath": "Modeling/unsplash-016-laughing-in-journey-t-shirt.jpg",
-          "id": "modeling-unsplash-016-laughing-in-journey-t-shirt",
-          "sha256": "e5c519d85f3ca4901e6530d70f3a166fbbe11afbcb95fc015a9374fdaf8fb476"
-        },
-        {
-          "demoPath": "Modeling/unsplash-017-laughing-woman-in-jean-jacket.jpg",
-          "id": "modeling-unsplash-017-laughing-woman-in-jean-jacket",
-          "sha256": "8103c81ff9bb6b77b78548901254682dfd9077fb0b72d188549af3dd83203fee"
         },
         {
           "demoPath": "Modeling/unsplash-018-lonely-and-alone.jpg",
@@ -11417,11 +11072,6 @@
           "demoPath": "Modeling/unsplash-021-outdoor-portrait.jpg",
           "id": "modeling-unsplash-021-outdoor-portrait",
           "sha256": "ae84d2c29a4d699f4427c27de1d036455e2978697735a3fa169a9080f7f2f65d"
-        },
-        {
-          "demoPath": "Modeling/unsplash-022-pixie-cut.jpg",
-          "id": "modeling-unsplash-022-pixie-cut",
-          "sha256": "44fb05de1980cfc95c6aebbb63c7bf29efaf84548d69ead249e79d991cc834c6"
         },
         {
           "demoPath": "Modeling/unsplash-023-quiet-moments.jpg",
@@ -12584,16 +12234,16 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T00:48:48.112561+00:00",
+      "capturedAtUtc": "2026-11-15T02:10:51.081047+00:00",
       "rawManifestSha256": "cd7d1f416841c3e2335917694b55fcb6004e89e4f07e18a0cd65e8d08cad5cd7",
       "rawCaptureSha256": {
-        "photo-strip.png": "1272d97f599d47e73c62ce12fb831b426d62840c9ece1f82f0d8170b9de6bfbf",
-        "folder-grid.png": "b290f795468979b31e98fde52f57fdb4303c15d4dc21e3f11acbb65048e7e602",
-        "favorites-grid.png": "c85cc9c28682ff0d88319820f9c9a875331e7a7ae7ef5db59b8962533143e764",
-        "slideshow-mix.png": "a46e444446774d273c53dc7ea780dfb857ddf98f0fc050387f277e1121645e3f",
-        "crop.png": "1a56c3d4b77f15d7ed547cdee668761d653c48a65f5d4a651ae205321d2df6f3",
-        "settings-dark.png": "65a74aa3435053bbfb6169786eb91d43f90c40713d36f10250bbf9bd29446e7e",
-        "settings-light.png": "936c41ea0f345b7b89da21e87910987ed8a4e76e05350395abad5de50f025f50",
+        "photo-strip.png": "6d57191ac60aea03379a23b15404eb97f57957238a49526073cf4408329d827a",
+        "folder-grid.png": "110855e9dc16a2f25f64d99ab119c89c2533ea864654ec23796a9cef75bb9d6d",
+        "favorites-grid.png": "7f0f1391ed99c98c49323d715cbd73c5c29e479bb6526a9a1c624b129be0cfb1",
+        "slideshow-mix.png": "1242e5bd43272ef755bee8c672c408eaadac1ab2636fe079dce3e1b13b1a34f2",
+        "crop.png": "2e0c599f7c1dcee459cef9e720be5821962b21dd5b517dc33750e8d262f9faa7",
+        "settings-dark.png": "6106ea47c748a70456a80b45e2ee54b7965d7e4ea6c26ce0a8d8c5f6b2f53c62",
+        "settings-light.png": "822321638c19cc006d7cc1cb232f6a76c1a9628af123a58223802de784c3807f",
         "fullscreen-landscape.png": "214003f48742be67d60cbdcb4248c16d6de9919bf92fbabd8fdd852574c1a17d",
         "fullscreen-portrait.png": "399c686b63ae67722e31c3828877f69013b88e6deaed62792b168c3226d2701c"
       }
@@ -12625,13 +12275,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "4774694ffd3bbe512b9fc2708b2fddc9f632a8a8",
-      "rustSourceSha256AtProcessing": "800e13a1a205e55f51b8e4817411d3ddb7a000b6fedc1225bdb793bdab81b8d2",
-      "rawManifestMtimeUtc": "2026-11-15T00:48:47.726039+00:00",
+      "gitHeadAtProcessing": "efcef11b835949182c5891f1550d2ab21b588199",
+      "rustSourceSha256AtProcessing": "cefc01436ff26de736cfa9ca2d0c2154fd74d920497ec4d5f3ce0923a46e5618",
+      "rawManifestMtimeUtc": "2026-11-15T02:10:50.745542+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "4774694ffd3bbe512b9fc2708b2fddc9f632a8a8",
-      "rustSourceSha256AtCapture": "800e13a1a205e55f51b8e4817411d3ddb7a000b6fedc1225bdb793bdab81b8d2",
+      "gitHeadAtCapture": "efcef11b835949182c5891f1550d2ab21b588199",
+      "rustSourceSha256AtCapture": "cefc01436ff26de736cfa9ca2d0c2154fd74d920497ec4d5f3ce0923a46e5618",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -13114,19 +12764,9 @@
           "sha256": "a02212e1036086960cd956698f8440aa1babd89c04a165deca669716349863de"
         },
         {
-          "demoPath": "Modeling/unsplash-001-brunette-woman-near-brick-wall.jpg",
-          "id": "modeling-unsplash-001-brunette-woman-near-brick-wall",
-          "sha256": "8b44677b7a421e5b1ed5219e4c4ade19ed9236a220867707a5f6d755e3e40a99"
-        },
-        {
           "demoPath": "Modeling/unsplash-002-brunette-woman-portrait.jpg",
           "id": "modeling-unsplash-002-brunette-woman-portrait",
           "sha256": "2c039e18647821409f73509d07fdfe4c7d1320d98ab81a8d75a615340b6b3939"
-        },
-        {
-          "demoPath": "Modeling/unsplash-003-chic-and-glamorous.jpg",
-          "id": "modeling-unsplash-003-chic-and-glamorous",
-          "sha256": "fd16c4c18297850b47b216583dd709f4df2774777f4d97bb9800aac39431b8c3"
         },
         {
           "demoPath": "Modeling/unsplash-004-daring.jpg",
@@ -13144,24 +12784,9 @@
           "sha256": "327860cae5716fe50ae4afa806f373969cddedd471005766860d72247b0eb42f"
         },
         {
-          "demoPath": "Modeling/unsplash-007-doing-her-hair.jpg",
-          "id": "modeling-unsplash-007-doing-her-hair",
-          "sha256": "d51366477af9460d26afb81ed3bcebc2af3c7adb84388b48387c060ee9f407fb"
-        },
-        {
-          "demoPath": "Modeling/unsplash-008-expresion.jpg",
-          "id": "modeling-unsplash-008-expresion",
-          "sha256": "9ada622f400d45a00651280a1eafaffb3fb8672ea929e021c2ee21442b03c8bc"
-        },
-        {
           "demoPath": "Modeling/unsplash-009-fashionable-woman-and-bokeh.jpg",
           "id": "modeling-unsplash-009-fashionable-woman-and-bokeh",
           "sha256": "cd76439af9a48dc58a19ce4fe0279da9de84d27629f45ba5bb487ebd7ab2bba4"
-        },
-        {
-          "demoPath": "Modeling/unsplash-010-first-shoot.jpg",
-          "id": "modeling-unsplash-010-first-shoot",
-          "sha256": "8e92b15dc685c8d203be3e64b406f8dc435c89bb7b2ec342ef155bd76549aa78"
         },
         {
           "demoPath": "Modeling/unsplash-011-helsinki-woman-in-hat.jpg",
@@ -13169,34 +12794,14 @@
           "sha256": "7ddaf86f4370cc3bd0785a96fad2315eecc9820044a1e5c96b75ad51a8794671"
         },
         {
-          "demoPath": "Modeling/unsplash-012-hiding-behind-leaves.jpg",
-          "id": "modeling-unsplash-012-hiding-behind-leaves",
-          "sha256": "60a2c2264ac0e9d9eb5a15486862d03c9ec4cc4a907974e94f40480a3f98d439"
-        },
-        {
           "demoPath": "Modeling/unsplash-013-hooded-woman-in-snow.jpg",
           "id": "modeling-unsplash-013-hooded-woman-in-snow",
           "sha256": "94c5954b9263a8f58c369edd3148813d2ac7b5e61aab0ca8991ab902ad8b7d13"
         },
         {
-          "demoPath": "Modeling/unsplash-014-i-love-portraits.jpg",
-          "id": "modeling-unsplash-014-i-love-portraits",
-          "sha256": "a6d6425ee76defdb6b30e79cafb94ba77c1efe9ce312208e20e9908cb7261549"
-        },
-        {
           "demoPath": "Modeling/unsplash-015-last-look-from-florida.jpg",
           "id": "modeling-unsplash-015-last-look-from-florida",
           "sha256": "b72e6a63d23dc6c5626ca3d8e16734cd18f16c3032cd7d602cdb4f48588079a9"
-        },
-        {
-          "demoPath": "Modeling/unsplash-016-laughing-in-journey-t-shirt.jpg",
-          "id": "modeling-unsplash-016-laughing-in-journey-t-shirt",
-          "sha256": "e5c519d85f3ca4901e6530d70f3a166fbbe11afbcb95fc015a9374fdaf8fb476"
-        },
-        {
-          "demoPath": "Modeling/unsplash-017-laughing-woman-in-jean-jacket.jpg",
-          "id": "modeling-unsplash-017-laughing-woman-in-jean-jacket",
-          "sha256": "8103c81ff9bb6b77b78548901254682dfd9077fb0b72d188549af3dd83203fee"
         },
         {
           "demoPath": "Modeling/unsplash-018-lonely-and-alone.jpg",
@@ -13217,11 +12822,6 @@
           "demoPath": "Modeling/unsplash-021-outdoor-portrait.jpg",
           "id": "modeling-unsplash-021-outdoor-portrait",
           "sha256": "ae84d2c29a4d699f4427c27de1d036455e2978697735a3fa169a9080f7f2f65d"
-        },
-        {
-          "demoPath": "Modeling/unsplash-022-pixie-cut.jpg",
-          "id": "modeling-unsplash-022-pixie-cut",
-          "sha256": "44fb05de1980cfc95c6aebbb63c7bf29efaf84548d69ead249e79d991cc834c6"
         },
         {
           "demoPath": "Modeling/unsplash-023-quiet-moments.jpg",
@@ -14384,16 +13984,16 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T00:48:48.112561+00:00",
+      "capturedAtUtc": "2026-11-15T02:10:51.081047+00:00",
       "rawManifestSha256": "cd7d1f416841c3e2335917694b55fcb6004e89e4f07e18a0cd65e8d08cad5cd7",
       "rawCaptureSha256": {
-        "photo-strip.png": "1272d97f599d47e73c62ce12fb831b426d62840c9ece1f82f0d8170b9de6bfbf",
-        "folder-grid.png": "b290f795468979b31e98fde52f57fdb4303c15d4dc21e3f11acbb65048e7e602",
-        "favorites-grid.png": "c85cc9c28682ff0d88319820f9c9a875331e7a7ae7ef5db59b8962533143e764",
-        "slideshow-mix.png": "a46e444446774d273c53dc7ea780dfb857ddf98f0fc050387f277e1121645e3f",
-        "crop.png": "1a56c3d4b77f15d7ed547cdee668761d653c48a65f5d4a651ae205321d2df6f3",
-        "settings-dark.png": "65a74aa3435053bbfb6169786eb91d43f90c40713d36f10250bbf9bd29446e7e",
-        "settings-light.png": "936c41ea0f345b7b89da21e87910987ed8a4e76e05350395abad5de50f025f50",
+        "photo-strip.png": "6d57191ac60aea03379a23b15404eb97f57957238a49526073cf4408329d827a",
+        "folder-grid.png": "110855e9dc16a2f25f64d99ab119c89c2533ea864654ec23796a9cef75bb9d6d",
+        "favorites-grid.png": "7f0f1391ed99c98c49323d715cbd73c5c29e479bb6526a9a1c624b129be0cfb1",
+        "slideshow-mix.png": "1242e5bd43272ef755bee8c672c408eaadac1ab2636fe079dce3e1b13b1a34f2",
+        "crop.png": "2e0c599f7c1dcee459cef9e720be5821962b21dd5b517dc33750e8d262f9faa7",
+        "settings-dark.png": "6106ea47c748a70456a80b45e2ee54b7965d7e4ea6c26ce0a8d8c5f6b2f53c62",
+        "settings-light.png": "822321638c19cc006d7cc1cb232f6a76c1a9628af123a58223802de784c3807f",
         "fullscreen-landscape.png": "214003f48742be67d60cbdcb4248c16d6de9919bf92fbabd8fdd852574c1a17d",
         "fullscreen-portrait.png": "399c686b63ae67722e31c3828877f69013b88e6deaed62792b168c3226d2701c"
       }
@@ -14425,13 +14025,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "4774694ffd3bbe512b9fc2708b2fddc9f632a8a8",
-      "rustSourceSha256AtProcessing": "800e13a1a205e55f51b8e4817411d3ddb7a000b6fedc1225bdb793bdab81b8d2",
-      "rawManifestMtimeUtc": "2026-11-15T00:48:47.726039+00:00",
+      "gitHeadAtProcessing": "efcef11b835949182c5891f1550d2ab21b588199",
+      "rustSourceSha256AtProcessing": "cefc01436ff26de736cfa9ca2d0c2154fd74d920497ec4d5f3ce0923a46e5618",
+      "rawManifestMtimeUtc": "2026-11-15T02:10:50.745542+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "4774694ffd3bbe512b9fc2708b2fddc9f632a8a8",
-      "rustSourceSha256AtCapture": "800e13a1a205e55f51b8e4817411d3ddb7a000b6fedc1225bdb793bdab81b8d2",
+      "gitHeadAtCapture": "efcef11b835949182c5891f1550d2ab21b588199",
+      "rustSourceSha256AtCapture": "cefc01436ff26de736cfa9ca2d0c2154fd74d920497ec4d5f3ce0923a46e5618",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -14914,19 +14514,9 @@
           "sha256": "a02212e1036086960cd956698f8440aa1babd89c04a165deca669716349863de"
         },
         {
-          "demoPath": "Modeling/unsplash-001-brunette-woman-near-brick-wall.jpg",
-          "id": "modeling-unsplash-001-brunette-woman-near-brick-wall",
-          "sha256": "8b44677b7a421e5b1ed5219e4c4ade19ed9236a220867707a5f6d755e3e40a99"
-        },
-        {
           "demoPath": "Modeling/unsplash-002-brunette-woman-portrait.jpg",
           "id": "modeling-unsplash-002-brunette-woman-portrait",
           "sha256": "2c039e18647821409f73509d07fdfe4c7d1320d98ab81a8d75a615340b6b3939"
-        },
-        {
-          "demoPath": "Modeling/unsplash-003-chic-and-glamorous.jpg",
-          "id": "modeling-unsplash-003-chic-and-glamorous",
-          "sha256": "fd16c4c18297850b47b216583dd709f4df2774777f4d97bb9800aac39431b8c3"
         },
         {
           "demoPath": "Modeling/unsplash-004-daring.jpg",
@@ -14944,24 +14534,9 @@
           "sha256": "327860cae5716fe50ae4afa806f373969cddedd471005766860d72247b0eb42f"
         },
         {
-          "demoPath": "Modeling/unsplash-007-doing-her-hair.jpg",
-          "id": "modeling-unsplash-007-doing-her-hair",
-          "sha256": "d51366477af9460d26afb81ed3bcebc2af3c7adb84388b48387c060ee9f407fb"
-        },
-        {
-          "demoPath": "Modeling/unsplash-008-expresion.jpg",
-          "id": "modeling-unsplash-008-expresion",
-          "sha256": "9ada622f400d45a00651280a1eafaffb3fb8672ea929e021c2ee21442b03c8bc"
-        },
-        {
           "demoPath": "Modeling/unsplash-009-fashionable-woman-and-bokeh.jpg",
           "id": "modeling-unsplash-009-fashionable-woman-and-bokeh",
           "sha256": "cd76439af9a48dc58a19ce4fe0279da9de84d27629f45ba5bb487ebd7ab2bba4"
-        },
-        {
-          "demoPath": "Modeling/unsplash-010-first-shoot.jpg",
-          "id": "modeling-unsplash-010-first-shoot",
-          "sha256": "8e92b15dc685c8d203be3e64b406f8dc435c89bb7b2ec342ef155bd76549aa78"
         },
         {
           "demoPath": "Modeling/unsplash-011-helsinki-woman-in-hat.jpg",
@@ -14969,34 +14544,14 @@
           "sha256": "7ddaf86f4370cc3bd0785a96fad2315eecc9820044a1e5c96b75ad51a8794671"
         },
         {
-          "demoPath": "Modeling/unsplash-012-hiding-behind-leaves.jpg",
-          "id": "modeling-unsplash-012-hiding-behind-leaves",
-          "sha256": "60a2c2264ac0e9d9eb5a15486862d03c9ec4cc4a907974e94f40480a3f98d439"
-        },
-        {
           "demoPath": "Modeling/unsplash-013-hooded-woman-in-snow.jpg",
           "id": "modeling-unsplash-013-hooded-woman-in-snow",
           "sha256": "94c5954b9263a8f58c369edd3148813d2ac7b5e61aab0ca8991ab902ad8b7d13"
         },
         {
-          "demoPath": "Modeling/unsplash-014-i-love-portraits.jpg",
-          "id": "modeling-unsplash-014-i-love-portraits",
-          "sha256": "a6d6425ee76defdb6b30e79cafb94ba77c1efe9ce312208e20e9908cb7261549"
-        },
-        {
           "demoPath": "Modeling/unsplash-015-last-look-from-florida.jpg",
           "id": "modeling-unsplash-015-last-look-from-florida",
           "sha256": "b72e6a63d23dc6c5626ca3d8e16734cd18f16c3032cd7d602cdb4f48588079a9"
-        },
-        {
-          "demoPath": "Modeling/unsplash-016-laughing-in-journey-t-shirt.jpg",
-          "id": "modeling-unsplash-016-laughing-in-journey-t-shirt",
-          "sha256": "e5c519d85f3ca4901e6530d70f3a166fbbe11afbcb95fc015a9374fdaf8fb476"
-        },
-        {
-          "demoPath": "Modeling/unsplash-017-laughing-woman-in-jean-jacket.jpg",
-          "id": "modeling-unsplash-017-laughing-woman-in-jean-jacket",
-          "sha256": "8103c81ff9bb6b77b78548901254682dfd9077fb0b72d188549af3dd83203fee"
         },
         {
           "demoPath": "Modeling/unsplash-018-lonely-and-alone.jpg",
@@ -15017,11 +14572,6 @@
           "demoPath": "Modeling/unsplash-021-outdoor-portrait.jpg",
           "id": "modeling-unsplash-021-outdoor-portrait",
           "sha256": "ae84d2c29a4d699f4427c27de1d036455e2978697735a3fa169a9080f7f2f65d"
-        },
-        {
-          "demoPath": "Modeling/unsplash-022-pixie-cut.jpg",
-          "id": "modeling-unsplash-022-pixie-cut",
-          "sha256": "44fb05de1980cfc95c6aebbb63c7bf29efaf84548d69ead249e79d991cc834c6"
         },
         {
           "demoPath": "Modeling/unsplash-023-quiet-moments.jpg",
@@ -16184,16 +15734,16 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T00:48:48.112561+00:00",
+      "capturedAtUtc": "2026-11-15T02:10:51.081047+00:00",
       "rawManifestSha256": "cd7d1f416841c3e2335917694b55fcb6004e89e4f07e18a0cd65e8d08cad5cd7",
       "rawCaptureSha256": {
-        "photo-strip.png": "1272d97f599d47e73c62ce12fb831b426d62840c9ece1f82f0d8170b9de6bfbf",
-        "folder-grid.png": "b290f795468979b31e98fde52f57fdb4303c15d4dc21e3f11acbb65048e7e602",
-        "favorites-grid.png": "c85cc9c28682ff0d88319820f9c9a875331e7a7ae7ef5db59b8962533143e764",
-        "slideshow-mix.png": "a46e444446774d273c53dc7ea780dfb857ddf98f0fc050387f277e1121645e3f",
-        "crop.png": "1a56c3d4b77f15d7ed547cdee668761d653c48a65f5d4a651ae205321d2df6f3",
-        "settings-dark.png": "65a74aa3435053bbfb6169786eb91d43f90c40713d36f10250bbf9bd29446e7e",
-        "settings-light.png": "936c41ea0f345b7b89da21e87910987ed8a4e76e05350395abad5de50f025f50",
+        "photo-strip.png": "6d57191ac60aea03379a23b15404eb97f57957238a49526073cf4408329d827a",
+        "folder-grid.png": "110855e9dc16a2f25f64d99ab119c89c2533ea864654ec23796a9cef75bb9d6d",
+        "favorites-grid.png": "7f0f1391ed99c98c49323d715cbd73c5c29e479bb6526a9a1c624b129be0cfb1",
+        "slideshow-mix.png": "1242e5bd43272ef755bee8c672c408eaadac1ab2636fe079dce3e1b13b1a34f2",
+        "crop.png": "2e0c599f7c1dcee459cef9e720be5821962b21dd5b517dc33750e8d262f9faa7",
+        "settings-dark.png": "6106ea47c748a70456a80b45e2ee54b7965d7e4ea6c26ce0a8d8c5f6b2f53c62",
+        "settings-light.png": "822321638c19cc006d7cc1cb232f6a76c1a9628af123a58223802de784c3807f",
         "fullscreen-landscape.png": "214003f48742be67d60cbdcb4248c16d6de9919bf92fbabd8fdd852574c1a17d",
         "fullscreen-portrait.png": "399c686b63ae67722e31c3828877f69013b88e6deaed62792b168c3226d2701c"
       }

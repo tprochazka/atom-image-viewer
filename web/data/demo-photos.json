@@ -4030,13 +4030,14 @@
           "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
           "demoPath": "Modeling/unsplash-001-brunette-woman-near-brick-wall.jpg",
           "originalFilename": "Brunette woman near brick wall (Unsplash).jpg",
-          "status": "active",
+          "status": "excluded",
           "includeOnWeb": false,
           "provisioned": true,
           "sha256": "8b44677b7a421e5b1ed5219e4c4ade19ed9236a220867707a5f6d755e3e40a99",
           "sourceWidth": 4288,
           "sourceHeight": 2848,
-          "sourceLicenseNote": "Wikimedia Commons records this as a pre-2017 Unsplash CC0 upload."
+          "sourceLicenseNote": "Wikimedia Commons records this as a pre-2017 Unsplash CC0 upload.",
+          "exclusionReason": "Previously provisioned demo file was missing; presumed intentionally removed."
         },
         {
           "id": "modeling-unsplash-002-brunette-woman-portrait",
@@ -4066,13 +4067,14 @@
           "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
           "demoPath": "Modeling/unsplash-003-chic-and-glamorous.jpg",
           "originalFilename": "Chic and Glamorous (Unsplash).jpg",
-          "status": "active",
+          "status": "excluded",
           "includeOnWeb": false,
           "provisioned": true,
           "sha256": "fd16c4c18297850b47b216583dd709f4df2774777f4d97bb9800aac39431b8c3",
           "sourceWidth": 5472,
           "sourceHeight": 3648,
-          "sourceLicenseNote": "Wikimedia Commons records this as a pre-2017 Unsplash CC0 upload."
+          "sourceLicenseNote": "Wikimedia Commons records this as a pre-2017 Unsplash CC0 upload.",
+          "exclusionReason": "Previously provisioned demo file was missing; presumed intentionally removed."
         },
         {
           "id": "modeling-unsplash-004-daring",
@@ -4138,13 +4140,14 @@
           "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
           "demoPath": "Modeling/unsplash-007-doing-her-hair.jpg",
           "originalFilename": "Doing Her Hair (Unsplash).jpg",
-          "status": "active",
+          "status": "excluded",
           "includeOnWeb": false,
           "provisioned": true,
           "sha256": "d51366477af9460d26afb81ed3bcebc2af3c7adb84388b48387c060ee9f407fb",
           "sourceWidth": 2368,
           "sourceHeight": 3000,
-          "sourceLicenseNote": "Wikimedia Commons records this as a pre-2017 Unsplash CC0 upload."
+          "sourceLicenseNote": "Wikimedia Commons records this as a pre-2017 Unsplash CC0 upload.",
+          "exclusionReason": "Previously provisioned demo file was missing; presumed intentionally removed."
         },
         {
           "id": "modeling-unsplash-008-expresion",
@@ -4156,13 +4159,14 @@
           "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
           "demoPath": "Modeling/unsplash-008-expresion.jpg",
           "originalFilename": "Expresion! (Unsplash).jpg",
-          "status": "active",
+          "status": "excluded",
           "includeOnWeb": false,
           "provisioned": true,
           "sha256": "9ada622f400d45a00651280a1eafaffb3fb8672ea929e021c2ee21442b03c8bc",
           "sourceWidth": 3200,
           "sourceHeight": 2136,
-          "sourceLicenseNote": "Wikimedia Commons records this as a pre-2017 Unsplash CC0 upload."
+          "sourceLicenseNote": "Wikimedia Commons records this as a pre-2017 Unsplash CC0 upload.",
+          "exclusionReason": "Previously provisioned demo file was missing; presumed intentionally removed."
         },
         {
           "id": "modeling-unsplash-009-fashionable-woman-and-bokeh",
@@ -4192,13 +4196,14 @@
           "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
           "demoPath": "Modeling/unsplash-010-first-shoot.jpg",
           "originalFilename": "First Shoot (Unsplash).jpg",
-          "status": "active",
+          "status": "excluded",
           "includeOnWeb": false,
           "provisioned": true,
           "sha256": "8e92b15dc685c8d203be3e64b406f8dc435c89bb7b2ec342ef155bd76549aa78",
           "sourceWidth": 3497,
           "sourceHeight": 3456,
-          "sourceLicenseNote": "Wikimedia Commons records this as a pre-2017 Unsplash CC0 upload."
+          "sourceLicenseNote": "Wikimedia Commons records this as a pre-2017 Unsplash CC0 upload.",
+          "exclusionReason": "Previously provisioned demo file was missing; presumed intentionally removed."
         },
         {
           "id": "modeling-unsplash-011-helsinki-woman-in-hat",
@@ -4228,13 +4233,14 @@
           "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
           "demoPath": "Modeling/unsplash-012-hiding-behind-leaves.jpg",
           "originalFilename": "Hiding Behind Leaves (Unsplash).jpg",
-          "status": "active",
+          "status": "excluded",
           "includeOnWeb": false,
           "provisioned": true,
           "sha256": "60a2c2264ac0e9d9eb5a15486862d03c9ec4cc4a907974e94f40480a3f98d439",
           "sourceWidth": 5184,
           "sourceHeight": 3456,
-          "sourceLicenseNote": "Wikimedia Commons records this as a pre-2017 Unsplash CC0 upload."
+          "sourceLicenseNote": "Wikimedia Commons records this as a pre-2017 Unsplash CC0 upload.",
+          "exclusionReason": "Previously provisioned demo file was missing; presumed intentionally removed."
         },
         {
           "id": "modeling-unsplash-013-hooded-woman-in-snow",
@@ -4264,13 +4270,14 @@
           "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
           "demoPath": "Modeling/unsplash-014-i-love-portraits.jpg",
           "originalFilename": "I Love Portraits (Unsplash).jpg",
-          "status": "active",
+          "status": "excluded",
           "includeOnWeb": false,
           "provisioned": true,
           "sha256": "a6d6425ee76defdb6b30e79cafb94ba77c1efe9ce312208e20e9908cb7261549",
           "sourceWidth": 3648,
           "sourceHeight": 5472,
-          "sourceLicenseNote": "Wikimedia Commons records this as a pre-2017 Unsplash CC0 upload."
+          "sourceLicenseNote": "Wikimedia Commons records this as a pre-2017 Unsplash CC0 upload.",
+          "exclusionReason": "Previously provisioned demo file was missing; presumed intentionally removed."
         },
         {
           "id": "modeling-unsplash-015-last-look-from-florida",
@@ -4300,13 +4307,14 @@
           "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
           "demoPath": "Modeling/unsplash-016-laughing-in-journey-t-shirt.jpg",
           "originalFilename": "Laughing in Journey t-shirt (Unsplash).jpg",
-          "status": "active",
+          "status": "excluded",
           "includeOnWeb": false,
           "provisioned": true,
           "sha256": "e5c519d85f3ca4901e6530d70f3a166fbbe11afbcb95fc015a9374fdaf8fb476",
           "sourceWidth": 3435,
           "sourceHeight": 5152,
-          "sourceLicenseNote": "Wikimedia Commons records this as a pre-2017 Unsplash CC0 upload."
+          "sourceLicenseNote": "Wikimedia Commons records this as a pre-2017 Unsplash CC0 upload.",
+          "exclusionReason": "Previously provisioned demo file was missing; presumed intentionally removed."
         },
         {
           "id": "modeling-unsplash-017-laughing-woman-in-jean-jacket",
@@ -4318,13 +4326,14 @@
           "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
           "demoPath": "Modeling/unsplash-017-laughing-woman-in-jean-jacket.jpg",
           "originalFilename": "Laughing woman in jean jacket (Unsplash).jpg",
-          "status": "active",
+          "status": "excluded",
           "includeOnWeb": false,
           "provisioned": true,
           "sha256": "8103c81ff9bb6b77b78548901254682dfd9077fb0b72d188549af3dd83203fee",
           "sourceWidth": 5472,
           "sourceHeight": 3648,
-          "sourceLicenseNote": "Wikimedia Commons records this as a pre-2017 Unsplash CC0 upload."
+          "sourceLicenseNote": "Wikimedia Commons records this as a pre-2017 Unsplash CC0 upload.",
+          "exclusionReason": "Previously provisioned demo file was missing; presumed intentionally removed."
         },
         {
           "id": "modeling-unsplash-018-lonely-and-alone",
@@ -4408,13 +4417,14 @@
           "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
           "demoPath": "Modeling/unsplash-022-pixie-cut.jpg",
           "originalFilename": "Pixie Cut (Unsplash).jpg",
-          "status": "active",
+          "status": "excluded",
           "includeOnWeb": false,
           "provisioned": true,
           "sha256": "44fb05de1980cfc95c6aebbb63c7bf29efaf84548d69ead249e79d991cc834c6",
           "sourceWidth": 4912,
           "sourceHeight": 4912,
-          "sourceLicenseNote": "Wikimedia Commons records this as a pre-2017 Unsplash CC0 upload."
+          "sourceLicenseNote": "Wikimedia Commons records this as a pre-2017 Unsplash CC0 upload.",
+          "exclusionReason": "Previously provisioned demo file was missing; presumed intentionally removed."
         },
         {
           "id": "modeling-unsplash-023-quiet-moments",
