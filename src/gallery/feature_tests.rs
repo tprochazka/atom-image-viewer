@@ -1,0 +1,259 @@
+use super::*;
+fn policy() -> Arc<RwLock<PrivacySnapshot>> {
+    Arc::new(RwLock::new(crate::privacy::snapshot(
+        &crate::privacy::PrivacyConfig::default(),
+        false,
+    )))
+}
+#[test]
+fn folder_search_pages_whole_source_and_preserves_detail_positions_then_restores() {
+    let ctx = egui::Context::default();
+    let policy = policy();
+    let mut paths: Vec<_> = (0..2000)
+        .map(|i| PathBuf::from(format!("root/{i}.jpg")))
+        .collect();
+    paths.push(PathBuf::from("root/descendant/Žluťoučký.JPG"));
+    let paths = Arc::new(paths);
+    let mut state = State {
+        source: Some(Source::Paths(paths.clone())),
+        expanded: true,
+        search_query: "ŽLUŤOUČKÝ".into(),
+        ..Default::default()
+    };
+    state.sync_folder_search(&ctx);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while state.search_source.is_none() {
+        state.sync_folder_search(&ctx);
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    state.fetch(&ctx, &policy, 0, 1, None);
+    while state.page.is_none() {
+        state.poll(&ctx, &policy);
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    let page = state.page.as_ref().unwrap();
+    assert_eq!(page.total, 1);
+    assert_eq!(page.items[0].source_position, 2000);
+    assert_eq!(page.items[0].path, paths[2000]);
+    assert!(
+        matches!(&state.source, Some(Source::Paths(original)) if Arc::ptr_eq(original, &paths))
+    );
+    state.search_query.clear();
+    state.sync_folder_search(&ctx);
+    state.fetch(&ctx, &policy, 0, 1, None);
+    while state.page.is_none() {
+        state.poll(&ctx, &policy);
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert_eq!(state.page.as_ref().unwrap().total, 2001);
+}
+#[test]
+fn filename_band_is_one_ellipsized_normal_font_line_with_highlight() {
+    let ctx = egui::Context::default();
+    let mut output = ctx.run_ui(Default::default(), |ui| {
+        let name = "Žluťoučký extremely long filename that cannot fit.jpg";
+        let job = filename_layout(ui, name, "ŽLUŤ", 110.0);
+        assert_eq!(job.wrap.max_rows, 1);
+        assert!(
+            job.sections
+                .iter()
+                .any(|section| section.format.background != egui::Color32::TRANSPARENT)
+        );
+        assert!(
+            job.sections
+                .iter()
+                .all(|section| section.format.font_id == egui::TextStyle::Body.resolve(ui.style()))
+        );
+        let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+        assert_eq!(galley.rows.len(), 1);
+        assert!(galley.elided);
+        assert_eq!(galley.rows[0].glyphs.last().unwrap().chr, '…');
+    });
+    output.textures_delta.clear();
+}
+#[test]
+fn folder_header_wraps_without_overlapping_controls_or_grid() {
+    for width in [360.0, 600.0, 900.0, 1440.0] {
+        for font_size in [14.0, 24.0] {
+            let ctx = egui::Context::default();
+            ctx.global_style_mut(|style| {
+                style
+                    .text_styles
+                    .insert(egui::TextStyle::Body, egui::FontId::proportional(font_size));
+                style.text_styles.insert(
+                    egui::TextStyle::Button,
+                    egui::FontId::proportional(font_size),
+                );
+            });
+            let mut state = State::default();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 700.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    state.grid_header(
+                        ui,
+                        width - GRID_PADDING,
+                        Some(std::path::Path::new(r"C:\long readable folder\subfolder")),
+                    );
+                    let keys = [
+                        "gallery-search-test-rect",
+                        "gallery-names-test-rect",
+                        "gallery-checkbox-test-rect",
+                        "gallery-sort-test-rect",
+                        "gallery-count-test-rect",
+                    ];
+                    let rects: Vec<_> = keys
+                        .iter()
+                        .map(|key| {
+                            ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::unique(*key)))
+                                .unwrap()
+                        })
+                        .collect();
+                    for (i, rect) in rects.iter().enumerate() {
+                        assert!(
+                            rect.left() >= -0.1 && rect.right() <= width + 0.1,
+                            "{width}/{font_size} {} {rect:?}",
+                            keys[i]
+                        );
+                        assert!(
+                            rect.bottom() <= ui.cursor().top(),
+                            "grid must begin below header"
+                        );
+                        for previous in &rects[..i] {
+                            assert!(
+                                !rect.shrink(0.1).intersects(previous.shrink(0.1)),
+                                "{width}/{font_size}: {rect:?} overlaps {previous:?}"
+                            );
+                        }
+                    }
+                },
+            );
+            output.textures_delta.clear();
+        }
+    }
+}
+#[test]
+fn filename_tooltip_appears_for_hover_and_keyboard_focus_above_band() {
+    for focus in [true, false] {
+        let ctx = egui::Context::default();
+        ctx.global_style_mut(|s| s.interaction.tooltip_delay = 0.0);
+        let card = egui::Rect::from_min_size(egui::pos2(200.0, 300.0), egui::vec2(155.0, 170.0));
+        let band = egui::Rect::from_min_max(egui::pos2(card.left(), 440.0), card.max);
+        let mut shown = None;
+        for step in 0..5 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(step as f64 * 0.2),
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800.0, 700.0),
+                    )),
+                    events: if focus {
+                        vec![]
+                    } else {
+                        vec![egui::Event::PointerMoved(card.center())]
+                    },
+                    ..Default::default()
+                },
+                |ui| {
+                    let response = ui.put(card, egui::Button::new("photo"));
+                    if focus {
+                        response.request_focus();
+                    }
+                    if let Some(tooltip) = card_tooltip(
+                        &response,
+                        "long filename for the focused photograph.jpg",
+                        Some(band),
+                    ) {
+                        shown = Some(tooltip.response.rect);
+                    }
+                },
+            );
+            output.textures_delta.clear();
+        }
+        let tooltip = shown.expect("filename tooltip shown for hover/focus");
+        assert!(
+            tooltip.bottom() <= band.top() + 0.1,
+            "tooltip must anchor above filename band: {tooltip:?}"
+        );
+    }
+}
+#[test]
+fn filtered_detail_selection_maps_to_full_strip_and_keeps_gpu_cache() {
+    let ctx = egui::Context::default();
+    let paths = Arc::new(vec![
+        PathBuf::from("root/one.jpg"),
+        PathBuf::from("root/child/needle.jpg"),
+    ]);
+    let mut state = State {
+        source: Some(Source::Paths(paths.clone())),
+        expanded: true,
+        search_query: "needle".into(),
+        ..Default::default()
+    };
+    let pixels = egui::ColorImage::filled([8, 8], egui::Color32::RED);
+    assert!(state.admit_texture(&ctx, paths[1].clone(), 8, &pixels));
+    let texture = state.textures[&paths[1]].id();
+    state.sync_folder_search(&ctx);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while state.search_source.is_none() {
+        state.sync_folder_search(&ctx);
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    state.page = Some(Page {
+        generation: state.generation,
+        start: 0,
+        total: 1,
+        current: None,
+        unavailable: 0,
+        items: vec![Item {
+            index: 0,
+            path: paths[1].clone(),
+            root: None,
+            source_position: 1,
+            playback: None,
+        }],
+    });
+    state.prepare_detail_selection(0);
+    state.expanded = false;
+    state.sync_folder_search(&ctx);
+    state.restore_collapsed_selection(Some(&paths[1]));
+    assert_eq!(state.selection, Some(1));
+    assert_eq!(state.textures[&paths[1]].id(), texture);
+    assert_eq!(
+        state.search_query, "needle",
+        "returning to same folder grid retains query"
+    );
+    state.set_folder_options(Some(PathBuf::from("root")), true);
+    state.set_folder_options(Some(PathBuf::from("different")), true);
+    assert!(state.search_query.is_empty());
+}
+#[test]
+fn names_preference_defaults_false_and_roundtrips_without_changing_zoom() {
+    let mut settings: crate::settings::Settings = serde_json::from_str("{}").unwrap();
+    assert!(!settings.grid_show_names);
+    settings.grid_show_names = true;
+    settings.grid_thumbnail_scale = 1.7;
+    let restored: crate::settings::Settings =
+        serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
+    assert!(restored.grid_show_names);
+    assert_eq!(restored.grid_thumbnail_scale, 1.7);
+    let mut state = State::default();
+    state.restore_show_names(restored.grid_show_names);
+    assert!(state.show_names());
+    state.set_sort_options(crate::library::Sort::Size, true);
+    assert_eq!(state.sort_options, (crate::library::Sort::Size, true));
+    assert!(
+        state.take_sort_change().is_none(),
+        "syncing detail sort must not issue a new sort command"
+    );
+}

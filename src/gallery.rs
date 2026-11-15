@@ -1,5 +1,6 @@
 //! Bounded asynchronous gallery access. Filesystem, privacy and SQLite stay off UI.
 use crate::{catalog::Catalog, privacy::PrivacySnapshot};
+mod search;
 use eframe::egui;
 use std::{
     path::PathBuf,
@@ -87,15 +88,59 @@ fn show_thumbnail_tooltip(
     let galley = ctx.fonts_mut(|fonts| fonts.layout_job(job));
     tooltip.popup = tooltip
         .popup
-        .align(egui::RectAlign::BOTTOM)
-        .align_alternatives(&[egui::RectAlign::TOP])
+        .align(egui::RectAlign::TOP)
+        .align_alternatives(&[egui::RectAlign::BOTTOM])
         .frame(egui::Frame::popup(&ctx.global_style()).inner_margin(8))
         .width(galley.size().x);
     tooltip.show(|ui| ui.add(egui::Label::new(galley).selectable(false)))
 }
+fn card_tooltip(
+    response: &egui::Response,
+    name: &str,
+    band: Option<egui::Rect>,
+) -> Option<egui::InnerResponse<egui::Response>> {
+    let mut tooltip = if response.has_focus() {
+        egui::Tooltip::for_widget(response)
+    } else {
+        egui::Tooltip::for_enabled(response)
+    };
+    if let Some(band) = band {
+        tooltip.popup = tooltip.popup.anchor(band);
+    }
+    show_thumbnail_tooltip(tooltip, name)
+}
+fn filename_layout(ui: &egui::Ui, name: &str, query: &str, width: f32) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = width;
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    job.wrap.overflow_character = Some('…');
+    let normal = egui::TextFormat {
+        font_id: egui::TextStyle::Body.resolve(ui.style()),
+        color: ui.visuals().weak_text_color(),
+        ..Default::default()
+    };
+    let highlight = egui::TextFormat {
+        background: crate::theme::accent_text(ui.ctx()).gamma_multiply(0.25),
+        color: ui.visuals().text_color(),
+        ..normal.clone()
+    };
+    let mut cursor = 0;
+    for range in search::matches(name, query) {
+        job.append(&name[cursor..range.start], 0.0, normal.clone());
+        job.append(&name[range.clone()], 0.0, highlight.clone());
+        cursor = range.end;
+    }
+    job.append(&name[cursor..], 0.0, normal);
+    job
+}
 #[derive(Clone)]
 pub enum Source {
     Paths(Arc<Vec<PathBuf>>),
+    FolderMatches {
+        paths: Arc<Vec<PathBuf>>,
+        positions: Arc<Vec<usize>>,
+    },
     Favorites(Arc<Vec<PathBuf>>),
     VerifiedFavorites(Arc<Vec<PathBuf>>),
     Catalogs(Vec<PathBuf>),
@@ -154,6 +199,10 @@ fn allowed(policy: &RwLock<PrivacySnapshot>, path: &std::path::Path) -> bool {
 }
 enum OpenSource {
     Paths(Arc<Vec<PathBuf>>, bool),
+    FolderMatches {
+        paths: Arc<Vec<PathBuf>>,
+        positions: Arc<Vec<usize>>,
+    },
     Catalogs(Vec<(PathBuf, Catalog)>),
     Prepared {
         mix: crate::slideshow::MixedSlideshow,
@@ -196,6 +245,18 @@ impl OpenGallery {
                     paths.clone(),
                     matches!(r.source, Source::VerifiedFavorites(_)),
                 )
+            }
+            Source::FolderMatches { paths, positions } => {
+                total = positions.len() as u64;
+                current = r
+                    .current
+                    .as_ref()
+                    .and_then(|path| positions.iter().position(|i| &paths[*i] == path))
+                    .map(|i| i as u64);
+                OpenSource::FolderMatches {
+                    paths: paths.clone(),
+                    positions: positions.clone(),
+                }
             }
             Source::Playback { snapshot, version } => {
                 total = snapshot.photos.len() as u64;
@@ -250,6 +311,12 @@ impl OpenGallery {
             }
             OpenSource::Paths(paths, _) => {
                 self.current = paths.iter().position(|p| p == path).map(|n| n as u64)
+            }
+            OpenSource::FolderMatches { paths, positions } => {
+                self.current = positions
+                    .iter()
+                    .position(|i| &paths[*i] == path)
+                    .map(|i| i as u64);
             }
             OpenSource::Playback { snapshot, .. } => {
                 self.current = Some(snapshot.current_index as u64);
@@ -339,6 +406,21 @@ impl OpenGallery {
                             path: path.clone(),
                             root: None,
                             source_position: i,
+                            playback: None,
+                        });
+                    }
+                }
+            }
+            OpenSource::FolderMatches { paths, positions } => {
+                for i in start..end {
+                    let source_position = positions[i as usize];
+                    let path = &paths[source_position];
+                    if allowed(policy, path) {
+                        page.items.push(Item {
+                            index: i,
+                            path: path.clone(),
+                            root: None,
+                            source_position: source_position as u64,
                             playback: None,
                         });
                     }
@@ -609,6 +691,15 @@ pub struct State {
     tree_focus_pending: bool,
     folder_root: Option<PathBuf>,
     folder_recursive: bool,
+    show_names: bool,
+    search_query: String,
+    search_worker: Option<search::Worker>,
+    search_key: Option<(usize, String)>,
+    search_token: Option<u64>,
+    search_source: Option<Source>,
+    sort_options: (crate::library::Sort, bool),
+    sort_change: Option<(crate::library::Sort, bool)>,
+    sort_enabled: bool,
     recursive_change: Option<bool>,
     pub context: Context,
     pub expanded: bool,
@@ -850,6 +941,15 @@ impl Default for State {
             tree_focus_pending: false,
             folder_root: None,
             folder_recursive: false,
+            show_names: false,
+            search_query: String::new(),
+            search_worker: None,
+            search_key: None,
+            search_token: None,
+            search_source: None,
+            sort_options: (crate::library::Sort::Name, false),
+            sort_change: None,
+            sort_enabled: true,
             recursive_change: None,
             context: Context::Folder,
             expanded: false,
@@ -998,6 +1098,12 @@ impl State {
         let _ = self.invalidate_release();
     }
     pub fn invalidate_release(&mut self) -> mpsc::Receiver<()> {
+        if let Some(worker) = &self.search_worker {
+            worker.cancel();
+        }
+        self.search_key = None;
+        self.search_token = None;
+        self.search_source = None;
         self.generation = self.generation.wrapping_add(1);
         if let Some(verifier) = &self.favorite_verifier {
             verifier.cancel();
@@ -1291,7 +1397,16 @@ impl State {
         matches!(self.source, Some(Source::Playback { .. }))
     }
     pub(crate) fn prepare_detail_selection(&mut self, index: u64) {
-        self.detail_selection = Some(index);
+        self.detail_selection = Some(
+            if self.context == Context::Folder && self.search_key.is_some() {
+                self.page
+                    .as_ref()
+                    .and_then(|page| page.items.iter().find(|item| item.index == index))
+                    .map_or(index, |item| item.source_position)
+            } else {
+                index
+            },
+        );
         self.strip_snap = true;
     }
     fn restore_collapsed_selection(&mut self, current: Option<&PathBuf>) {
@@ -1367,6 +1482,382 @@ impl State {
         self.requested = None;
         self.center = true;
     }
+    pub fn show_names(&self) -> bool {
+        self.show_names
+    }
+    pub fn restore_show_names(&mut self, show: bool) {
+        self.show_names = show;
+    }
+    pub fn set_sort_options(&mut self, sort: crate::library::Sort, descending: bool) {
+        self.sort_options = (sort, descending);
+    }
+    pub fn set_sort_enabled(&mut self, enabled: bool) {
+        self.sort_enabled = enabled;
+    }
+    pub fn take_sort_change(&mut self) -> Option<(crate::library::Sort, bool)> {
+        self.sort_change.take()
+    }
+    fn filename_search_input(&mut self, ui: &mut egui::Ui, width: f32) {
+        let height = ui.spacing().interact_size.y.max(GRID_HEADER_HEIGHT);
+        let response = ui.add_sized(
+            egui::vec2(width.max(40.0), height),
+            egui::TextEdit::singleline(&mut self.search_query)
+                .id_salt("gallery-filename-query")
+                .hint_text("Hledat podle názvu")
+                .font(egui::TextStyle::Body)
+                .margin(egui::vec2(27.0, 5.0)),
+        );
+        let color = ui.visuals().weak_text_color();
+        let center = egui::pos2(response.rect.left() + 12.0, response.rect.center().y - 1.0);
+        ui.painter()
+            .circle_stroke(center, 4.5, egui::Stroke::new(1.5, color));
+        ui.painter().line_segment(
+            [center + egui::vec2(3.0, 3.0), center + egui::vec2(7.0, 7.0)],
+            egui::Stroke::new(1.5, color),
+        );
+        if !self.search_query.is_empty() {
+            let rect = egui::Rect::from_center_size(
+                egui::pos2(response.rect.right() - 13.0, response.rect.center().y),
+                egui::vec2(23.0, height - 4.0),
+            );
+            if ui
+                .put(rect, egui::Button::new("×").frame(false))
+                .on_hover_text("Vymazat hledání")
+                .clicked()
+            {
+                self.search_query.clear();
+                response.request_focus();
+            }
+        }
+        #[cfg(test)]
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(egui::Id::unique("gallery-search-test-rect"), response.rect)
+        });
+    }
+    fn header_controls(&mut self, ui: &mut egui::Ui, count_slot: f32) {
+        let row_height =
+            (ui.text_style_height(&egui::TextStyle::Body) + 12.0).max(GRID_HEADER_HEIGHT);
+        let scale = egui::TextStyle::Body.resolve(ui.style()).size / 14.0;
+        let label_width = |text: &str| {
+            ui.painter()
+                .layout_no_wrap(
+                    text.into(),
+                    egui::TextStyle::Body.resolve(ui.style()),
+                    ui.visuals().text_color(),
+                )
+                .size()
+                .x
+                + 38.0
+        };
+        let mut controls = vec![("count", count_slot)];
+        if self.context == Context::Folder {
+            controls.push(("sort", 204.0 * scale));
+            controls.push(("recursive", label_width("Včetně podsložek")));
+        }
+        controls.push(("names", label_width("Zobrazovat názvy")));
+        let left = ui.max_rect().left();
+        let right = ui.max_rect().right();
+        let mut edge = right;
+        let mut top = ui.cursor().top();
+        for (control, desired_width) in controls {
+            let width = desired_width.min(right - left).max(1.0);
+            if edge < right && edge - width < left {
+                edge = right;
+                top += row_height + ui.spacing().item_spacing.y;
+            }
+            let rect = egui::Rect::from_min_size(
+                egui::pos2(edge - width, top),
+                egui::vec2(width, row_height),
+            );
+            let response = ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(rect)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                |ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                    match control {
+                        "count" => {
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let response = ui.add(
+                                        egui::Label::new(file_count(
+                                            self.page.as_ref().map_or(0, |page| page.total),
+                                        ))
+                                        .truncate(),
+                                    );
+                                    #[cfg(test)]
+                                    ui.ctx().data_mut(|d| {
+                                        d.insert_temp(
+                                            egui::Id::unique("gallery-count-test-rect"),
+                                            response.rect,
+                                        )
+                                    });
+                                    let _ = response;
+                                },
+                            );
+                        }
+                        "sort" => {
+                            if !self.sort_enabled {
+                                ui.disable();
+                            }
+                            let old = self.sort_options;
+                            egui::ComboBox::from_id_salt("gallery-sort")
+                                .selected_text(format!("Řazení: {}", self.sort_options.0.label()))
+                                .width((width - 38.0 * scale).max(20.0))
+                                .wrap_mode(egui::TextWrapMode::Truncate)
+                                .show_ui(ui, |ui| {
+                                    for sort in crate::library::Sort::ALL {
+                                        ui.selectable_value(
+                                            &mut self.sort_options.0,
+                                            sort,
+                                            sort.label(),
+                                        );
+                                    }
+                                });
+                            if ui
+                                .button(if self.sort_options.1 { "↓" } else { "↑" })
+                                .on_hover_text(if self.sort_options.1 {
+                                    "Sestupně"
+                                } else {
+                                    "Vzestupně"
+                                })
+                                .clicked()
+                            {
+                                self.sort_options.1 = !self.sort_options.1;
+                            }
+                            if self.sort_options != old {
+                                self.sort_change = Some(self.sort_options);
+                            }
+                            #[cfg(test)]
+                            ui.ctx().data_mut(|d| {
+                                d.insert_temp(egui::Id::unique("gallery-sort-test-rect"), rect)
+                            });
+                        }
+                        "recursive" => {
+                            let response = crate::widgets::checkbox(
+                                ui,
+                                &mut self.folder_recursive,
+                                "Včetně podsložek",
+                            );
+                            #[cfg(test)]
+                            ui.ctx().data_mut(|d| {
+                                d.insert_temp(
+                                    egui::Id::unique("gallery-checkbox-test-rect"),
+                                    response.rect,
+                                )
+                            });
+                            if response.changed() {
+                                self.recursive_change = Some(self.folder_recursive);
+                            }
+                        }
+                        _ => {
+                            let response = crate::widgets::checkbox(
+                                ui,
+                                &mut self.show_names,
+                                "Zobrazovat názvy",
+                            );
+                            #[cfg(test)]
+                            ui.ctx().data_mut(|d| {
+                                d.insert_temp(
+                                    egui::Id::unique("gallery-names-test-rect"),
+                                    response.rect,
+                                )
+                            });
+                            let _ = response;
+                        }
+                    }
+                },
+            );
+            #[cfg(test)]
+            if control == "sort" {
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(
+                        egui::Id::unique("gallery-sort-test-rect"),
+                        response.response.rect,
+                    )
+                });
+            }
+            edge = rect.left() - ui.spacing().item_spacing.x;
+            let _ = response;
+        }
+        ui.advance_cursor_after_rect(egui::Rect::from_min_max(
+            egui::pos2(left, ui.min_rect().top()),
+            egui::pos2(right, top + row_height),
+        ));
+    }
+    fn grid_header(
+        &mut self,
+        ui: &mut egui::Ui,
+        cards_right: f32,
+        folder: Option<&std::path::Path>,
+    ) {
+        let gutter = ui.spacing().scroll.allocated_width();
+        let left = ui.max_rect().left() + GRID_PADDING + gutter;
+        let width = (cards_right - left).max(1.0);
+        let count_slot = ui
+            .painter()
+            .layout_no_wrap(
+                file_count(100_000_000),
+                egui::TextStyle::Body.resolve(ui.style()),
+                ui.visuals().text_color(),
+            )
+            .size()
+            .x;
+        let label_width = |text: &str| {
+            ui.painter()
+                .layout_no_wrap(
+                    text.into(),
+                    egui::TextStyle::Body.resolve(ui.style()),
+                    ui.visuals().text_color(),
+                )
+                .size()
+                .x
+                + 38.0
+        };
+        let controls = count_slot
+            + label_width("Zobrazovat názvy")
+            + if self.context == Context::Folder {
+                label_width("Včetně podsložek") + 220.0
+            } else {
+                0.0
+            }
+            + 4.0 * ui.spacing().item_spacing.x;
+        let inline = width
+            >= controls
+                + if self.context == Context::Folder {
+                    300.0
+                } else {
+                    0.0
+                };
+        let row_height =
+            (ui.text_style_height(&egui::TextStyle::Body) + 12.0).max(GRID_HEADER_HEIGHT);
+        let response = ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(egui::Rect::from_min_size(
+                    egui::pos2(left, ui.cursor().top()),
+                    egui::vec2(width, row_height),
+                ))
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+            |ui| {
+                ui.set_max_width(width);
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                if self.context == Context::Folder {
+                    let top_width = if inline {
+                        (width - controls - 12.0).max(1.0)
+                    } else {
+                        width
+                    };
+                    ui.horizontal(|ui| {
+                        let search_width =
+                            (top_width * 0.45).clamp(100.0, 220.0).min(top_width * 0.65);
+                        let path_width =
+                            (top_width - search_width - ui.spacing().item_spacing.x).max(1.0);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(path_width, row_height),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                let path = folder
+                                    .map(crate::path_display::display_path)
+                                    .unwrap_or_default();
+                                let label = ui.add_sized(
+                                    egui::vec2(path_width, row_height),
+                                    egui::Label::new(
+                                        egui::RichText::new(&path)
+                                            .color(ui.visuals().weak_text_color()),
+                                    )
+                                    .truncate()
+                                    .selectable(false),
+                                );
+                                label.on_hover_text(path);
+                            },
+                        );
+                        self.filename_search_input(ui, search_width);
+                        if inline {
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| self.header_controls(ui, count_slot),
+                            );
+                        }
+                    });
+                }
+                if !inline || self.context != Context::Folder {
+                    ui.with_layout(
+                        egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
+                        |ui| self.header_controls(ui, count_slot),
+                    );
+                }
+            },
+        );
+        #[cfg(test)]
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(
+                egui::Id::unique("gallery-header-test-rect"),
+                response.response.rect,
+            )
+        });
+        let _ = response;
+    }
+    fn reset_search_page(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.page = None;
+        self.requested = None;
+        self.selection = None;
+        self.center = true;
+        self.grid_offset = 0.0;
+        self.grid_anchor = None;
+        self.grid_rect = None;
+        self.thumb_batch.clear();
+        if let Some(worker) = &mut self.thumbnails {
+            worker.request(self.generation, vec![]);
+        }
+    }
+    fn sync_folder_search(&mut self, ctx: &egui::Context) {
+        if self.context != Context::Folder {
+            self.search_query.clear();
+        }
+        let source = match &self.source {
+            Some(Source::Paths(paths))
+                if self.expanded
+                    && self.context == Context::Folder
+                    && !self.search_query.trim().is_empty() =>
+            {
+                Some(paths.clone())
+            }
+            _ => None,
+        };
+        let key = source.as_ref().map(|paths| {
+            (
+                Arc::as_ptr(paths) as usize,
+                self.search_query.trim().to_lowercase(),
+            )
+        });
+        if key != self.search_key {
+            if let Some(worker) = &self.search_worker {
+                worker.cancel();
+            }
+            self.search_source = None;
+            self.search_token = None;
+            self.search_key = key;
+            self.reset_search_page();
+            if let Some(paths) = source {
+                let worker = self
+                    .search_worker
+                    .get_or_insert_with(|| search::Worker::new(ctx.clone()));
+                self.search_token = Some(worker.submit(paths, self.search_query.clone()));
+            }
+        }
+        if let Some((token, positions)) = self.search_worker.as_ref().and_then(search::Worker::poll)
+            && self.search_token == Some(token)
+            && let Some(Source::Paths(paths)) = &self.source
+        {
+            self.search_source = Some(Source::FolderMatches {
+                paths: paths.clone(),
+                positions,
+            });
+            self.reset_search_page();
+        }
+    }
     pub fn is_prepared(&self) -> bool {
         matches!(self.source, Some(Source::Prepared(_)))
     }
@@ -1392,7 +1883,12 @@ impl State {
         pages: u64,
         current: Option<PathBuf>,
     ) {
-        let Some(source) = self.source.clone() else {
+        let effective = if self.search_key.is_some() {
+            &self.search_source
+        } else {
+            &self.source
+        };
+        let Some(source) = effective.clone() else {
             return;
         };
         if matches!(source, Source::Playback { .. }) || self.playback_pending {
@@ -2154,6 +2650,13 @@ impl State {
     }
     pub fn set_folder_options(&mut self, root: Option<PathBuf>, recursive: bool) {
         if let Some(root) = root {
+            if self
+                .folder_root
+                .as_ref()
+                .is_some_and(|old| !crate::settings::same_folder(old, &root))
+            {
+                self.search_query.clear();
+            }
             self.folder_root = Some(root);
         }
         self.folder_recursive = recursive;
@@ -2416,6 +2919,7 @@ impl State {
         current: Option<PathBuf>,
         width: f32,
     ) {
+        self.sync_folder_search(ctx);
         // Do not initiate collection-wide privacy resolution just to warm a
         // hidden strip. An explicitly opened gallery starts verification; its
         // already-running replies may still be consumed below.
@@ -2557,6 +3061,7 @@ impl State {
                 self.grid_focus_intent = false;
             }
         }
+        self.sync_folder_search(ctx);
         self.advance_favorites_verification(ctx, policy);
         self.poll(ctx, policy);
         if self.was_expanded && !self.expanded {
@@ -2661,473 +3166,747 @@ impl State {
             });
         }
         area.show(ctx, |ui| {
-                ui.set_opacity(self.chrome_opacity);
-                if full {
-                    let alpha = self.grid_opened.map_or(1.0, |start| grid_open_alpha(start.elapsed(), reduce_motion));
-                    ui.set_opacity(alpha * self.chrome_opacity);
-                    if alpha < 0.05 { ui.disable(); }
-                    if alpha < 1.0 { ctx.request_repaint_after(std::time::Duration::from_millis(16)); }
+            ui.set_opacity(self.chrome_opacity);
+            if full {
+                let alpha = self
+                    .grid_opened
+                    .map_or(1.0, |start| grid_open_alpha(start.elapsed(), reduce_motion));
+                ui.set_opacity(alpha * self.chrome_opacity);
+                if alpha < 0.05 {
+                    ui.disable();
                 }
-                let width = bounds.width();
-                let height = if full {
-                    bounds.height().max(0.0)
+                if alpha < 1.0 {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(16));
+                }
+            }
+            let width = bounds.width();
+            let height = if full {
+                bounds.height().max(0.0)
+            } else {
+                STRIP_HEIGHT
+            };
+            egui::Frame::new()
+                .fill(if glass_panels {
+                    egui::Color32::TRANSPARENT
                 } else {
-                    STRIP_HEIGHT
-                };
-                egui::Frame::new()
-                    .fill(if glass_panels { egui::Color32::TRANSPARENT } else { egui::Color32::from_black_alpha(if full { 255 } else { 238 }) })
-                    .show(ui, |ui| {
-                        ui.set_min_size(egui::vec2(width, height));
-                        ui.set_max_size(egui::vec2(width, height));
-                        // The photo canvas stays black in either application
-                        // theme; its status text must stay readable on it.
-                        ui.visuals_mut().override_text_color=Some(egui::Color32::LIGHT_GRAY);
-                        ui.interact(
-                            egui::Rect::from_min_size(ui.min_rect().min, egui::vec2(width, height)),
-                            egui::Id::unique("gallery-background"),
-                            egui::Sense::click(),
+                    egui::Color32::from_black_alpha(if full { 255 } else { 238 })
+                })
+                .show(ui, |ui| {
+                    ui.set_min_size(egui::vec2(width, height));
+                    ui.set_max_size(egui::vec2(width, height));
+                    // The photo canvas stays black in either application
+                    // theme; its status text must stay readable on it.
+                    ui.visuals_mut().override_text_color = Some(egui::Color32::LIGHT_GRAY);
+                    ui.interact(
+                        egui::Rect::from_min_size(ui.min_rect().min, egui::vec2(width, height)),
+                        egui::Id::unique("gallery-background"),
+                        egui::Sense::click(),
+                    );
+                    if full {
+                        let cards_right = grid_cards_right(
+                            ui.max_rect().left(),
+                            ui.available_width(),
+                            self.grid_scale,
+                            ui.spacing().scroll.allocated_width(),
                         );
-                        if full {
-                        let cards_right = grid_cards_right(ui.max_rect().left(), ui.available_width(), self.grid_scale,
-                            ui.spacing().scroll.allocated_width());
-                        ui.horizontal(|ui| {
-                            ui.set_min_height(GRID_HEADER_HEIGHT);
-                            ui.add_space(GRID_PADDING);
-                            let playback = self.is_playback() && (!full || self.playback_grid);
-                            if playback {
-                                if self.playback_grid && self.grid_truncated { ui.label("Další pořadí se nepodařilo ověřit."); }
-                                if self.playback_pending {ui.label("Aktualizuji…");}
-                                if !self.playback_grid && let Some(Source::Playback {snapshot,..})=&self.source && snapshot.truncated {
-                                    ui.label("Další pořadí zatím neověřeno").on_hover_text("Náhled skončil po dosažení limitu práce; další soubory mohou být pomalé nebo nedostupné.");
-                                }
-                            }
-                            if self.favorite_pending.as_ref().is_some_and(|p| p.remaining > 0) {
-                                ui.label("Část oblíbených čeká na ověření soukromí…");
-                            }
-                            if let Some(page) = &self.page {
-                                if page.unavailable > 0 {
-                                    ui.label(format!("{} nedostupných indexů", crate::number_format::integer(page.unavailable as u64)));
-                                }
-                                {
-                                    let count_slot = ui.fonts_mut(|fonts| {
-                                        let font = egui::TextStyle::Body.resolve(ui.style());
-                                        fonts.layout_no_wrap(file_count(100_000_000), font, egui::Color32::WHITE).size().x
-                                    });
-                                    if folder_mode && cards_right - ui.min_rect().left() < count_slot + 180.0 {
-                                        ui.allocate_ui_with_layout(
-                                            egui::vec2((cards_right - ui.cursor().left()).max(0.0), GRID_HEADER_HEIGHT),
-                                            egui::Layout::top_down(egui::Align::Max),
-                                            |ui| {
-                                                let count = ui.label(file_count(page.total));
-                                                #[cfg(test)]
-                                                ctx.data_mut(|d| d.insert_temp(egui::Id::unique("gallery-count-test-rect"), count.rect));
-                                                let _ = count;
-                                                let response = crate::widgets::checkbox(ui, &mut self.folder_recursive, "Včetně podsložek");
-                                                #[cfg(test)]
-                                                ctx.data_mut(|d| d.insert_temp(egui::Id::unique("gallery-checkbox-test-rect"), response.rect));
-                                                if response.changed() { self.recursive_change = Some(self.folder_recursive); }
-                                            },
-                                        );
-                                    } else {
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        ui.add_space((ui.max_rect().right() - cards_right).max(0.0));
-                                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                                        let count_text = file_count(page.total);
-                                        // Reserve a stable slot so changing the count never moves the checkbox.
-                                        let slot_width = count_slot;
-                                        let count = ui.allocate_ui_with_layout(
-                                            egui::vec2(slot_width.min(ui.available_width()), GRID_HEADER_HEIGHT),
-                                            egui::Layout::right_to_left(egui::Align::Center),
-                                            |ui| {
-                                                ui.set_min_width(slot_width.min(ui.available_width()));
-                                                ui.label(count_text)
-                                            },
-                                        ).inner;
-                                        #[cfg(test)]
-                                        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("gallery-count-test-rect"), count.rect));
-                                        let _ = count;
-                                        if folder_mode {
-                                            ui.add_space(16.0);
-                                            let response = crate::widgets::checkbox(ui, &mut self.folder_recursive, "Včetně podsložek");
-                                            #[cfg(test)]
-                                            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("gallery-checkbox-test-rect"), response.rect));
-                                            if response.changed() {
-                                                self.recursive_change = Some(self.folder_recursive);
-                                            }
-                                        }
-                                    });
-                                    }
-                                }
-                            }
-                        });
-                        }
-                        if let Some(error) = &self.error {
-                            ui.label(error);
-                            let retry = if self.playback_grid { "Zavřít a obnovit pořadí" } else { "Zkusit znovu" };
-                            if ui.button(retry).clicked() {
-                                if self.playback_grid {
-                                    self.expanded = false;
-                                }
-                                self.requested = None;
-                                self.error = None;
-                            }
-                        }
-                        let Some(page) = &self.page else {
-                            ui.label("Načítání…");
-                            return;
-                        };
-                        let total = page.total;
-                        let padding=if full {GRID_PADDING} else {8.0};
-                        let gutter = if full { ui.spacing().scroll.allocated_width() } else { 0.0 };
-                        let padding_x = padding + gutter;
-                        let (columns, cell, step) = if full {
-                            self.grid_reference_width = original_bounds.width();
-                            grid_geometry_with_columns(ui.available_width(),
-                                grid_columns(self.grid_reference_width, self.grid_scale, gutter), gutter)
+                        self.grid_header(ui, cards_right, folder_current.as_deref());
+                        drawer_top = ui.cursor().top();
+                        self.sync_folder_search(ctx);
+                    }
+                    if let Some(error) = &self.error {
+                        ui.label(error);
+                        let retry = if self.playback_grid {
+                            "Zavřít a obnovit pořadí"
                         } else {
-                            (total.max(1), egui::vec2(112.0, 96.0), egui::vec2(122.0, 96.0))
+                            "Zkusit znovu"
                         };
-                        if full {
-                            if self.grid_anchor.is_none() && !self.center && self.grid_rect.is_some()
-                                && (self.columns != columns || (self.grid_step.y - step.y).abs() > 0.01) {
-                                let row = ((self.grid_offset - GRID_PADDING).max(0.0) / self.grid_step.y).floor() as u64;
-                                let top = GRID_PADDING + row as f32 * self.grid_step.y - self.grid_offset;
-                                self.grid_anchor = Some((row * self.columns.max(1), top));
+                        if ui.button(retry).clicked() {
+                            if self.playback_grid {
+                                self.expanded = false;
                             }
-                            self.grid_step = step;
-                            self.grid_gutter = gutter;
+                            self.requested = None;
+                            self.error = None;
                         }
-                        self.columns = columns;
-                        let rows = if full { total.div_ceil(columns) } else { 1 };
-                        let mut scroll = if full {
-                            egui::ScrollArea::vertical()
-                                .animated(!reduce_motion)
-                                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
-                                .auto_shrink([false, false])
+                    }
+                    let Some(page) = &self.page else {
+                        ui.label("Načítání…");
+                        return;
+                    };
+                    let total = page.total;
+                    let padding = if full { GRID_PADDING } else { 8.0 };
+                    let gutter = if full {
+                        ui.spacing().scroll.allocated_width()
+                    } else {
+                        0.0
+                    };
+                    let padding_x = padding + gutter;
+                    let (columns, mut cell, mut step) = if full {
+                        self.grid_reference_width = original_bounds.width();
+                        grid_geometry_with_columns(
+                            ui.available_width(),
+                            grid_columns(self.grid_reference_width, self.grid_scale, gutter),
+                            gutter,
+                        )
+                    } else {
+                        (
+                            total.max(1),
+                            egui::vec2(112.0, 96.0),
+                            egui::vec2(122.0, 96.0),
+                        )
+                    };
+                    let name_height = if full && self.show_names {
+                        ui.text_style_height(&egui::TextStyle::Body) + 10.0
+                    } else {
+                        0.0
+                    };
+                    cell.y += name_height;
+                    step.y += name_height;
+                    if full {
+                        if self.grid_anchor.is_none()
+                            && !self.center
+                            && self.grid_rect.is_some()
+                            && (self.columns != columns || (self.grid_step.y - step.y).abs() > 0.01)
+                        {
+                            let row = ((self.grid_offset - GRID_PADDING).max(0.0)
+                                / self.grid_step.y)
+                                .floor() as u64;
+                            let top =
+                                GRID_PADDING + row as f32 * self.grid_step.y - self.grid_offset;
+                            self.grid_anchor = Some((row * self.columns.max(1), top));
+                        }
+                        self.grid_step = step;
+                        self.grid_gutter = gutter;
+                    }
+                    self.columns = columns;
+                    let rows = if full { total.div_ceil(columns) } else { 1 };
+                    let mut scroll = if full {
+                        egui::ScrollArea::vertical()
+                            .animated(!reduce_motion)
+                            .scroll_bar_visibility(
+                                egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
+                            )
+                            .auto_shrink([false, false])
+                    } else {
+                        // Keep the scrollbar handle opaque, but let the photo
+                        // show through its track (80% transparent).
+                        ui.visuals_mut().extreme_bg_color = if glass_panels {
+                            egui::Color32::from_black_alpha(51)
                         } else {
-                            // Keep the scrollbar handle opaque, but let the photo
-                            // show through its track (80% transparent).
-                            ui.visuals_mut().extreme_bg_color = if glass_panels {
-                                egui::Color32::from_black_alpha(51)
-                            } else {
-                                egui::Color32::BLACK
-                            };
-                            ui.spacing_mut().scroll.floating=false;
-                            ui.spacing_mut().scroll.bar_width=10.0;
-                            ui.spacing_mut().scroll.bar_inner_margin=5.0;
-                            ui.spacing_mut().scroll.bar_outer_margin=0.0;
-                            egui::ScrollArea::horizontal()
-                                // Our strip spring resets native motion while navigating.
-                                // Derive visibility from the actual extent so those resets
-                                // cannot restart the scrollbar's entrance animation.
-                                .scroll_bar_visibility(if total as f32 * step.x + 2.0 * padding > ui.available_width() {
+                            egui::Color32::BLACK
+                        };
+                        ui.spacing_mut().scroll.floating = false;
+                        ui.spacing_mut().scroll.bar_width = 10.0;
+                        ui.spacing_mut().scroll.bar_inner_margin = 5.0;
+                        ui.spacing_mut().scroll.bar_outer_margin = 0.0;
+                        egui::ScrollArea::horizontal()
+                            // Our strip spring resets native motion while navigating.
+                            // Derive visibility from the actual extent so those resets
+                            // cannot restart the scrollbar's entrance animation.
+                            .scroll_bar_visibility(
+                                if total as f32 * step.x + 2.0 * padding > ui.available_width() {
                                     egui::scroll_area::ScrollBarVisibility::AlwaysVisible
                                 } else {
                                     egui::scroll_area::ScrollBarVisibility::AlwaysHidden
-                                })
-                        };
-                        let reveal_grid_focus = full && self.grid_anchor.is_none() && !self.center && self.focus_selection;
-                        if full {
-                            if let Some((index, y)) = self.grid_anchor.take() {
-                                reset_strip_motion(ctx, self.grid_scroll_id);
-                                scroll = scroll.vertical_scroll_offset(((index / columns) as f32 * step.y + padding - y).max(0.0));
-                                self.center = false;
-                            } else if self.center && let Some(index) = self.selection {
-                                reset_strip_motion(ctx, self.grid_scroll_id);
-                                scroll = scroll.vertical_scroll_offset(
-                                    ((index / columns) as f32 * step.y + padding - if prepared || self.playback_grid {padding} else {height / 2.0}).max(0.0),
-                                );
-                                self.center = false;
-                            }
-                        } else {
-                            let hovered = self.strip_rect.is_some_and(|rect| {
-                                ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| rect.contains(p)))
-                            });
-                            let now = std::time::Instant::now();
-                            let (left_strip, remaining) = strip_leave_recenter(
-                                &mut self.strip_hovered, &mut self.strip_leave_deadline, hovered, now,
+                                },
+                            )
+                    };
+                    let reveal_grid_focus =
+                        full && self.grid_anchor.is_none() && !self.center && self.focus_selection;
+                    if full {
+                        if let Some((index, y)) = self.grid_anchor.take() {
+                            reset_strip_motion(ctx, self.grid_scroll_id);
+                            scroll = scroll.vertical_scroll_offset(
+                                ((index / columns) as f32 * step.y + padding - y).max(0.0),
                             );
-                            if let Some(remaining) = remaining { ctx.request_repaint_after(remaining); }
-                            if hovered && ctx.input(|i| i.smooth_scroll_delta != egui::Vec2::ZERO || i.pointer.any_down()) {
-                                self.strip_target_offset = None;
-                                self.strip_velocity = 0.0;
-                            }
-                            let view_width = ui.available_width().max(0.0);
-                            if self.strip_snap {
-                                self.strip_offset = strip_target(0.0, self.selection, total, step.x,
-                                    cell.x, view_width, false, true);
-                                self.strip_target_offset = None;
-                                self.strip_velocity = 0.0;
-                                self.strip_shift = 0;
-                                self.strip_snap = false;
-                                self.center = false;
-                                reset_strip_motion(ctx, self.strip_id);
-                                scroll = scroll.horizontal_scroll_offset(self.strip_offset);
-                            }
-                            // Index changes are a change of coordinates, not movement. Rebase
-                            // both spring endpoints before asking the spring to move the strip.
-                            let rebase = self.strip_shift as f32 * step.x;
-                            self.strip_offset += rebase;
-                            if let Some(target) = &mut self.strip_target_offset { *target += rebase; }
-                            if let Some((false, origin)) = &mut self.selection_content_origin { origin.x -= rebase; }
-                            let shifted = self.strip_target_offset.unwrap_or(self.strip_offset);
-                            let reposition = self.center || left_strip || self.strip_shift != 0;
-                            self.strip_shift = 0;
-                            if reposition {
-                                self.strip_target_offset = Some(strip_target(shifted, self.selection, total, step.x,
-                                                      cell.x, view_width, hovered, true));
-                            }
-                            if let Some(target) = self.strip_target_offset {
-                                let dt = ctx.input(|i| i.stable_dt).clamp(0.0, 0.05);
-                                let (offset, velocity) = spring_step(self.strip_offset, self.strip_velocity, target, dt, reduce_motion);
-                                self.strip_velocity = velocity;
-                                let done = offset == target && velocity == 0.0;
-                                reset_strip_motion(ctx, self.strip_id);
-                                scroll = scroll.horizontal_scroll_offset(if done { target } else { offset });
-                                if done { self.strip_target_offset = None; self.strip_velocity = 0.0; } else { ctx.request_repaint_after(std::time::Duration::from_millis(16)); }
-                            } else if rebase != 0.0 {
-                                reset_strip_motion(ctx, self.strip_id);
-                                scroll = scroll.horizontal_scroll_offset(self.strip_offset);
-                            }
+                            self.center = false;
+                        } else if self.center
+                            && let Some(index) = self.selection
+                        {
+                            reset_strip_motion(ctx, self.grid_scroll_id);
+                            scroll = scroll.vertical_scroll_offset(
+                                ((index / columns) as f32 * step.y + padding
+                                    - if prepared || self.playback_grid {
+                                        padding
+                                    } else {
+                                        height / 2.0
+                                    })
+                                .max(0.0),
+                            );
                             self.center = false;
                         }
-                        self.item_focused = false;
-                        let output = scroll
-                            .id_salt(if full {
-                                "gallery-grid"
-                            } else {
-                                "gallery-strip"
+                    } else {
+                        let hovered = self.strip_rect.is_some_and(|rect| {
+                            ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| rect.contains(p)))
+                        });
+                        let now = std::time::Instant::now();
+                        let (left_strip, remaining) = strip_leave_recenter(
+                            &mut self.strip_hovered,
+                            &mut self.strip_leave_deadline,
+                            hovered,
+                            now,
+                        );
+                        if let Some(remaining) = remaining {
+                            ctx.request_repaint_after(remaining);
+                        }
+                        if hovered
+                            && ctx.input(|i| {
+                                i.smooth_scroll_delta != egui::Vec2::ZERO || i.pointer.any_down()
                             })
-                            .show_viewport(ui, |ui, vis| {
-                                let content = if full {
-                                    egui::vec2(ui.available_width(), rows as f32 * step.y + 2.0*padding)
+                        {
+                            self.strip_target_offset = None;
+                            self.strip_velocity = 0.0;
+                        }
+                        let view_width = ui.available_width().max(0.0);
+                        if self.strip_snap {
+                            self.strip_offset = strip_target(
+                                0.0,
+                                self.selection,
+                                total,
+                                step.x,
+                                cell.x,
+                                view_width,
+                                false,
+                                true,
+                            );
+                            self.strip_target_offset = None;
+                            self.strip_velocity = 0.0;
+                            self.strip_shift = 0;
+                            self.strip_snap = false;
+                            self.center = false;
+                            reset_strip_motion(ctx, self.strip_id);
+                            scroll = scroll.horizontal_scroll_offset(self.strip_offset);
+                        }
+                        // Index changes are a change of coordinates, not movement. Rebase
+                        // both spring endpoints before asking the spring to move the strip.
+                        let rebase = self.strip_shift as f32 * step.x;
+                        self.strip_offset += rebase;
+                        if let Some(target) = &mut self.strip_target_offset {
+                            *target += rebase;
+                        }
+                        if let Some((false, origin)) = &mut self.selection_content_origin {
+                            origin.x -= rebase;
+                        }
+                        let shifted = self.strip_target_offset.unwrap_or(self.strip_offset);
+                        let reposition = self.center || left_strip || self.strip_shift != 0;
+                        self.strip_shift = 0;
+                        if reposition {
+                            self.strip_target_offset = Some(strip_target(
+                                shifted,
+                                self.selection,
+                                total,
+                                step.x,
+                                cell.x,
+                                view_width,
+                                hovered,
+                                true,
+                            ));
+                        }
+                        if let Some(target) = self.strip_target_offset {
+                            let dt = ctx.input(|i| i.stable_dt).clamp(0.0, 0.05);
+                            let (offset, velocity) = spring_step(
+                                self.strip_offset,
+                                self.strip_velocity,
+                                target,
+                                dt,
+                                reduce_motion,
+                            );
+                            self.strip_velocity = velocity;
+                            let done = offset == target && velocity == 0.0;
+                            reset_strip_motion(ctx, self.strip_id);
+                            scroll =
+                                scroll.horizontal_scroll_offset(if done { target } else { offset });
+                            if done {
+                                self.strip_target_offset = None;
+                                self.strip_velocity = 0.0;
+                            } else {
+                                ctx.request_repaint_after(std::time::Duration::from_millis(16));
+                            }
+                        } else if rebase != 0.0 {
+                            reset_strip_motion(ctx, self.strip_id);
+                            scroll = scroll.horizontal_scroll_offset(self.strip_offset);
+                        }
+                        self.center = false;
+                    }
+                    self.item_focused = false;
+                    let output = scroll
+                        .id_salt(if full {
+                            "gallery-grid"
+                        } else {
+                            "gallery-strip"
+                        })
+                        .show_viewport(ui, |ui, vis| {
+                            let content = if full {
+                                egui::vec2(
+                                    ui.available_width(),
+                                    rows as f32 * step.y + 2.0 * padding,
+                                )
+                            } else {
+                                egui::vec2(total as f32 * step.x + 2.0 * padding, step.y + padding)
+                            };
+                            let (all, _) = ui.allocate_exact_size(content, egui::Sense::hover());
+                            if reveal_grid_focus && let Some(index) = self.selection {
+                                let target = egui::Rect::from_min_size(
+                                    all.min
+                                        + egui::vec2(
+                                            padding_x + (index % columns) as f32 * step.x,
+                                            padding + (index / columns) as f32 * step.y,
+                                        ),
+                                    cell,
+                                );
+                                ui.scroll_to_rect_animation(
+                                    target,
+                                    None,
+                                    egui::style::ScrollAnimation::new(
+                                        5000.0,
+                                        egui::emath::Rangef::new(0.10, 0.20),
+                                    ),
+                                );
+                            }
+                            let (first, last) = if full {
+                                (
+                                    (((vis.min.y - padding).max(0.0) / step.y).floor() as u64)
+                                        .saturating_sub(1)
+                                        * columns,
+                                    ((((vis.max.y - padding).max(0.0) / step.y).ceil() as u64 + 1)
+                                        * columns)
+                                        .min(total),
+                                )
+                            } else {
+                                (
+                                    ((vis.min.x / step.x).floor().max(0.0) as u64)
+                                        .saturating_sub(1),
+                                    (vis.max.x / step.x).ceil() as u64 + 1,
+                                )
+                            };
+                            let first = first.min(total);
+                            let last = last.min(total);
+                            let start = first / PAGE_SIZE * PAGE_SIZE;
+                            if self.playback_grid {
+                                let after = self.virtual_origin + self.grid_known_end;
+                                let missing = (first..last.min(after)).find(|index| {
+                                    !self.hidden_grid_indices.contains(index)
+                                        && !page.items.iter().any(|item| item.index == *index)
+                                });
+                                self.grid_demand = missing
+                                    .map(|index| index / PAGE_SIZE * PAGE_SIZE)
+                                    .or_else(|| {
+                                        (!self.grid_complete
+                                            && !self.grid_truncated
+                                            && last.saturating_add(PAGE_SIZE) >= after)
+                                            .then_some(after)
+                                    });
+                            }
+                            viewport = (
+                                start,
+                                last.saturating_sub(start)
+                                    .div_ceil(PAGE_SIZE)
+                                    .clamp(1, MAX_PAGES),
+                            );
+                            let mut selected_rect = None;
+                            let glow_slot = ui.painter().add(egui::Shape::Noop);
+                            let pointer = ctx.input(|i| i.pointer.hover_pos());
+                            let pointer_inside =
+                                pointer.is_some_and(|p| ui.clip_rect().contains(p));
+                            if ctx.input(|i| {
+                                i.pointer.delta() != egui::Vec2::ZERO || i.pointer.any_pressed()
+                            }) {
+                                self.glow.keyboard = false;
+                            }
+                            let mut hover_candidate = None;
+                            let mut focus_candidate = None;
+                            let mut visible_glow = Vec::new();
+                            for item in page
+                                .items
+                                .iter()
+                                .filter(|v| {
+                                    v.index >= first
+                                        && v.index < last
+                                        && !self.tombstones.contains(&v.path)
+                                })
+                                .take(MAX_VISIBLE_THUMBNAILS)
+                            {
+                                let (x, y) = if full {
+                                    (item.index % columns, item.index / columns)
                                 } else {
-                                    egui::vec2(total as f32 * step.x + 2.0*padding, step.y+padding)
+                                    (item.index, 0)
                                 };
-                                let (all, _) =
-                                    ui.allocate_exact_size(content, egui::Sense::hover());
-                                if reveal_grid_focus && let Some(index) = self.selection {
-                                    let target = egui::Rect::from_min_size(
-                                        all.min + egui::vec2(padding_x + (index % columns) as f32 * step.x,
-                                            padding + (index / columns) as f32 * step.y), cell);
-                                    ui.scroll_to_rect_animation(target, None, egui::style::ScrollAnimation::new(
-                                        5000.0, egui::emath::Rangef::new(0.10, 0.20)));
-                                }
-                                let (first, last) = if full {
-                                    (
-                                        (((vis.min.y-padding).max(0.0) / step.y).floor() as u64)
-                                            .saturating_sub(1)
-                                            * columns,
-                                        ((((vis.max.y-padding).max(0.0) / step.y).ceil() as u64 + 1) * columns)
-                                            .min(total),
-                                    )
-                                } else {
-                                    (
-                                        ((vis.min.x / step.x).floor().max(0.0) as u64)
-                                            .saturating_sub(1),
-                                        (vis.max.x / step.x).ceil() as u64 + 1,
-                                    )
-                                };
-                                let first = first.min(total);
-                                let last = last.min(total);
-                                let start = first / PAGE_SIZE * PAGE_SIZE;
-                                if self.playback_grid {
-                                    let after=self.virtual_origin+self.grid_known_end;
-                                    let missing = (first..last.min(after)).find(|index| !self.hidden_grid_indices.contains(index) && !page.items.iter().any(|item| item.index == *index));
-                                    self.grid_demand = missing.map(|index| index / PAGE_SIZE * PAGE_SIZE).or_else(|| {
-                                        (!self.grid_complete && !self.grid_truncated && last.saturating_add(PAGE_SIZE) >= after).then_some(after)
+                                let rect = egui::Rect::from_min_size(
+                                    all.min
+                                        + egui::vec2(
+                                            padding_x + x as f32 * step.x,
+                                            padding + y as f32 * step.y,
+                                        ),
+                                    cell,
+                                );
+                                #[cfg(test)]
+                                if full && x == 0 {
+                                    ctx.data_mut(|d| {
+                                        d.insert_temp(
+                                            egui::Id::unique("gallery-first-column-test-rect"),
+                                            rect,
+                                        )
                                     });
                                 }
-                                viewport = (
-                                    start,
-                                    last.saturating_sub(start)
-                                        .div_ceil(PAGE_SIZE)
-                                        .clamp(1, MAX_PAGES),
+                                #[cfg(test)]
+                                if full && x + 1 == columns.min(total.max(1)) {
+                                    ctx.data_mut(|d| {
+                                        d.insert_temp(
+                                            egui::Id::unique("gallery-last-column-test-rect"),
+                                            rect,
+                                        )
+                                    });
+                                }
+                                let response = ui.put(
+                                    rect,
+                                    egui::Button::new(format!(
+                                        "Fotografie {}",
+                                        crate::number_format::integer(item.index + 1)
+                                    ))
+                                    .frame(false),
                                 );
-                                let mut selected_rect = None;
-                                let glow_slot=ui.painter().add(egui::Shape::Noop);
-                                let pointer = ctx.input(|i| i.pointer.hover_pos());
-                                let pointer_inside = pointer.is_some_and(|p| ui.clip_rect().contains(p));
-                                if ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO || i.pointer.any_pressed()) { self.glow.keyboard = false; }
-                                let mut hover_candidate = None;
-                                let mut focus_candidate = None;
-                                let mut visible_glow = Vec::new();
-                                for item in page
+                                let name =
+                                    item.path.file_name().unwrap_or_default().to_string_lossy();
+                                let image_card = egui::Rect::from_min_max(
+                                    rect.min,
+                                    rect.max - egui::vec2(0.0, name_height),
+                                );
+                                let name_band = egui::Rect::from_min_max(
+                                    egui::pos2(rect.left(), image_card.bottom()),
+                                    rect.max,
+                                );
+                                if full
+                                    && self.focus_selection
+                                    && !self.recenter_current
+                                    && response.enabled()
+                                    && self.selection == Some(item.index)
+                                {
+                                    response.request_focus();
+                                    ctx.memory_mut(|memory| {
+                                        memory.move_focus(egui::FocusDirection::None)
+                                    });
+                                    if response.has_focus() {
+                                        self.focus_selection = false;
+                                        self.grid_focus_intent = true;
+                                        self.grid_focus_id = Some(response.id);
+                                        self.pending_focus_origin = None;
+                                        self.glow.keyboard = true;
+                                    }
+                                }
+                                if response.gained_focus() {
+                                    self.selection = Some(item.index);
+                                }
+                                if response.has_focus() {
+                                    self.grid_focus_id = Some(response.id);
+                                    self.grid_focus_intent = true;
+                                    ctx.memory_mut(|m| {
+                                        m.set_focus_lock_filter(
+                                            response.id,
+                                            egui::EventFilter {
+                                                vertical_arrows: true,
+                                                horizontal_arrows: true,
+                                                tab: true,
+                                                ..Default::default()
+                                            },
+                                        )
+                                    });
+                                }
+                                self.item_focused |= response.has_focus();
+                                card_tooltip(
+                                    &response,
+                                    &name,
+                                    (name_height > 0.0).then_some(name_band),
+                                );
+
+                                ui.painter()
+                                    .rect_filled(rect, 10.0, egui::Color32::from_gray(35));
+                                if let Some(tex) = self.textures.get(&item.path) {
+                                    let (image_rect, uv) = thumbnail_geometry(
+                                        image_card,
+                                        tex.size_vec2(),
+                                        thumbnail_fill,
+                                    );
+                                    if full {
+                                        self.visible_card_rects.push((
+                                            item.index,
+                                            image_rect,
+                                            ui.clip_rect(),
+                                        ));
+                                    }
+                                    let alpha = self
+                                        .texture_arrivals
+                                        .get(&item.path)
+                                        .map_or(1.0, |started| {
+                                            thumbnail_alpha(started.elapsed(), reduce_motion)
+                                        });
+                                    if alpha < 1.0 {
+                                        ctx.request_repaint_after(
+                                            std::time::Duration::from_millis(16),
+                                        );
+                                    }
+                                    egui::Image::new((tex.id(), image_rect.size()))
+                                        .uv(uv)
+                                        .corner_radius(10)
+                                        .tint(egui::Color32::from_white_alpha(
+                                            (alpha * 255.0) as u8,
+                                        ))
+                                        .paint_at(ui, image_rect);
+                                } else if !self.failed_thumbnails.contains(&item.path) {
+                                    let started = *self
+                                        .loading_since
+                                        .entry(item.path.clone())
+                                        .or_insert_with(std::time::Instant::now);
+                                    crate::loading_indicator::paint(
+                                        ui,
+                                        image_card.center(),
+                                        started.elapsed(),
+                                        reduce_motion,
+                                    );
+                                }
+                                if name_height > 0.0 {
+                                    let query = if self.context == Context::Folder {
+                                        self.search_query.as_str()
+                                    } else {
+                                        ""
+                                    };
+                                    let job = filename_layout(
+                                        ui,
+                                        &name,
+                                        query,
+                                        (name_band.width() - 12.0).max(0.0),
+                                    );
+                                    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+                                    ui.painter()
+                                        .with_clip_rect(name_band.intersect(ui.clip_rect()))
+                                        .galley(
+                                            egui::pos2(
+                                                name_band.left() + 6.0,
+                                                name_band.center().y - galley.size().y * 0.5,
+                                            ),
+                                            galley,
+                                            ui.visuals().weak_text_color(),
+                                        );
+                                }
+                                if item
+                                    .playback
+                                    .as_ref()
+                                    .is_some_and(|pick| pick.target.offset == 0)
+                                    || prepared && item.index == self.virtual_origin
+                                {
+                                    let label = match full {
+                                        _ if full => "Po spuštění".to_owned(),
+                                        _ => "Teď".to_owned(),
+                                    };
+                                    let badge_font = egui::FontId::proportional(
+                                        crate::theme::font_size(ctx, 13.0),
+                                    );
+                                    let label_size = ui
+                                        .painter()
+                                        .layout_no_wrap(
+                                            label.clone(),
+                                            badge_font.clone(),
+                                            egui::Color32::WHITE,
+                                        )
+                                        .size();
+                                    let badge = egui::Rect::from_min_size(
+                                        rect.left_top() + egui::vec2(4.0, 4.0),
+                                        label_size + egui::vec2(12.0, 8.0),
+                                    );
+                                    ui.painter().rect_filled(
+                                        badge,
+                                        4.0,
+                                        egui::Color32::from_black_alpha(220),
+                                    );
+                                    ui.painter().text(
+                                        badge.center(),
+                                        egui::Align2::CENTER_CENTER,
+                                        label,
+                                        badge_font,
+                                        egui::Color32::WHITE,
+                                    );
+                                }
+                                let key = GlowKey {
+                                    path: item.path.clone(),
+                                    occurrence: if self.playback_grid || prepared {
+                                        item.index as i64 - self.virtual_origin as i64
+                                    } else {
+                                        item.index as i64
+                                    },
+                                    full,
+                                };
+                                if response.hovered() && ui.clip_rect().intersects(rect) {
+                                    hover_candidate = Some((key.clone(), rect));
+                                }
+                                if self.selection == Some(item.index) {
+                                    selected_rect = Some(rect);
+                                    if !full || response.has_focus() {
+                                        focus_candidate = Some((key.clone(), rect));
+                                    }
+                                }
+                                visible_glow.push((key, rect));
+                                if response.clicked() && !self.playback_pending {
+                                    self.selection = Some(item.index);
+                                    chosen = Some(item.clone());
+                                }
+                                let pixels =
+                                    (cell.max_elem() * ctx.pixels_per_point()).ceil() as u32;
+                                batch.push((item.path.clone(), pixels.clamp(1, 512)));
+                            }
+                            // Keep a small neighborhood warm after the visible strip. The
+                            // page is already in memory; this never scans the filesystem.
+                            if !full {
+                                let pixels =
+                                    (cell.max_elem() * ctx.pixels_per_point()).ceil() as u32;
+                                let mut nearby: Vec<_> = page
                                     .items
                                     .iter()
-                                    .filter(|v| v.index >= first && v.index < last && !self.tombstones.contains(&v.path))
-                                    .take(MAX_VISIBLE_THUMBNAILS)
-                                {
-                                    let (x, y) = if full {
-                                        (item.index % columns, item.index / columns)
-                                    } else {
-                                        (item.index, 0)
-                                    };
-                                    let rect = egui::Rect::from_min_size(
-                                        all.min + egui::vec2(padding_x+x as f32 * step.x, padding+y as f32 * step.y),
-                                        cell,
-                                    );
-                                    #[cfg(test)]
-                                    if full && x == 0 {
-                                        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("gallery-first-column-test-rect"), rect));
-                                    }
-                                    #[cfg(test)]
-                                    if full && x + 1 == columns.min(total.max(1)) {
-                                        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("gallery-last-column-test-rect"), rect));
-                                    }
-                                    let response = ui.put(
-                                            rect,
-                                            egui::Button::new(format!(
-                                                "Fotografie {}",
-                                                crate::number_format::integer(item.index + 1)
-                                            ))
-                                            .frame(false),
-                                        );
-                                    show_thumbnail_tooltip(
-                                        egui::Tooltip::for_enabled(&response),
-                                        &item.path.file_name().unwrap_or_default().to_string_lossy(),
-                                    );
-                                    if full && self.focus_selection && !self.recenter_current && response.enabled() && self.selection == Some(item.index) {
-                                        response.request_focus();
-                                        ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
-                                        if response.has_focus() {
-                                            self.focus_selection = false;
-                                            self.grid_focus_intent = true;
-                                            self.grid_focus_id = Some(response.id);
-                                            self.pending_focus_origin = None;
-                                            self.glow.keyboard = true;
-                                        }
-                                    }
-                                    if response.gained_focus() {
-                                        self.selection = Some(item.index);
-                                    }
-                                    if response.has_focus() {
-                                        self.grid_focus_id = Some(response.id);
-                                        self.grid_focus_intent = true;
-                                        ctx.memory_mut(|m|m.set_focus_lock_filter(response.id,egui::EventFilter {vertical_arrows:true,horizontal_arrows:true,tab:true,..Default::default()}));
-                                    }
-                                    self.item_focused |= response.has_focus();
-                                    ui.painter().rect_filled(
-                                        rect,
-                                        10.0,
-                                        egui::Color32::from_gray(35),
-                                    );
-                                    if let Some(tex) = self.textures.get(&item.path) {
-                                        let (image_rect, uv) = thumbnail_geometry(rect, tex.size_vec2(), thumbnail_fill);
-                                        if full { self.visible_card_rects.push((item.index, image_rect, ui.clip_rect())); }
-                                        let alpha = self.texture_arrivals.get(&item.path).map_or(1.0, |started| thumbnail_alpha(started.elapsed(), reduce_motion));
-                                        if alpha < 1.0 { ctx.request_repaint_after(std::time::Duration::from_millis(16)); }
-                                        egui::Image::new((tex.id(), image_rect.size()))
-                                            .uv(uv).corner_radius(10).tint(egui::Color32::from_white_alpha((alpha * 255.0) as u8))
-                                            .paint_at(ui, image_rect);
-                                    } else if !self.failed_thumbnails.contains(&item.path) {
-                                        let started = *self.loading_since.entry(item.path.clone()).or_insert_with(std::time::Instant::now);
-                                        crate::loading_indicator::paint(ui, rect.center(), started.elapsed(), reduce_motion);
-                                    }
-                                    if item.playback.as_ref().is_some_and(|pick|pick.target.offset==0) || prepared && item.index==self.virtual_origin {
-                                        let label = match full {
-                                            _ if full => "Po spuštění".to_owned(),
-                                            _ => "Teď".to_owned(),
-                                        };
-                                        let badge_font=egui::FontId::proportional(crate::theme::font_size(ctx,13.0));
-                                        let label_size=ui.painter().layout_no_wrap(label.clone(),badge_font.clone(),egui::Color32::WHITE).size();
-                                        let badge = egui::Rect::from_min_size(rect.left_top()+egui::vec2(4.0,4.0),label_size+egui::vec2(12.0,8.0));
-                                        ui.painter().rect_filled(badge,4.0,egui::Color32::from_black_alpha(220));
-                                        ui.painter().text(
-                                            badge.center(),
-                                            egui::Align2::CENTER_CENTER,
-                                            label,
-                                            badge_font,
-                                            egui::Color32::WHITE,
-                                        );
-                                    }
-                                    let key = GlowKey { path: item.path.clone(), occurrence: if self.playback_grid || prepared { item.index as i64 - self.virtual_origin as i64 } else { item.index as i64 }, full };
-                                    if response.hovered() && ui.clip_rect().intersects(rect) { hover_candidate = Some((key.clone(), rect)); }
-                                    if self.selection == Some(item.index) {
-                                        selected_rect = Some(rect);
-                                        if !full || response.has_focus() { focus_candidate = Some((key.clone(), rect)); }
-                                    }
-                                    visible_glow.push((key, rect));
-                                    if response.clicked() && !self.playback_pending {
-                                        self.selection = Some(item.index);
-                                        chosen = Some(item.clone());
-                                    }
-                                    let pixels =
-                                        (cell.max_elem() * ctx.pixels_per_point()).ceil() as u32;
-                                    batch.push((item.path.clone(), pixels.clamp(1, 512)));
-                                }
-                                // Keep a small neighborhood warm after the visible strip. The
-                                // page is already in memory; this never scans the filesystem.
-                                if !full {
-                                    let pixels = (cell.max_elem() * ctx.pixels_per_point()).ceil() as u32;
-                                    let mut nearby: Vec<_> = page.items.iter()
-                                        .filter(|item| !self.tombstones.contains(&item.path)
+                                    .filter(|item| {
+                                        !self.tombstones.contains(&item.path)
                                             && (item.index < first || item.index >= last)
                                             && item.index >= first.saturating_sub(16)
-                                            && item.index < last.saturating_add(16))
-                                        .collect();
-                                    nearby.sort_by_key(|item| {
-                                        if item.index >= last { (item.index - last, 0) }
-                                        else { (first - item.index - 1, 1) }
-                                    });
-                                    for item in nearby {
-                                        if batch.len() >= MAX_VISIBLE_THUMBNAILS { break; }
-                                        if !batch.iter().any(|(path, _)| path == &item.path) {
-                                            batch.push((item.path.clone(), pixels.clamp(1, 512)));
-                                        }
+                                            && item.index < last.saturating_add(16)
+                                    })
+                                    .collect();
+                                nearby.sort_by_key(|item| {
+                                    if item.index >= last {
+                                        (item.index - last, 0)
+                                    } else {
+                                        (first - item.index - 1, 1)
+                                    }
+                                });
+                                for item in nearby {
+                                    if batch.len() >= MAX_VISIBLE_THUMBNAILS {
+                                        break;
+                                    }
+                                    if !batch.iter().any(|(path, _)| path == &item.path) {
+                                        batch.push((item.path.clone(), pixels.clamp(1, 512)));
                                     }
                                 }
-                                for slot in &mut self.glow.slots {
-                                    if let Some((_, rect)) = visible_glow.iter().find(|(key, _)| *key == slot.key) { slot.rect = *rect; }
+                            }
+                            for slot in &mut self.glow.slots {
+                                if let Some((_, rect)) =
+                                    visible_glow.iter().find(|(key, _)| *key == slot.key)
+                                {
+                                    slot.rect = *rect;
                                 }
-                                self.glow.slots.retain(|slot| visible_glow.iter().any(|(key, _)| *key == slot.key));
-                                let candidate = if full { glow_candidate(self.glow.keyboard, hover_candidate, focus_candidate) } else { focus_candidate };
-                                let selected_glow_key = candidate.as_ref().map(|(key, _)| key.clone());
-                                let moving_pointer = if !full || self.glow.keyboard { None } else if pointer_inside { pointer } else { None };
-                                let now = ctx.input(|i| i.time);
+                            }
+                            self.glow.slots.retain(|slot| {
+                                visible_glow.iter().any(|(key, _)| *key == slot.key)
+                            });
+                            let candidate = if full {
+                                glow_candidate(self.glow.keyboard, hover_candidate, focus_candidate)
+                            } else {
+                                focus_candidate
+                            };
+                            let selected_glow_key = candidate.as_ref().map(|(key, _)| key.clone());
+                            let moving_pointer = if !full || self.glow.keyboard {
+                                None
+                            } else if pointer_inside {
+                                pointer
+                            } else {
+                                None
+                            };
+                            let now = ctx.input(|i| i.time);
+                            let dt = ctx.input(|i| i.stable_dt).clamp(0.0, 0.05);
+                            if self
+                                .glow
+                                .advance(candidate, moving_pointer, now, dt, reduce_motion)
+                            {
+                                ctx.request_repaint_after(std::time::Duration::from_millis(16));
+                            }
+                            if let Some(target) = selected_rect {
                                 let dt = ctx.input(|i| i.stable_dt).clamp(0.0, 0.05);
-                                if self.glow.advance(candidate, moving_pointer, now, dt, reduce_motion) { ctx.request_repaint_after(std::time::Duration::from_millis(16)); }
-                                if let Some(target) = selected_rect {
-                                    let dt = ctx.input(|i| i.stable_dt).clamp(0.0, 0.05);
-                                    let old = match (self.selection_frame, self.selection_content_origin) {
-                                        (Some(frame), Some((was_full, origin))) if was_full == full =>
-                                            frame_in_content_position(frame, origin, all.min),
+                                let old =
+                                    match (self.selection_frame, self.selection_content_origin) {
+                                        (Some(frame), Some((was_full, origin)))
+                                            if was_full == full =>
+                                        {
+                                            frame_in_content_position(frame, origin, all.min)
+                                        }
                                         _ => target,
                                     };
-                                    self.selection_content_origin = Some((full, all.min));
-                                    let (min_x, vx1) = spring_step(old.min.x, self.selection_velocity[0].x, target.min.x, dt, reduce_motion);
-                                    let (min_y, vy1) = spring_step(old.min.y, self.selection_velocity[0].y, target.min.y, dt, reduce_motion);
-                                    let (max_x, vx2) = spring_step(old.max.x, self.selection_velocity[1].x, target.max.x, dt, reduce_motion);
-                                    let (max_y, vy2) = spring_step(old.max.y, self.selection_velocity[1].y, target.max.y, dt, reduce_motion);
-                                    self.selection_velocity = [egui::vec2(vx1, vy1), egui::vec2(vx2, vy2)];
-                                    let frame = egui::Rect::from_min_max(egui::pos2(min_x, min_y), egui::pos2(max_x, max_y));
-                                    if frame != target || self.selection_velocity != [egui::Vec2::ZERO; 2] { ctx.request_repaint_after(std::time::Duration::from_millis(16)); }
-                                    self.selection_frame = Some(frame);
-                                    if !full && let Some(key) = &selected_glow_key
-                                        && let Some(slot) = self.glow.slots.iter_mut().find(|slot| &slot.key == key) {
-                                        slot.rect = frame;
-                                    }
-                                    ui.painter().rect_stroke(frame, 10.0, egui::Stroke::new(1.5, egui::Color32::WHITE), egui::StrokeKind::Inside);
-                                } else { self.selection_frame = None; self.selection_content_origin = None; self.selection_velocity = [egui::Vec2::ZERO; 2]; }
-                                let shapes = self.glow.slots.iter().map(|slot| card_glow(slot.rect, slot.alpha)).collect();
-                                ui.painter().set(glow_slot, egui::Shape::Vec(shapes));
-                            });
-                        if full {
-                            // Anchor to the scroll viewport, not padding inside its
-                            // content: that padding scrolls out of view with the cards.
-                            drawer_top = output.inner_rect.top();
-                            self.grid_rect = Some(output.inner_rect);
-                            self.grid_offset = output.state.clamped_offset().y;
-                            self.grid_scroll_id = Some(output.id);
-                        } else {
-                            self.strip_offset = output.state.clamped_offset().x;
-                            self.strip_id = Some(output.id);
-                            let mut hover_rect = output.inner_rect;
-                            hover_rect.max.y = hover_rect.max.y.max(ui.min_rect().bottom());
-                            self.strip_rect = Some(hover_rect);
-                        }
-                    });
-            });
+                                self.selection_content_origin = Some((full, all.min));
+                                let (min_x, vx1) = spring_step(
+                                    old.min.x,
+                                    self.selection_velocity[0].x,
+                                    target.min.x,
+                                    dt,
+                                    reduce_motion,
+                                );
+                                let (min_y, vy1) = spring_step(
+                                    old.min.y,
+                                    self.selection_velocity[0].y,
+                                    target.min.y,
+                                    dt,
+                                    reduce_motion,
+                                );
+                                let (max_x, vx2) = spring_step(
+                                    old.max.x,
+                                    self.selection_velocity[1].x,
+                                    target.max.x,
+                                    dt,
+                                    reduce_motion,
+                                );
+                                let (max_y, vy2) = spring_step(
+                                    old.max.y,
+                                    self.selection_velocity[1].y,
+                                    target.max.y,
+                                    dt,
+                                    reduce_motion,
+                                );
+                                self.selection_velocity =
+                                    [egui::vec2(vx1, vy1), egui::vec2(vx2, vy2)];
+                                let frame = egui::Rect::from_min_max(
+                                    egui::pos2(min_x, min_y),
+                                    egui::pos2(max_x, max_y),
+                                );
+                                if frame != target
+                                    || self.selection_velocity != [egui::Vec2::ZERO; 2]
+                                {
+                                    ctx.request_repaint_after(std::time::Duration::from_millis(16));
+                                }
+                                self.selection_frame = Some(frame);
+                                if !full
+                                    && let Some(key) = &selected_glow_key
+                                    && let Some(slot) =
+                                        self.glow.slots.iter_mut().find(|slot| &slot.key == key)
+                                {
+                                    slot.rect = frame;
+                                }
+                                ui.painter().rect_stroke(
+                                    frame,
+                                    10.0,
+                                    egui::Stroke::new(1.5, egui::Color32::WHITE),
+                                    egui::StrokeKind::Inside,
+                                );
+                            } else {
+                                self.selection_frame = None;
+                                self.selection_content_origin = None;
+                                self.selection_velocity = [egui::Vec2::ZERO; 2];
+                            }
+                            let shapes = self
+                                .glow
+                                .slots
+                                .iter()
+                                .map(|slot| card_glow(slot.rect, slot.alpha))
+                                .collect();
+                            ui.painter().set(glow_slot, egui::Shape::Vec(shapes));
+                        });
+                    if full {
+                        // Anchor to the scroll viewport, not padding inside its
+                        // content: that padding scrolls out of view with the cards.
+                        drawer_top = output.inner_rect.top();
+                        self.grid_rect = Some(output.inner_rect);
+                        self.grid_offset = output.state.clamped_offset().y;
+                        self.grid_scroll_id = Some(output.id);
+                    } else {
+                        self.strip_offset = output.state.clamped_offset().x;
+                        self.strip_id = Some(output.id);
+                        let mut hover_rect = output.inner_rect;
+                        hover_rect.max.y = hover_rect.max.y.max(ui.min_rect().bottom());
+                        self.strip_rect = Some(hover_rect);
+                    }
+                });
+        });
         if full
             && folder_mode
             && let Some(tree) = &mut self.folder_tree
@@ -6917,3 +7696,6 @@ mod tests {
         assert!(state.textures.is_empty());
     }
 }
+
+#[cfg(test)]
+mod feature_tests;
