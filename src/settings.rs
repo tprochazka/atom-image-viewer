@@ -93,6 +93,7 @@ pub struct Settings {
     pub animate_opening: bool,
     pub transition_style: crate::motion::TransitionStyle,
     pub transition_ms: u32,
+    /// Legacy storage key: disables UI animation, independently of photo transitions.
     pub reduce_motion: bool,
     pub thumbnail_fill: bool,
     pub fit_between_panels: bool,

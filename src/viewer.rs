@@ -215,6 +215,16 @@ impl ImageTransition {
         self.elapsed
     }
 
+    fn sample(&self, duration_ms: u32) -> motion::MotionSample {
+        motion::sample(
+            self.style,
+            motion::elapsed_progress(self.elapsed(), u64::from(duration_ms.clamp(100, 1000))),
+            self.direction,
+            self.opening,
+            false,
+        )
+    }
+
     fn advance(&mut self, frame: u64, now: Instant, visible: bool) {
         if !visible {
             self.last_visible_at = None;
@@ -852,11 +862,10 @@ impl Viewer {
             transition.advance(frame, now, visible);
         }
         if let Some(transition) = &self.transition {
-            if self.config.reduce_motion
-                || motion::elapsed_progress(
-                    transition.elapsed(),
-                    u64::from(self.config.transition_ms.clamp(100, 1000)),
-                ) >= 1.0
+            if motion::elapsed_progress(
+                transition.elapsed(),
+                u64::from(self.config.transition_ms.clamp(100, 1000)),
+            ) >= 1.0
             {
                 self.finish_transition();
             } else {
@@ -1394,18 +1403,7 @@ impl Viewer {
         let sample = self.motion_workload.map(|w| w.sample).unwrap_or_else(|| {
             self.transition
                 .as_ref()
-                .map(|t| {
-                    motion::sample(
-                        t.style,
-                        motion::elapsed_progress(
-                            t.elapsed(),
-                            u64::from(self.config.transition_ms.clamp(100, 1000)),
-                        ),
-                        t.direction,
-                        t.opening,
-                        self.config.reduce_motion,
-                    )
-                })
+                .map(|t| t.sample(self.config.transition_ms))
                 .unwrap_or_else(|| motion::sample(TransitionStyle::None, 1.0, 1, false, true))
         });
         if self.motion_workload.is_some_and(|w| w.two_layers) {
@@ -1533,18 +1531,7 @@ impl Viewer {
         let sample = self
             .transition
             .as_ref()
-            .map(|t| {
-                motion::sample(
-                    t.style,
-                    motion::elapsed_progress(
-                        t.elapsed(),
-                        u64::from(self.config.transition_ms.clamp(100, 1000)),
-                    ),
-                    t.direction,
-                    t.opening,
-                    self.config.reduce_motion,
-                )
-            })
+            .map(|t| t.sample(self.config.transition_ms))
             .unwrap_or_else(|| motion::sample(TransitionStyle::None, 1.0, 1, false, true));
         if let Some(previous) = self
             .transition
@@ -3558,8 +3545,7 @@ impl Viewer {
                         None
                     };
                     let opening = previous.is_none();
-                    let animate = !self.config.reduce_motion
-                        && changed
+                    let animate = changed
                         && if opening {
                             self.config.animate_opening
                         } else {
@@ -5463,7 +5449,7 @@ mod tests {
     fn opening_clock_waits_for_visible_frames_and_caps_stalls() {
         let (temp, mut viewer, commands, ready) = quality_fixture();
         viewer.config.animate_opening = true;
-        viewer.config.reduce_motion = false;
+        viewer.config.reduce_motion = true;
         viewer.config.transition_ms = 100;
         viewer.request(temp.path().join("first.jpg"), vec![]);
         let media::Command::Load(request) = commands.try_recv().unwrap() else {
@@ -5523,21 +5509,63 @@ mod tests {
     }
 
     #[test]
-    fn reduced_motion_finishes_pending_opening_immediately() {
+    fn photo_transitions_run_with_ui_motion_disabled() {
+        for style in [TransitionStyle::CrossFade, TransitionStyle::FadeZoom] {
+            let (temp, mut viewer, commands, ready) = quality_fixture();
+            viewer.config.reduce_motion = true;
+            viewer
+                .ctx
+                .all_styles_mut(|style| style.animation_time = 0.0);
+            viewer.config.transition_style = style;
+            viewer.config.transition_ms = 200;
+            set_fixture_photo(&mut viewer, temp.path().join("old.jpg"));
+            viewer.request(temp.path().join("new.jpg"), vec![]);
+            let media::Command::Load(request) = commands.try_recv().unwrap() else {
+                panic!("expected load")
+            };
+            ready
+                .send(media::Ready {
+                    id: request.id,
+                    path: request.path,
+                    photo: Ok(fixture_photo(false)),
+                })
+                .unwrap();
+            viewer.drain();
+            let frame = viewer.ctx.cumulative_frame_nr();
+            let now = Instant::now();
+            viewer.tick_transition(frame + 1, now, true);
+            viewer.tick_transition(frame + 2, now + Duration::from_millis(32), true);
+            let transition = viewer
+                .transition
+                .as_ref()
+                .expect("photo transition must continue");
+            assert!(!transition.opening && transition.previous.is_some());
+            assert_eq!(transition.elapsed(), Duration::from_millis(32));
+            let sample = transition.sample(viewer.config.transition_ms);
+            assert!(sample.new_alpha > 0.0 && sample.new_alpha < 1.0);
+            assert!(sample.old_alpha > 0.0 && sample.old_alpha < 1.0);
+            if style == TransitionStyle::FadeZoom {
+                assert!(sample.new_scale < 1.0);
+            }
+        }
+    }
+
+    #[test]
+    fn disabled_ui_animation_finishes_feedback_immediately() {
         let (_, mut viewer, _, _) = quality_fixture();
-        viewer.transition = Some(ImageTransition {
-            elapsed: Duration::ZERO,
-            queued_frame: 0,
-            last_frame: None,
-            last_visible_at: None,
-            style: TransitionStyle::None,
-            opening: true,
-            direction: 1,
-            previous: None,
-        });
         viewer.config.reduce_motion = true;
-        viewer.tick_transition(0, Instant::now(), false);
-        assert!(viewer.transition.is_none());
+        viewer.feedback = Some(Feedback {
+            kind: motion::FeedbackKind::FavoriteAdded,
+            started: Instant::now(),
+            frame: None,
+            backdrop: None,
+        });
+        let ctx = viewer.ctx.clone();
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            viewer.paint_feedback(ui, ui.max_rect())
+        });
+        output.textures_delta.clear();
+        assert!(viewer.feedback.is_none());
     }
 
     #[test]

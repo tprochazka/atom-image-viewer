@@ -1539,52 +1539,63 @@ impl Viewer {
         if category == 1 {
             Self::settings_card(ui, |ui| {
                 ui.heading("Animace");
-                let mut motion_changed = settings_checkbox(
+                let mut photo_settings_changed = settings_checkbox(
                     ui,
                     &mut self.config.animate_opening,
                     "Úvodní zobrazení z černé s jemným přiblížením",
                 )
                 .changed();
-                motion_changed |= settings_checkbox(
-                    ui,
-                    &mut self.config.reduce_motion,
-                    "Omezit pohyb — vypnout animace",
-                )
-                .changed();
-                ui.add_enabled_ui(!self.config.reduce_motion, |ui| {
-                    ui.label("Při přepínání fotografií:");
-                    let old = self.config.transition_style;
-                    let transition = crate::menu_navigation::combo(
-                        ui,
-                        "transition-style",
-                        egui::ComboBox::from_id_salt("transition-style")
-                            .width(ui.available_width())
-                            .selected_text(old.label()),
-                        |ui, menu| {
-                            for style in TransitionStyle::ALL {
-                                menu.item(ui.selectable_value(
-                                    &mut self.config.transition_style,
-                                    style,
-                                    style.label(),
-                                ));
-                            }
-                        },
-                    );
-                    panel_focus_item(ui, &transition.response, false);
-                    motion_changed |= old != self.config.transition_style;
-                    self.config.transition_ms = self.config.transition_ms.clamp(100, 1000);
-                    let mut duration = self.config.transition_ms as f64;
-                    if settings_slider(ui, "Délka přechodu", &mut duration, 100.0..=1000.0, "ms", 0)
-                    {
-                        self.config.transition_ms = duration.round() as u32;
-                        motion_changed = true;
-                    }
-                });
-                if motion_changed {
-                    self.finish_transition();
+                let mut ui_animations = !self.config.reduce_motion;
+                let ui_motion = settings_checkbox(ui, &mut ui_animations, "Animace rozhraní");
+                let ui_motion_changed = ui_motion.changed();
+                if ui_motion_changed {
+                    self.config.reduce_motion = !ui_animations;
                     self.feedback = None;
                     self.delete_capture = None;
                     self.restore_feedback_path = None;
+                }
+                ui.label("Při přepínání fotografií:");
+                let old = self.config.transition_style;
+                let transition = crate::menu_navigation::combo(
+                    ui,
+                    "transition-style",
+                    egui::ComboBox::from_id_salt("transition-style")
+                        .width(ui.available_width())
+                        .selected_text(old.label()),
+                    |ui, menu| {
+                        for style in TransitionStyle::ALL {
+                            menu.item(ui.selectable_value(
+                                &mut self.config.transition_style,
+                                style,
+                                style.label(),
+                            ));
+                        }
+                    },
+                );
+                #[cfg(test)]
+                ui.ctx().data_mut(|data| {
+                    data.insert_temp(
+                        egui::Id::unique("motion-controls-test"),
+                        (
+                            ui_motion.rect,
+                            transition.response.enabled(),
+                            ui.is_enabled(),
+                            ui_animations,
+                        ),
+                    )
+                });
+                panel_focus_item(ui, &transition.response, false);
+                photo_settings_changed |= old != self.config.transition_style;
+                self.config.transition_ms = self.config.transition_ms.clamp(100, 1000);
+                let mut duration = self.config.transition_ms as f64;
+                if settings_slider(ui, "Délka přechodu", &mut duration, 100.0..=1000.0, "ms", 0) {
+                    self.config.transition_ms = duration.round() as u32;
+                    photo_settings_changed = true;
+                }
+                if photo_settings_changed {
+                    self.finish_transition();
+                }
+                if photo_settings_changed || ui_motion_changed {
                     self.save();
                 }
             });
@@ -2698,6 +2709,67 @@ fn source_direction_button(ui: &mut egui::Ui, descending: bool) -> egui::Respons
 #[cfg(test)]
 mod panel_geometry_tests {
     use super::*;
+
+    #[test]
+    fn photo_transition_controls_remain_enabled_when_ui_animations_are_off() {
+        let temp = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let config = Settings {
+            reduce_motion: true,
+            ..Settings::default()
+        };
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
+        let media = media::Worker::start(policy.clone());
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            String::new(),
+            None,
+            false,
+            config,
+            policy,
+            media,
+            temp.path().join("settings.json"),
+        );
+        let mut output = ctx.run_ui(Default::default(), |ui| app.settings_panel_body(ui, 1));
+        output.textures_delta.clear();
+        let (checkbox, combo_enabled, slider_enabled, checked) = ctx
+            .data(|data| {
+                data.get_temp::<(egui::Rect, bool, bool, bool)>(egui::Id::unique(
+                    "motion-controls-test",
+                ))
+            })
+            .unwrap();
+        assert!(combo_enabled && slider_enabled);
+        assert!(app.config.reduce_motion);
+        assert!(!checked);
+        for pressed in [true, false] {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events: vec![
+                        egui::Event::PointerMoved(checkbox.center()),
+                        egui::Event::PointerButton {
+                            pos: checkbox.center(),
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |ui| app.settings_panel_body(ui, 1),
+            );
+            output.textures_delta.clear();
+        }
+        assert!(
+            !app.config.reduce_motion,
+            "positive checkbox enables UI animations"
+        );
+        let stored: Settings =
+            serde_json::from_slice(&std::fs::read(temp.path().join("settings.json")).unwrap())
+                .unwrap();
+        assert!(!stored.reduce_motion);
+    }
 
     #[test]
     fn slideshow_source_menu_keyboard_navigation_does_not_activate_on_focus() {
