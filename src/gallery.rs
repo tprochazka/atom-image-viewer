@@ -15,13 +15,23 @@ const TEXTURE_BUDGET: usize = 96 * 1024 * 1024;
 const CACHE_ADAPTER_ID: &str = "thumbnail-cache-adapter";
 
 fn grid_columns(width: f32, scale: f32, scrollbar: f32) -> u64 {
-    (((width - 2.0 * GRID_PADDING - scrollbar).max(0.0) / (165.0 * scale)).floor() as u64)
+    (((((width - 2.0 * (GRID_PADDING + scrollbar)).max(0.0) + 10.0) / (155.0 * scale + 10.0))
+        + 0.0001)
+        .floor() as u64)
         .clamp(1, 128)
 }
 
-fn grid_cards_right(left: f32, width: f32, scale: f32, scrollbar: f32) -> f32 {
+fn grid_geometry(width: f32, scale: f32, scrollbar: f32) -> (u64, egui::Vec2, egui::Vec2) {
     let columns = grid_columns(width, scale, scrollbar);
-    left + GRID_PADDING + (columns - 1) as f32 * 165.0 * scale + 155.0 * scale
+    let usable = (width - 2.0 * (GRID_PADDING + scrollbar)).max(0.0);
+    let card_width = ((usable - (columns - 1) as f32 * 10.0) / columns as f32).max(0.0);
+    let cell = egui::vec2(card_width, card_width * 140.0 / 155.0);
+    (columns, cell, cell + egui::vec2(10.0, 10.0))
+}
+
+fn grid_cards_right(left: f32, width: f32, scale: f32, scrollbar: f32) -> f32 {
+    let (columns, cell, step) = grid_geometry(width, scale, scrollbar);
+    left + GRID_PADDING + scrollbar + (columns - 1) as f32 * step.x + cell.x
 }
 
 fn file_count(count: u64) -> String {
@@ -598,6 +608,9 @@ pub struct State {
     center: bool,
     columns: u64,
     grid_scale: f32,
+    grid_step: egui::Vec2,
+    grid_gutter: f32,
+    grid_wheel_remainder: f32,
     grid_rect: Option<egui::Rect>,
     grid_offset: f32,
     grid_scroll_id: Option<egui::Id>,
@@ -823,6 +836,9 @@ impl Default for State {
             center: false,
             columns: 1,
             grid_scale: 1.0,
+            grid_step: egui::vec2(165.0, 150.0),
+            grid_gutter: 0.0,
+            grid_wheel_remainder: 0.0,
             grid_rect: None,
             grid_offset: 0.0,
             grid_scroll_id: None,
@@ -966,7 +982,18 @@ impl State {
                 .filter(matching)
                 .min_by_key(|item| item.index.abs_diff(reference))
             {
-                self.strip_shift += current as i64 - old.index as i64;
+                let shift = current as i64 - old.index as i64;
+                self.strip_shift += shift;
+                for slot in &mut self.glow.slots {
+                    if !slot.key.full {
+                        slot.key.occurrence = slot.key.occurrence.saturating_add(shift);
+                    }
+                }
+                if let Some(key) = &mut self.glow.candidate
+                    && !key.full
+                {
+                    key.occurrence = key.occurrence.saturating_add(shift);
+                }
                 matched = true;
             }
         }
@@ -1523,17 +1550,43 @@ impl State {
         }
     }
     pub fn zoom_grid(&mut self, factor: f32) {
-        if !self.expanded || !factor.is_finite() || factor <= 0.0 {
+        if !self.expanded || !factor.is_finite() || factor <= 0.0 || factor == 1.0 {
             return;
         }
-        let scale = (self.grid_scale * factor).clamp(0.9, 3.0);
-        if (scale - self.grid_scale).abs() > f32::EPSILON {
-            self.grid_scale = scale;
-            if self.grid_anchor.is_none() {
+        let Some(rect) = self.grid_rect else {
+            return;
+        };
+        let count = grid_columns(
+            rect.width() + self.grid_gutter,
+            self.grid_scale,
+            self.grid_gutter,
+        );
+        let usable = (rect.width() - 2.0 * GRID_PADDING - self.grid_gutter).max(0.0);
+        // Keep thumbnail sizes within the former zoom range, apart from the
+        // unavoidable single-column case in a very narrow viewport.
+        let maximum = (((usable + 10.0) / (155.0 * 0.9 + 10.0)).floor() as u64)
+            .clamp(1, 128)
+            .max(count);
+        let minimum = (((usable + 10.0) / (155.0 * 3.0 + 10.0)).ceil() as u64).clamp(1, count);
+        let target = if factor > 1.0 {
+            count.saturating_sub(1).max(minimum)
+        } else {
+            (count + 1).min(maximum)
+        };
+        if target == count {
+            return;
+        }
+        self.grid_scale = ((usable - (target - 1) as f32 * 10.0) / target as f32 / 155.0).max(0.01);
+        if self.grid_anchor.is_none()
+            && let Some(index) = self.selection
+        {
+            let y = GRID_PADDING + (index / self.columns.max(1)) as f32 * self.grid_step.y
+                - self.grid_offset;
+            if y + self.grid_step.y >= 0.0 && y <= rect.height() {
+                self.grid_anchor = Some((index, y));
+            } else {
                 self.center = true;
             }
-        } else {
-            self.grid_anchor = None;
         }
     }
     #[cfg(test)]
@@ -1576,20 +1629,31 @@ impl State {
             }
             delta
         });
-        if delta != 0.0 {
+        self.grid_wheel_remainder += delta;
+        let steps = (self.grid_wheel_remainder / 0.18)
+            .trunc()
+            .clamp(-128.0, 128.0) as i32;
+        if steps != 0 {
+            self.grid_wheel_remainder -= steps as f32 * 0.18;
             if let Some(pointer) = ctx.input(|i| i.pointer.hover_pos()) {
-                let step = egui::vec2(165.0, 150.0) * self.grid_scale;
-                let col = ((pointer.x - rect.left()).max(0.0) / step.x).floor() as u64;
-                let row =
-                    ((pointer.y - rect.top() + self.grid_offset).max(0.0) / step.y).floor() as u64;
+                let step = self.grid_step;
+                let col = ((pointer.x - rect.left() - GRID_PADDING - self.grid_gutter).max(0.0)
+                    / step.x)
+                    .floor() as u64;
+                let row = ((pointer.y - rect.top() + self.grid_offset - GRID_PADDING).max(0.0)
+                    / step.y)
+                    .floor() as u64;
                 let index = row
                     .saturating_mul(self.columns)
                     .saturating_add(col.min(self.columns.saturating_sub(1)));
                 if self.page.as_ref().is_some_and(|p| index < p.total) {
-                    self.grid_anchor = Some((index, pointer.y - rect.top()));
+                    let top = GRID_PADDING + row as f32 * step.y - self.grid_offset;
+                    self.grid_anchor = Some((index, top));
                 }
             }
-            self.zoom_grid(delta.clamp(-2.0, 2.0).exp());
+            for _ in 0..steps.unsigned_abs() {
+                self.zoom_grid(if steps > 0 { 1.2 } else { 1.0 / 1.2 });
+            }
         }
     }
     pub fn key(&mut self, ctx: &egui::Context) -> Option<Item> {
@@ -1756,6 +1820,9 @@ impl State {
         tree.open = opening;
         self.tree_focus_pending = opening;
         self.expanded = true;
+        if !opening {
+            self.request_grid_focus();
+        }
     }
     pub fn set_folder_options(&mut self, root: Option<PathBuf>, recursive: bool) {
         if let Some(root) = root {
@@ -1773,7 +1840,7 @@ impl State {
         if !(self.is_prepared() || self.playback_grid) || self.page.is_none() {
             return;
         }
-        let step = 150.0 * self.grid_scale;
+        let step = self.grid_step.y;
         let approaching_top = self.grid_offset < step * 2.0
             && self.grid_rect.is_some_and(|r| {
                 ctx.input(|i| {
@@ -2322,22 +2389,24 @@ impl State {
                         };
                         let total = page.total;
                         let padding=if full {GRID_PADDING} else {8.0};
-                        let columns = if full {
-                            grid_columns(ui.available_width(), self.grid_scale, ui.spacing().scroll.allocated_width())
+                        let gutter = if full { ui.spacing().scroll.allocated_width() } else { 0.0 };
+                        let padding_x = padding + gutter;
+                        let (columns, cell, step) = if full {
+                            grid_geometry(ui.available_width(), self.grid_scale, gutter)
                         } else {
-                            total.max(1)
+                            (total.max(1), egui::vec2(112.0, 96.0), egui::vec2(122.0, 96.0))
                         };
+                        if full {
+                            if self.grid_anchor.is_none() && !self.center && self.grid_rect.is_some()
+                                && (self.columns != columns || (self.grid_step.y - step.y).abs() > 0.01) {
+                                let row = ((self.grid_offset - GRID_PADDING).max(0.0) / self.grid_step.y).floor() as u64;
+                                let top = GRID_PADDING + row as f32 * self.grid_step.y - self.grid_offset;
+                                self.grid_anchor = Some((row * self.columns.max(1), top));
+                            }
+                            self.grid_step = step;
+                            self.grid_gutter = gutter;
+                        }
                         self.columns = columns;
-                        let cell = if full {
-                            egui::vec2(155.0, 140.0) * self.grid_scale
-                        } else {
-                            egui::vec2(112.0, 96.0)
-                        };
-                        let step = if full {
-                            egui::vec2(165.0, 150.0) * self.grid_scale
-                        } else {
-                            egui::vec2(122.0, 96.0)
-                        };
                         let rows = if full { total.div_ceil(columns) } else { 1 };
                         let mut scroll = if full {
                             egui::ScrollArea::vertical()
@@ -2361,7 +2430,7 @@ impl State {
                         if full {
                             if let Some((index, y)) = self.grid_anchor.take() {
                                 reset_strip_motion(ctx, self.grid_scroll_id);
-                                scroll = scroll.vertical_scroll_offset(((index / columns) as f32 * step.y - y).max(0.0));
+                                scroll = scroll.vertical_scroll_offset(((index / columns) as f32 * step.y + padding - y).max(0.0));
                                 self.center = false;
                             } else if self.center && let Some(index) = self.selection {
                                 reset_strip_motion(ctx, self.grid_scroll_id);
@@ -2503,9 +2572,13 @@ impl State {
                                         (item.index, 0)
                                     };
                                     let rect = egui::Rect::from_min_size(
-                                        all.min + egui::vec2(padding+x as f32 * step.x, padding+y as f32 * step.y),
+                                        all.min + egui::vec2(padding_x+x as f32 * step.x, padding+y as f32 * step.y),
                                         cell,
                                     );
+                                    #[cfg(test)]
+                                    if full && x == 0 {
+                                        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("gallery-first-column-test-rect"), rect));
+                                    }
                                     #[cfg(test)]
                                     if full && x + 1 == columns.min(total.max(1)) {
                                         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("gallery-last-column-test-rect"), rect));
@@ -2575,7 +2648,7 @@ impl State {
                                     if response.hovered() && ui.clip_rect().intersects(rect) { hover_candidate = Some((key.clone(), rect)); }
                                     if self.selection == Some(item.index) {
                                         selected_rect = Some(rect);
-                                        if response.has_focus() { focus_candidate = Some((key.clone(), rect)); }
+                                        if !full || response.has_focus() { focus_candidate = Some((key.clone(), rect)); }
                                     }
                                     visible_glow.push((key, rect));
                                     if response.clicked() && !self.playback_pending {
@@ -2611,16 +2684,12 @@ impl State {
                                     if let Some((_, rect)) = visible_glow.iter().find(|(key, _)| *key == slot.key) { slot.rect = *rect; }
                                 }
                                 self.glow.slots.retain(|slot| visible_glow.iter().any(|(key, _)| *key == slot.key));
-                                let candidate = glow_candidate(self.glow.keyboard, hover_candidate, focus_candidate);
-                                let moving_pointer = if self.glow.keyboard { None } else if pointer_inside { pointer } else { None };
+                                let candidate = if full { glow_candidate(self.glow.keyboard, hover_candidate, focus_candidate) } else { focus_candidate };
+                                let selected_glow_key = candidate.as_ref().map(|(key, _)| key.clone());
+                                let moving_pointer = if !full || self.glow.keyboard { None } else if pointer_inside { pointer } else { None };
                                 let now = ctx.input(|i| i.time);
                                 let dt = ctx.input(|i| i.stable_dt).clamp(0.0, 0.05);
                                 if self.glow.advance(candidate, moving_pointer, now, dt, reduce_motion) { ctx.request_repaint_after(std::time::Duration::from_millis(16)); }
-                                let mut shapes = Vec::new();
-                                for slot in &self.glow.slots {
-                                    shapes.push(card_glow(slot.rect, slot.alpha));
-                                }
-                                ui.painter().set(glow_slot, egui::Shape::Vec(shapes));
                                 if let Some(target) = selected_rect {
                                     let dt = ctx.input(|i| i.stable_dt).clamp(0.0, 0.05);
                                     let old = match (self.selection_frame, self.selection_content_origin) {
@@ -2637,8 +2706,14 @@ impl State {
                                     let frame = egui::Rect::from_min_max(egui::pos2(min_x, min_y), egui::pos2(max_x, max_y));
                                     if frame != target || self.selection_velocity != [egui::Vec2::ZERO; 2] { ctx.request_repaint_after(std::time::Duration::from_millis(16)); }
                                     self.selection_frame = Some(frame);
+                                    if !full && let Some(key) = &selected_glow_key
+                                        && let Some(slot) = self.glow.slots.iter_mut().find(|slot| &slot.key == key) {
+                                        slot.rect = frame;
+                                    }
                                     ui.painter().rect_stroke(frame, 10.0, egui::Stroke::new(1.5, egui::Color32::WHITE), egui::StrokeKind::Inside);
                                 } else { self.selection_frame = None; self.selection_content_origin = None; self.selection_velocity = [egui::Vec2::ZERO; 2]; }
+                                let shapes = self.glow.slots.iter().map(|slot| card_glow(slot.rect, slot.alpha)).collect();
+                                ui.painter().set(glow_slot, egui::Shape::Vec(shapes));
                             });
                         if full {
                             self.grid_rect = Some(output.inner_rect);
@@ -3301,12 +3376,14 @@ mod tests {
             )),
             ..Default::default()
         };
+        let initial = grid_columns(800.0, state.grid_scale, 0.0);
         state.zoom_grid(100.0);
-        assert_eq!(state.grid_scale, 3.0);
+        assert_eq!(grid_columns(800.0, state.grid_scale, 0.0), initial - 1);
         state.zoom_grid(0.001);
-        assert_eq!(state.grid_scale, 0.9);
+        assert_eq!(grid_columns(800.0, state.grid_scale, 0.0), initial);
+        let scale = state.grid_scale;
         state.invalidate();
-        assert_eq!(state.grid_scale, 0.9);
+        assert_eq!(state.grid_scale, scale);
         let wheel = || egui::Event::MouseWheel {
             unit: egui::MouseWheelUnit::Line,
             delta: egui::vec2(0.0, 1.0),
@@ -3333,7 +3410,7 @@ mod tests {
             });
         });
         out.textures_delta.clear();
-        assert_eq!(state.grid_scale, 0.9);
+        assert_eq!(state.grid_scale, scale);
         assert_eq!(remaining, 1);
         let mut out = ctx.run_ui(input(egui::pos2(50.0, 150.0)), |ui| {
             state.grid_wheel(ui.ctx());
@@ -3346,9 +3423,162 @@ mod tests {
             assert_eq!(ui.input(|i| i.smooth_scroll_delta), egui::Vec2::ZERO);
         });
         out.textures_delta.clear();
-        assert!(state.grid_scale > 0.9);
+        assert_eq!(grid_columns(800.0, state.grid_scale, 0.0), initial - 1);
         assert_eq!(remaining, 0);
         assert_eq!(ctx.zoom_factor(), 1.0, "grid wheel must not zoom the UI");
+    }
+
+    #[test]
+    fn trackpad_zoom_accumulates_small_movements_and_cancels_reverse() {
+        let ctx = egui::Context::default();
+        let mut state = State {
+            expanded: true,
+            grid_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 500.0),
+            )),
+            ..Default::default()
+        };
+        let initial = grid_columns(800.0, state.grid_scale, 0.0);
+        let wheel = |state: &mut State, delta: f32| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    events: vec![
+                        egui::Event::PointerMoved(egui::pos2(100.0, 100.0)),
+                        egui::Event::MouseWheel {
+                            unit: egui::MouseWheelUnit::Point,
+                            delta: egui::vec2(0.0, delta),
+                            modifiers: egui::Modifiers::CTRL,
+                            phase: egui::TouchPhase::Move,
+                            source: egui::MouseWheelSource::Unknown,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |ui| state.grid_wheel(ui.ctx()),
+            );
+            out.textures_delta.clear();
+        };
+        wheel(&mut state, 40.0);
+        wheel(&mut state, -20.0);
+        wheel(&mut state, 40.0);
+        assert_eq!(grid_columns(800.0, state.grid_scale, 0.0), initial);
+        wheel(&mut state, 31.0);
+        assert_eq!(grid_columns(800.0, state.grid_scale, 0.0), initial - 1);
+        assert!(state.grid_wheel_remainder.abs() < 0.01);
+    }
+
+    #[test]
+    fn reaching_zoom_limit_keeps_pending_anchor() {
+        let mut state = State {
+            expanded: true,
+            columns: 2,
+            grid_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(350.0, 500.0),
+            )),
+            grid_anchor: Some((3, 72.0)),
+            ..Default::default()
+        };
+        state.zoom_grid(1.2);
+        assert_eq!(grid_columns(350.0, state.grid_scale, 0.0), 1);
+        state.zoom_grid(1.2);
+        assert_eq!(state.grid_anchor, Some((3, 72.0)));
+    }
+
+    #[test]
+    fn grid_geometry_fills_width_and_zoom_changes_one_column_across_dpi() {
+        for dpi in [1.0, 1.25, 1.75, 2.0] {
+            for physical_width in [400.0, 1200.0, 3840.0] {
+                let width = physical_width / dpi;
+                let gutter = 15.0;
+                let (columns, cell, step) = grid_geometry(width, 1.0, gutter);
+                let left = GRID_PADDING + gutter;
+                let right = left + (columns - 1) as f32 * step.x + cell.x;
+                assert!((left - (width - right)).abs() < 0.01);
+                assert!((cell.y / cell.x - 140.0 / 155.0).abs() < 0.0001);
+                let mut state = State {
+                    expanded: true,
+                    grid_scale: 1.0,
+                    columns,
+                    grid_gutter: gutter,
+                    grid_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width - gutter, 600.0),
+                    )),
+                    ..Default::default()
+                };
+                if columns > 1 {
+                    state.zoom_grid(1.2);
+                    assert_eq!(grid_columns(width, state.grid_scale, gutter), columns - 1);
+                    state.zoom_grid(1.0 / 1.2);
+                    assert_eq!(grid_columns(width, state.grid_scale, gutter), columns);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wheel_zoom_keeps_pointed_card_at_same_vertical_position() {
+        let ctx = egui::Context::default();
+        let policy = Arc::new(unlocked());
+        let mut state = State::visual_fixture(&ctx, policy.clone(), PathBuf::from("fixture"));
+        state.folder_tree.as_mut().unwrap().open = false;
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 400.0));
+        let run = |state: &mut State, events| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    state.show(ui.ctx(), &policy, None, true, false, bounds, false);
+                },
+            );
+            out.textures_delta.clear();
+        };
+        for _ in 0..3 {
+            run(&mut state, vec![]);
+        }
+        state.grid_anchor = Some((8, 30.0));
+        state.center = false;
+        run(&mut state, vec![]);
+        let viewport = state.grid_rect.unwrap();
+        let pointer = viewport.min
+            + egui::vec2(
+                state.grid_gutter + GRID_PADDING + state.grid_step.x * 1.2,
+                80.0,
+            );
+        let row = ((pointer.y - viewport.top() + state.grid_offset - GRID_PADDING).max(0.0)
+            / state.grid_step.y)
+            .floor() as u64;
+        let col = ((pointer.x - viewport.left() - GRID_PADDING - state.grid_gutter).max(0.0)
+            / state.grid_step.x)
+            .floor() as u64;
+        let index = row * state.columns + col;
+        let before = GRID_PADDING + row as f32 * state.grid_step.y - state.grid_offset;
+        let previous_columns = state.columns;
+        run(
+            &mut state,
+            vec![
+                egui::Event::PointerMoved(pointer),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: egui::vec2(0.0, 1.0),
+                    modifiers: egui::Modifiers::CTRL,
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                },
+            ],
+        );
+        assert_eq!(state.columns, previous_columns - 1);
+        let after =
+            GRID_PADDING + (index / state.columns) as f32 * state.grid_step.y - state.grid_offset;
+        assert!(
+            (before - after).abs() < 1.0,
+            "card moved {before} -> {after}"
+        );
     }
 
     #[test]
@@ -4478,20 +4708,13 @@ mod tests {
     fn tab_cycles_regions_without_changing_selected_photo() {
         let root = tempfile::tempdir().unwrap();
         let folder = root.path().canonicalize().unwrap();
-        let paths = Arc::new(
-            (0..4)
-                .map(|i| folder.join(format!("{i}.jpg")))
-                .collect::<Vec<_>>(),
-        );
         let ctx = egui::Context::default();
         let policy = Arc::new(unlocked());
-        let mut state = State {
-            context: Context::Folder,
-            expanded: true,
-            ..Default::default()
-        };
-        state.set_folder_options(Some(folder), false);
-        state.set_source(Source::Paths(paths.clone()));
+        // Region traversal is independent of the asynchronous page worker;
+        // keep a populated page so CPU scheduling cannot determine whether
+        // the selected thumbnail exists when the focus assertion runs.
+        let mut state = State::visual_fixture(&ctx, policy.clone(), folder);
+        state.folder_tree.as_mut().unwrap().open = false;
         state.selection = Some(2);
         state.focus_selection = true;
         let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1024.0, 768.0));
@@ -4604,6 +4827,106 @@ mod tests {
         frame(&mut state, Some(false));
         assert!(state.has_item_focus(), "toolbar Tab enters grid");
         assert_eq!(state.selection, Some(2));
+        frame(&mut state, Some(false));
+        assert!(state.has_tree_focus(&ctx));
+        state.toggle_folder_tree(&ctx, &policy);
+        assert!(!state.has_open_folder_tree());
+        frame(&mut state, None);
+        assert!(
+            state.has_item_focus(),
+            "closing the tree restores grid focus"
+        );
+        assert_eq!(state.selection, Some(2));
+    }
+
+    #[test]
+    fn filmstrip_selected_glow_fades_and_tracks_frame_through_rebase() {
+        use crate::slideshow::{PlaybackPreview, PreviewPhoto};
+        for width in [500.0, 1024.0] {
+            let ctx = egui::Context::default();
+            let policy = Arc::new(unlocked());
+            let mut state = State::default();
+            let snapshot = |current: u64| {
+                Arc::new(PlaybackPreview {
+                    photos: (0..81)
+                        .map(|index| PreviewPhoto {
+                            root: PathBuf::from("root"),
+                            path: PathBuf::from(format!("{}.jpg", current + index - 40)),
+                            position: current + index - 40,
+                            offset: index as i32 - 40,
+                        })
+                        .collect(),
+                    current_index: 40,
+                    truncated: false,
+                })
+            };
+            let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 768.0));
+            let mut time = 0.0;
+            let mut frame = |state: &mut State| {
+                time += 0.05;
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(bounds),
+                        time: Some(time),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        state.show(ui.ctx(), &policy, None, false, false, bounds, false);
+                    },
+                );
+                output.textures_delta.clear();
+            };
+            state.replace_playback(snapshot(100), 1);
+            for _ in 0..30 {
+                frame(&mut state);
+            }
+            let old = state
+                .glow
+                .slots
+                .iter()
+                .find(|slot| slot.key.path == std::path::Path::new("100.jpg"))
+                .unwrap();
+            assert!(old.alpha > 0.99);
+            assert_eq!(Some(old.rect), state.selection_frame);
+            state.replace_playback(snapshot(101), 2);
+            let mut saw_crossfade = false;
+            let mut saw_fade_out = false;
+            for _ in 0..30 {
+                frame(&mut state);
+                if let Some(old) = state
+                    .glow
+                    .slots
+                    .iter()
+                    .find(|slot| slot.key.path == std::path::Path::new("100.jpg"))
+                {
+                    saw_fade_out |= old.alpha > 0.0 && old.alpha < 1.0;
+                }
+                if let Some(new) = state
+                    .glow
+                    .slots
+                    .iter()
+                    .find(|slot| slot.key.path == std::path::Path::new("101.jpg"))
+                {
+                    assert_eq!(Some(new.rect), state.selection_frame);
+                    saw_crossfade |= new.alpha < 1.0;
+                }
+            }
+            let new = state
+                .glow
+                .slots
+                .iter()
+                .find(|slot| slot.key.path == std::path::Path::new("101.jpg"))
+                .unwrap();
+            assert!(saw_crossfade && saw_fade_out && new.alpha > 0.99);
+            assert!(
+                !state
+                    .glow
+                    .slots
+                    .iter()
+                    .any(|slot| slot.key.path == std::path::Path::new("100.jpg"))
+            );
+            assert_eq!(Some(new.rect), state.selection_frame);
+        }
     }
 
     #[test]
@@ -5330,10 +5653,11 @@ mod tests {
         assert_eq!(file_count(1), "1 soubor");
         assert_eq!(file_count(4), "4 soubory");
         assert_eq!(file_count(13), "13 souborů");
-        for (width, scale, total) in [
-            (800.0, 1.0, 13),
-            (1280.0, 1.25, 131432),
-            (3840.0, 1.0, 131432),
+        for (left, width, scale, total) in [
+            (0.0, 320.0, 1.0, 13),
+            (300.0, 800.0, 1.0, 13),
+            (0.0, 1280.0, 1.25, 131432),
+            (0.0, 3840.0, 1.0, 131432),
         ] {
             let ctx = egui::Context::default();
             let policy = Arc::new(unlocked());
@@ -5341,11 +5665,11 @@ mod tests {
             state.folder_tree.as_mut().unwrap().open = false;
             state.grid_scale = scale;
             state.page.as_mut().unwrap().total = total;
-            let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 700.0));
+            let bounds = egui::Rect::from_min_size(egui::pos2(left, 0.0), egui::vec2(width, 700.0));
             for _ in 0..3 {
                 let mut output = ctx.run_ui(
                     egui::RawInput {
-                        screen_rect: Some(bounds),
+                        screen_rect: Some(egui::Rect::from_min_max(egui::Pos2::ZERO, bounds.max)),
                         ..Default::default()
                     },
                     |ui| {
@@ -5354,11 +5678,13 @@ mod tests {
                 );
                 output.textures_delta.clear();
             }
-            let (header, card) = ctx.data(|d| {
+            let (header, card, first) = ctx.data(|d| {
                 (
                     d.get_temp::<egui::Rect>(egui::Id::unique("gallery-count-test-rect"))
                         .unwrap(),
                     d.get_temp::<egui::Rect>(egui::Id::unique("gallery-last-column-test-rect"))
+                        .unwrap(),
+                    d.get_temp::<egui::Rect>(egui::Id::unique("gallery-first-column-test-rect"))
                         .unwrap(),
                 )
             });
@@ -5367,6 +5693,10 @@ mod tests {
                 "width {width}: header {header:?}, card {card:?}"
             );
             assert!(header.bottom() <= state.grid_rect.unwrap().top());
+            assert!(
+                ((first.left() - bounds.left()) - (bounds.right() - card.right())).abs() <= 1.0,
+                "width {width}: asymmetric card margins: {first:?} {card:?}"
+            );
         }
     }
 
