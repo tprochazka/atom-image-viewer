@@ -2742,9 +2742,8 @@ impl Viewer {
     }
     fn merge_source_progress(&mut self, progress: Vec<SourceProgress>) {
         for row in progress {
-            if !self.allowed(&row.root) {
-                continue;
-            }
+            // Retain the worker reply; display policy is evaluated by the card.
+            // A cold/evicted UI proof must not permanently discard progress.
             if let Some(existing) = self
                 .source_progress
                 .iter_mut()
@@ -8256,118 +8255,120 @@ mod tests {
     }
     #[test]
     fn recursive_folder_navigation_keeps_strip_source_and_neighbour_distance() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("photos");
-        let mut paths = Vec::new();
-        for n in 0..60 {
-            let folder = root.join(if n % 2 == 0 { "A" } else { "B" });
-            std::fs::create_dir_all(&folder).unwrap();
-            let path = folder.join(format!("{n:03}.png"));
-            image::RgbImage::from_pixel(12, 8, image::Rgb([40, 120, 200]))
-                .save(&path)
-                .unwrap();
-            paths.push(path.canonicalize().unwrap());
-        }
-        let ctx = egui::Context::default();
-        let settings = Settings {
-            folder_recursive: true,
-            auto_reveal_panels: false,
-            animate_opening: false,
-            transition_style: TransitionStyle::None,
-            ..Default::default()
-        };
-        let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
-        let media = media::Worker::new(ctx.clone(), policy.clone());
-        let mut app = Viewer::new_in_context(
-            ctx.clone(),
-            0,
-            String::new(),
-            None,
-            false,
-            settings,
-            policy,
-            media,
-            temp.path().join("profile/settings.json"),
-        );
-        app.overlay = true;
-        app.open_active_folder(root.canonicalize().unwrap(), None);
-        let mut native = eframe::Frame::_new_kittest();
-        let mut render = |app: &mut Viewer| {
-            let mut out = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1024.0, 768.0),
-                    )),
-                    ..Default::default()
-                },
-                |ui| eframe::App::ui(app, ui, &mut native),
+        for overlay in [true, false] {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().join("photos");
+            let mut paths = Vec::new();
+            for n in 0..60 {
+                let folder = root.join(if n % 2 == 0 { "A" } else { "B" });
+                std::fs::create_dir_all(&folder).unwrap();
+                let path = folder.join(format!("{n:03}.png"));
+                image::RgbImage::from_pixel(12, 8, image::Rgb([40, 120, 200]))
+                    .save(&path)
+                    .unwrap();
+                paths.push(path.canonicalize().unwrap());
+            }
+            let ctx = egui::Context::default();
+            let settings = Settings {
+                folder_recursive: true,
+                auto_reveal_panels: false,
+                animate_opening: false,
+                transition_style: TransitionStyle::None,
+                ..Default::default()
+            };
+            let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
+            let media = media::Worker::new(ctx.clone(), policy.clone());
+            let mut app = Viewer::new_in_context(
+                ctx.clone(),
+                0,
+                String::new(),
+                None,
+                false,
+                settings,
+                policy,
+                media,
+                temp.path().join("profile/settings.json"),
             );
-            out.textures_delta.clear();
-        };
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while (app.busy || app.photo_in_flight || app.gallery.source.is_none())
-            && Instant::now() < deadline
-        {
-            render(&mut app);
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        app.gallery_expand();
-        while !app.gallery.test_grid_page_ready() && Instant::now() < deadline {
-            render(&mut app);
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        for _ in 0..4 {
-            render(&mut app);
-        }
-        app.gallery_select(crate::gallery::Item {
-            index: 30,
-            path: paths[30].clone(),
-            root: None,
-            source_position: 30,
-            playback: None,
-        });
-        while (app.path.as_ref() != Some(&paths[30]) || app.photo_in_flight || app.busy)
-            && Instant::now() < deadline
-        {
-            render(&mut app);
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        for _ in 0..8 {
-            render(&mut app);
-        }
-        assert_eq!(app.gallery.selection, Some(30));
-        let generation = app.gallery.generation;
-        let before = app.gallery.test_strip_offset();
-        assert!(
-            before > 2000.0,
-            "strip should start at selected card, got {before}"
-        );
-        app.command(Command::Step(1));
-        while (app.path.as_ref() != Some(&paths[31]) || app.photo_in_flight || app.busy)
-            && Instant::now() < deadline
-        {
-            render(&mut app);
-            std::thread::sleep(Duration::from_millis(5));
-            assert_eq!(
-                app.gallery.generation, generation,
-                "descendant folder is still the same recursive source"
-            );
+            app.overlay = overlay;
+            app.open_active_folder(root.clone(), None);
+            let mut native = eframe::Frame::_new_kittest();
+            let mut render = |app: &mut Viewer| {
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1024.0, 768.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| eframe::App::ui(app, ui, &mut native),
+                );
+                out.textures_delta.clear();
+            };
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while (app.busy || app.photo_in_flight || app.gallery.source.is_none())
+                && Instant::now() < deadline
+            {
+                render(&mut app);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            app.gallery_expand();
+            while !app.gallery.test_grid_page_ready() && Instant::now() < deadline {
+                render(&mut app);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            for _ in 0..4 {
+                render(&mut app);
+            }
+            app.gallery_select(crate::gallery::Item {
+                index: 30,
+                path: paths[30].clone(),
+                root: None,
+                source_position: 30,
+                playback: None,
+            });
+            while (app.path.as_ref() != Some(&paths[30]) || app.photo_in_flight || app.busy)
+                && Instant::now() < deadline
+            {
+                render(&mut app);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            for _ in 0..8 {
+                render(&mut app);
+            }
+            assert_eq!(app.gallery.selection, Some(30));
+            let generation = app.gallery.generation;
+            let before = app.gallery.test_strip_offset();
             assert!(
-                (app.gallery.test_strip_offset() - before).abs() <= 124.0,
-                "one neighbour must not traverse the list: before={before}, after={}, selection={:?}, total={:?}",
-                app.gallery.test_strip_offset(),
-                app.gallery.selection,
-                app.view.as_ref().map(|v| v.total)
+                before > 2000.0,
+                "strip should start at selected card, got {before}"
             );
+            app.command(Command::Step(1));
+            while (app.path.as_ref() != Some(&paths[31]) || app.photo_in_flight || app.busy)
+                && Instant::now() < deadline
+            {
+                render(&mut app);
+                std::thread::sleep(Duration::from_millis(5));
+                assert_eq!(
+                    app.gallery.generation, generation,
+                    "descendant folder is still the same recursive source"
+                );
+                assert!(
+                    (app.gallery.test_strip_offset() - before).abs() <= 124.0,
+                    "one neighbour must not traverse the list: before={before}, after={}, selection={:?}, total={:?}",
+                    app.gallery.test_strip_offset(),
+                    app.gallery.selection,
+                    app.view.as_ref().map(|v| v.total)
+                );
+            }
+            assert_eq!(app.path.as_ref(), Some(&paths[31]));
+            for _ in 0..10 {
+                render(&mut app);
+                assert_eq!(app.gallery.generation, generation);
+                assert!((app.gallery.test_strip_offset() - before).abs() <= 124.0);
+            }
+            assert_eq!(app.gallery.selection, Some(31));
         }
-        assert_eq!(app.path.as_ref(), Some(&paths[31]));
-        for _ in 0..10 {
-            render(&mut app);
-            assert_eq!(app.gallery.generation, generation);
-            assert!((app.gallery.test_strip_offset() - before).abs() <= 124.0);
-        }
-        assert_eq!(app.gallery.selection, Some(31));
     }
 
     #[test]

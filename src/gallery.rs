@@ -683,6 +683,7 @@ pub struct State {
     strip_shift: i64,
     strip_snap: bool,
     detail_selection: Option<u64>,
+    last_strip_frame: Option<u64>,
 }
 #[cfg(test)]
 impl State {
@@ -922,6 +923,7 @@ impl Default for State {
             strip_shift: 0,
             strip_snap: true,
             detail_selection: None,
+            last_strip_frame: None,
         }
     }
 }
@@ -1011,6 +1013,7 @@ impl State {
         self.strip_shift = 0;
         self.strip_snap = true;
         self.detail_selection = None;
+        self.last_strip_frame = None;
         self.playback_pending = false;
         self.hold_playback_prefixes = false;
         self.playback_grid = false;
@@ -2422,6 +2425,16 @@ impl State {
                 .is_ok_and(|p| p.unlocked || p.folders.is_empty())
         {
             return;
+        }
+        if !self.expanded {
+            let frame = ctx.cumulative_frame_nr();
+            if self
+                .last_strip_frame
+                .is_none_or(|last| frame > last.saturating_add(1))
+            {
+                self.strip_snap = true;
+            }
+            self.last_strip_frame = Some(frame);
         }
         self.advance_favorites_verification(ctx, policy);
         self.poll(ctx, policy);
