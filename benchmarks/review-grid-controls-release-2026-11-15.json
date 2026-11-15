@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-15T21:27:01.038565+00:00",
+  "status": "deployed",
+  "sha256": "edb04af93fe9fd811213defcd9f33bc432e8713b94a31bb181a9fd81170223d8",
+  "exe_bytes": 18122752,
+  "deployment": {
+    "build_package_installed_match": true,
+    "start_menu_verified": true,
+    "icon_groups": 2,
+    "source_metadata": {
+      "version": "0.1.0",
+      "commit": "f1567e72d3cab7ff598ab780aee3e9078d4c3aa6",
+      "source_sha256": "edb04af93fe9fd811213defcd9f33bc432e8713b94a31bb181a9fd81170223d8",
+      "app_id": "ATomSoft.ATomImageViewer",
+      "prog_id": "ATomSoft.ATomImageViewer.Image",
+      "executable_name": "ATomImageViewer.exe",
+      "performance_status": "unmeasured"
+    },
+    "settings": "Viewer closed normally; settings preserved. No forced termination."
+  },
+  "changes": [
+    "Separate auto-reveal zones: dock first, filmstrip lower; dock fades out over strip. H keeps both pinned; focused controls and menus stay usable.",
+    "Keep recursive filmstrip source and coordinates across descendant navigation; snap first/reappearing strip before fade.",
+    "Persist grid thumbnail size; optional single-line filenames, live full-folder filename filtering and match highlights; shared sort and folder path header.",
+    "UI animations enabled by positive default checkbox independently of opening/photo transitions; aligned secondary settings descriptions.",
+    "Small controls use translucent tint without CPU blur; Settings/Info/Slideshow keep local GPU backdrop blur.",
+    "Whole-project review fixes: worker authorization proofs, bounded drive-isolated dispatch, thumbnail admission retry, async settings writer, file operation final checks and completion bookkeeping."
+  ],
+  "automated_pipeline": {
+    "status": "pass",
+    "rust_passed": 447,
+    "rust_ignored": 25,
+    "python_passed": 27,
+    "checks": [
+      "rustfmt",
+      "strict Clippy",
+      "Rust all targets",
+      "offline PowerShell/Python tools"
+    ]
+  },
+  "visual_checks": {
+    "offscreen_gpu": "36 gallery/detail morph frames and six filename/search grid layouts; selected outputs visually inspected. Nine product scenes plus two window layouts refreshed.",
+    "native_gui": "Not performed; no desktop control used.",
+    "physical_input_and_frame_pacing": "Not measured."
+  },
+  "dependency_review": "dependency-review-2026-11-15.json",
+  "performance": {
+    "status": "unmeasured",
+    "baseline": ".local/performance-reference/2026-11-15-transparent-chrome",
+    "note": "No quiet paired benchmark. Functional and offscreen renders are not startup or smoothness measurements."
+  },
+  "remaining_limits": [
+    "Recursive folder scans materialize the source list even though visible grid access is paged.",
+    "A blocked OS NAS call cannot be arbitrarily interrupted. Final short filesystem commit may hold authorization lock; preparation and external COM invocation do not."
+  ],
+  "previous_release": "gallery-reveal-chrome-release-2026-11-15.json"
+}
