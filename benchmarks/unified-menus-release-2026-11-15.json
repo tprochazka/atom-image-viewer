@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-15T04:23:26.818404+00:00",
+  "status": "deployed",
+  "sha256": "9727d30d2553c55fda17893f7f18da19e914da8b749d44b75b1320f2050b33b2",
+  "exe_bytes": 17871360,
+  "source_commit": "16ba2249731a1d7d638d6c9bafec8bdae383a9a4",
+  "deployment": {
+    "build_package_installed_match": true,
+    "start_menu_verified": true,
+    "settings": "Normal close only; settings preserved; no force termination."
+  },
+  "automated_pipeline": {
+    "status": "pass",
+    "rust_passed": 384,
+    "rust_ignored": 23,
+    "python_passed": 27,
+    "checks": [
+      "rustfmt",
+      "strict Clippy",
+      "Rust all targets",
+      "offline PowerShell/Python tools"
+    ]
+  },
+  "scope": [
+    "Main overflow menu",
+    "Open with",
+    "Photo sort",
+    "Slideshow source actions",
+    "Slideshow source order",
+    "Renderer preference",
+    "Transition style",
+    "Crop aspect ratio",
+    "Controls hint context menu"
+  ],
+  "behavior": {
+    "enter_space": "Open, focus first enabled item after interactive layout; separate confirmation activates once.",
+    "up_down": "Focus enabled items in visual order without activation, scrolling focused item into view.",
+    "escape": "Close and restore anchor; never close the underlying panel or viewer.",
+    "left_right": "Close and move focus to adjacent control without activation; header wraps explicitly, other owners use spatial navigation.",
+    "asynchronous_items": "Pending first-item focus waits for application entries without consuming the opening key as activation.",
+    "panel_space": "An actually focused panel control owns Space before global slideshow playback."
+  },
+  "sidebar_alignment": {
+    "change": "Anchor folder drawer to ScrollArea inner_rect.top, not scrolled content padding.",
+    "original_red_test": "drawer 111 must align with visible grid edge 101",
+    "red_log": ".local/sidebar-grid-top-red.log",
+    "green_log": ".local/sidebar-grid-top-green.log",
+    "regression_scope": "Ready grid, loading-to-ready transition and scrolled grid; fixed upper viewport edge."
+  },
+  "thumbnail_tooltips": {
+    "change": "Filename only, no empty source line; centered below card with edge correction / above-card fallback, uniform 8 DIP padding, max three rows with a single ellipsis character.",
+    "regression_scope": "Nine actual egui layouts: one-row, two-row and truncated three-row names, each at left, center and right; bounds, centering, equal margins, row count, elision and final ellipsis verified.",
+    "layout_work": "Text layout only when tooltip opens."
+  },
+  "grid_keyboard_reveal": {
+    "change": "Native scroll_to_rect_animation replaces direct focus-selection offset jumps; initial centering and geometric anchors remain immediate.",
+    "points_per_second": 5000,
+    "duration_seconds": [
+      0.1,
+      0.2
+    ],
+    "reduced_motion": "Immediate reveal.",
+    "original_red_test": "first frame must not jump: 10 from 189.35484",
+    "red_log": ".local/grid-keyboard-scroll-red.log",
+    "green_log": ".local/grid-keyboard-scroll-green.log",
+    "regression_scope": "Actual ArrowRight after a scrolled viewport; controlled egui frame times verify intermediate movement, prompt finish, focus and immediate reduced-motion behavior. Not a physical smoothness benchmark."
+  },
+  "regression_checks": {
+    "shared_actions_and_combos": "Real egui key events, delayed data, disabled item skipped, value unchanged on arrow navigation, Space confirms, Escape and both horizontal exits.",
+    "actual_open_with": "Actual menu renderer with fixture handler entries; waits for entries, navigates rows and exits with Escape and horizontal arrows. No external applications invoked.",
+    "actual_slideshow_card": "Actual panel and source menu; Enter/Space open, Up/Down focus, Escape retains panel, horizontal exits, Remove only after explicit confirmation.",
+    "main_menu_regression": "Existing keyboard and mouse-open / Escape regression tests retained and passed.",
+    "product_gpu_screenshots": 9,
+    "extra_window_title_renders": 2,
+    "capture_scope": "Offscreen rendering; not native GUI observation.",
+    "native_keyboard_observation": "not performed",
+    "performance": "unmeasured"
+  },
+  "performance": {
+    "status": "unmeasured",
+    "baseline": ".local/performance-reference/2026-11-15-all-menus"
+  },
+  "release_gate_history": {
+    "first_attempt": "blocked by preview_order_starts_with_exact_weighted_round_robin: a correct foreground preview prefix contained 2 of 4 items after its 20 ms wall budget.",
+    "first_attempt_log": ".local/unified-menus-deployment.log",
+    "correction": "Test only: use existing bounded worker budget for exact full-sequence assertions and assert not truncated. Production scheduler and foreground wall budget unchanged.",
+    "final_attempt": "pass"
+  },
+  "previous_release": "gallery-focus-release-2026-11-15.json"
+}

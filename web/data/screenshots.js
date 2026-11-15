@@ -25,13 +25,13 @@ window.ATOM_SCREENSHOTS = [
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "8353bd119504ac58b60a370cfa0e0ff9548e0fc8",
-      "rustSourceSha256AtProcessing": "832110fe4b9609c178fbde0321caa64580ce9d347fef9c2d3a7aeeea7b867827",
-      "rawManifestMtimeUtc": "2026-11-15T03:28:16.011911+00:00",
+      "gitHeadAtProcessing": "16ba2249731a1d7d638d6c9bafec8bdae383a9a4",
+      "rustSourceSha256AtProcessing": "7aed69eb6cf8319b7e583eb307fa8f3dc727b035ea35d8b0ffd241910062c1a8",
+      "rawManifestMtimeUtc": "2026-11-15T04:21:43.573662+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "8353bd119504ac58b60a370cfa0e0ff9548e0fc8",
-      "rustSourceSha256AtCapture": "832110fe4b9609c178fbde0321caa64580ce9d347fef9c2d3a7aeeea7b867827",
+      "gitHeadAtCapture": "16ba2249731a1d7d638d6c9bafec8bdae383a9a4",
+      "rustSourceSha256AtCapture": "7aed69eb6cf8319b7e583eb307fa8f3dc727b035ea35d8b0ffd241910062c1a8",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -1734,11 +1734,11 @@ window.ATOM_SCREENSHOTS = [
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T03:28:16.439912+00:00",
+      "capturedAtUtc": "2026-11-15T04:21:43.899189+00:00",
       "rawManifestSha256": "cd7d1f416841c3e2335917694b55fcb6004e89e4f07e18a0cd65e8d08cad5cd7",
       "rawCaptureSha256": {
         "photo-strip.png": "6d57191ac60aea03379a23b15404eb97f57957238a49526073cf4408329d827a",
-        "folder-grid.png": "4a556eaad9112f57ab4f9161a2b6a38f8539b1d54b3aef2905bb0587beb13cad",
+        "folder-grid.png": "aa86f56576c9538228e171bc40c5b63c8f92b188a4304f07230e83fa95c508ac",
         "favorites-grid.png": "52a751cf58f43ba413867545627cfbaf9cbab9e68a43c98723e857a60ab8c4ee",
         "slideshow-mix.png": "94ed6fba5a4ef09ac887bc58a6fbb970355b9c3d72323fc58cf4fca483a9be8a",
         "crop.png": "a426a05769bfeb6a0bc8c14d7a305a7fa4a06c0dada6934564a40808079e4b17",
@@ -1753,8 +1753,8 @@ window.ATOM_SCREENSHOTS = [
     "id": "folder-grid",
     "src": "assets/screenshots/folder-grid.webp",
     "thumbnail": "assets/screenshots/folder-grid-thumb.webp",
-    "sha256": "7ad9e8a9ab9c6de3a93d7be10d9338ec06a077dfb4919e6eb21c22f6a20c54e6",
-    "thumbnailSha256": "57d9d98261764fa3ff4352b7a0a2241df2e571bdd00296945e42242cb0969976",
+    "sha256": "1fbf39597a096e0d994349ea399a1edca55ab8e8eea1175750a3920c332af32a",
+    "thumbnailSha256": "9b0b37442054c17ad01801ec55e085d6b9833b8577add6ab618b60424322b8fc",
     "category": "organize",
     "title": {
       "cs": "Složky a galerie",
@@ -1775,13 +1775,13 @@ window.ATOM_SCREENSHOTS = [
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "8353bd119504ac58b60a370cfa0e0ff9548e0fc8",
-      "rustSourceSha256AtProcessing": "832110fe4b9609c178fbde0321caa64580ce9d347fef9c2d3a7aeeea7b867827",
-      "rawManifestMtimeUtc": "2026-11-15T03:28:16.011911+00:00",
+      "gitHeadAtProcessing": "16ba2249731a1d7d638d6c9bafec8bdae383a9a4",
+      "rustSourceSha256AtProcessing": "7aed69eb6cf8319b7e583eb307fa8f3dc727b035ea35d8b0ffd241910062c1a8",
+      "rawManifestMtimeUtc": "2026-11-15T04:21:43.573662+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "8353bd119504ac58b60a370cfa0e0ff9548e0fc8",
-      "rustSourceSha256AtCapture": "832110fe4b9609c178fbde0321caa64580ce9d347fef9c2d3a7aeeea7b867827",
+      "gitHeadAtCapture": "16ba2249731a1d7d638d6c9bafec8bdae383a9a4",
+      "rustSourceSha256AtCapture": "7aed69eb6cf8319b7e583eb307fa8f3dc727b035ea35d8b0ffd241910062c1a8",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -3484,11 +3484,11 @@ window.ATOM_SCREENSHOTS = [
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T03:28:16.439912+00:00",
+      "capturedAtUtc": "2026-11-15T04:21:43.899189+00:00",
       "rawManifestSha256": "cd7d1f416841c3e2335917694b55fcb6004e89e4f07e18a0cd65e8d08cad5cd7",
       "rawCaptureSha256": {
         "photo-strip.png": "6d57191ac60aea03379a23b15404eb97f57957238a49526073cf4408329d827a",
-        "folder-grid.png": "4a556eaad9112f57ab4f9161a2b6a38f8539b1d54b3aef2905bb0587beb13cad",
+        "folder-grid.png": "aa86f56576c9538228e171bc40c5b63c8f92b188a4304f07230e83fa95c508ac",
         "favorites-grid.png": "52a751cf58f43ba413867545627cfbaf9cbab9e68a43c98723e857a60ab8c4ee",
         "slideshow-mix.png": "94ed6fba5a4ef09ac887bc58a6fbb970355b9c3d72323fc58cf4fca483a9be8a",
         "crop.png": "a426a05769bfeb6a0bc8c14d7a305a7fa4a06c0dada6934564a40808079e4b17",
@@ -3525,13 +3525,13 @@ window.ATOM_SCREENSHOTS = [
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "8353bd119504ac58b60a370cfa0e0ff9548e0fc8",
-      "rustSourceSha256AtProcessing": "832110fe4b9609c178fbde0321caa64580ce9d347fef9c2d3a7aeeea7b867827",
-      "rawManifestMtimeUtc": "2026-11-15T03:28:16.011911+00:00",
+      "gitHeadAtProcessing": "16ba2249731a1d7d638d6c9bafec8bdae383a9a4",
+      "rustSourceSha256AtProcessing": "7aed69eb6cf8319b7e583eb307fa8f3dc727b035ea35d8b0ffd241910062c1a8",
+      "rawManifestMtimeUtc": "2026-11-15T04:21:43.573662+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "8353bd119504ac58b60a370cfa0e0ff9548e0fc8",
-      "rustSourceSha256AtCapture": "832110fe4b9609c178fbde0321caa64580ce9d347fef9c2d3a7aeeea7b867827",
+      "gitHeadAtCapture": "16ba2249731a1d7d638d6c9bafec8bdae383a9a4",
+      "rustSourceSha256AtCapture": "7aed69eb6cf8319b7e583eb307fa8f3dc727b035ea35d8b0ffd241910062c1a8",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -5234,11 +5234,11 @@ window.ATOM_SCREENSHOTS = [
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T03:28:16.439912+00:00",
+      "capturedAtUtc": "2026-11-15T04:21:43.899189+00:00",
       "rawManifestSha256": "cd7d1f416841c3e2335917694b55fcb6004e89e4f07e18a0cd65e8d08cad5cd7",
       "rawCaptureSha256": {
         "photo-strip.png": "6d57191ac60aea03379a23b15404eb97f57957238a49526073cf4408329d827a",
-        "folder-grid.png": "4a556eaad9112f57ab4f9161a2b6a38f8539b1d54b3aef2905bb0587beb13cad",
+        "folder-grid.png": "aa86f56576c9538228e171bc40c5b63c8f92b188a4304f07230e83fa95c508ac",
         "favorites-grid.png": "52a751cf58f43ba413867545627cfbaf9cbab9e68a43c98723e857a60ab8c4ee",
         "slideshow-mix.png": "94ed6fba5a4ef09ac887bc58a6fbb970355b9c3d72323fc58cf4fca483a9be8a",
         "crop.png": "a426a05769bfeb6a0bc8c14d7a305a7fa4a06c0dada6934564a40808079e4b17",
@@ -5275,13 +5275,13 @@ window.ATOM_SCREENSHOTS = [
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "8353bd119504ac58b60a370cfa0e0ff9548e0fc8",
-      "rustSourceSha256AtProcessing": "832110fe4b9609c178fbde0321caa64580ce9d347fef9c2d3a7aeeea7b867827",
-      "rawManifestMtimeUtc": "2026-11-15T03:28:16.011911+00:00",
+      "gitHeadAtProcessing": "16ba2249731a1d7d638d6c9bafec8bdae383a9a4",
+      "rustSourceSha256AtProcessing": "7aed69eb6cf8319b7e583eb307fa8f3dc727b035ea35d8b0ffd241910062c1a8",
+      "rawManifestMtimeUtc": "2026-11-15T04:21:43.573662+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "8353bd119504ac58b60a370cfa0e0ff9548e0fc8",
-      "rustSourceSha256AtCapture": "832110fe4b9609c178fbde0321caa64580ce9d347fef9c2d3a7aeeea7b867827",
+      "gitHeadAtCapture": "16ba2249731a1d7d638d6c9bafec8bdae383a9a4",
+      "rustSourceSha256AtCapture": "7aed69eb6cf8319b7e583eb307fa8f3dc727b035ea35d8b0ffd241910062c1a8",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -6984,11 +6984,11 @@ window.ATOM_SCREENSHOTS = [
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T03:28:16.439912+00:00",
+      "capturedAtUtc": "2026-11-15T04:21:43.899189+00:00",
       "rawManifestSha256": "cd7d1f416841c3e2335917694b55fcb6004e89e4f07e18a0cd65e8d08cad5cd7",
       "rawCaptureSha256": {
         "photo-strip.png": "6d57191ac60aea03379a23b15404eb97f57957238a49526073cf4408329d827a",
-        "folder-grid.png": "4a556eaad9112f57ab4f9161a2b6a38f8539b1d54b3aef2905bb0587beb13cad",
+        "folder-grid.png": "aa86f56576c9538228e171bc40c5b63c8f92b188a4304f07230e83fa95c508ac",
         "favorites-grid.png": "52a751cf58f43ba413867545627cfbaf9cbab9e68a43c98723e857a60ab8c4ee",
         "slideshow-mix.png": "94ed6fba5a4ef09ac887bc58a6fbb970355b9c3d72323fc58cf4fca483a9be8a",
         "crop.png": "a426a05769bfeb6a0bc8c14d7a305a7fa4a06c0dada6934564a40808079e4b17",
@@ -7025,13 +7025,13 @@ window.ATOM_SCREENSHOTS = [
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "8353bd119504ac58b60a370cfa0e0ff9548e0fc8",
-      "rustSourceSha256AtProcessing": "832110fe4b9609c178fbde0321caa64580ce9d347fef9c2d3a7aeeea7b867827",
-      "rawManifestMtimeUtc": "2026-11-15T03:28:16.011911+00:00",
+      "gitHeadAtProcessing": "16ba2249731a1d7d638d6c9bafec8bdae383a9a4",
+      "rustSourceSha256AtProcessing": "7aed69eb6cf8319b7e583eb307fa8f3dc727b035ea35d8b0ffd241910062c1a8",
+      "rawManifestMtimeUtc": "2026-11-15T04:21:43.573662+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "8353bd119504ac58b60a370cfa0e0ff9548e0fc8",
-      "rustSourceSha256AtCapture": "832110fe4b9609c178fbde0321caa64580ce9d347fef9c2d3a7aeeea7b867827",
+      "gitHeadAtCapture": "16ba2249731a1d7d638d6c9bafec8bdae383a9a4",
+      "rustSourceSha256AtCapture": "7aed69eb6cf8319b7e583eb307fa8f3dc727b035ea35d8b0ffd241910062c1a8",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -8734,11 +8734,11 @@ window.ATOM_SCREENSHOTS = [
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T03:28:16.439912+00:00",
+      "capturedAtUtc": "2026-11-15T04:21:43.899189+00:00",
       "rawManifestSha256": "cd7d1f416841c3e2335917694b55fcb6004e89e4f07e18a0cd65e8d08cad5cd7",
       "rawCaptureSha256": {
         "photo-strip.png": "6d57191ac60aea03379a23b15404eb97f57957238a49526073cf4408329d827a",
-        "folder-grid.png": "4a556eaad9112f57ab4f9161a2b6a38f8539b1d54b3aef2905bb0587beb13cad",
+        "folder-grid.png": "aa86f56576c9538228e171bc40c5b63c8f92b188a4304f07230e83fa95c508ac",
         "favorites-grid.png": "52a751cf58f43ba413867545627cfbaf9cbab9e68a43c98723e857a60ab8c4ee",
         "slideshow-mix.png": "94ed6fba5a4ef09ac887bc58a6fbb970355b9c3d72323fc58cf4fca483a9be8a",
         "crop.png": "a426a05769bfeb6a0bc8c14d7a305a7fa4a06c0dada6934564a40808079e4b17",
@@ -8775,13 +8775,13 @@ window.ATOM_SCREENSHOTS = [
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "8353bd119504ac58b60a370cfa0e0ff9548e0fc8",
-      "rustSourceSha256AtProcessing": "832110fe4b9609c178fbde0321caa64580ce9d347fef9c2d3a7aeeea7b867827",
-      "rawManifestMtimeUtc": "2026-11-15T03:28:16.011911+00:00",
+      "gitHeadAtProcessing": "16ba2249731a1d7d638d6c9bafec8bdae383a9a4",
+      "rustSourceSha256AtProcessing": "7aed69eb6cf8319b7e583eb307fa8f3dc727b035ea35d8b0ffd241910062c1a8",
+      "rawManifestMtimeUtc": "2026-11-15T04:21:43.573662+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "8353bd119504ac58b60a370cfa0e0ff9548e0fc8",
-      "rustSourceSha256AtCapture": "832110fe4b9609c178fbde0321caa64580ce9d347fef9c2d3a7aeeea7b867827",
+      "gitHeadAtCapture": "16ba2249731a1d7d638d6c9bafec8bdae383a9a4",
+      "rustSourceSha256AtCapture": "7aed69eb6cf8319b7e583eb307fa8f3dc727b035ea35d8b0ffd241910062c1a8",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -10484,11 +10484,11 @@ window.ATOM_SCREENSHOTS = [
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T03:28:16.439912+00:00",
+      "capturedAtUtc": "2026-11-15T04:21:43.899189+00:00",
       "rawManifestSha256": "cd7d1f416841c3e2335917694b55fcb6004e89e4f07e18a0cd65e8d08cad5cd7",
       "rawCaptureSha256": {
         "photo-strip.png": "6d57191ac60aea03379a23b15404eb97f57957238a49526073cf4408329d827a",
-        "folder-grid.png": "4a556eaad9112f57ab4f9161a2b6a38f8539b1d54b3aef2905bb0587beb13cad",
+        "folder-grid.png": "aa86f56576c9538228e171bc40c5b63c8f92b188a4304f07230e83fa95c508ac",
         "favorites-grid.png": "52a751cf58f43ba413867545627cfbaf9cbab9e68a43c98723e857a60ab8c4ee",
         "slideshow-mix.png": "94ed6fba5a4ef09ac887bc58a6fbb970355b9c3d72323fc58cf4fca483a9be8a",
         "crop.png": "a426a05769bfeb6a0bc8c14d7a305a7fa4a06c0dada6934564a40808079e4b17",
@@ -10525,13 +10525,13 @@ window.ATOM_SCREENSHOTS = [
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "8353bd119504ac58b60a370cfa0e0ff9548e0fc8",
-      "rustSourceSha256AtProcessing": "832110fe4b9609c178fbde0321caa64580ce9d347fef9c2d3a7aeeea7b867827",
-      "rawManifestMtimeUtc": "2026-11-15T03:28:16.011911+00:00",
+      "gitHeadAtProcessing": "16ba2249731a1d7d638d6c9bafec8bdae383a9a4",
+      "rustSourceSha256AtProcessing": "7aed69eb6cf8319b7e583eb307fa8f3dc727b035ea35d8b0ffd241910062c1a8",
+      "rawManifestMtimeUtc": "2026-11-15T04:21:43.573662+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "8353bd119504ac58b60a370cfa0e0ff9548e0fc8",
-      "rustSourceSha256AtCapture": "832110fe4b9609c178fbde0321caa64580ce9d347fef9c2d3a7aeeea7b867827",
+      "gitHeadAtCapture": "16ba2249731a1d7d638d6c9bafec8bdae383a9a4",
+      "rustSourceSha256AtCapture": "7aed69eb6cf8319b7e583eb307fa8f3dc727b035ea35d8b0ffd241910062c1a8",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -12234,11 +12234,11 @@ window.ATOM_SCREENSHOTS = [
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T03:28:16.439912+00:00",
+      "capturedAtUtc": "2026-11-15T04:21:43.899189+00:00",
       "rawManifestSha256": "cd7d1f416841c3e2335917694b55fcb6004e89e4f07e18a0cd65e8d08cad5cd7",
       "rawCaptureSha256": {
         "photo-strip.png": "6d57191ac60aea03379a23b15404eb97f57957238a49526073cf4408329d827a",
-        "folder-grid.png": "4a556eaad9112f57ab4f9161a2b6a38f8539b1d54b3aef2905bb0587beb13cad",
+        "folder-grid.png": "aa86f56576c9538228e171bc40c5b63c8f92b188a4304f07230e83fa95c508ac",
         "favorites-grid.png": "52a751cf58f43ba413867545627cfbaf9cbab9e68a43c98723e857a60ab8c4ee",
         "slideshow-mix.png": "94ed6fba5a4ef09ac887bc58a6fbb970355b9c3d72323fc58cf4fca483a9be8a",
         "crop.png": "a426a05769bfeb6a0bc8c14d7a305a7fa4a06c0dada6934564a40808079e4b17",
@@ -12275,13 +12275,13 @@ window.ATOM_SCREENSHOTS = [
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "8353bd119504ac58b60a370cfa0e0ff9548e0fc8",
-      "rustSourceSha256AtProcessing": "832110fe4b9609c178fbde0321caa64580ce9d347fef9c2d3a7aeeea7b867827",
-      "rawManifestMtimeUtc": "2026-11-15T03:28:16.011911+00:00",
+      "gitHeadAtProcessing": "16ba2249731a1d7d638d6c9bafec8bdae383a9a4",
+      "rustSourceSha256AtProcessing": "7aed69eb6cf8319b7e583eb307fa8f3dc727b035ea35d8b0ffd241910062c1a8",
+      "rawManifestMtimeUtc": "2026-11-15T04:21:43.573662+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "8353bd119504ac58b60a370cfa0e0ff9548e0fc8",
-      "rustSourceSha256AtCapture": "832110fe4b9609c178fbde0321caa64580ce9d347fef9c2d3a7aeeea7b867827",
+      "gitHeadAtCapture": "16ba2249731a1d7d638d6c9bafec8bdae383a9a4",
+      "rustSourceSha256AtCapture": "7aed69eb6cf8319b7e583eb307fa8f3dc727b035ea35d8b0ffd241910062c1a8",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -13984,11 +13984,11 @@ window.ATOM_SCREENSHOTS = [
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T03:28:16.439912+00:00",
+      "capturedAtUtc": "2026-11-15T04:21:43.899189+00:00",
       "rawManifestSha256": "cd7d1f416841c3e2335917694b55fcb6004e89e4f07e18a0cd65e8d08cad5cd7",
       "rawCaptureSha256": {
         "photo-strip.png": "6d57191ac60aea03379a23b15404eb97f57957238a49526073cf4408329d827a",
-        "folder-grid.png": "4a556eaad9112f57ab4f9161a2b6a38f8539b1d54b3aef2905bb0587beb13cad",
+        "folder-grid.png": "aa86f56576c9538228e171bc40c5b63c8f92b188a4304f07230e83fa95c508ac",
         "favorites-grid.png": "52a751cf58f43ba413867545627cfbaf9cbab9e68a43c98723e857a60ab8c4ee",
         "slideshow-mix.png": "94ed6fba5a4ef09ac887bc58a6fbb970355b9c3d72323fc58cf4fca483a9be8a",
         "crop.png": "a426a05769bfeb6a0bc8c14d7a305a7fa4a06c0dada6934564a40808079e4b17",
@@ -14025,13 +14025,13 @@ window.ATOM_SCREENSHOTS = [
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "8353bd119504ac58b60a370cfa0e0ff9548e0fc8",
-      "rustSourceSha256AtProcessing": "832110fe4b9609c178fbde0321caa64580ce9d347fef9c2d3a7aeeea7b867827",
-      "rawManifestMtimeUtc": "2026-11-15T03:28:16.011911+00:00",
+      "gitHeadAtProcessing": "16ba2249731a1d7d638d6c9bafec8bdae383a9a4",
+      "rustSourceSha256AtProcessing": "7aed69eb6cf8319b7e583eb307fa8f3dc727b035ea35d8b0ffd241910062c1a8",
+      "rawManifestMtimeUtc": "2026-11-15T04:21:43.573662+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "8353bd119504ac58b60a370cfa0e0ff9548e0fc8",
-      "rustSourceSha256AtCapture": "832110fe4b9609c178fbde0321caa64580ce9d347fef9c2d3a7aeeea7b867827",
+      "gitHeadAtCapture": "16ba2249731a1d7d638d6c9bafec8bdae383a9a4",
+      "rustSourceSha256AtCapture": "7aed69eb6cf8319b7e583eb307fa8f3dc727b035ea35d8b0ffd241910062c1a8",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -15734,11 +15734,11 @@ window.ATOM_SCREENSHOTS = [
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T03:28:16.439912+00:00",
+      "capturedAtUtc": "2026-11-15T04:21:43.899189+00:00",
       "rawManifestSha256": "cd7d1f416841c3e2335917694b55fcb6004e89e4f07e18a0cd65e8d08cad5cd7",
       "rawCaptureSha256": {
         "photo-strip.png": "6d57191ac60aea03379a23b15404eb97f57957238a49526073cf4408329d827a",
-        "folder-grid.png": "4a556eaad9112f57ab4f9161a2b6a38f8539b1d54b3aef2905bb0587beb13cad",
+        "folder-grid.png": "aa86f56576c9538228e171bc40c5b63c8f92b188a4304f07230e83fa95c508ac",
         "favorites-grid.png": "52a751cf58f43ba413867545627cfbaf9cbab9e68a43c98723e857a60ab8c4ee",
         "slideshow-mix.png": "94ed6fba5a4ef09ac887bc58a6fbb970355b9c3d72323fc58cf4fca483a9be8a",
         "crop.png": "a426a05769bfeb6a0bc8c14d7a305a7fa4a06c0dada6934564a40808079e4b17",
