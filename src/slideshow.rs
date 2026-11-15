@@ -1616,6 +1616,12 @@ impl MixedSlideshow {
             root: p.root.clone(),
         })
     }
+    pub(crate) fn active_roots(&self) -> Vec<PathBuf> {
+        self.sources
+            .iter()
+            .map(|source| source.root.clone())
+            .collect()
+    }
     pub fn delete_catalogs(
         &mut self,
         path: &Path,

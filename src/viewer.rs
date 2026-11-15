@@ -2469,9 +2469,9 @@ impl Viewer {
             .config
             .slideshow_sources
             .iter()
-            .filter(|s| self.allowed(&s.root))
             .map(|s| s.root.clone())
             .collect();
+        // The progress workers apply the current privacy policy before emitting rows.
         let _ = self.library.tx.send((
             self.source_progress_token,
             Command::ReadSourceProgress(roots),
@@ -2516,7 +2516,7 @@ impl Viewer {
             .config
             .slideshow_sources
             .iter()
-            .filter(|s| s.order == SlideshowOrder::Stored && self.allowed(&s.root))
+            .filter(|s| s.order == SlideshowOrder::Stored)
             .map(|s| s.root.clone())
             .collect();
         if roots.is_empty() {
@@ -2906,7 +2906,8 @@ impl Viewer {
                     self.config.favorites.retain(|p| !same_folder(p, &path));
                     self.save();
                     self.command(Command::CommitDelete(path.clone(), self.deletion_roots()));
-                    self.gallery.restore_deleted(&path);
+                    // Keep the tombstone for this session: non-active catalog
+                    // maintenance may still be pending on an offline source.
                     self.refresh_source_progress();
                 }
                 DeleteEvent::Error {
@@ -3194,6 +3195,9 @@ impl Viewer {
                 _ => {}
             }
         }
+        while self.library.maintenance_warning_rx.try_recv().is_ok() {
+            self.status = "Aktualizaci některého indexu po mazání se nepodařilo dokončit".into();
+        }
         while let Ok((token, rows)) = self.library.source_progress_rx.try_recv() {
             if token == self.source_progress_token {
                 self.merge_source_progress(rows);
@@ -3254,7 +3258,13 @@ impl Viewer {
             }
         }
         while let Ok(r) = self.media.rx.try_recv() {
-            if r.id != self.photo_request || !self.allowed(&r.path) {
+            if r.id != self.photo_request {
+                continue;
+            }
+            if !self.allowed(&r.path) {
+                self.clear();
+                self.busy = false;
+                self.status = "Položka je zamčená nebo nedostupná".into();
                 continue;
             }
             self.photo_in_flight = false;
@@ -3392,10 +3402,11 @@ impl Viewer {
         }
     }
     fn deletion_roots(&self) -> Vec<PathBuf> {
+        // Path access checks can involve slow network I/O. The library worker
+        // must recheck the current privacy policy before touching these roots.
         self.config
             .slideshow_sources
             .iter()
-            .filter(|s| self.allowed(&s.root))
             .map(|s| s.root.clone())
             .collect()
     }
@@ -3538,29 +3549,40 @@ impl Viewer {
                         .size()
                         .x
                         + 2.0 * ui.spacing().button_padding.x;
-                    ui.horizontal(|ui| {
-                        ui.scope(|ui| {
-                            ui.set_max_width(
-                                (ui.available_width() - button_width - ui.spacing().item_spacing.x)
-                                    .max(40.0),
-                            );
-                            ui.add(
-                                egui::Label::new(if recycle_unavailable {
-                                    "Koš není dostupný · po odpočtu bude fotka trvale smazána"
-                                } else if permanent {
-                                    "Fotka odstraněna · trvalé smazání čeká"
-                                } else {
-                                    "Fotka odstraněna · přesun do koše čeká"
-                                })
-                                .wrap(),
-                            );
-                        });
-                        undo = ui
-                            .add_enabled(
-                                !self.delete_pending && !hiding,
-                                egui::Button::new(undo_text),
+                    ui.horizontal_centered(|ui| {
+                        let _label_rect = ui
+                            .scope(|ui| {
+                                ui.set_max_width(
+                                    (ui.available_width()
+                                        - button_width
+                                        - ui.spacing().item_spacing.x)
+                                        .max(40.0),
+                                );
+                                ui.add(
+                                    egui::Label::new(if recycle_unavailable {
+                                        "Koš není dostupný · po odpočtu bude fotka trvale smazána"
+                                    } else if permanent {
+                                        "Fotka odstraněna · trvalé smazání čeká"
+                                    } else {
+                                        "Fotka odstraněna · přesun do koše čeká"
+                                    })
+                                    .wrap(),
+                                )
+                                .rect
+                            })
+                            .inner;
+                        let button = ui.add_enabled(
+                            !self.delete_pending && !hiding,
+                            egui::Button::new(undo_text),
+                        );
+                        undo = button.clicked();
+                        #[cfg(test)]
+                        ctx.data_mut(|data| {
+                            data.insert_temp(
+                                egui::Id::unique("test-delete-snackbar-items"),
+                                (_label_rect, button.rect),
                             )
-                            .clicked();
+                        });
                     });
                 });
             });
@@ -4736,13 +4758,21 @@ fn raise_open_popups(ctx: &egui::Context) {
 }
 impl Drop for Viewer {
     fn drop(&mut self) {
+        #[cfg(windows)]
+        if self.hwnd != 0 {
+            use windows::Win32::{
+                Foundation::HWND,
+                UI::WindowsAndMessaging::{SW_HIDE, ShowWindow},
+            };
+            // Hide only this viewer before waiting for its background workers.
+            let _ = unsafe { ShowWindow(HWND(self.hwnd as *mut _), SW_HIDE) };
+        }
         if let Some(session) = &self.crop_session {
             session.cancel.store(true, Ordering::Release);
         }
         self.library.cancel.store(true, Ordering::Relaxed);
-        // Keep the library worker alive until pending filesystem rollbacks have
-        // repaired their indexes as well. Dropping the actor later would lose
-        // these final notifications when the UI has already stopped polling.
+        // Keep the library worker alive until deletion commits or safe error
+        // recovery have propagated their final index updates.
         self.deletion.shutdown();
         let roots = self.deletion_roots();
         let mut cleanup = false;
@@ -4784,6 +4814,7 @@ impl Drop for Viewer {
                 }
             }
         }
+        self.library.shutdown();
         let _ = self.config.save_to(&self.settings_path);
     }
 }
@@ -5205,6 +5236,69 @@ mod tests {
             ),
             EmptyCanvas::Loading
         );
+    }
+
+    #[test]
+    fn deleting_during_load_is_ignored_and_stale_media_cannot_replace_current() {
+        let (temp, mut viewer, commands, ready) = quality_fixture();
+        let old = temp.path().join("old.png");
+        let new = temp.path().join("new.png");
+        set_fixture_photo(&mut viewer, old.clone());
+        viewer.request(new.clone(), vec![]);
+        let _ = commands.try_recv().unwrap();
+        let current_id = viewer.photo_request;
+        viewer.delete_photo();
+        assert!(
+            !viewer.delete_pending,
+            "delete must not stage the photo while loading"
+        );
+        ready
+            .send(media::Ready {
+                id: current_id - 1,
+                path: old,
+                photo: Ok(fixture_photo(false)),
+            })
+            .unwrap();
+        viewer.drain();
+        assert!(viewer.photo_in_flight && viewer.photo.is_none());
+        ready
+            .send(media::Ready {
+                id: current_id,
+                path: new.clone(),
+                photo: Ok(fixture_photo(false)),
+            })
+            .unwrap();
+        viewer.drain();
+        assert!(!viewer.photo_in_flight && !viewer.busy);
+        assert_eq!(viewer.displayed_path.as_ref(), Some(&new));
+    }
+
+    #[test]
+    fn current_media_reply_rejected_by_new_privacy_policy_stops_spinner() {
+        let (temp, mut viewer, commands, ready) = quality_fixture();
+        let path = temp.path().join("photo.jpg");
+        std::fs::write(&path, b"fixture").unwrap();
+        viewer.request(path.clone(), vec![]);
+        assert!(matches!(
+            commands.try_recv().unwrap(),
+            media::Command::Load(_)
+        ));
+        let id = viewer.photo_request;
+        *viewer.policy.write().unwrap() = privacy::PrivacySnapshot {
+            folders: vec![temp.path().to_path_buf()],
+            unlocked: false,
+        };
+        ready
+            .send(media::Ready {
+                id,
+                path,
+                photo: Ok(fixture_photo(false)),
+            })
+            .unwrap();
+        viewer.drain();
+        assert!(!viewer.photo_in_flight && !viewer.busy);
+        assert!(viewer.photo.is_none() && viewer.path.is_none());
+        assert_eq!(viewer.status, "Položka je zamčená nebo nedostupná");
     }
 
     #[test]
@@ -5650,6 +5744,48 @@ mod tests {
 
     use super::*;
     #[test]
+    fn deletion_notice_centers_button_against_wrapped_and_single_line_text() {
+        for width in [320.0, 1000.0] {
+            let (_temp, mut app, _commands, _ready) = quality_fixture();
+            app.config.reduce_motion = true;
+            app.delete_notices.push(DeleteNotice {
+                id: 1,
+                path: PathBuf::from(r"C:\Synthetic\photo.jpg"),
+                expires: Instant::now() + Duration::from_secs(10),
+                permanent: true,
+                recycle_unavailable: true,
+            });
+            let ctx = app.ctx.clone();
+            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.0));
+            for _ in 0..3 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(rect),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        app.delete_snackbar(ui.ctx());
+                    },
+                );
+                output.textures_delta.clear();
+            }
+            let (label, button): (egui::Rect, egui::Rect) = ctx.data(|data| {
+                data.get_temp(egui::Id::unique("test-delete-snackbar-items"))
+                    .unwrap()
+            });
+            if width == 320.0 {
+                assert!(
+                    label.height() > button.height(),
+                    "narrow notice must exercise wrapped text"
+                );
+            }
+            assert!(
+                (label.center().y - button.center().y).abs() < 1.0,
+                "width={width}: label={label:?}, button={button:?}"
+            );
+        }
+    }
+    #[test]
     fn configured_shortcuts_dispatch_and_folder_panel_has_both_defaults() {
         use crate::shortcuts::{Action, Binding};
         let temp = tempfile::tempdir().unwrap();
@@ -5890,6 +6026,66 @@ mod tests {
                         );
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn consecutive_delete_requests_advance_and_last_photo_completes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("photos");
+        std::fs::create_dir(&root).unwrap();
+        for name in ["a.png", "b.png", "c.png"] {
+            image::RgbImage::from_pixel(2, 2, image::Rgb([20, 40, 60]))
+                .save(root.join(name))
+                .unwrap();
+        }
+        let root = root.canonicalize().unwrap();
+        let ctx = egui::Context::default();
+        let policy = Arc::new(RwLock::new(privacy::PrivacySnapshot {
+            folders: vec![],
+            unlocked: false,
+        }));
+        let media = media::Worker::new(ctx.clone(), policy.clone());
+        let mut app = Viewer::new_in_context(
+            ctx,
+            0,
+            String::new(),
+            None,
+            false,
+            Settings::default(),
+            policy,
+            media,
+            dir.path().join("profile/settings.json"),
+        );
+        app.config.reduce_motion = true;
+        app.open(root);
+        let wait = |app: &mut Viewer| {
+            let deadline = Instant::now() + Duration::from_secs(8);
+            while (app.busy || app.photo_in_flight || app.delete_pending)
+                && Instant::now() < deadline
+            {
+                app.drain();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(
+                !app.busy && !app.photo_in_flight && !app.delete_pending,
+                "operation did not finish"
+            );
+        };
+        wait(&mut app);
+        for expected_remaining in [2, 1, 0] {
+            let path = app.path.clone().expect("current photo");
+            app.finish_transition();
+            app.delete_photo();
+            app.delete_photo(); // Duplicate input while staging cannot delete another item.
+            wait(&mut app);
+            assert!(!path.exists());
+            assert_eq!(app.view.as_ref().unwrap().total, expected_remaining);
+            if expected_remaining == 0 {
+                assert!(app.path.is_none() && app.photo.is_none());
+            } else {
+                assert!(app.photo.is_some() && app.path.as_ref() != Some(&path));
             }
         }
     }

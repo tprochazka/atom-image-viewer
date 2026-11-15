@@ -335,7 +335,23 @@ impl Actor {
                 Ok(Command::Delete { path, permanent }) => self.stage(path, permanent),
                 Ok(Command::Undo(id)) => self.undo(id),
                 Err(RecvTimeoutError::Timeout) => {}
-                Ok(Command::Shutdown) | Err(RecvTimeoutError::Disconnected) => {
+                Ok(Command::Shutdown) => {
+                    // A normal close completes accepted deletions without waiting
+                    // for their undo deadlines. A recycle failure may restage the
+                    // same file as a permanent fallback, so drain that as well.
+                    for _ in 0..2 {
+                        for id in self.pending.iter().map(|p| p.entry.id).collect::<Vec<_>>() {
+                            self.commit(id);
+                        }
+                    }
+                    // Do not loop forever if a future failure path can restage
+                    // repeatedly; preserve any unresolved entries by restoration.
+                    for id in self.pending.iter().map(|p| p.entry.id).collect::<Vec<_>>() {
+                        self.restore(id);
+                    }
+                    break;
+                }
+                Err(RecvTimeoutError::Disconnected) => {
                     for id in self.pending.iter().map(|p| p.entry.id).collect::<Vec<_>>() {
                         self.restore(id);
                     }
@@ -900,7 +916,7 @@ mod tests {
         assert!(third.entries.is_empty());
     }
     #[test]
-    fn worker_drop_waits_for_rollback_even_with_sender_clone() {
+    fn worker_drop_commits_pending_even_with_sender_clone() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("photo.jpg");
         fs::write(&path, b"pixels").unwrap();
@@ -926,8 +942,164 @@ mod tests {
             Event::Staged { .. }
         ));
         drop(worker);
-        assert_eq!(fs::read(&path).unwrap(), b"pixels");
+        assert!(!path.exists());
         drop(sender);
+    }
+    #[test]
+    fn shutdown_preserves_queued_undo_and_commits_other_pending_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths: Vec<_> = (0..3)
+            .map(|i| dir.path().join(format!("{i}.jpg")))
+            .collect();
+        for path in &paths {
+            fs::write(path, b"pixels").unwrap();
+        }
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            folders: vec![],
+            unlocked: true,
+        }));
+        let mut worker = Worker::start(
+            egui::Context::default(),
+            policy,
+            dir.path().join("state"),
+            Box::new(|_| Ok(())),
+        );
+        let mut ids = Vec::new();
+        for path in &paths {
+            worker
+                .tx
+                .send(Command::Delete {
+                    path: path.clone(),
+                    permanent: true,
+                })
+                .unwrap();
+            match worker.rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+                Event::Staged { id, expires, .. } => {
+                    assert!(expires > Instant::now());
+                    ids.push(id);
+                }
+                event => panic!("unexpected event: {event:?}"),
+            }
+        }
+        worker.tx.send(Command::Undo(ids[1])).unwrap();
+        worker.shutdown();
+        assert!(!paths[0].exists());
+        assert_eq!(fs::read(&paths[1]).unwrap(), b"pixels");
+        assert!(!paths[2].exists());
+        let events: Vec<_> = worker.rx.try_iter().collect();
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Event::Restored { id, .. } if *id == ids[1]))
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| matches!(e, Event::Committed { .. }))
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn shutdown_waits_for_blocked_recycler_on_worker_thread() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        fs::write(&path, b"pixels").unwrap();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let (commands_tx, commands_rx) = mpsc::channel();
+        let (events_tx, events_rx) = mpsc::channel();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            folders: vec![],
+            unlocked: true,
+        }));
+        let mut actor = Actor::new(
+            egui::Context::default(),
+            policy,
+            dir.path().join("state"),
+            events_tx,
+            Box::new(move |path| {
+                entered_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+                fs::remove_file(path)?;
+                Ok(())
+            }),
+        );
+        actor.location_validator = Box::new(|_| Ok(true));
+        let thread = thread::spawn(move || actor.run(commands_rx));
+        commands_tx
+            .send(Command::Delete {
+                path: path.clone(),
+                permanent: false,
+            })
+            .unwrap();
+        assert!(matches!(
+            events_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Event::Staged {
+                permanent: false,
+                ..
+            }
+        ));
+        commands_tx.send(Command::Shutdown).unwrap();
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(!thread.is_finished(), "worker must wait for the recycler");
+        release_tx.send(()).unwrap();
+        thread.join().unwrap();
+        assert!(matches!(
+            events_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Event::Committed { .. }
+        ));
+        assert!(!path.exists());
+    }
+    #[test]
+    fn shutdown_commits_a_recycle_failure_reclassified_as_permanent() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        fs::write(&path, b"pixels").unwrap();
+        let (commands_tx, commands_rx) = mpsc::channel();
+        let (events_tx, events_rx) = mpsc::channel();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            folders: vec![],
+            unlocked: true,
+        }));
+        let mut actor = Actor::new(
+            egui::Context::default(),
+            policy,
+            dir.path().join("state"),
+            events_tx,
+            Box::new(|_| anyhow::bail!("bin became unavailable")),
+        );
+        let first = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        actor.location_validator =
+            Box::new(move |_| Ok(first.swap(false, std::sync::atomic::Ordering::SeqCst)));
+        let thread = thread::spawn(move || actor.run(commands_rx));
+        commands_tx
+            .send(Command::Delete {
+                path: path.clone(),
+                permanent: false,
+            })
+            .unwrap();
+        assert!(matches!(
+            events_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Event::Staged {
+                permanent: false,
+                ..
+            }
+        ));
+        commands_tx.send(Command::Shutdown).unwrap();
+        thread.join().unwrap();
+        let events: Vec<_> = events_rx.try_iter().collect();
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::Staged {
+                permanent: true,
+                recycle_unavailable: true,
+                ..
+            }
+        )));
+        assert!(events.iter().any(|e| matches!(e, Event::Committed { .. })));
+        assert!(!path.exists());
     }
     #[cfg(windows)]
     #[test]

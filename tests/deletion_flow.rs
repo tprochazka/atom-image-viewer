@@ -7,8 +7,92 @@ use std::{
     time::Duration,
 };
 
+#[cfg(windows)]
 #[test]
-fn shutdown_rollback_can_repair_the_active_index_before_library_exit() -> anyhow::Result<()> {
+#[ignore = "opt-in: moves one unique synthetic tempfile to the real Windows Recycle Bin"]
+fn graceful_shutdown_recycles_synthetic_file_before_undo_deadline() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir
+        .path()
+        .join(format!("atom-shutdown-{:032x}.jpg", rand::random::<u128>()));
+    std::fs::write(&file, b"synthetic deletion test; not a photograph")?;
+    let policy = Arc::new(RwLock::new(PrivacySnapshot {
+        folders: vec![],
+        unlocked: true,
+    }));
+    let mut deletion = deletion::Worker::new(
+        eframe::egui::Context::default(),
+        policy,
+        dir.path().join("profile"),
+    );
+    deletion.tx.send(deletion::Command::Delete {
+        path: file.clone(),
+        permanent: false,
+    })?;
+    match deletion.rx.recv_timeout(Duration::from_secs(5))? {
+        deletion::Event::Staged {
+            permanent: false,
+            recycle_unavailable: false,
+            expires,
+            ..
+        } => assert!(expires > std::time::Instant::now()),
+        event => panic!("expected a recyclable staged file: {event:?}"),
+    }
+    deletion.shutdown();
+    assert!(matches!(
+        deletion.rx.recv_timeout(Duration::from_secs(5))?,
+        deletion::Event::Committed { .. }
+    ));
+    assert!(!file.exists());
+    Ok(())
+}
+
+#[test]
+fn committed_delete_repairs_catalog_without_a_prior_stage_event() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("photos");
+    std::fs::create_dir(&root)?;
+    let root = root.canonicalize()?;
+    let file = root.join("synthetic.jpg");
+    std::fs::write(&file, b"synthetic pixels")?;
+    Catalog::build(&root, false, |_| {}, &AtomicBool::new(false))?;
+    let policy = Arc::new(RwLock::new(PrivacySnapshot {
+        folders: vec![],
+        unlocked: true,
+    }));
+    let mut deletion = deletion::Worker::new(
+        eframe::egui::Context::default(),
+        policy,
+        dir.path().join("profile"),
+    );
+    deletion.tx.send(deletion::Command::Delete {
+        path: file.clone(),
+        permanent: true,
+    })?;
+    assert!(matches!(
+        deletion.rx.recv_timeout(Duration::from_secs(5))?,
+        deletion::Event::Staged { .. }
+    ));
+    // Deliberately do not pass StageDelete to the catalog, matching a close
+    // before the UI drains the staging notification.
+    deletion.shutdown();
+    assert!(matches!(
+        deletion.rx.recv_timeout(Duration::from_secs(5))?,
+        deletion::Event::Committed { .. }
+    ));
+    assert!(!file.exists());
+    let mut catalog = Catalog::open(&root)?;
+    assert_eq!(catalog.len(), 1);
+    catalog.commit_delete(&file)?;
+    assert_eq!(catalog.len(), 0);
+    assert!(catalog.position_of(&file)?.is_none());
+    drop(catalog);
+    assert_eq!(Catalog::open(&root)?.len(), 0);
+    Ok(())
+}
+
+#[test]
+fn undo_before_shutdown_can_repair_the_active_index_before_library_exit() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path().join("photos");
     let config = dir.path().join("profile");
@@ -54,10 +138,10 @@ fn shutdown_rollback_can_repair_the_active_index_before_library_exit() -> anyhow
         path: file.clone(),
         permanent: true,
     })?;
-    assert!(matches!(
-        deletion.rx.recv_timeout(Duration::from_secs(5))?,
-        deletion::Event::Staged { .. }
-    ));
+    let deletion_id = match deletion.rx.recv_timeout(Duration::from_secs(5))? {
+        deletion::Event::Staged { id, .. } => id,
+        event => panic!("unexpected deletion event: {event:?}"),
+    };
     assert!(!file.exists());
     library.tx.send((
         2,
@@ -82,6 +166,7 @@ fn shutdown_rollback_can_repair_the_active_index_before_library_exit() -> anyhow
         .map_err(anyhow::Error::msg)?;
     assert_eq!(repeated.total, 1);
     assert_ne!(repeated.path.as_ref(), Some(&file));
+    deletion.tx.send(deletion::Command::Undo(deletion_id))?;
     deletion.shutdown();
     assert!(matches!(
         deletion.rx.recv_timeout(Duration::from_secs(5))?,

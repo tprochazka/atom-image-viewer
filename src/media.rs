@@ -464,6 +464,21 @@ impl Worker {
                         };
                         if !allowed {
                             cache.lock().expect("cache").advance(true);
+                            if results
+                                .send(Ready {
+                                    id: request.id,
+                                    path: request.path,
+                                    photo: Err("Položka je zamčená nebo nedostupná".into()),
+                                })
+                                .is_err()
+                            {
+                                break;
+                            }
+                            if let Ok(context) = worker_context.read()
+                                && let Some(ctx) = context.as_ref()
+                            {
+                                ctx.request_repaint();
+                            }
                             continue;
                         }
                         let before = cache_stamp(&request.path).ok();
@@ -499,6 +514,21 @@ impl Worker {
                         });
                         if !policy.read().is_ok_and(|p| p.allows(&request.path)) {
                             cache.lock().expect("cache").advance(true);
+                            if results
+                                .send(Ready {
+                                    id: request.id,
+                                    path: request.path,
+                                    photo: Err("Položka je zamčená nebo nedostupná".into()),
+                                })
+                                .is_err()
+                            {
+                                break;
+                            }
+                            if let Ok(context) = worker_context.read()
+                                && let Some(ctx) = context.as_ref()
+                            {
+                                ctx.request_repaint();
+                            }
                             continue;
                         }
                         if !original_mode
@@ -559,6 +589,32 @@ impl Worker {
 mod tests {
     use super::*;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn denied_decode_emits_terminal_reply() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("photo.jpg");
+        std::fs::write(&path, b"fixture").unwrap();
+        let policy = Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+            folders: vec![temp.path().to_path_buf()],
+            unlocked: false,
+        }));
+        let worker = Worker::start(policy);
+        worker
+            .tx
+            .send(Command::Load(Request {
+                id: 7,
+                path,
+                prefetch: vec![],
+            }))
+            .unwrap();
+        let result = worker
+            .rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("denied request must terminate");
+        assert_eq!(result.id, 7);
+        assert!(result.photo.is_err());
+    }
 
     #[test]
     fn prefetch_cannot_replace_a_queued_load() {
@@ -1051,8 +1107,18 @@ mod tests {
             prefetch: vec![],
         };
         worker.tx.send(Command::Load(request(0))).unwrap();
-        assert!(worker.rx.recv_timeout(Duration::from_millis(100)).is_err());
-        // A public request establishes that the worker has passed the locked request.
+        let denied = worker.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(denied.id, 0);
+        assert_eq!(denied.path, path.canonicalize().unwrap());
+        assert!(
+            denied.photo.is_err(),
+            "a locked request must never return cached pixels"
+        );
+        assert!(
+            worker.rx.recv_timeout(Duration::from_millis(100)).is_err(),
+            "one terminal reply per request"
+        );
+        // A public request still works after the locked request.
         worker
             .tx
             .send(Command::Load(Request {

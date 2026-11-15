@@ -14,7 +14,7 @@ use eframe::egui;
 use std::{
     path::{Path, PathBuf},
     sync::{
-        Arc, RwLock,
+        Arc, Mutex, RwLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
@@ -155,6 +155,7 @@ pub enum Command {
     Star(PathBuf, bool),
     Relocate(PathBuf, PathBuf),
     Clear,
+    Shutdown,
 }
 pub struct Reply {
     pub id: u64,
@@ -191,9 +192,78 @@ pub struct View {
     pub catalog: bool,
     pub mixed: bool,
 }
+#[cfg(test)]
+type MaintenanceBlockHook = (PathBuf, mpsc::Sender<()>, mpsc::Receiver<()>);
+#[cfg(test)]
+static MAINTENANCE_BLOCK_HOOK: Mutex<Option<MaintenanceBlockHook>> = Mutex::new(None);
+#[cfg(test)]
+static ACTIVE_DELETE_FAIL_ONCE: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+#[derive(Clone)]
+struct DeleteRecord {
+    path: PathBuf,
+    action: DeleteAction,
+}
+
+// The global locks protect only maps/log snapshots; filesystem work is done
+// under the lock belonging to one canonical root, never under a global lock.
+#[derive(Default)]
+struct MaintenanceCoordinator {
+    log: Mutex<Vec<DeleteRecord>>,
+    roots: Mutex<std::collections::HashMap<PathBuf, Arc<Mutex<usize>>>>,
+}
+impl MaintenanceCoordinator {
+    fn root_lock(&self, root: &Path) -> Arc<Mutex<usize>> {
+        self.roots
+            .lock()
+            .expect("maintenance root map")
+            .entry(root.to_owned())
+            .or_default()
+            .clone()
+    }
+    fn append(&self, path: PathBuf, action: DeleteAction) -> usize {
+        let mut log = self.log.lock().expect("maintenance log");
+        log.push(DeleteRecord { path, action });
+        log.len()
+    }
+    fn replay(
+        &self,
+        root: &Path,
+        applied: &mut usize,
+        policy: &RwLock<PrivacySnapshot>,
+    ) -> anyhow::Result<()> {
+        let start = *applied;
+        let records = self.log.lock().expect("maintenance log")[start..].to_vec();
+        for (offset, record) in records.iter().enumerate() {
+            let index = start + offset;
+            if record.path.starts_with(root) {
+                anyhow::ensure!(
+                    progress_allowed(policy, &record.path) && progress_allowed(policy, root),
+                    "Index je chráněný nebo nedostupný"
+                );
+                if !root.join(".lumenview.sqlite").exists() {
+                    *applied = index + 1;
+                    continue;
+                }
+                let mut db = Catalog::open(root)?;
+                let mut last = crate::slideshow::load_cursor(root);
+                update_catalog_delete(&mut db, root, &record.path, record.action, &mut last)?;
+            }
+            *applied = index + 1;
+        }
+        Ok(())
+    }
+    fn reconcile(&self, root: &Path, policy: &RwLock<PrivacySnapshot>) -> anyhow::Result<()> {
+        let lock = self.root_lock(root);
+        let mut applied = lock.lock().expect("maintenance root");
+        self.replay(root, &mut applied, policy)
+    }
+}
+
 pub struct Worker {
     pub tx: mpsc::Sender<(u64, Command)>,
     pub rx: mpsc::Receiver<Reply>,
+    pub maintenance_warning_rx: mpsc::Receiver<()>,
     pub source_progress_rx: mpsc::Receiver<(u64, Vec<SourceProgress>)>,
     pub playback_preview_rx: mpsc::Receiver<PreviewReply>,
     pub preview_generation: Arc<AtomicU64>,
@@ -201,6 +271,7 @@ pub struct Worker {
     pub gallery_folder_rx: mpsc::Receiver<(u64, crate::gallery::Source)>,
     pub progress: Arc<std::sync::atomic::AtomicU64>,
     pub cancel: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 enum Session {
     Empty,
@@ -905,6 +976,7 @@ impl Worker {
     pub fn new(ctx: egui::Context, policy: Arc<RwLock<PrivacySnapshot>>) -> Self {
         let (tx, commands) = mpsc::channel::<(u64, Command)>();
         let (results, rx) = mpsc::channel();
+        let (maintenance_warning_tx, maintenance_warning_rx) = mpsc::channel();
         let (source_progress_tx, source_progress_rx) = mpsc::channel();
         let (playback_preview_tx, playback_preview_rx) = mpsc::channel();
         let preview_generation = Arc::new(AtomicU64::new(0));
@@ -916,9 +988,12 @@ impl Worker {
         let mut progress_reader: Option<ProgressReader> = None;
         let cancel = Arc::new(AtomicBool::new(false));
         let cancelled = cancel.clone();
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("photo-library".into())
             .spawn(move || {
+                let coordinator = Arc::new(MaintenanceCoordinator::default());
+                let mut maintenance_tx: Option<mpsc::Sender<PathBuf>> = None;
+                let mut maintenance_thread: Option<std::thread::JoinHandle<()>> = None;
                 let mut pending_preview: Option<PendingPreview> = None;
                 let mut session = Session::Empty;
                 let mut session_version = 0u64;
@@ -1064,6 +1139,7 @@ impl Worker {
                             });
                         }
                     }
+                    if matches!(&command, Command::Shutdown) { break; }
                     if matches!(&command, Command::PlaybackPreview { .. }) {
                         while let Ok((next_id, next)) = commands.try_recv() {
                             if matches!(&next, Command::PlaybackPreview { .. }) {
@@ -1350,6 +1426,47 @@ impl Worker {
                                     allowed(&policy, &path),
                                     "Soubor je zamčený nebo nedostupný"
                                 );
+                                let mut active_roots = match &session {
+                                    Session::Index { root, .. } => vec![root.clone()],
+                                    Session::Mixed(mixed) => mixed.active_roots(),
+                                    _ => vec![],
+                                };
+                                active_roots.retain(|root| path.starts_with(root));
+                                active_roots.sort();
+                                active_roots.dedup();
+                                let locks: Vec<_> = active_roots.iter().map(|root| coordinator.root_lock(root)).collect();
+                                let mut guards: Vec<_> = locks.iter().map(|lock| lock.lock().expect("maintenance root")).collect();
+                                let sequence = coordinator.append(path.clone(), action);
+                                if !roots.is_empty() || !active_roots.is_empty() {
+                                    let sender = maintenance_tx.get_or_insert_with(|| {
+                                        let (tx, rx) = mpsc::channel::<PathBuf>();
+                                        let coordinator = coordinator.clone();
+                                        let policy = policy.clone();
+                                        let warnings = maintenance_warning_tx.clone();
+                                        let repaint = ctx.clone();
+                                        maintenance_thread = Some(std::thread::Builder::new().name("catalog-delete-maintenance".into()).spawn(move || {
+                                            while let Ok(requested) = rx.recv() {
+                                                #[cfg(test)]
+                                                {
+                                                    let hook = {
+                                                        let mut hook = MAINTENANCE_BLOCK_HOOK.lock().unwrap();
+                                                        if hook.as_ref().is_some_and(|(path, _, _)| *path == requested) { hook.take() } else { None }
+                                                    };
+                                                    if let Some((_, entered, release)) = hook { let _ = entered.send(()); let _ = release.recv(); }
+                                                }
+                                                let result = (|| -> anyhow::Result<()> {
+                                                    anyhow::ensure!(progress_allowed(&policy, &requested), "Index je chráněný nebo nedostupný");
+                                                    let root = requested.canonicalize()?;
+                                                    anyhow::ensure!(progress_allowed(&policy, &root), "Index je chráněný nebo nedostupný");
+                                                    coordinator.reconcile(&root, &policy)
+                                                })();
+                                                if result.is_err() { let _ = warnings.send(()); repaint.request_repaint(); }
+                                            }
+                                        }).expect("catalog maintenance worker"));
+                                        tx
+                                    });
+                                    for requested in roots.into_iter().chain(active_roots.iter().cloned()) { let _ = sender.send(requested); }
+                                }
                                 let mut handled = Vec::new();
                                 match &mut session {
                                     Session::Mixed(mixed) => {
@@ -1364,6 +1481,11 @@ impl Worker {
                                         let current = db.get(*pos)?;
                                         let mut last = crate::slideshow::load_cursor(root);
                                         update_catalog_delete(db, root, &path, action, &mut last)?;
+                                        #[cfg(test)]
+                                        {
+                                            let mut hook = ACTIVE_DELETE_FAIL_ONCE.lock().unwrap();
+                                            if hook.as_ref() == Some(root) { hook.take(); anyhow::bail!("injected active cursor failure"); }
+                                        }
                                         if matches!(action, DeleteAction::Undo) {
                                             let selected = if command_kind == 4 { current.as_ref() } else { Some(&path) };
                                             if let Some(selected) = selected && let Some(position) = db.position_of(selected)? { *pos = position; }
@@ -1411,31 +1533,11 @@ impl Worker {
                                     },
                                     _ => {}
                                 }
-                                for requested in roots {
-                                    if !allowed(&policy, &requested) {
-                                        continue;
-                                    }
-                                    let Ok(root) = requested.canonicalize() else {
-                                        continue;
-                                    };
-                                    if !allowed(&policy, &root)
-                                        || !path.starts_with(&root)
-                                        || handled
-                                            .iter()
-                                            .any(|p| crate::settings::same_folder(p, &root))
-                                    {
-                                        continue;
-                                    }
-                                    if !root.join(".lumenview.sqlite").exists() {
-                                        continue;
-                                    }
-                                    let mut db = Catalog::open(&root)?;
-                                    let mut last = crate::slideshow::load_cursor(&root);
-                                    update_catalog_delete(
-                                        &mut db, &root, &path, action, &mut last,
-                                    )?;
-                                    handled.push(root);
+                                for (root, guard) in active_roots.iter().zip(guards.iter_mut()) {
+                                    if handled.iter().any(|done| crate::settings::same_folder(done, root)) { **guard = sequence; }
                                 }
+                                drop(guards);
+
                             }
                             Command::ReadSourceProgress(_) => unreachable!(),
                             Command::ResetSource(requested) => {
@@ -1448,6 +1550,7 @@ impl Worker {
                                     allowed(&policy, &root),
                                     "Složka je zamčená nebo nedostupná"
                                 );
+                                coordinator.reconcile(&root, &policy)?;
                                 let handled = match &mut session {
                                     Session::Mixed(mixed) => mixed.reset_source(&root, &policy)?,
                                     Session::Index {
@@ -1475,6 +1578,7 @@ impl Worker {
                                 }
                             }
                             Command::Clear => session = Session::Empty,
+                            Command::Shutdown => unreachable!("shutdown handled by actor loop"),
                             Command::OpenFolder {root,current,recursive,sort,descending} => {
                                 cancelled.store(false,Ordering::Relaxed);
                                 scan_progress.store(0,Ordering::Relaxed);
@@ -1547,6 +1651,8 @@ impl Worker {
                                     allowed(&policy, &root),
                                     "Složka je zamčená nebo nedostupná"
                                 );
+                                let root = root.canonicalize()?;
+                                coordinator.reconcile(&root, &policy)?;
                                 let resume = if scan && root.join(".lumenview.sqlite").exists() {
                                     Catalog::open(&root)
                                         .ok()
@@ -1595,6 +1701,12 @@ impl Worker {
                                 favorites,
                                 target: _,
                             } => {
+                                for source in &sources {
+                                    if source.enabled && source.weight > 0 && allowed(&policy, &source.root)
+                                        && let Ok(root) = source.root.canonicalize() && allowed(&policy, &root) {
+                                            coordinator.reconcile(&root, &policy)?;
+                                        }
+                                }
                                 if gallery_mix {
                                     sources.retain(|s| {
                                         allowed(&policy, &s.root) && Catalog::open(&s.root).is_ok()
@@ -1643,6 +1755,7 @@ impl Worker {
                                     allowed(&policy, &root),
                                     "Složka je zamčená nebo nedostupná"
                                 );
+                                coordinator.reconcile(&root, &policy)?;
                                 let handled = match &mut session {
                                     Session::Mixed(mixed) => mixed.configure_source(
                                         &root, order, descending, reshuffle, &policy,
@@ -1823,16 +1936,25 @@ impl Worker {
                         session.view(&policy)
                     })()
                     .map_err(|e| e.to_string());
+                    if result.is_err() && command_kind != 3 {
+                        // Catalog mutation can partially succeed before cursor I/O fails;
+                        // discard cached session counts rather than navigate stale rows.
+                        session = Session::Empty;
+                        grid = None;
+                    }
                     if results.send(Reply { id, result }).is_err() {
                         break;
                     }
                     ctx.request_repaint();
                 }
+                drop(maintenance_tx);
+                if let Some(thread) = maintenance_thread { let _ = thread.join(); }
             })
             .expect("library worker");
         Self {
             tx,
             rx,
+            maintenance_warning_rx,
             source_progress_rx,
             playback_preview_rx,
             preview_generation,
@@ -1840,7 +1962,20 @@ impl Worker {
             gallery_folder_rx,
             progress,
             cancel,
+            thread: Some(thread),
         }
+    }
+    pub fn shutdown(&mut self) {
+        if let Some(thread) = self.thread.take() {
+            let _ = self.tx.send((0, Command::Shutdown));
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }
 
@@ -1848,6 +1983,286 @@ impl Worker {
 mod preview_tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn failed_background_root_reports_separately_from_main_reply() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let first = root.join("a.jpg");
+        std::fs::write(&first, b"a").unwrap();
+        std::fs::write(root.join("b.jpg"), b"b").unwrap();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            folders: vec![],
+            unlocked: false,
+        }));
+        let mut worker = Worker::new(egui::Context::default(), policy);
+        worker
+            .tx
+            .send((1, Command::Open(root.clone(), Sort::Name, false)))
+            .unwrap();
+        worker
+            .rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .result
+            .unwrap();
+        worker
+            .tx
+            .send((2, Command::StageDelete(first, vec![root.join("offline")])))
+            .unwrap();
+        let reply = worker.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(reply.id, 2);
+        assert_eq!(reply.result.unwrap().total, 1);
+        worker
+            .maintenance_warning_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("failed maintenance must warn separately");
+        worker.shutdown();
+    }
+
+    #[test]
+    fn partial_active_delete_error_queues_repair_and_reopen_reconciles() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let first = root.join("a.jpg");
+        std::fs::write(&first, b"a").unwrap();
+        std::fs::write(root.join("b.jpg"), b"b").unwrap();
+        Catalog::build(&root, false, |_| {}, &AtomicBool::new(false)).unwrap();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            folders: vec![],
+            unlocked: false,
+        }));
+        let mut worker = Worker::new(egui::Context::default(), policy);
+        worker
+            .tx
+            .send((
+                1,
+                Command::Catalog {
+                    root: root.clone(),
+                    scan: false,
+                    exif: false,
+                    order: SlideshowOrder::Name,
+                    descending: false,
+                    favorites: vec![],
+                },
+            ))
+            .unwrap();
+        assert_eq!(
+            worker
+                .rx
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .result
+                .unwrap()
+                .total,
+            2
+        );
+        *ACTIVE_DELETE_FAIL_ONCE.lock().unwrap() = Some(root.clone());
+        worker
+            .tx
+            .send((2, Command::StageDelete(first.clone(), vec![])))
+            .unwrap();
+        assert!(
+            worker
+                .rx
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .result
+                .is_err(),
+            "partial active error must terminate the request"
+        );
+        worker
+            .tx
+            .send((
+                3,
+                Command::Catalog {
+                    root: root.clone(),
+                    scan: false,
+                    exif: false,
+                    order: SlideshowOrder::Name,
+                    descending: false,
+                    favorites: vec![],
+                },
+            ))
+            .unwrap();
+        let view = worker
+            .rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .result
+            .unwrap();
+        assert_eq!(view.total, 1);
+        assert_ne!(view.path.as_ref(), Some(&first));
+        worker.shutdown();
+        assert!(
+            Catalog::open(&root)
+                .unwrap()
+                .position_of(&first)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn denied_maintenance_record_is_retried_after_unlock() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let path = root.join("photo.jpg");
+        std::fs::write(&path, b"photo").unwrap();
+        Catalog::build(&root, false, |_| {}, &AtomicBool::new(false)).unwrap();
+        let policy = RwLock::new(PrivacySnapshot {
+            folders: vec![root.clone()],
+            unlocked: false,
+        });
+        let coordinator = MaintenanceCoordinator::default();
+        coordinator.append(path.clone(), DeleteAction::Stage);
+        assert!(coordinator.reconcile(&root, &policy).is_err());
+        assert_eq!(*coordinator.root_lock(&root).lock().unwrap(), 0);
+        policy.write().unwrap().unlocked = true;
+        coordinator.reconcile(&root, &policy).unwrap();
+        assert_eq!(Catalog::open(&root).unwrap().len(), 0);
+        coordinator.append(path.clone(), DeleteAction::Undo);
+        coordinator.reconcile(&root, &policy).unwrap();
+        assert!(
+            Catalog::open(&root)
+                .unwrap()
+                .position_of(&path)
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn blocked_background_root_does_not_block_reply_and_replay_preserves_fifo() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let first = root.join("a.jpg");
+        let second = root.join("b.jpg");
+        std::fs::write(&first, b"a").unwrap();
+        std::fs::write(&second, b"b").unwrap();
+        Catalog::build(&root, false, |_| {}, &AtomicBool::new(false)).unwrap();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            folders: vec![],
+            unlocked: false,
+        }));
+        let worker = Worker::new(egui::Context::default(), policy);
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        *MAINTENANCE_BLOCK_HOOK.lock().unwrap() = Some((root.clone(), entered_tx, release_rx));
+        worker
+            .tx
+            .send((1, Command::Open(root.clone(), Sort::Name, false)))
+            .unwrap();
+        let opened = worker
+            .rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .result
+            .unwrap();
+        assert_eq!(opened.total, 2);
+        worker
+            .tx
+            .send((2, Command::StageDelete(first.clone(), vec![root.clone()])))
+            .unwrap();
+        let staged = worker
+            .rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("main reply cannot wait for background root")
+            .result
+            .unwrap();
+        assert_eq!(staged.path.as_ref(), Some(&second));
+        entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("background worker entered blocked root");
+        worker
+            .tx
+            .send((
+                20,
+                Command::Catalog {
+                    root: root.clone(),
+                    scan: false,
+                    exif: false,
+                    order: SlideshowOrder::Name,
+                    descending: false,
+                    favorites: vec![],
+                },
+            ))
+            .unwrap();
+        let active = worker
+            .rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .result
+            .unwrap();
+        assert_eq!(
+            active.total, 1,
+            "activation must reconcile a pending stage before publishing the view"
+        );
+        assert_ne!(active.path.as_ref(), Some(&first));
+        worker
+            .tx
+            .send((3, Command::UndoDelete(first.clone(), vec![root.clone()])))
+            .unwrap();
+        assert_eq!(
+            worker
+                .rx
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .result
+                .unwrap()
+                .total,
+            2
+        );
+        worker
+            .tx
+            .send((4, Command::CommitDelete(first.clone(), vec![root.clone()])))
+            .unwrap();
+        worker
+            .rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .result
+            .unwrap();
+        worker
+            .tx
+            .send((
+                5,
+                Command::Catalog {
+                    root: root.clone(),
+                    scan: false,
+                    exif: false,
+                    order: SlideshowOrder::Name,
+                    descending: false,
+                    favorites: vec![],
+                },
+            ))
+            .unwrap();
+        let reopened = worker
+            .rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("activation reconciles without waiting for unrelated blocked probe")
+            .result
+            .unwrap();
+        assert_eq!(reopened.total, 2, "late stage cannot override undo");
+        let (done_tx, done_rx) = mpsc::channel();
+        let shutdown = std::thread::spawn(move || {
+            let mut worker = worker;
+            worker.shutdown();
+            done_tx.send(()).unwrap();
+        });
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(100)).is_err(),
+            "shutdown must wait for queued maintenance"
+        );
+        release_tx.send(()).unwrap();
+        done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("shutdown drains queued maintenance");
+        shutdown.join().unwrap();
+        let db = Catalog::open(&root).unwrap();
+        assert!(db.position_of(&first).unwrap().is_some());
+        assert_eq!(db.len(), 2);
+    }
 
     #[test]
     fn offline_favorites_prefetch_both_neighbors_with_wrap() {
