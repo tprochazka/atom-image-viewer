@@ -1089,8 +1089,8 @@ impl Viewer {
                                                         (
                                                             crate::gallery::Context::Slideshow,
                                                             Icon::Slideshow,
-                                                            "Slideshow",
-                                                            "Slidy",
+                                                            "Prezentace",
+                                                            "Prezentace",
                                                         ),
                                                     ];
                                                     for (kind, icon, label, short) in options {
@@ -1492,12 +1492,12 @@ impl Viewer {
                                             if self.playing {
                                                 "Pozastavit"
                                             } else {
-                                                "Přehrát"
+                                                "Spustit"
                                             }
                                         } else {
                                             ""
                                         },
-                                        "Přehrát / pozastavit",
+                                        "Spustit / pozastavit prezentaci",
                                         self.playing,
                                     )
                                     .clicked()

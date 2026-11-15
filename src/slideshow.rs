@@ -1725,7 +1725,7 @@ impl MixedSlideshow {
                 }
             }
         }
-        let root = root.context("Položka není v aktivním zdroji slideshow")?;
+        let root = root.context("Položka není v aktivním zdroji prezentace")?;
         self.jump_source(&root, 0, Some(path), policy)
     }
     pub fn jump_source(

@@ -101,7 +101,7 @@ impl Action {
             Self::Help => "Nápověda",
             Self::SlideshowSettings => "Nastavení prezentace",
             Self::PhotoInfo => "Informace o fotografii",
-            Self::TogglePlayback => "Přehrát / pozastavit",
+            Self::TogglePlayback => "Spustit / pozastavit prezentaci",
             Self::Previous => "Předchozí",
             Self::Next => "Další",
             Self::First => "První",

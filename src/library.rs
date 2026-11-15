@@ -1722,7 +1722,7 @@ impl Worker {
                                     });
                                     anyhow::ensure!(
                                         !sources.is_empty(),
-                                        "Žádný index slideshow není dostupný"
+                                        "Žádný index prezentace není dostupný"
                                     );
                                 }
                                 if sources.is_empty() {

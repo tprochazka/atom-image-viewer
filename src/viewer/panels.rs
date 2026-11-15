@@ -699,7 +699,7 @@ impl Viewer {
             Dialog::Settings => "Nastavení",
             Dialog::Rename => "Přejmenovat fotografii",
             Dialog::Move => "Přesunout fotografii",
-            Dialog::Slideshow => "Slideshow a uložené indexy",
+            Dialog::Slideshow => "Prezentace",
             Dialog::Unlock => "Soukromý režim",
             Dialog::Help => "Ovládání",
             Dialog::Browse => "Otevřít",
@@ -2648,9 +2648,9 @@ fn panel_footer(ui: &mut egui::Ui, status: &str, settings: bool, playing: bool) 
 
 fn slideshow_play_button(ui: &mut egui::Ui, playing: bool) -> egui::Response {
     let label = if playing {
-        "     Pauza"
+        "     Pozastavit"
     } else {
-        "     Spustit"
+        "     Spustit prezentaci"
     };
     let response = ui
         .add_sized(

@@ -2867,7 +2867,7 @@ impl Viewer {
         if !self.collection_active || !self.view.as_ref().is_some_and(|v| v.mixed) {
             if self.mix_sources().is_empty() {
                 self.playing = false;
-                self.status = "Zapněte alespoň jednu složku slideshow s nenulovou vahou".into();
+                self.status = "Zapněte alespoň jednu složku prezentace s nenulovou vahou".into();
                 return;
             }
             self.open_mixed();
@@ -4866,7 +4866,7 @@ impl eframe::App for Viewer {
             p.text(
                 c + Vec2::new(0.0, 78.0),
                 egui::Align2::CENTER_CENTER,
-                "Rychlé prohlížení  ·  Uložené slideshow  ·  Vaše soukromí",
+                "Rychlé prohlížení  ·  Uložené prezentace  ·  Vaše soukromí",
                 egui::FontId::proportional(crate::theme::font_size(&ctx, 13.0)),
                 Color32::from_gray(100),
             );
