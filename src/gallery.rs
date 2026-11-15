@@ -23,10 +23,21 @@ fn grid_columns(width: f32, scale: f32, scrollbar: f32) -> u64 {
 
 fn grid_geometry(width: f32, scale: f32, scrollbar: f32) -> (u64, egui::Vec2, egui::Vec2) {
     let columns = grid_columns(width, scale, scrollbar);
+    grid_geometry_with_columns(width, columns, scrollbar)
+}
+
+fn grid_geometry_with_columns(
+    width: f32,
+    columns: u64,
+    scrollbar: f32,
+) -> (u64, egui::Vec2, egui::Vec2) {
     let usable = (width - 2.0 * (GRID_PADDING + scrollbar)).max(0.0);
-    let card_width = ((usable - (columns - 1) as f32 * 10.0) / columns as f32).max(0.0);
+    // An unusually wide drawer may leave too little room even for the gaps.
+    // Keep all columns inside the viewport rather than overflowing or reflowing.
+    let gap = 10.0_f32.min(usable / (2 * columns - 1) as f32);
+    let card_width = ((usable - (columns - 1) as f32 * gap) / columns as f32).max(0.0);
     let cell = egui::vec2(card_width, card_width * 140.0 / 155.0);
-    (columns, cell, cell + egui::vec2(10.0, 10.0))
+    (columns, cell, cell + egui::vec2(gap, 10.0))
 }
 
 fn grid_cards_right(left: f32, width: f32, scale: f32, scrollbar: f32) -> f32 {
@@ -643,6 +654,8 @@ pub struct State {
     grid_scale: f32,
     grid_step: egui::Vec2,
     grid_gutter: f32,
+    // Column count follows the whole gallery canvas; the drawer only scales cards.
+    grid_reference_width: f32,
     grid_wheel_remainder: f32,
     grid_rect: Option<egui::Rect>,
     grid_offset: f32,
@@ -875,6 +888,7 @@ impl Default for State {
             grid_scale: 1.0,
             grid_step: egui::vec2(165.0, 150.0),
             grid_gutter: 0.0,
+            grid_reference_width: 0.0,
             grid_wheel_remainder: 0.0,
             grid_rect: None,
             grid_offset: 0.0,
@@ -1633,12 +1647,13 @@ impl State {
         let Some(rect) = self.grid_rect else {
             return;
         };
-        let count = grid_columns(
-            rect.width() + self.grid_gutter,
-            self.grid_scale,
-            self.grid_gutter,
-        );
-        let usable = (rect.width() - 2.0 * GRID_PADDING - self.grid_gutter).max(0.0);
+        let reference_width = if self.grid_reference_width > 0.0 {
+            self.grid_reference_width
+        } else {
+            rect.width() + self.grid_gutter
+        };
+        let count = grid_columns(reference_width, self.grid_scale, self.grid_gutter);
+        let usable = (reference_width - 2.0 * (GRID_PADDING + self.grid_gutter)).max(0.0);
         // Keep thumbnail sizes within the former zoom range, apart from the
         // unavoidable single-column case in a very narrow viewport.
         let maximum = (((usable + 10.0) / (155.0 * 0.9 + 10.0)).floor() as u64)
@@ -2545,7 +2560,9 @@ impl State {
                         let gutter = if full { ui.spacing().scroll.allocated_width() } else { 0.0 };
                         let padding_x = padding + gutter;
                         let (columns, cell, step) = if full {
-                            grid_geometry(ui.available_width(), self.grid_scale, gutter)
+                            self.grid_reference_width = original_bounds.width();
+                            grid_geometry_with_columns(ui.available_width(),
+                                grid_columns(self.grid_reference_width, self.grid_scale, gutter), gutter)
                         } else {
                             (total.max(1), egui::vec2(112.0, 96.0), egui::vec2(122.0, 96.0))
                         };
@@ -6146,6 +6163,118 @@ mod tests {
                 count.left() >= bounds.left() && count.right() <= bounds.right(),
                 "{width}: {count:?}"
             );
+        }
+    }
+
+    #[test]
+    fn folder_drawer_scales_cards_without_reflowing_columns_and_zoom_still_works() {
+        for (physical_width, dpi) in [(1280.0, 1.0), (1920.0, 1.25), (3840.0, 2.0)] {
+            for reduce_motion in [false, true] {
+                let ctx = egui::Context::default();
+                ctx.set_pixels_per_point(dpi);
+                let policy = Arc::new(unlocked());
+                let mut state =
+                    State::visual_fixture(&ctx, policy.clone(), PathBuf::from("synthetic"));
+                state.folder_tree.as_mut().unwrap().open = false;
+                state.was_expanded = true;
+                let bounds = egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(physical_width / dpi, 800.0),
+                );
+                let frame = |state: &mut State, time: f64| {
+                    let mut output = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(bounds),
+                            time: Some(time),
+                            ..Default::default()
+                        },
+                        |ui| {
+                            state.show(
+                                ui.ctx(),
+                                &policy,
+                                None,
+                                reduce_motion,
+                                false,
+                                bounds,
+                                false,
+                            );
+                        },
+                    );
+                    output.textures_delta.clear();
+                };
+                for i in 0..3 {
+                    frame(&mut state, 1.0 + i as f64 / 60.0);
+                }
+                let columns = state.columns;
+                let closed_width = state.grid_step.x;
+                let selected = state.selection;
+                state.folder_tree.as_mut().unwrap().open = true;
+                for i in 0..24 {
+                    frame(&mut state, 1.1 + i as f64 / 60.0);
+                    assert_eq!(
+                        state.columns, columns,
+                        "drawer opening must not reflow cards at {physical_width}/{dpi}"
+                    );
+                    assert_eq!(state.selection, selected);
+                }
+                let open_width = state.grid_step.x;
+                assert!(open_width < closed_width);
+                state
+                    .folder_tree
+                    .as_mut()
+                    .unwrap()
+                    .resize_width(420.0, bounds);
+                frame(&mut state, 1.6);
+                assert_eq!(
+                    state.columns, columns,
+                    "resizing drawer must not reflow cards"
+                );
+                assert!(state.grid_step.x < open_width);
+                state
+                    .folder_tree
+                    .as_mut()
+                    .unwrap()
+                    .resize_width(bounds.width(), bounds);
+                frame(&mut state, 1.62);
+                assert_eq!(state.columns, columns);
+                let last = ctx
+                    .data(|d| {
+                        d.get_temp::<egui::Rect>(egui::Id::unique("gallery-last-column-test-rect"))
+                    })
+                    .unwrap();
+                assert!(
+                    last.right() <= state.grid_rect.unwrap().right(),
+                    "even the widest drawer must leave the final column inside the grid"
+                );
+                state
+                    .folder_tree
+                    .as_mut()
+                    .unwrap()
+                    .resize_width(420.0, bounds);
+                state.folder_tree.as_mut().unwrap().open = false;
+                for i in 0..24 {
+                    frame(&mut state, 1.7 + i as f64 / 60.0);
+                    assert_eq!(
+                        state.columns, columns,
+                        "drawer closing must not reflow cards"
+                    );
+                }
+                assert!((state.grid_step.x - closed_width).abs() <= 0.01);
+                state.folder_tree.as_mut().unwrap().open = true;
+                for i in 0..24 {
+                    frame(&mut state, 2.2 + i as f64 / 60.0);
+                }
+                state.zoom_grid(1.2);
+                frame(&mut state, 2.7);
+                assert_eq!(
+                    state.columns,
+                    columns - 1,
+                    "zoom must change exactly one column while drawer is open"
+                );
+                state.zoom_grid(1.0 / 1.2);
+                frame(&mut state, 2.8);
+                assert_eq!(state.columns, columns);
+            }
         }
     }
 
