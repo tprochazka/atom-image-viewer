@@ -88,8 +88,8 @@ fn show_thumbnail_tooltip(
     let galley = ctx.fonts_mut(|fonts| fonts.layout_job(job));
     tooltip.popup = tooltip
         .popup
-        .align(egui::RectAlign::TOP)
-        .align_alternatives(&[egui::RectAlign::BOTTOM])
+        .align(egui::RectAlign::BOTTOM)
+        .align_alternatives(&[egui::RectAlign::TOP])
         .frame(egui::Frame::popup(&ctx.global_style()).inner_margin(8))
         .width(galley.size().x);
     tooltip.show(|ui| ui.add(egui::Label::new(galley).selectable(false)))
@@ -97,16 +97,12 @@ fn show_thumbnail_tooltip(
 fn card_tooltip(
     response: &egui::Response,
     name: &str,
-    band: Option<egui::Rect>,
 ) -> Option<egui::InnerResponse<egui::Response>> {
-    let mut tooltip = if response.has_focus() {
+    let tooltip = if response.has_focus() {
         egui::Tooltip::for_widget(response)
     } else {
         egui::Tooltip::for_enabled(response)
     };
-    if let Some(band) = band {
-        tooltip.popup = tooltip.popup.anchor(band);
-    }
     show_thumbnail_tooltip(tooltip, name)
 }
 fn filename_layout(ui: &egui::Ui, name: &str, query: &str, width: f32) -> egui::text::LayoutJob {
@@ -1514,6 +1510,7 @@ impl State {
                 .id_salt("gallery-filename-query")
                 .hint_text("Hledat podle názvu")
                 .font(egui::TextStyle::Body)
+                .align(egui::Align2::LEFT_CENTER)
                 .margin(egui::vec2(27.0, 5.0)),
         );
         let color = ui.visuals().weak_text_color();
@@ -3644,11 +3641,7 @@ impl State {
                                     });
                                 }
                                 self.item_focused |= response.has_focus();
-                                card_tooltip(
-                                    &response,
-                                    &name,
-                                    (name_height > 0.0).then_some(name_band),
-                                );
+                                card_tooltip(&response, &name);
 
                                 ui.painter()
                                     .rect_filled(rect, 10.0, egui::Color32::from_gray(35));

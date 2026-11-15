@@ -141,49 +141,52 @@ fn folder_header_wraps_without_overlapping_controls_or_grid() {
     }
 }
 #[test]
-fn filename_tooltip_appears_for_hover_and_keyboard_focus_above_band() {
+fn filename_tooltip_prefers_below_card_and_flips_at_bottom_for_hover_and_focus() {
     for focus in [true, false] {
-        let ctx = egui::Context::default();
-        ctx.global_style_mut(|s| s.interaction.tooltip_delay = 0.0);
-        let card = egui::Rect::from_min_size(egui::pos2(200.0, 300.0), egui::vec2(155.0, 170.0));
-        let band = egui::Rect::from_min_max(egui::pos2(card.left(), 440.0), card.max);
-        let mut shown = None;
-        for step in 0..5 {
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    time: Some(step as f64 * 0.2),
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(800.0, 700.0),
-                    )),
-                    events: if focus {
-                        vec![]
-                    } else {
-                        vec![egui::Event::PointerMoved(card.center())]
+        for y in [300.0, 520.0] {
+            let ctx = egui::Context::default();
+            ctx.global_style_mut(|s| s.interaction.tooltip_delay = 0.0);
+            let card = egui::Rect::from_min_size(egui::pos2(200.0, y), egui::vec2(155.0, 170.0));
+            let mut shown = None;
+            for step in 0..5 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        time: Some(step as f64 * 0.2),
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(800.0, 700.0),
+                        )),
+                        events: if focus {
+                            vec![]
+                        } else {
+                            vec![egui::Event::PointerMoved(card.center())]
+                        },
+                        ..Default::default()
                     },
-                    ..Default::default()
-                },
-                |ui| {
-                    let response = ui.put(card, egui::Button::new("photo"));
-                    if focus {
-                        response.request_focus();
-                    }
-                    if let Some(tooltip) = card_tooltip(
-                        &response,
-                        "long filename for the focused photograph.jpg",
-                        Some(band),
-                    ) {
-                        shown = Some(tooltip.response.rect);
-                    }
-                },
-            );
-            output.textures_delta.clear();
+                    |ui| {
+                        let response = ui.put(card, egui::Button::new("photo"));
+                        if focus {
+                            response.request_focus();
+                        }
+                        if let Some(tooltip) =
+                            card_tooltip(&response, "long filename for the focused photograph.jpg")
+                        {
+                            shown = Some(tooltip.response.rect);
+                        }
+                    },
+                );
+                output.textures_delta.clear();
+            }
+            let tooltip = shown.expect("filename tooltip shown for hover/focus");
+            if y == 300.0 {
+                assert!(tooltip.top() >= card.bottom(), "prefer below: {tooltip:?}");
+            } else {
+                assert!(
+                    tooltip.bottom() <= card.top(),
+                    "flip above whole card: {tooltip:?}"
+                );
+            }
         }
-        let tooltip = shown.expect("filename tooltip shown for hover/focus");
-        assert!(
-            tooltip.bottom() <= band.top() + 0.1,
-            "tooltip must anchor above filename band: {tooltip:?}"
-        );
     }
 }
 #[test]
