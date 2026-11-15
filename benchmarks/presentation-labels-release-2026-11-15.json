@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-15T23:07:52.597240+00:00",
+  "status": "deployed",
+  "sha256": "40474737b3056eabc6b93fd2ead4007e085832018e9015cbf1d6028977b491bc",
+  "exe_bytes": 18129408,
+  "deployment": {
+    "build_package_installed_match": true,
+    "start_menu_verified": true,
+    "icon_groups": 2,
+    "source_metadata": {
+      "version": "0.1.0",
+      "commit": "4bd2ccdd0af56721afd74ed2e02aaadd293f0b30",
+      "source_sha256": "40474737b3056eabc6b93fd2ead4007e085832018e9015cbf1d6028977b491bc",
+      "app_id": "ATomSoft.ATomImageViewer",
+      "prog_id": "ATomSoft.ATomImageViewer.Image",
+      "executable_name": "ATomImageViewer.exe",
+      "performance_status": "unmeasured"
+    },
+    "settings": "Preserved; graceful close only."
+  },
+  "changes": [
+    "Czech full and compact navigation and panel title use Prezentace instead of Slidy/Slideshow.",
+    "Start/pause buttons, shortcut action label and tooltips consistently use Spustit prezentaci / Pozastavit.",
+    "Welcome text, user-facing errors, package instructions, UX prototype and Czech product text updated.",
+    "Gallery filename tooltip follows active mouse/keyboard mode while preserving selection; two-card regression passes.",
+    "Technical identifiers, persisted keys, CLI --slideshow and English product wording preserved."
+  ],
+  "automated_pipeline": {
+    "status": "pass",
+    "rust_passed": 449,
+    "rust_ignored": 25,
+    "python_passed": 27,
+    "checks": [
+      "rustfmt",
+      "strict Clippy",
+      "Rust all targets",
+      "offline PowerShell/Python tools"
+    ]
+  },
+  "visual_checks": {
+    "offscreen_gpu": "Nine product scenes plus two window layouts refreshed; presentation panel and headers inspected.",
+    "native_gui": "Not performed; no computer control used."
+  },
+  "performance": {
+    "status": "unmeasured",
+    "note": "Label-only changes; no new controlled startup or physical frame-pacing measurement."
+  },
+  "previous_release": "grid-paging-release-2026-11-15.json"
+}
