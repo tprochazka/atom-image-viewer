@@ -198,6 +198,8 @@ fn render_product_web_screenshots() {
     ] {
         let temp = tempfile::tempdir().unwrap();
         let ctx = egui::Context::default();
+        let max_texture_side = renderer.device.limits().max_texture_dimension_2d as usize;
+        ctx.input_mut(|input| input.max_texture_side = max_texture_side);
         let settings = Settings {
             fullscreen: scene.starts_with("fullscreen"),
             glass_panels: true,
