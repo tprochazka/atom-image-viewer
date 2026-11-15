@@ -127,6 +127,58 @@ fn policy() -> Arc<RwLock<PrivacySnapshot>> {
         false,
     )))
 }
+
+#[test]
+fn filename_tooltip_follows_mouse_without_moving_keyboard_selection() {
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|style| style.interaction.tooltip_delay = 0.0);
+    let first = egui::Rect::from_min_size(egui::pos2(100.0, 100.0), egui::vec2(120.0, 100.0));
+    let second = first.translate(egui::vec2(250.0, 0.0));
+    let mut tick = 0.0;
+    for (keyboard, pointer, expected) in [
+        (true, second.center(), "first.jpg"),
+        (false, second.center(), "second.jpg"),
+        (false, first.center(), "first.jpg"),
+        (true, second.center(), "first.jpg"),
+    ] {
+        let mut shown = Vec::new();
+        for _ in 0..5 {
+            tick += 0.2;
+            shown.clear();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800.0, 600.0),
+                    )),
+                    time: Some(tick),
+                    events: vec![egui::Event::PointerMoved(pointer)],
+                    ..Default::default()
+                },
+                |ui| {
+                    let a = ui.put(first, egui::Button::new("First card"));
+                    let b = ui.put(second, egui::Button::new("Second card"));
+                    a.request_focus();
+                    for (response, name) in [(&a, "first.jpg"), (&b, "second.jpg")] {
+                        if card_tooltip(response, name, keyboard).is_some() {
+                            shown.push(name);
+                        }
+                    }
+                    assert!(
+                        a.has_focus(),
+                        "hover must not change the selected/focused card"
+                    );
+                },
+            );
+            output.textures_delta.clear();
+        }
+        assert_eq!(
+            shown,
+            [expected],
+            "keyboard={keyboard}, pointer={pointer:?}"
+        );
+    }
+}
 #[test]
 fn folder_search_pages_whole_source_and_preserves_detail_positions_then_restores() {
     let ctx = egui::Context::default();
@@ -290,9 +342,11 @@ fn filename_tooltip_prefers_below_card_and_flips_at_bottom_for_hover_and_focus()
                         if focus {
                             response.request_focus();
                         }
-                        if let Some(tooltip) =
-                            card_tooltip(&response, "long filename for the focused photograph.jpg")
-                        {
+                        if let Some(tooltip) = card_tooltip(
+                            &response,
+                            "long filename for the focused photograph.jpg",
+                            focus,
+                        ) {
                             shown = Some(tooltip.response.rect);
                         }
                     },

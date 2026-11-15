@@ -97,8 +97,12 @@ fn show_thumbnail_tooltip(
 fn card_tooltip(
     response: &egui::Response,
     name: &str,
+    keyboard: bool,
 ) -> Option<egui::InnerResponse<egui::Response>> {
-    let tooltip = if response.has_focus() {
+    let tooltip = if keyboard {
+        if !response.has_focus() {
+            return None;
+        }
         egui::Tooltip::for_widget(response)
     } else {
         egui::Tooltip::for_enabled(response)
@@ -3714,7 +3718,7 @@ impl State {
                                     });
                                 }
                                 self.item_focused |= response.has_focus();
-                                card_tooltip(&response, &name);
+                                card_tooltip(&response, &name, self.glow.keyboard);
 
                                 ui.painter()
                                     .rect_filled(rect, 10.0, egui::Color32::from_gray(35));
