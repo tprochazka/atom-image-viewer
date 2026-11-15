@@ -85,7 +85,7 @@ impl AspectRatio {
         }
         match self {
             Self::Free => "Volný",
-            Self::Original => "Původní ↕",
+            Self::Original => "Původní (naopak)",
             Self::Square => "1:1",
             Self::FourThree => "3:4",
             Self::ThreeTwo => "2:3 (10×15)",
@@ -629,7 +629,7 @@ impl State {
                             ui.selectable_value(&mut self.aspect, ratio, ratio.oriented_label(self.aspect_flipped));
                         }
                     }).response.on_hover_text("Poměr stran výřezu; Volný znamená bez zámku.");
-                let flipped = ui.add_enabled(!matches!(self.aspect, AspectRatio::Free | AspectRatio::Square), egui::Button::new("↔")).on_hover_text("Prohodit orientaci poměru stran").clicked();
+                let flipped = aspect_flip_button(ui, !matches!(self.aspect, AspectRatio::Free | AspectRatio::Square)).on_hover_text("Prohodit orientaci poměru stran").clicked();
                 if flipped { self.aspect_flipped = !self.aspect_flipped; }
                 if (self.aspect != old_aspect || flipped)
                     && let Some(ratio) = self.aspect.normalized(original, self.aspect_flipped)
@@ -773,6 +773,28 @@ impl State {
             }
         }
     }
+}
+
+fn aspect_flip_button(ui: &mut egui::Ui, enabled: bool) -> egui::Response {
+    ui.add_enabled_ui(enabled, |ui| {
+        let response =
+            ui.add(egui::Button::new("").min_size(Vec2::new(32.0, ui.spacing().interact_size.y)));
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::Role::Button,
+                ui.is_enabled(),
+                "Prohodit orientaci poměru stran",
+            )
+        });
+        let center = response.rect.center();
+        let stroke = ui.style().interact(&response).fg_stroke;
+        ui.painter()
+            .arrow(center + Vec2::new(-7.0, -4.0), Vec2::new(14.0, 0.0), stroke);
+        ui.painter()
+            .arrow(center + Vec2::new(7.0, 4.0), Vec2::new(-14.0, 0.0), stroke);
+        response
+    })
+    .inner
 }
 
 fn fit_ratio_in_rect(rect: Rect, ratio: f32) -> Rect {
