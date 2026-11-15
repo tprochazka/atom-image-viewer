@@ -105,14 +105,20 @@ fn card_tooltip(
     };
     show_thumbnail_tooltip(tooltip, name)
 }
-fn filename_layout(ui: &egui::Ui, name: &str, query: &str, width: f32) -> egui::text::LayoutJob {
+fn filename_layout(
+    ui: &egui::Ui,
+    name: &str,
+    query: &str,
+    width: f32,
+    font_size: f32,
+) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::default();
     job.wrap.max_width = width;
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
     job.wrap.overflow_character = Some('…');
     let normal = egui::TextFormat {
-        font_id: egui::TextStyle::Body.resolve(ui.style()),
+        font_id: egui::FontId::proportional(font_size),
         color: ui.visuals().weak_text_color(),
         ..Default::default()
     };
@@ -688,6 +694,7 @@ pub struct State {
     folder_root: Option<PathBuf>,
     folder_recursive: bool,
     show_names: bool,
+    filename_font_size: f32,
     search_query: String,
     search_worker: Option<search::Worker>,
     search_key: Option<(usize, String)>,
@@ -938,6 +945,7 @@ impl Default for State {
             folder_root: None,
             folder_recursive: false,
             show_names: false,
+            filename_font_size: 14.0,
             search_query: String::new(),
             search_worker: None,
             search_key: None,
@@ -1488,6 +1496,13 @@ impl State {
     }
     pub fn restore_show_names(&mut self, show: bool) {
         self.show_names = show;
+    }
+    pub fn set_filename_font_size(&mut self, size: f32) {
+        self.filename_font_size = if size.is_finite() {
+            size.clamp(11.0, 24.0)
+        } else {
+            14.0
+        };
     }
     pub fn set_sort_options(&mut self, sort: crate::library::Sort, descending: bool) {
         self.sort_options = (sort, descending);
@@ -3285,7 +3300,9 @@ impl State {
                         )
                     };
                     let name_height = if full && self.show_names {
-                        ui.text_style_height(&egui::TextStyle::Body) + 10.0
+                        ui.fonts_mut(|fonts| {
+                            fonts.row_height(&egui::FontId::proportional(self.filename_font_size))
+                        }) + 10.0
                     } else {
                         0.0
                     };
@@ -3699,6 +3716,7 @@ impl State {
                                         &name,
                                         query,
                                         (name_band.width() - 12.0).max(0.0),
+                                        self.filename_font_size,
                                     );
                                     let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
                                     ui.painter()

@@ -1842,6 +1842,7 @@ fn render_grid_names_search_offscreen() {
                 temp.path().to_path_buf(),
             );
             state.restore_show_names(true);
+            state.set_filename_font_size(font);
             if !query.is_empty() {
                 state.visual_search_query(query);
             }

@@ -825,6 +825,8 @@ impl Viewer {
             .restore_grid_thumbnail_scale(app.config.grid_thumbnail_scale);
         app.config.grid_thumbnail_scale = app.gallery.grid_thumbnail_scale();
         app.gallery.restore_show_names(app.config.grid_show_names);
+        app.gallery
+            .set_filename_font_size(app.config.grid_filename_font_size);
         app.descending = app.config.descending;
         app.sort = Sort::ALL
             .into_iter()
@@ -8390,6 +8392,7 @@ mod tests {
     fn grid_thumbnail_size_survives_settings_save_and_viewer_restart() {
         let (temp, mut app, _, _) = quality_fixture();
         app.gallery.restore_grid_thumbnail_scale(1.73);
+        app.config.grid_filename_font_size = 21.0;
         app.gallery.restore_show_names(true);
         let ctx = app.ctx.clone();
         let mut native = eframe::Frame::_new_kittest();
@@ -8403,6 +8406,7 @@ mod tests {
                 .unwrap();
         assert_eq!(saved.grid_thumbnail_scale, 1.73);
         assert!(saved.grid_show_names);
+        assert_eq!(saved.grid_filename_font_size, 21.0);
         let policy = Arc::new(RwLock::new(privacy::snapshot(&saved.privacy, false)));
         let media = media::Worker::new(ctx.clone(), policy.clone());
         let restarted = Viewer::new_in_context(
@@ -8420,6 +8424,7 @@ mod tests {
         assert!(restarted.gallery.show_names());
         let legacy: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(legacy.grid_thumbnail_scale, 1.0);
+        assert_eq!(legacy.grid_filename_font_size, 14.0);
     }
     #[test]
     fn partial_rotation_error_reloads_pixels_and_keeps_notice() {

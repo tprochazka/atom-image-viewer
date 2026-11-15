@@ -55,7 +55,7 @@ fn filename_band_is_one_ellipsized_normal_font_line_with_highlight() {
     let ctx = egui::Context::default();
     let mut output = ctx.run_ui(Default::default(), |ui| {
         let name = "Žluťoučký extremely long filename that cannot fit.jpg";
-        let job = filename_layout(ui, name, "ŽLUŤ", 110.0);
+        let job = filename_layout(ui, name, "ŽLUŤ", 110.0, 19.0);
         assert_eq!(job.wrap.max_rows, 1);
         assert!(
             job.sections
@@ -65,7 +65,7 @@ fn filename_band_is_one_ellipsized_normal_font_line_with_highlight() {
         assert!(
             job.sections
                 .iter()
-                .all(|section| section.format.font_id == egui::TextStyle::Body.resolve(ui.style()))
+                .all(|section| section.format.font_id == egui::FontId::proportional(19.0))
         );
         let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
         assert_eq!(galley.rows.len(), 1);

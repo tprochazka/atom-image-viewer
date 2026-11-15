@@ -1373,6 +1373,22 @@ impl Viewer {
                 }
                 ui.label("Mění velikost textu.");
                 ui.add_space(8.0);
+                let mut filename_font = self.config.grid_filename_font_size as f64;
+                if settings_slider(
+                    ui,
+                    "Písmo názvů fotografií v gridu",
+                    &mut filename_font,
+                    11.0..=24.0,
+                    "px",
+                    0,
+                ) {
+                    self.config.grid_filename_font_size = filename_font as f32;
+                    self.gallery
+                        .set_filename_font_size(self.config.grid_filename_font_size);
+                    self.save();
+                }
+                ui.label("Samostatná velikost názvů pod náhledy; ostatní texty nemění.");
+                ui.add_space(8.0);
                 let mut zoom = self.config.ui_zoom as f64 * 100.0;
                 if settings_slider(ui, "Zoom celého rozhraní", &mut zoom, 65.0..=250.0, "%", 0) {
                     self.config.ui_zoom = (zoom / 100.0) as f32;

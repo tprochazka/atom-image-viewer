@@ -85,6 +85,8 @@ pub struct Settings {
     pub ui_zoom: f32,
     pub grid_thumbnail_scale: f32,
     pub grid_show_names: bool,
+    #[serde(deserialize_with = "deserialize_font_size")]
+    pub grid_filename_font_size: f32,
     pub theme_mode: ThemeMode,
     pub palette_source: PaletteSource,
     pub base_color: [u8; 3],
@@ -127,6 +129,7 @@ impl Default for Settings {
             ui_zoom: 1.0,
             grid_thumbnail_scale: 1.0,
             grid_show_names: false,
+            grid_filename_font_size: 14.0,
             theme_mode: ThemeMode::System,
             palette_source: PaletteSource::System,
             base_color: [40, 170, 180],
