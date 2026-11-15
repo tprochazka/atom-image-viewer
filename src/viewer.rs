@@ -1,6 +1,7 @@
 mod backdrop;
 mod chrome;
 mod crop_navigation;
+mod gallery_reveal;
 mod glass;
 mod panels;
 mod photo_info_panel;
@@ -505,6 +506,8 @@ struct Viewer {
     view: Option<library::View>,
     collection_active: bool,
     gallery: crate::gallery::State,
+    gallery_reveal: Option<gallery_reveal::GalleryReveal>,
+    gallery_open_queued: Option<crate::gallery::Item>,
     photo_info: Option<crate::photo_info::Loader>,
     gallery_current: Option<PathBuf>,
     gallery_dirty: bool,
@@ -728,6 +731,8 @@ impl Viewer {
             view: None,
             collection_active: false,
             gallery: crate::gallery::State::default(),
+            gallery_reveal: None,
+            gallery_open_queued: None,
             photo_info: None,
             gallery_current: None,
             gallery_dirty: false,
@@ -841,6 +846,7 @@ impl Viewer {
         self.transition = None;
     }
     fn tick_transition(&mut self, frame: u64, now: Instant, visible: bool) {
+        self.tick_gallery_reveal(frame, now, visible);
         if let Some(transition) = &mut self.transition {
             transition.advance(frame, now, visible);
         }
@@ -1365,6 +1371,9 @@ impl Viewer {
     }
     #[cfg(feature = "motion-benchmark")]
     fn paint_photo(&self, ui: &egui::Ui, viewport: egui::Rect) -> bool {
+        if let Some(painted) = self.paint_gallery_reveal(ui, viewport) {
+            return painted;
+        }
         if self.crop_session.is_some() {
             return self.paint_crop_photo(ui, viewport);
         }
@@ -1501,6 +1510,9 @@ impl Viewer {
     }
     #[cfg(not(feature = "motion-benchmark"))]
     fn paint_photo(&self, ui: &egui::Ui, viewport: egui::Rect) -> bool {
+        if let Some(painted) = self.paint_gallery_reveal(ui, viewport) {
+            return painted;
+        }
         if self.crop_session.is_some() {
             return self.paint_crop_photo(ui, viewport);
         }
@@ -1686,6 +1698,7 @@ impl Viewer {
         }
     }
     fn cancel_grid_selection(&mut self) {
+        self.gallery_open_queued = None;
         self.grid_inflight = None;
         self.grid_continue = None;
         self.grid_click = None;
@@ -1698,18 +1711,26 @@ impl Viewer {
             self.grid_click = Some(item);
             self.grid_verifying = true;
         } else {
-            self.gallery_select(item);
+            if self.gallery.expanded {
+                self.gallery_open_queued = Some(item);
+            } else {
+                self.gallery_select(item);
+            }
         }
     }
     fn gallery_select(&mut self, item: crate::gallery::Item) {
         let prepared = self.gallery.is_prepared();
         let opening_from_grid = self.gallery.expanded;
+        let reveal = opening_from_grid
+            .then(|| self.prepare_gallery_reveal(&item))
+            .flatten();
         if opening_from_grid {
             self.clear();
             self.feedback = None;
             self.restore_feedback_path = None;
             self.busy = true;
         }
+        self.gallery_reveal = reveal;
         self.playing = false;
         self.gallery.expanded = false;
         if let Some(pick) = item.playback {
@@ -2439,6 +2460,8 @@ impl Viewer {
         }
     }
     fn clear(&mut self) {
+        self.gallery_reveal = None;
+        self.gallery_open_queued = None;
         self.playback_feedback = None;
         self.quality_in_flight = false;
         self.quality_attempted = false;
@@ -4038,8 +4061,10 @@ impl Viewer {
             }
             return;
         }
-        if !matches!(self.dialog, Dialog::None | Dialog::Slideshow | Dialog::PhotoInfo)
-            || ctx.text_edit_focused()
+        if !matches!(
+            self.dialog,
+            Dialog::None | Dialog::Slideshow | Dialog::PhotoInfo
+        ) || ctx.text_edit_focused()
             || (self.ui_keyboard_focus
                 || chrome::header_has_focus(ctx)
                 || panels::has_focus(ctx, self.dialog))
@@ -4445,7 +4470,7 @@ impl eframe::App for Viewer {
                         self.status =
                             "Výběr se změnil nebo jej nelze ověřit; zkuste to znovu.".into();
                     } else if let Some(item) = verified_pick {
-                        self.gallery_select(item);
+                        self.gallery_open_queued = Some(item);
                     }
                 }
             }
@@ -4938,6 +4963,9 @@ impl eframe::App for Viewer {
             }
             if let Some(item) = item {
                 self.request_gallery_select(item);
+            }
+            if let Some(item) = self.gallery_open_queued.take() {
+                self.gallery_select(item);
             }
             if self.gallery.is_playback_grid()
                 && !self.busy

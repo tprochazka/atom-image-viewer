@@ -8,6 +8,14 @@ use std::{
 pub const PAGE_SIZE: u64 = 128;
 pub const MAX_PAGES: u64 = 8;
 pub const STRIP_HEIGHT: f32 = 120.0;
+pub(crate) struct RevealSnapshot {
+    pub shapes: Vec<egui::epaint::ClippedShape>,
+    pub thumbnail: egui::TextureHandle,
+    pub origin: egui::Rect,
+    pub clip: egui::Rect,
+    pub viewport: egui::Rect,
+    pub _textures: Vec<egui::TextureHandle>,
+}
 const GRID_PADDING: f32 = 10.0;
 const GRID_HEADER_HEIGHT: f32 = 30.0;
 const MAX_VISIBLE_THUMBNAILS: usize = 512;
@@ -658,6 +666,7 @@ pub struct State {
     grid_reference_width: f32,
     grid_wheel_remainder: f32,
     grid_rect: Option<egui::Rect>,
+    visible_card_rects: Vec<(u64, egui::Rect, egui::Rect)>,
     grid_offset: f32,
     grid_scroll_id: Option<egui::Id>,
     grid_anchor: Option<(u64, f32)>,
@@ -891,6 +900,7 @@ impl Default for State {
             grid_reference_width: 0.0,
             grid_wheel_remainder: 0.0,
             grid_rect: None,
+            visible_card_rects: Vec::new(),
             grid_offset: 0.0,
             grid_scroll_id: None,
             grid_anchor: None,
@@ -909,6 +919,46 @@ impl Default for State {
     }
 }
 impl State {
+    pub(crate) fn capture_reveal(
+        &self,
+        ctx: &egui::Context,
+        item: &Item,
+    ) -> Option<RevealSnapshot> {
+        let (_, origin, clip) = self
+            .visible_card_rects
+            .iter()
+            .find(|(index, _, _)| *index == item.index)?;
+        if !origin.intersect(*clip).is_positive() {
+            return None;
+        }
+        let thumbnail = self.textures.get(&item.path)?.clone();
+        let shapes = ctx.graphics_mut(|graphics| {
+            ["gallery-panel", "folder-drawer", "folder-edge"]
+                .into_iter()
+                .filter(|id| *id == "gallery-panel" || self.has_open_folder_tree())
+                .flat_map(|name| {
+                    graphics
+                        .get(egui::LayerId::new(
+                            egui::Order::Foreground,
+                            egui::Id::unique(name),
+                        ))
+                        .map(|list| list.all_entries().cloned().collect::<Vec<_>>())
+                        .unwrap_or_default()
+                })
+                .collect::<Vec<_>>()
+        });
+        if shapes.is_empty() {
+            return None;
+        }
+        Some(RevealSnapshot {
+            shapes,
+            thumbnail,
+            origin: *origin,
+            clip: *clip,
+            viewport: ctx.content_rect(),
+            _textures: self.textures.values().cloned().collect(),
+        })
+    }
     pub fn stage_deleted(&mut self, path: &PathBuf) {
         self.tombstones.insert(path.clone());
         if let Some(page) = &mut self.page {
@@ -2519,6 +2569,9 @@ impl State {
         let mut viewport = (0u64, 1u64);
         let mut batch = Vec::new();
         let full = self.expanded;
+        if full {
+            self.visible_card_rects.clear();
+        }
         let prepared = self.is_prepared();
         if full {
             self.grid_wheel(ctx);
@@ -2897,6 +2950,7 @@ impl State {
                                     );
                                     if let Some(tex) = self.textures.get(&item.path) {
                                         let (image_rect, uv) = thumbnail_geometry(rect, tex.size_vec2(), thumbnail_fill);
+                                        if full { self.visible_card_rects.push((item.index, image_rect, ui.clip_rect())); }
                                         let alpha = self.texture_arrivals.get(&item.path).map_or(1.0, |started| thumbnail_alpha(started.elapsed(), reduce_motion));
                                         if alpha < 1.0 { ctx.request_repaint_after(std::time::Duration::from_millis(16)); }
                                         egui::Image::new((tex.id(), image_rect.size()))
@@ -3079,7 +3133,11 @@ fn frame_in_content_position(
 }
 
 // Crop in texture coordinates so cached pixels and source files remain unchanged.
-fn thumbnail_geometry(rect: egui::Rect, size: egui::Vec2, fill: bool) -> (egui::Rect, egui::Rect) {
+pub(crate) fn thumbnail_geometry(
+    rect: egui::Rect,
+    size: egui::Vec2,
+    fill: bool,
+) -> (egui::Rect, egui::Rect) {
     let full_uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
     if !fill {
         let scale = (rect.width() / size.x).min(rect.height() / size.y);

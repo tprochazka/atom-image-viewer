@@ -913,7 +913,7 @@ impl Viewer {
         self.hover_panels.top_alpha
     }
     pub(super) fn bottom_controls_alpha(&self) -> f32 {
-        self.hover_panels.bottom_alpha
+        self.hover_panels.bottom_alpha * self.gallery_detail_alpha()
     }
     pub(super) fn controls_painting(&self) -> bool {
         self.top_controls_alpha() > 0.0 || self.bottom_controls_alpha() > 0.0
@@ -1343,7 +1343,7 @@ impl Viewer {
                         76.0
                     };
                 let y = snackbar.map_or(base_y, |n| (n.bottom() + 10.0).max(base_y));
-                let alpha = self.top_controls_alpha();
+                let alpha = self.top_controls_alpha() * self.gallery_detail_alpha();
                 let metadata = egui::Area::new(egui::Id::unique("photo-full-path"))
                     .fade_in(false)
                     .order(egui::Order::Middle)
