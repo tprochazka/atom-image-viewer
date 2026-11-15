@@ -516,7 +516,7 @@ impl FolderTree {
     pub fn take_choice(&mut self) -> Option<PathBuf> {
         self.choice.take()
     }
-    fn keyboard_id() -> egui::Id {
+    pub(crate) fn keyboard_id() -> egui::Id {
         egui::Id::unique("folder-tree-keyboard-focus")
     }
     pub fn request_tree_focus(&mut self, ctx: &egui::Context, active: Option<&Path>) {

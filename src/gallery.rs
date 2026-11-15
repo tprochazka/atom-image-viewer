@@ -604,6 +604,10 @@ pub struct State {
     strip_velocity: f32,
     error: Option<String>,
     focus_selection: bool,
+    grid_focus_intent: bool,
+    grid_focus_id: Option<egui::Id>,
+    pending_focus_origin: Option<Option<egui::Id>>,
+    pending_tree_origin: Option<Option<egui::Id>>,
     pub selection: Option<u64>,
     center: bool,
     columns: u64,
@@ -832,6 +836,10 @@ impl Default for State {
             strip_velocity: 0.0,
             error: None,
             focus_selection: false,
+            grid_focus_intent: false,
+            grid_focus_id: None,
+            pending_focus_origin: None,
+            pending_tree_origin: None,
             selection: None,
             center: false,
             columns: 1,
@@ -921,6 +929,9 @@ impl State {
         self.strip_velocity = 0.0;
         self.error = None;
         self.focus_selection = self.expanded;
+        self.grid_focus_intent = self.expanded;
+        self.grid_focus_id = None;
+        self.pending_focus_origin = None;
         if let Some(t) = &mut self.thumbnails {
             t.request(self.generation, vec![]);
         }
@@ -1066,6 +1077,9 @@ impl State {
         self.selection = Some(self.virtual_origin);
         self.center = true;
         self.focus_selection = true;
+        self.grid_focus_intent = true;
+        self.grid_focus_id = None;
+        self.pending_focus_origin = None;
         self.thumb_batch.clear();
         self.clear_textures();
         self.loading_since.clear();
@@ -1209,7 +1223,7 @@ impl State {
     }
     pub fn reopen_current(&mut self, path: Option<&PathBuf>) {
         self.set_current(path);
-        self.focus_selection = true;
+        self.request_grid_focus();
     }
     pub fn favorites_snapshot(&self) -> Option<Vec<PathBuf>> {
         match &self.source {
@@ -1317,6 +1331,13 @@ impl State {
                 self.selection = current;
                 self.center = true;
                 self.recenter_current = false;
+            } else if self.recenter_current {
+                self.selection = self
+                    .page
+                    .as_ref()
+                    .and_then(|page| page.items.first().map(|item| item.index));
+                self.recenter_current = false;
+                self.center = self.selection.is_some();
             } else if self.selection.is_none() {
                 self.selection = current.or((total > 0).then_some(0));
             }
@@ -1345,7 +1366,7 @@ impl State {
         }));
         self.requested = Some(request);
     }
-    pub fn poll(&mut self, _ctx: &egui::Context, policy: &Arc<RwLock<PrivacySnapshot>>) {
+    pub fn poll(&mut self, ctx: &egui::Context, policy: &Arc<RwLock<PrivacySnapshot>>) {
         if let Some(worker) = &self.worker {
             while let Ok(reply) = worker.rx.try_recv() {
                 if reply.generation != self.generation || reply.revision != self.revision {
@@ -1356,9 +1377,36 @@ impl State {
                         .retain(|item| !self.tombstones.contains(&item.path));
                     self.error = None;
                     if self.recenter_current && page.current.is_some() {
+                        let changed = self.selection != page.current;
                         self.selection = page.current;
                         self.center = true;
                         self.recenter_current = false;
+                        if changed
+                            && self.grid_focus_intent
+                            && (self.focus_selection
+                                || self
+                                    .grid_focus_id
+                                    .is_some_and(|id| ctx.memory(|m| m.has_focus(id))))
+                        {
+                            self.focus_selection = true;
+                            self.pending_focus_origin = None;
+                        }
+                    } else if self.recenter_current {
+                        let fallback = page.items.first().map(|item| item.index);
+                        let changed = self.selection != fallback;
+                        self.selection = fallback;
+                        self.recenter_current = false;
+                        self.center = self.selection.is_some();
+                        if changed
+                            && self.grid_focus_intent
+                            && (self.focus_selection
+                                || self
+                                    .grid_focus_id
+                                    .is_some_and(|id| ctx.memory(|m| m.has_focus(id))))
+                        {
+                            self.focus_selection = true;
+                            self.pending_focus_origin = None;
+                        }
                     } else if self.selection.is_none() {
                         self.selection = page.current.or((page.total > 0).then_some(0));
                     }
@@ -1662,6 +1710,27 @@ impl State {
     pub fn has_item_focus(&self) -> bool {
         self.item_focused
     }
+    #[cfg(test)]
+    pub(crate) fn test_grid_fade(&mut self, disabled: bool) {
+        self.was_expanded = true;
+        self.grid_opened = Some(if disabled {
+            std::time::Instant::now() + std::time::Duration::from_secs(60)
+        } else {
+            std::time::Instant::now() - std::time::Duration::from_secs(1)
+        });
+    }
+    #[cfg(test)]
+    pub(crate) fn test_grid_page_ready(&self) -> bool {
+        self.page.is_some()
+    }
+    #[cfg(test)]
+    pub(crate) fn test_grid_focus_pending(&self) -> bool {
+        self.focus_selection
+    }
+    #[cfg(test)]
+    pub(crate) fn test_grid_glow_visible(&self) -> bool {
+        self.glow.slots.iter().any(|slot| slot.alpha > 0.0)
+    }
     pub fn has_tree_focus(&self, ctx: &egui::Context) -> bool {
         self.has_open_folder_tree()
             && self
@@ -1682,14 +1751,20 @@ impl State {
         {
             self.item_focused = false;
             self.focus_selection = false;
-            self.tree_focus_pending = false;
+            self.grid_focus_intent = false;
+            self.pending_focus_origin = None;
+            self.pending_tree_origin = Some(ctx.memory(|memory| memory.focused()));
+            self.tree_focus_pending = true;
             tree.request_tree_focus(ctx, self.folder_root.as_deref());
         }
     }
     pub fn request_grid_focus(&mut self) {
         self.tree_focus_pending = false;
+        self.pending_tree_origin = None;
         self.item_focused = false;
         self.focus_selection = true;
+        self.grid_focus_intent = true;
+        self.pending_focus_origin = None;
     }
     pub fn request_first_grid_item(&mut self) {
         self.selection = Some(0);
@@ -1701,7 +1776,11 @@ impl State {
             return false;
         }
         let tree_focused = self.has_tree_focus(ctx);
-        if !tree_focused && !self.item_focused && !toolbar_focused {
+        if !tree_focused
+            && !self.item_focused
+            && !toolbar_focused
+            && !(self.focus_selection && self.grid_focus_intent)
+        {
             return false;
         }
         let modifiers = ctx.input(|input| input.modifiers);
@@ -1722,11 +1801,14 @@ impl State {
             } else {
                 self.toolbar_focus = true;
             }
-        } else if self.item_focused {
+        } else if self.item_focused || self.focus_selection && self.grid_focus_intent {
             if !modifiers.shift && self.has_open_folder_tree() {
                 self.request_tree_focus(ctx);
             } else {
                 self.item_focused = false;
+                self.focus_selection = false;
+                self.grid_focus_intent = false;
+                self.pending_focus_origin = None;
                 self.toolbar_focus = true;
             }
         } else if modifiers.shift && self.has_open_folder_tree() {
@@ -2177,8 +2259,40 @@ impl State {
         bounds: egui::Rect,
         glass_panels: bool,
     ) -> (Option<Item>, Option<Context>) {
+        if !self.expanded {
+            self.focus_selection = false;
+            self.grid_focus_intent = false;
+            self.pending_focus_origin = None;
+        }
         if self.tree_focus_pending && self.has_open_folder_tree() {
-            self.request_tree_focus(ctx);
+            let focused = ctx.memory(|memory| memory.focused());
+            if self.pending_tree_origin.is_some_and(|origin| {
+                focused.is_some() && focused != origin && !self.has_tree_focus(ctx)
+            }) {
+                self.tree_focus_pending = false;
+                self.pending_tree_origin = None;
+            } else if let Some(tree) = &mut self.folder_tree {
+                tree.request_tree_focus(ctx, self.folder_root.as_deref());
+            }
+        }
+        if self.grid_focus_intent && self.expanded {
+            let focused = ctx.memory(|memory| memory.focused());
+            if self.focus_selection {
+                if let Some(origin) = self.pending_focus_origin {
+                    if focused.is_some() && focused != origin && focused != self.grid_focus_id {
+                        self.focus_selection = false;
+                        self.grid_focus_intent = false;
+                        self.pending_focus_origin = None;
+                    }
+                } else {
+                    self.pending_focus_origin = Some(focused);
+                }
+            } else if self.grid_focus_id.is_some()
+                && focused.is_some()
+                && focused != self.grid_focus_id
+            {
+                self.grid_focus_intent = false;
+            }
         }
         self.advance_favorites_verification(ctx, policy);
         self.poll(ctx, policy);
@@ -2224,6 +2338,18 @@ impl State {
                     ),
                     reduce_motion,
                 );
+                if self.tree_focus_pending {
+                    if tree.visible_width(ctx, bounds, reduce_motion) > 0.0
+                        && ctx
+                            .read_response(crate::folder_tree::FolderTree::keyboard_id())
+                            .is_some_and(|response| response.enabled() && response.has_focus())
+                    {
+                        self.tree_focus_pending = false;
+                        self.pending_tree_origin = None;
+                    } else {
+                        ctx.request_repaint();
+                    }
+                }
             }
             if self.expanded && self.context == Context::Playback {
                 egui::Area::new(egui::Id::unique("playback-grid-loading"))
@@ -2599,15 +2725,23 @@ impl State {
                                             ))
                                             .frame(false),
                                         ).on_hover_text(description);
-                                    if self.focus_selection && self.selection == Some(item.index) {
+                                    if full && self.focus_selection && !self.recenter_current && response.enabled() && self.selection == Some(item.index) {
                                         response.request_focus();
                                         ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
-                                        self.focus_selection = false;
+                                        if response.has_focus() {
+                                            self.focus_selection = false;
+                                            self.grid_focus_intent = true;
+                                            self.grid_focus_id = Some(response.id);
+                                            self.pending_focus_origin = None;
+                                            self.glow.keyboard = true;
+                                        }
                                     }
                                     if response.gained_focus() {
                                         self.selection = Some(item.index);
                                     }
                                     if response.has_focus() {
+                                        self.grid_focus_id = Some(response.id);
+                                        self.grid_focus_intent = true;
                                         ctx.memory_mut(|m|m.set_focus_lock_filter(response.id,egui::EventFilter {vertical_arrows:true,horizontal_arrows:true,tab:true,..Default::default()}));
                                     }
                                     self.item_focused |= response.has_focus();
@@ -2742,6 +2876,18 @@ impl State {
                 ),
                 reduce_motion,
             );
+            if self.tree_focus_pending {
+                if tree.visible_width(ctx, original_bounds, reduce_motion) > 0.0
+                    && ctx
+                        .read_response(crate::folder_tree::FolderTree::keyboard_id())
+                        .is_some_and(|response| response.enabled() && response.has_focus())
+                {
+                    self.tree_focus_pending = false;
+                    self.pending_tree_origin = None;
+                } else {
+                    ctx.request_repaint();
+                }
+            }
         }
         if folder_mode {
             ctx.move_to_top(egui::LayerId::new(
@@ -2915,6 +3061,198 @@ fn strip_target(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opening_focus_survives_disabled_fade_frames_after_async_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Arc::new(
+            (0..4)
+                .map(|n| dir.path().join(format!("{n}.jpg")))
+                .collect::<Vec<_>>(),
+        );
+        let ctx = egui::Context::default();
+        let policy = Arc::new(unlocked());
+        let mut state = State {
+            expanded: true,
+            ..Default::default()
+        };
+        state.set_source(Source::Paths(paths.clone()));
+        state.reopen_current(Some(&paths[1]));
+        state.fetch(&ctx, &policy, 0, 1, Some(paths[1].clone()));
+        let reply = state
+            .worker
+            .as_ref()
+            .unwrap()
+            .rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("real page worker reply");
+        let (tx, rx) = mpsc::channel();
+        state.worker.as_mut().unwrap().rx = rx;
+        tx.send(reply).unwrap();
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let time = std::cell::Cell::new(0.0);
+        let frame = |state: &mut State| {
+            time.set(time.get() + 0.1);
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    time: Some(time.get()),
+                    ..Default::default()
+                },
+                |ui| {
+                    state.show(
+                        ui.ctx(),
+                        &policy,
+                        Some(paths[1].clone()),
+                        false,
+                        false,
+                        bounds,
+                        false,
+                    );
+                },
+            );
+            output.textures_delta.clear();
+        };
+        state.was_expanded = true;
+        state.grid_opened = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+        frame(&mut state);
+        assert!(state.focus_selection && !state.has_item_focus());
+        frame(&mut state);
+        assert!(state.focus_selection && !state.has_item_focus());
+        state.grid_opened = Some(std::time::Instant::now() - std::time::Duration::from_secs(1));
+        for _ in 0..6 {
+            frame(&mut state);
+        }
+        assert_eq!(state.selection, Some(1));
+        assert!(
+            state.has_item_focus(),
+            "selected thumbnail must acquire focus after fade"
+        );
+        assert!(
+            state
+                .glow
+                .slots
+                .iter()
+                .any(|slot| slot.key.path == paths[1] && slot.alpha > 0.0)
+        );
+    }
+
+    #[test]
+    fn pending_grid_entry_yields_to_tab_tree_and_closing_before_delayed_page() {
+        for destination in ["header", "tree", "closed"] {
+            let dir = tempfile::tempdir().unwrap();
+            let paths = Arc::new(
+                (0..4)
+                    .map(|n| dir.path().join(format!("{n}.jpg")))
+                    .collect::<Vec<_>>(),
+            );
+            let ctx = egui::Context::default();
+            let policy = Arc::new(unlocked());
+            let mut state = State {
+                expanded: true,
+                ..Default::default()
+            };
+            state.set_source(Source::Paths(paths.clone()));
+            state.set_folder_options(Some(dir.path().to_path_buf()), false);
+            state.reopen_current(Some(&paths[1]));
+            state.fetch(&ctx, &policy, 0, 1, Some(paths[1].clone()));
+            let reply = state
+                .worker
+                .as_ref()
+                .unwrap()
+                .rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+            let (tx, rx) = mpsc::channel();
+            state.worker.as_mut().unwrap().rx = rx;
+            let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+            let mut header = None;
+            let tree_request = std::cell::Cell::new(false);
+            let clock = std::cell::Cell::new(0.0);
+            let frame = |state: &mut State, event: bool, header: &mut Option<egui::Id>| {
+                let events = if event {
+                    vec![egui::Event::Key {
+                        key: egui::Key::Tab,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }]
+                } else {
+                    vec![]
+                };
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(bounds),
+                        time: Some(clock.get()),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        if tree_request.replace(false) {
+                            state.toggle_folder_tree(ui.ctx(), &policy);
+                            state.request_tree_focus(ui.ctx());
+                        }
+                        state.route_region_tab(ui.ctx(), false);
+                        let button = ui.button("Header");
+                        *header = Some(button.id);
+                        if state.take_toolbar_focus() {
+                            button.request_focus();
+                        }
+                        state.show(
+                            ui.ctx(),
+                            &policy,
+                            Some(paths[1].clone()),
+                            destination != "tree",
+                            false,
+                            bounds,
+                            false,
+                        );
+                    },
+                );
+                out.textures_delta.clear();
+            };
+            frame(&mut state, false, &mut header);
+            match destination {
+                "header" => frame(&mut state, true, &mut header),
+                "tree" => {
+                    tree_request.set(true);
+                    frame(&mut state, false, &mut header);
+                    assert!(
+                        state.tree_focus_pending,
+                        "unrendered tree focus must remain pending"
+                    );
+                    clock.set(0.5);
+                }
+                _ => {
+                    state.expanded = false;
+                    ctx.memory_mut(|memory| memory.request_focus(header.unwrap()));
+                }
+            }
+            tx.send(reply).unwrap();
+            for _ in 0..3 {
+                frame(&mut state, false, &mut header);
+            }
+            match destination {
+                "header" | "closed" => assert!(
+                    ctx.memory(|m| m.has_focus(header.unwrap())),
+                    "{destination} lost focus"
+                ),
+                _ => assert!(
+                    state.has_tree_focus(&ctx),
+                    "tree lost focus: focused={:?} intent={} pending={} open={}",
+                    ctx.memory(|m| m.focused()),
+                    state.grid_focus_intent,
+                    state.focus_selection,
+                    state.has_open_folder_tree()
+                ),
+            }
+            assert!(
+                !state.has_item_focus(),
+                "delayed page stole focus for {destination}"
+            );
+        }
+    }
 
     #[test]
     fn gallery_navigation_and_activation_use_configured_shortcuts() {

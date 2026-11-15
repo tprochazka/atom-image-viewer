@@ -5634,6 +5634,125 @@ mod tests {
     }
 
     #[test]
+    fn arrow_then_pending_gallery_keeps_keyboard_focus_after_async_page_and_fade() {
+        for fullscreen in [false, true] {
+            let (temp, mut app, _, _) = quality_fixture();
+            let root = temp.path().canonicalize().unwrap();
+            let paths = Arc::new(
+                (0..4)
+                    .map(|n| {
+                        let path = root.join(format!("{n}.jpg"));
+                        std::fs::write(&path, b"fixture").unwrap();
+                        path
+                    })
+                    .collect::<Vec<_>>(),
+            );
+            let (tx, commands) = mpsc::channel();
+            app.library.tx = tx;
+            app.view = Some(crate::library::View {
+                playback_warning: None,
+                source_progress: vec![],
+                path: Some(paths[0].clone()),
+                next: vec![],
+                total: 4,
+                collection_total: None,
+                position: 0,
+                root: root.clone(),
+                catalog: false,
+                mixed: false,
+            });
+            app.path = Some(paths[0].clone());
+            app.gallery.context = crate::gallery::Context::Folder;
+            app.gallery.sync_policy(&app.policy);
+            app.gallery.set_folder_options(Some(root), false);
+            app.gallery
+                .set_source(crate::gallery::Source::Paths(paths.clone()));
+            app.config.reduce_motion = false;
+            app.config.fullscreen = fullscreen;
+            let ctx = app.ctx.clone();
+            let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1024.0, 768.0));
+            let time = std::cell::Cell::new(0.0);
+            let frame = |app: &mut Viewer, key: Option<egui::Key>, fade: Option<bool>| {
+                time.set(time.get() + 0.1);
+                let events = key
+                    .into_iter()
+                    .flat_map(|key| {
+                        [true, false].map(move |pressed| egui::Event::Key {
+                            key,
+                            physical_key: None,
+                            pressed,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        })
+                    })
+                    .collect();
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(bounds),
+                        time: Some(time.get()),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        app.update_hover_panels(ui.ctx(), bounds);
+                        app.keyboard(ui.ctx());
+                        // Mirror the pending-open step in Viewer::ui after the library reply.
+                        if app.gallery_open_pending && !app.busy && !app.gallery_dirty {
+                            app.gallery_expand();
+                        }
+                        if app.gallery.expanded {
+                            if let Some(disabled) = fade {
+                                app.gallery.test_grid_fade(disabled);
+                            }
+                            app.gallery.show(
+                                ui.ctx(),
+                                &app.policy,
+                                app.path.clone(),
+                                false,
+                                false,
+                                bounds,
+                                false,
+                            );
+                        }
+                    },
+                );
+                out.textures_delta.clear();
+            };
+            frame(&mut app, Some(egui::Key::ArrowRight), None);
+            assert!(matches!(commands.try_recv(), Ok((_, Command::Step(1)))));
+            assert!(app.busy);
+            frame(&mut app, Some(egui::Key::G), None);
+            assert!(app.gallery_open_pending && !app.gallery.expanded);
+            app.busy = false;
+            app.path = Some(paths[1].clone());
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                frame(&mut app, None, Some(true));
+                if app.gallery.test_grid_page_ready() {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "gallery page worker did not reply"
+                );
+                std::thread::yield_now();
+            }
+            for _ in 0..2 {
+                frame(&mut app, None, Some(true));
+                assert!(app.gallery.test_grid_focus_pending());
+            }
+            for _ in 0..6 {
+                frame(&mut app, None, Some(false));
+            }
+            assert_eq!(app.gallery.selection, Some(1));
+            assert!(app.gallery.has_item_focus());
+            assert!(app.gallery.test_grid_glow_visible());
+            frame(&mut app, Some(egui::Key::ArrowRight), Some(false));
+            assert_eq!(app.gallery.selection, Some(2));
+        }
+    }
+
+    #[test]
     fn gallery_shortcut_reclaims_focus_after_header_navigation() {
         let (_temp, mut app, _, _) = quality_fixture();
         let ctx = app.ctx.clone();
