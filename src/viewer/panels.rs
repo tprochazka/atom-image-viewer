@@ -479,6 +479,19 @@ pub(super) fn settings_slider(
     });
     slider.changed() || number.changed()
 }
+fn settings_checkbox_description(ui: &mut egui::Ui, text: impl Into<String>) {
+    let inset = 22.0 + ui.spacing().icon_spacing.max(8.0);
+    let color = ui.visuals().weak_text_color();
+    egui::Frame::new()
+        .inner_margin(egui::Margin {
+            left: inset.round() as i8,
+            ..Default::default()
+        })
+        .show(ui, |ui| {
+            ui.add(egui::Label::new(RichText::new(text.into()).color(color)).wrap());
+        });
+}
+
 fn settings_checkbox(ui: &mut egui::Ui, value: &mut bool, label: &str) -> egui::Response {
     let response = crate::widgets::checkbox(ui, value, label);
     panel_focus_item(ui, &response, false);
@@ -1376,11 +1389,17 @@ impl Viewer {
                 {
                     self.save();
                 }
-                ui.label("Při přizpůsobení ponechá místo pro horní nabídku a spodní ovládání. Ruční přiblížení a posun mohou využít celou plochu.");
+                settings_checkbox_description(
+                    ui,
+                    "Při přizpůsobení ponechá místo pro horní nabídku a spodní ovládání. Ruční přiblížení a posun mohou využít celou plochu.",
+                );
                 let mut changed =
                     settings_checkbox(ui, &mut self.config.glass_panels, "Průhledné panely")
                         .changed();
-                ui.label("Zapne průhlednost a rozostření pozadí panelů.");
+                settings_checkbox_description(
+                    ui,
+                    "Zapne průhlednost ovládání a rozostření pod panely Nastavení, Informace a Prezentace.",
+                );
                 changed |= settings_checkbox(
                     ui,
                     &mut self.config.auto_reveal_panels,
@@ -1393,9 +1412,17 @@ impl Viewer {
                     .collect::<Vec<_>>()
                     .join(" / ");
                 if keys.is_empty() {
-                    ui.label("Pro přepínání trvalého zobrazení panelů není přiřazena klávesová zkratka. Při této volbě se horní nebo dolní panel objeví po najetí k příslušnému okraji.");
+                    settings_checkbox_description(
+                        ui,
+                        "Pro přepínání trvalého zobrazení panelů není přiřazena klávesová zkratka. Při této volbě se horní nebo dolní panel objeví po najetí k příslušnému okraji.",
+                    );
                 } else {
-                    ui.label(format!("{keys} přepíná trvalé zobrazení obou panelů. Při této volbě se horní nebo dolní panel objeví po najetí k příslušnému okraji."));
+                    settings_checkbox_description(
+                        ui,
+                        format!(
+                            "{keys} přepíná trvalé zobrazení obou panelů. Při této volbě se horní nebo dolní panel objeví po najetí k příslušnému okraji."
+                        ),
+                    );
                 }
                 if !self.config.auto_reveal_panels {
                     changed |= settings_checkbox(
@@ -1457,7 +1484,10 @@ impl Viewer {
                 {
                     self.save();
                 }
-                ui.label("Platí pro mřížku i pás náhledů. Ořez mění pouze zobrazení, původní fotografie zůstávají beze změny.");
+                settings_checkbox_description(
+                    ui,
+                    "Platí pro mřížku i pás náhledů. Ořez mění pouze zobrazení, původní fotografie zůstávají beze změny.",
+                );
             });
             Self::settings_card(ui, |ui| {
                 ui.heading("Paměť náhledů");
