@@ -25,13 +25,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "454be4de3f139180c8d8f4b06fddfe01988b9ac6",
-      "rustSourceSha256AtProcessing": "06f82f261649da5a4fa6767b419418f86b9bee0b504cdb1d02b8ac9c7ac54972",
-      "rawManifestMtimeUtc": "2026-11-15T22:27:45.112001+00:00",
+      "gitHeadAtProcessing": "779ceb38987083de4be7bc24e94f416d070a4cbf",
+      "rustSourceSha256AtProcessing": "4e523ab8a68d74281ef9e43994ec0c0ab8c74e5666cb4b51ca78815b5f17a59d",
+      "rawManifestMtimeUtc": "2026-11-15T22:47:41.667338+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "454be4de3f139180c8d8f4b06fddfe01988b9ac6",
-      "rustSourceSha256AtCapture": "06f82f261649da5a4fa6767b419418f86b9bee0b504cdb1d02b8ac9c7ac54972",
+      "gitHeadAtCapture": "779ceb38987083de4be7bc24e94f416d070a4cbf",
+      "rustSourceSha256AtCapture": "4e523ab8a68d74281ef9e43994ec0c0ab8c74e5666cb4b51ca78815b5f17a59d",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -1729,7 +1729,7 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T22:27:45.517177+00:00",
+      "capturedAtUtc": "2026-11-15T22:47:42.050754+00:00",
       "rawManifestSha256": "b249e085dcd92dbd813ac4d214ff8e8d8339e2ee14f374f3393d52f740fbc810",
       "rawCaptureSha256": {
         "photo-strip.png": "e43479dffd61ee90cf9595697b55ede21f900fe9535d74c9fbaf3b28091eee0c",
@@ -1770,13 +1770,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "454be4de3f139180c8d8f4b06fddfe01988b9ac6",
-      "rustSourceSha256AtProcessing": "06f82f261649da5a4fa6767b419418f86b9bee0b504cdb1d02b8ac9c7ac54972",
-      "rawManifestMtimeUtc": "2026-11-15T22:27:45.112001+00:00",
+      "gitHeadAtProcessing": "779ceb38987083de4be7bc24e94f416d070a4cbf",
+      "rustSourceSha256AtProcessing": "4e523ab8a68d74281ef9e43994ec0c0ab8c74e5666cb4b51ca78815b5f17a59d",
+      "rawManifestMtimeUtc": "2026-11-15T22:47:41.667338+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "454be4de3f139180c8d8f4b06fddfe01988b9ac6",
-      "rustSourceSha256AtCapture": "06f82f261649da5a4fa6767b419418f86b9bee0b504cdb1d02b8ac9c7ac54972",
+      "gitHeadAtCapture": "779ceb38987083de4be7bc24e94f416d070a4cbf",
+      "rustSourceSha256AtCapture": "4e523ab8a68d74281ef9e43994ec0c0ab8c74e5666cb4b51ca78815b5f17a59d",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -3474,7 +3474,7 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T22:27:45.517177+00:00",
+      "capturedAtUtc": "2026-11-15T22:47:42.050754+00:00",
       "rawManifestSha256": "b249e085dcd92dbd813ac4d214ff8e8d8339e2ee14f374f3393d52f740fbc810",
       "rawCaptureSha256": {
         "photo-strip.png": "e43479dffd61ee90cf9595697b55ede21f900fe9535d74c9fbaf3b28091eee0c",
@@ -3515,13 +3515,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "454be4de3f139180c8d8f4b06fddfe01988b9ac6",
-      "rustSourceSha256AtProcessing": "06f82f261649da5a4fa6767b419418f86b9bee0b504cdb1d02b8ac9c7ac54972",
-      "rawManifestMtimeUtc": "2026-11-15T22:27:45.112001+00:00",
+      "gitHeadAtProcessing": "779ceb38987083de4be7bc24e94f416d070a4cbf",
+      "rustSourceSha256AtProcessing": "4e523ab8a68d74281ef9e43994ec0c0ab8c74e5666cb4b51ca78815b5f17a59d",
+      "rawManifestMtimeUtc": "2026-11-15T22:47:41.667338+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "454be4de3f139180c8d8f4b06fddfe01988b9ac6",
-      "rustSourceSha256AtCapture": "06f82f261649da5a4fa6767b419418f86b9bee0b504cdb1d02b8ac9c7ac54972",
+      "gitHeadAtCapture": "779ceb38987083de4be7bc24e94f416d070a4cbf",
+      "rustSourceSha256AtCapture": "4e523ab8a68d74281ef9e43994ec0c0ab8c74e5666cb4b51ca78815b5f17a59d",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -5219,7 +5219,7 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T22:27:45.517177+00:00",
+      "capturedAtUtc": "2026-11-15T22:47:42.050754+00:00",
       "rawManifestSha256": "b249e085dcd92dbd813ac4d214ff8e8d8339e2ee14f374f3393d52f740fbc810",
       "rawCaptureSha256": {
         "photo-strip.png": "e43479dffd61ee90cf9595697b55ede21f900fe9535d74c9fbaf3b28091eee0c",
@@ -5260,13 +5260,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "454be4de3f139180c8d8f4b06fddfe01988b9ac6",
-      "rustSourceSha256AtProcessing": "06f82f261649da5a4fa6767b419418f86b9bee0b504cdb1d02b8ac9c7ac54972",
-      "rawManifestMtimeUtc": "2026-11-15T22:27:45.112001+00:00",
+      "gitHeadAtProcessing": "779ceb38987083de4be7bc24e94f416d070a4cbf",
+      "rustSourceSha256AtProcessing": "4e523ab8a68d74281ef9e43994ec0c0ab8c74e5666cb4b51ca78815b5f17a59d",
+      "rawManifestMtimeUtc": "2026-11-15T22:47:41.667338+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "454be4de3f139180c8d8f4b06fddfe01988b9ac6",
-      "rustSourceSha256AtCapture": "06f82f261649da5a4fa6767b419418f86b9bee0b504cdb1d02b8ac9c7ac54972",
+      "gitHeadAtCapture": "779ceb38987083de4be7bc24e94f416d070a4cbf",
+      "rustSourceSha256AtCapture": "4e523ab8a68d74281ef9e43994ec0c0ab8c74e5666cb4b51ca78815b5f17a59d",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -6964,7 +6964,7 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T22:27:45.517177+00:00",
+      "capturedAtUtc": "2026-11-15T22:47:42.050754+00:00",
       "rawManifestSha256": "b249e085dcd92dbd813ac4d214ff8e8d8339e2ee14f374f3393d52f740fbc810",
       "rawCaptureSha256": {
         "photo-strip.png": "e43479dffd61ee90cf9595697b55ede21f900fe9535d74c9fbaf3b28091eee0c",
@@ -7005,13 +7005,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "454be4de3f139180c8d8f4b06fddfe01988b9ac6",
-      "rustSourceSha256AtProcessing": "06f82f261649da5a4fa6767b419418f86b9bee0b504cdb1d02b8ac9c7ac54972",
-      "rawManifestMtimeUtc": "2026-11-15T22:27:45.112001+00:00",
+      "gitHeadAtProcessing": "779ceb38987083de4be7bc24e94f416d070a4cbf",
+      "rustSourceSha256AtProcessing": "4e523ab8a68d74281ef9e43994ec0c0ab8c74e5666cb4b51ca78815b5f17a59d",
+      "rawManifestMtimeUtc": "2026-11-15T22:47:41.667338+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "454be4de3f139180c8d8f4b06fddfe01988b9ac6",
-      "rustSourceSha256AtCapture": "06f82f261649da5a4fa6767b419418f86b9bee0b504cdb1d02b8ac9c7ac54972",
+      "gitHeadAtCapture": "779ceb38987083de4be7bc24e94f416d070a4cbf",
+      "rustSourceSha256AtCapture": "4e523ab8a68d74281ef9e43994ec0c0ab8c74e5666cb4b51ca78815b5f17a59d",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -8709,7 +8709,7 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T22:27:45.517177+00:00",
+      "capturedAtUtc": "2026-11-15T22:47:42.050754+00:00",
       "rawManifestSha256": "b249e085dcd92dbd813ac4d214ff8e8d8339e2ee14f374f3393d52f740fbc810",
       "rawCaptureSha256": {
         "photo-strip.png": "e43479dffd61ee90cf9595697b55ede21f900fe9535d74c9fbaf3b28091eee0c",
@@ -8750,13 +8750,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "454be4de3f139180c8d8f4b06fddfe01988b9ac6",
-      "rustSourceSha256AtProcessing": "06f82f261649da5a4fa6767b419418f86b9bee0b504cdb1d02b8ac9c7ac54972",
-      "rawManifestMtimeUtc": "2026-11-15T22:27:45.112001+00:00",
+      "gitHeadAtProcessing": "779ceb38987083de4be7bc24e94f416d070a4cbf",
+      "rustSourceSha256AtProcessing": "4e523ab8a68d74281ef9e43994ec0c0ab8c74e5666cb4b51ca78815b5f17a59d",
+      "rawManifestMtimeUtc": "2026-11-15T22:47:41.667338+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "454be4de3f139180c8d8f4b06fddfe01988b9ac6",
-      "rustSourceSha256AtCapture": "06f82f261649da5a4fa6767b419418f86b9bee0b504cdb1d02b8ac9c7ac54972",
+      "gitHeadAtCapture": "779ceb38987083de4be7bc24e94f416d070a4cbf",
+      "rustSourceSha256AtCapture": "4e523ab8a68d74281ef9e43994ec0c0ab8c74e5666cb4b51ca78815b5f17a59d",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -10454,7 +10454,7 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T22:27:45.517177+00:00",
+      "capturedAtUtc": "2026-11-15T22:47:42.050754+00:00",
       "rawManifestSha256": "b249e085dcd92dbd813ac4d214ff8e8d8339e2ee14f374f3393d52f740fbc810",
       "rawCaptureSha256": {
         "photo-strip.png": "e43479dffd61ee90cf9595697b55ede21f900fe9535d74c9fbaf3b28091eee0c",
@@ -10495,13 +10495,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "454be4de3f139180c8d8f4b06fddfe01988b9ac6",
-      "rustSourceSha256AtProcessing": "06f82f261649da5a4fa6767b419418f86b9bee0b504cdb1d02b8ac9c7ac54972",
-      "rawManifestMtimeUtc": "2026-11-15T22:27:45.112001+00:00",
+      "gitHeadAtProcessing": "779ceb38987083de4be7bc24e94f416d070a4cbf",
+      "rustSourceSha256AtProcessing": "4e523ab8a68d74281ef9e43994ec0c0ab8c74e5666cb4b51ca78815b5f17a59d",
+      "rawManifestMtimeUtc": "2026-11-15T22:47:41.667338+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "454be4de3f139180c8d8f4b06fddfe01988b9ac6",
-      "rustSourceSha256AtCapture": "06f82f261649da5a4fa6767b419418f86b9bee0b504cdb1d02b8ac9c7ac54972",
+      "gitHeadAtCapture": "779ceb38987083de4be7bc24e94f416d070a4cbf",
+      "rustSourceSha256AtCapture": "4e523ab8a68d74281ef9e43994ec0c0ab8c74e5666cb4b51ca78815b5f17a59d",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -12199,7 +12199,7 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T22:27:45.517177+00:00",
+      "capturedAtUtc": "2026-11-15T22:47:42.050754+00:00",
       "rawManifestSha256": "b249e085dcd92dbd813ac4d214ff8e8d8339e2ee14f374f3393d52f740fbc810",
       "rawCaptureSha256": {
         "photo-strip.png": "e43479dffd61ee90cf9595697b55ede21f900fe9535d74c9fbaf3b28091eee0c",
@@ -12240,13 +12240,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "454be4de3f139180c8d8f4b06fddfe01988b9ac6",
-      "rustSourceSha256AtProcessing": "06f82f261649da5a4fa6767b419418f86b9bee0b504cdb1d02b8ac9c7ac54972",
-      "rawManifestMtimeUtc": "2026-11-15T22:27:45.112001+00:00",
+      "gitHeadAtProcessing": "779ceb38987083de4be7bc24e94f416d070a4cbf",
+      "rustSourceSha256AtProcessing": "4e523ab8a68d74281ef9e43994ec0c0ab8c74e5666cb4b51ca78815b5f17a59d",
+      "rawManifestMtimeUtc": "2026-11-15T22:47:41.667338+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "454be4de3f139180c8d8f4b06fddfe01988b9ac6",
-      "rustSourceSha256AtCapture": "06f82f261649da5a4fa6767b419418f86b9bee0b504cdb1d02b8ac9c7ac54972",
+      "gitHeadAtCapture": "779ceb38987083de4be7bc24e94f416d070a4cbf",
+      "rustSourceSha256AtCapture": "4e523ab8a68d74281ef9e43994ec0c0ab8c74e5666cb4b51ca78815b5f17a59d",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -13944,7 +13944,7 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T22:27:45.517177+00:00",
+      "capturedAtUtc": "2026-11-15T22:47:42.050754+00:00",
       "rawManifestSha256": "b249e085dcd92dbd813ac4d214ff8e8d8339e2ee14f374f3393d52f740fbc810",
       "rawCaptureSha256": {
         "photo-strip.png": "e43479dffd61ee90cf9595697b55ede21f900fe9535d74c9fbaf3b28091eee0c",
@@ -13985,13 +13985,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "454be4de3f139180c8d8f4b06fddfe01988b9ac6",
-      "rustSourceSha256AtProcessing": "06f82f261649da5a4fa6767b419418f86b9bee0b504cdb1d02b8ac9c7ac54972",
-      "rawManifestMtimeUtc": "2026-11-15T22:27:45.112001+00:00",
+      "gitHeadAtProcessing": "779ceb38987083de4be7bc24e94f416d070a4cbf",
+      "rustSourceSha256AtProcessing": "4e523ab8a68d74281ef9e43994ec0c0ab8c74e5666cb4b51ca78815b5f17a59d",
+      "rawManifestMtimeUtc": "2026-11-15T22:47:41.667338+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "454be4de3f139180c8d8f4b06fddfe01988b9ac6",
-      "rustSourceSha256AtCapture": "06f82f261649da5a4fa6767b419418f86b9bee0b504cdb1d02b8ac9c7ac54972",
+      "gitHeadAtCapture": "779ceb38987083de4be7bc24e94f416d070a4cbf",
+      "rustSourceSha256AtCapture": "4e523ab8a68d74281ef9e43994ec0c0ab8c74e5666cb4b51ca78815b5f17a59d",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -15689,7 +15689,7 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T22:27:45.517177+00:00",
+      "capturedAtUtc": "2026-11-15T22:47:42.050754+00:00",
       "rawManifestSha256": "b249e085dcd92dbd813ac4d214ff8e8d8339e2ee14f374f3393d52f740fbc810",
       "rawCaptureSha256": {
         "photo-strip.png": "e43479dffd61ee90cf9595697b55ede21f900fe9535d74c9fbaf3b28091eee0c",
