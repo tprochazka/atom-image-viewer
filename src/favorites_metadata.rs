@@ -143,7 +143,7 @@ fn run(lane: Lane, epoch: Arc<AtomicU64>) {
             let unchanged = task
                 .policy
                 .read()
-                .is_ok_and(|p| p.unlocked == snapshot.unlocked && p.folders == snapshot.folders);
+                .is_ok_and(|p| crate::privacy::same_policy(&p, &snapshot));
             if !meta.is_file() || !unchanged || epoch.load(Ordering::Acquire) != token {
                 continue;
             }

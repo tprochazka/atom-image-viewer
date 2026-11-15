@@ -266,15 +266,6 @@ pub(crate) fn rotate_jpeg_impl(
     let mut delays = [5, 10, 20, 40, 80].into_iter();
     loop {
         before_publish();
-        let guard = policy
-            .read()
-            .map_err(|_| anyhow::anyhow!("Zásady soukromí nejsou dostupné"))?;
-        ensure!(
-            guard.allows(path)
-                && guard.allows(sidecar)
-                && guard.allows(path.parent().context("Chybí složka")?),
-            "Přístup je blokován ochranou soukromí"
-        );
         let now = fs::symlink_metadata(path)?;
         ensure!(
             now.is_file()
@@ -283,6 +274,10 @@ pub(crate) fn rotate_jpeg_impl(
                 && now.modified()? == meta.modified()?,
             "Soubor mezitím změnila jiná aplikace"
         );
+        let guard = crate::privacy::commit_guard(
+            policy,
+            &[path, sidecar, path.parent().context("Chybí složka")?],
+        )?;
         let result = tmp.persist(path);
         drop(guard);
         match result {

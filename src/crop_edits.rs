@@ -69,11 +69,10 @@ pub fn is_supported_static(source: &Path) -> Result<bool> {
 }
 fn allowed(policy: &RwLock<PrivacySnapshot>, source: &Path, sidecar: &Path) -> Result<()> {
     let parent = source.parent().context("Chybí složka")?;
-    let p = policy
-        .read()
-        .map_err(|_| anyhow::anyhow!("Zásady soukromí nejsou dostupné"))?;
     ensure!(
-        p.allows(source) && p.allows(sidecar) && p.allows(parent),
+        crate::privacy::allows_worker(policy, source)
+            && crate::privacy::allows_worker(policy, sidecar)
+            && crate::privacy::allows_worker(policy, parent),
         "Přístup je blokován ochranou soukromí"
     );
     Ok(())
@@ -263,6 +262,8 @@ pub fn save(
     ensure!(!cancel.load(Ordering::Acquire), "Uložení bylo zrušeno");
     match previous {
         None => {
+            let _guard = crate::privacy::commit_guard(policy, &[source, &path])?;
+            ensure!(!cancel.load(Ordering::Acquire), "Uložení bylo zrušeno");
             tmp.persist_noclobber(&path).map_err(|e| e.error)?;
         }
         Some((_, old, stamp)) => {
@@ -279,6 +280,8 @@ pub fn save(
                 now == old && current_stamp == stamp,
                 "Soubor úprav se mezitím změnil"
             );
+            ensure!(!cancel.load(Ordering::Acquire), "Uložení bylo zrušeno");
+            let _guard = crate::privacy::commit_guard(policy, &[source, &path])?;
             ensure!(!cancel.load(Ordering::Acquire), "Uložení bylo zrušeno");
             tmp.persist(&path).map_err(|e| e.error)?;
         }
@@ -422,6 +425,7 @@ pub fn remove_after_overwrite(
         bytes == current_bytes && stamp == current_stamp,
         "Soubor úprav se mezitím změnil"
     );
+    let _guard = crate::privacy::commit_guard(policy, &[source, &path])?;
     fs::remove_file(path)?;
     Ok(true)
 }
@@ -469,6 +473,7 @@ pub fn reset(
         "Soubor úprav se mezitím změnil"
     );
     ensure!(!cancel.load(Ordering::Acquire), "Obnovení bylo zrušeno");
+    let _guard = crate::privacy::commit_guard(policy, &[source, &path])?;
     fs::remove_file(path)?;
     Ok(true)
 }

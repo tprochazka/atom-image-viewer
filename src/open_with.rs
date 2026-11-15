@@ -13,9 +13,13 @@ fn authorized_commit<T>(
         return Err("Soubor je zamčený".into());
     }
     let current = policy.read().map_err(|_| "Soukromí není dostupné")?;
-    if current.unlocked != snapshot.unlocked || current.folders != snapshot.folders {
+    if !crate::privacy::same_policy(&current, &snapshot) {
         return Err("Nastavení soukromí se změnilo".into());
     }
+    // Launch is committed at this policy boundary. Third-party COM may wait
+    // indefinitely; it must not retain the policy lock and freeze Lock's UI.
+    // An already-committed launch can finish after a subsequent Lock.
+    drop(current);
     commit()
 }
 
@@ -542,6 +546,7 @@ mod tests {
         let path = dir.path().join("a.png");
         std::fs::write(&path, b"image").unwrap();
         let policy = Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+            epoch: 0,
             folders: vec![dir.path().to_owned()],
             unlocked: true,
         }));

@@ -177,8 +177,7 @@ impl Worker {
                 ready
             };
             let current = self.policy.read().ok()?;
-            if current.unlocked == ready.policy.unlocked && current.folders == ready.policy.folders
-            {
+            if crate::privacy::same_policy(&current, &ready.policy) {
                 return Some(ready);
             }
         }

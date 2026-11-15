@@ -8,14 +8,14 @@ use std::{
 /// Atomically replace an existing file. Transient Windows sharing/access errors
 /// retain both the old destination and the same temporary file. A caller which
 /// edits an existing image must revalidate its identity before every attempt.
-pub(crate) fn persist_replacing(
+pub(crate) fn persist_replacing<Lease>(
     file: tempfile::NamedTempFile,
     path: &Path,
-    mut validate: impl FnMut() -> Result<()>,
+    mut validate: impl FnMut() -> Result<Lease>,
 ) -> Result<()> {
     #[cfg(not(windows))]
     {
-        validate()?;
+        let _lease = validate()?;
         file.persist(path).map_err(|error| error.error)?;
         Ok(())
     }
@@ -24,8 +24,10 @@ pub(crate) fn persist_replacing(
         let mut file = file;
         let mut delays = [5, 10, 20, 40, 80].into_iter();
         loop {
-            validate()?;
-            match file.persist(path) {
+            let lease = validate()?;
+            let result = file.persist(path);
+            drop(lease);
+            match result {
                 Ok(_) => return Ok(()),
                 Err(error) => {
                     if matches!(error.error.raw_os_error(), Some(5 | 32 | 33))
@@ -130,7 +132,7 @@ fn authorized_commit<T>(
         .read()
         .map_err(|_| anyhow::anyhow!("Soukromí není dostupné"))?;
     ensure!(
-        current.unlocked == snapshot.unlocked && current.folders == snapshot.folders,
+        crate::privacy::same_policy(&current, &snapshot),
         "Nastavení soukromí se změnilo"
     );
     commit()
@@ -227,6 +229,7 @@ fn move_photo_copy(
 }
 fn unrestricted() -> SharedPolicy {
     Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+        epoch: 0,
         folders: vec![],
         unlocked: true,
     }))
@@ -525,6 +528,7 @@ mod tests {
         let bytes = fixture(&src);
         let dest = d.path().join("b.png");
         let policy = Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+            epoch: 0,
             folders: vec![d.path().to_owned()],
             unlocked: true,
         }));
@@ -576,6 +580,7 @@ mod tests {
         let bytes = fixture(&src);
         let dest = d.path().join("b.png");
         let policy = Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+            epoch: 0,
             folders: vec![d.path().to_owned()],
             unlocked: true,
         }));

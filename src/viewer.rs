@@ -458,7 +458,7 @@ fn empty_canvas_state(content_requested: bool, busy: bool, photo_in_flight: bool
 
 fn needs_photo_request(
     current: Option<&PathBuf>,
-    requested: &PathBuf,
+    requested: &Path,
     has_photo: bool,
     in_flight: bool,
 ) -> bool {
@@ -480,6 +480,7 @@ struct Viewer {
     renderer_info: String,
     unlocked: bool,
     policy: Arc<RwLock<privacy::PrivacySnapshot>>,
+    media_authorizations: std::collections::VecDeque<privacy::Authorization>,
     media: media::Worker,
     library: library::Worker,
     deletion: crate::deletion::Worker,
@@ -701,6 +702,7 @@ impl Viewer {
             renderer_info,
             unlocked: false,
             policy,
+            media_authorizations: std::collections::VecDeque::new(),
             media,
             library,
             deletion,
@@ -833,7 +835,17 @@ impl Viewer {
         app
     }
     fn allowed(&self, p: &std::path::Path) -> bool {
-        self.policy.read().is_ok_and(|s| s.allows(p))
+        if self
+            .policy
+            .read()
+            .is_ok_and(|policy| policy.unlocked || policy.folders.is_empty())
+        {
+            return true;
+        }
+        self.media_authorizations
+            .iter()
+            .any(|proof| privacy::accept_authorized(&self.policy, proof, p))
+            || privacy::allows_ui(&self.policy, p, &self.ctx)
     }
     fn restore_button_ready(&self, ctx: &egui::Context) -> bool {
         if let Some(first_photo_at) = self.first_photo_at {
@@ -1659,7 +1671,11 @@ impl Viewer {
                     self.view.as_ref().is_some_and(|view| {
                         !view.catalog
                             && !view.mixed
-                            && self.gallery.folder_root().as_ref() == Some(&view.root)
+                            && self
+                                .gallery
+                                .folder_root()
+                                .as_ref()
+                                .is_some_and(|root| same_folder(root, &view.root))
                     })
                 }
                 (
@@ -2243,11 +2259,11 @@ impl Viewer {
             path.clone(),
         );
         std::thread::spawn(move || {
-            if !policy.read().is_ok_and(|p| p.allows(&path)) {
+            if !privacy::allows_worker(&policy, &path) {
                 return;
             }
             let hints = crate::crop_edges::detect(&pixels, &cancel);
-            if !cancel.load(Ordering::Acquire) && policy.read().is_ok_and(|p| p.allows(&path)) {
+            if !cancel.load(Ordering::Acquire) && privacy::allows_worker(&policy, &path) {
                 let _ = send.send(Event::CropHints(token, hints));
                 ctx.request_repaint();
             }
@@ -2584,7 +2600,7 @@ impl Viewer {
         self.config
             .slideshow_sources
             .iter()
-            .filter(|s| s.enabled && s.weight > 0 && self.allowed(&s.root))
+            .filter(|s| s.enabled && s.weight > 0)
             .cloned()
             .collect()
     }
@@ -2652,22 +2668,20 @@ impl Viewer {
         self.refresh_source_progress();
     }
     fn source_order(&mut self, source: SlideshowSource, reshuffle: bool) {
-        if self.allowed(&source.root) {
-            self.slideshow_at = Instant::now();
-            let root = source.root.clone();
-            self.command(Command::SourceOrder {
-                root: source.root,
-                order: source.order,
-                descending: source.descending,
-                reshuffle,
-                exif: self.include_exif,
-                favorites: self.config.favorites.clone(),
-            });
-            if reshuffle && self.busy {
-                self.pending_shuffles.push((root, self.generation));
-            }
-            self.refresh_source_progress();
+        self.slideshow_at = Instant::now();
+        let root = source.root.clone();
+        self.command(Command::SourceOrder {
+            root: source.root,
+            order: source.order,
+            descending: source.descending,
+            reshuffle,
+            exif: self.include_exif,
+            favorites: self.config.favorites.clone(),
+        });
+        if reshuffle && self.busy {
+            self.pending_shuffles.push((root, self.generation));
         }
+        self.refresh_source_progress();
     }
     fn refresh_source_progress(&mut self) {
         self.source_progress_token = self.source_progress_token.wrapping_add(1);
@@ -2700,18 +2714,16 @@ impl Viewer {
         }
     }
     fn reset_source_position(&mut self, root: PathBuf) {
-        if self.allowed(&root) {
-            self.slideshow_at = Instant::now();
-            if self.ui_collection == crate::gallery::Context::Slideshow {
-                self.playing = false;
-                self.collection_active = false;
-                self.gallery.context = crate::gallery::Context::Slideshow;
-                self.grid_seed = None;
-                self.playback_request = None;
-            }
-            self.command(Command::ResetSource(root));
-            self.refresh_source_progress();
+        self.slideshow_at = Instant::now();
+        if self.ui_collection == crate::gallery::Context::Slideshow {
+            self.playing = false;
+            self.collection_active = false;
+            self.gallery.context = crate::gallery::Context::Slideshow;
+            self.grid_seed = None;
+            self.playback_request = None;
         }
+        self.command(Command::ResetSource(root));
+        self.refresh_source_progress();
     }
 
     fn resolve_source_orders(&mut self) {
@@ -2735,7 +2747,7 @@ impl Viewer {
         std::thread::spawn(move || {
             let mut orders = Vec::new();
             for root in roots {
-                if policy.read().is_ok_and(|p| p.allows(&root)) {
+                if privacy::allows_worker(&policy, &root) {
                     let (order, descending) = SlideshowOrder::read_legacy(&root);
                     orders.push((root, order, descending));
                 }
@@ -2908,9 +2920,7 @@ impl Viewer {
                         picked
                             .map(|path| {
                                 let path = path.canonicalize().map_err(|e| e.to_string())?;
-                                if !path.is_dir()
-                                    || !policy.read().is_ok_and(|snapshot| snapshot.allows(&path))
-                                {
+                                if !path.is_dir() || !privacy::allows_worker(&policy, &path) {
                                     return Err("Složka je zamčená nebo nedostupná".to_owned());
                                 }
                                 Ok(path)
@@ -2964,6 +2974,7 @@ impl Viewer {
         self.gallery_current = None;
         self.playback_request = None;
         self.unlocked = false;
+        self.media_authorizations.clear();
         self.collection_active = false;
         *self.policy.write().unwrap() = privacy::snapshot(&self.config.privacy, false);
         self.library.cancel.store(true, Ordering::Relaxed);
@@ -3186,7 +3197,7 @@ impl Viewer {
         }
         let mut restored = Vec::new();
         self.deferred_restores.retain(|path| {
-            if self.policy.read().is_ok_and(|p| p.allows(path)) {
+            if privacy::allows_ui(&self.policy, path, &self.ctx) {
                 restored.push(path.clone());
                 false
             } else {
@@ -3469,16 +3480,21 @@ impl Viewer {
                     self.merge_source_progress(std::mem::take(&mut v.source_progress));
                     let path = v.path.clone();
                     let next = v.next.clone();
+                    if self.gallery.context == crate::gallery::Context::Folder
+                        && !v.catalog
+                        && !v.mixed
+                        && !v.root.as_os_str().is_empty()
+                    {
+                        self.gallery
+                            .set_folder_options(Some(v.root.clone()), self.config.folder_recursive);
+                    }
                     self.view = Some(v);
                     if self.gallery_dirty {
                         self.gallery_dirty = false;
                         self.gallery_reset(self.gallery.context);
                     }
                     if let Some(p) = path {
-                        if !self.allowed(&p) {
-                            self.clear();
-                            self.status = "Položka je zamčená nebo nedostupná".into();
-                        } else if needs_photo_request(
+                        if needs_photo_request(
                             self.path.as_ref(),
                             &p,
                             self.photo.is_some(),
@@ -3509,11 +3525,24 @@ impl Viewer {
             if r.id != self.photo_request {
                 continue;
             }
-            if !self.allowed(&r.path) {
+            let authorized = r
+                .authorization
+                .as_ref()
+                .is_some_and(|proof| privacy::accept_authorized(&self.policy, proof, &r.path));
+            if !authorized {
                 self.clear();
                 self.busy = false;
                 self.status = "Položka je zamčená nebo nedostupná".into();
+                if self.config.privacy.pin_hash.is_some() && !self.unlocked {
+                    self.dialog = Dialog::Unlock;
+                }
                 continue;
+            }
+            if let Some(proof) = r.authorization {
+                self.media_authorizations.push_back(proof);
+                while self.media_authorizations.len() > 8 {
+                    self.media_authorizations.pop_front();
+                }
             }
             self.photo_in_flight = false;
             let quality_upgrade = std::mem::take(&mut self.quality_in_flight);
@@ -4287,7 +4316,11 @@ impl eframe::App for Viewer {
                 && self.view.as_ref().is_some_and(|view| {
                     !view.catalog
                         && !view.mixed
-                        && self.gallery.folder_root().as_ref() == Some(&view.root)
+                        && self
+                            .gallery
+                            .folder_root()
+                            .as_ref()
+                            .is_some_and(|root| same_folder(root, &view.root))
                         && self
                             .path
                             .as_ref()
@@ -4363,13 +4396,10 @@ impl eframe::App for Viewer {
                 && !self.busy
                 && reply.id == self.playback_request_id
                 && reply.generation == self.library.preview_generation.load(Ordering::Acquire)
-                && reply.result.as_ref().map_or(true, |preview| {
-                    self.policy.read().is_ok_and(|policy| {
-                        preview
-                            .photos
-                            .iter()
-                            .all(|photo| policy.allows(&photo.root) && policy.allows(&photo.path))
-                    })
+                && reply.policy.as_ref().is_some_and(|expected| {
+                    self.policy
+                        .read()
+                        .is_ok_and(|current| privacy::same_policy(expected, &current))
                 })
                 && current.as_ref() == self.playback_request.as_ref()
             {
@@ -5457,7 +5487,7 @@ mod tests {
         };
         ready
             .send(media::Ready {
-                authorization: None,
+                authorization: privacy::authorize_worker(&viewer.policy, &request.path),
                 id: request.id,
                 path: request.path,
                 photo: Ok(fixture_photo(false)),
@@ -5525,6 +5555,7 @@ mod tests {
             };
             ready
                 .send(media::Ready {
+                    authorization: privacy::authorize_worker(&viewer.policy, &request.path),
                     id: request.id,
                     path: request.path,
                     photo: Ok(fixture_photo(false)),
@@ -6380,7 +6411,7 @@ mod tests {
         );
         ready
             .send(media::Ready {
-                authorization: None,
+                authorization: privacy::authorize_worker(&viewer.policy, &old),
                 id: current_id - 1,
                 path: old,
                 photo: Ok(fixture_photo(false)),
@@ -6390,7 +6421,7 @@ mod tests {
         assert!(viewer.photo_in_flight && viewer.photo.is_none());
         ready
             .send(media::Ready {
-                authorization: None,
+                authorization: privacy::authorize_worker(&viewer.policy, &new),
                 id: current_id,
                 path: new.clone(),
                 photo: Ok(fixture_photo(false)),
@@ -6419,7 +6450,7 @@ mod tests {
         };
         ready
             .send(media::Ready {
-                authorization: None,
+                authorization: privacy::authorize_worker(&viewer.policy, &path),
                 id,
                 path,
                 photo: Ok(fixture_photo(false)),
@@ -6484,7 +6515,7 @@ mod tests {
         viewer.loading_started = Some(Instant::now() - Duration::from_millis(200));
         ready
             .send(media::Ready {
-                authorization: None,
+                authorization: privacy::authorize_worker(&viewer.policy, &path),
                 id: request.id,
                 path,
                 photo: Ok(fixture_photo(false)),
@@ -6531,7 +6562,7 @@ mod tests {
         });
         ready
             .send(media::Ready {
-                authorization: None,
+                authorization: privacy::authorize_worker(&viewer.policy, &path),
                 id: request.id,
                 path: path.clone(),
                 photo: Ok(fixture_photo(false)),
@@ -6555,7 +6586,7 @@ mod tests {
         };
         ready
             .send(media::Ready {
-                authorization: None,
+                authorization: privacy::authorize_worker(&viewer.policy, &path),
                 id: request.id,
                 path,
                 photo: Err("quality failed".into()),
@@ -8338,9 +8369,12 @@ mod tests {
         assert!(
             matches!(media.try_recv(), Ok(media::Command::Load(request)) if request.path == path)
         );
-        assert!(
-            matches!(commands.try_recv(), Ok((_, Command::Open(requested, _, _))) if requested == path)
-        );
+        let (_, command) = commands.try_recv().unwrap();
+        let command = match command {
+            Command::GalleryGuarded(inner, _) => *inner,
+            command => command,
+        };
+        assert!(matches!(command, Command::Open(requested, _, _) if requested == path));
     }
     #[cfg(windows)]
     #[test]

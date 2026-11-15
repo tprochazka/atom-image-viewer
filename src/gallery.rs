@@ -150,7 +150,7 @@ pub struct Worker {
     pub rx: mpsc::Receiver<Reply>,
 }
 fn allowed(policy: &RwLock<PrivacySnapshot>, path: &std::path::Path) -> bool {
-    policy.read().is_ok_and(|p| p.allows(path))
+    crate::privacy::allows_worker(policy, path)
 }
 enum OpenSource {
     Paths(Arc<Vec<PathBuf>>, bool),
@@ -597,7 +597,7 @@ struct FavoritePending {
     allowed: Vec<bool>,
     remaining: usize,
     token: u64,
-    policy: (bool, Vec<PathBuf>),
+    policy: (u64, bool, Vec<PathBuf>),
 }
 
 pub struct State {
@@ -674,7 +674,7 @@ pub struct State {
     item_focused: bool,
     recenter_current: bool,
     revision: u64,
-    policy_identity: Option<(bool, Vec<PathBuf>)>,
+    policy_identity: Option<(u64, bool, Vec<PathBuf>)>,
     strip_offset: f32,
     strip_rect: Option<egui::Rect>,
     strip_id: Option<egui::Id>,
@@ -695,7 +695,10 @@ impl State {
         expanded: bool,
         tree_open: bool,
     ) -> Self {
-        let identity = policy.read().ok().map(|p| (p.unlocked, p.folders.clone()));
+        let identity = policy
+            .read()
+            .ok()
+            .map(|p| (p.epoch, p.unlocked, p.folders.clone()));
         let paths = Arc::new(paths);
         let items = paths
             .iter()
@@ -978,7 +981,10 @@ impl State {
         self.tombstones.remove(path);
     }
     pub fn sync_policy(&mut self, policy: &Arc<RwLock<PrivacySnapshot>>) -> bool {
-        let identity = policy.read().ok().map(|p| (p.unlocked, p.folders.clone()));
+        let identity = policy
+            .read()
+            .ok()
+            .map(|p| (p.epoch, p.unlocked, p.folders.clone()));
         if identity != self.policy_identity {
             self.policy_identity = identity;
             self.invalidate();
@@ -1402,10 +1408,9 @@ impl State {
                 Some(paths.clone())
             }
             (Source::VerifiedFavorites(paths), Some(p))
-                if self
-                    .favorite_pending
-                    .as_ref()
-                    .is_some_and(|v| (p.unlocked, &p.folders) == (v.policy.0, &v.policy.1)) =>
+                if self.favorite_pending.as_ref().is_some_and(|v| {
+                    (p.epoch, p.unlocked, &p.folders) == (v.policy.0, v.policy.1, &v.policy.2)
+                }) =>
             {
                 Some(paths.clone())
             }
@@ -2346,7 +2351,7 @@ impl State {
                 remaining: paths.len(),
                 paths,
                 token,
-                policy: (snapshot.unlocked, snapshot.folders),
+                policy: (snapshot.epoch, snapshot.unlocked, snapshot.folders),
             });
             self.source = Some(Source::VerifiedFavorites(Arc::new(vec![])));
             self.requested = None;
@@ -2358,7 +2363,8 @@ impl State {
             while let Ok(reply) = verifier.rx.try_recv() {
                 if reply.token == pending.token
                     && policy.read().is_ok_and(|p| {
-                        (p.unlocked, &p.folders) == (pending.policy.0, &pending.policy.1)
+                        (p.epoch, p.unlocked, &p.folders)
+                            == (pending.policy.0, pending.policy.1, &pending.policy.2)
                     })
                     && reply.index < pending.allowed.len()
                     && let Some(allowed) = reply.allowed

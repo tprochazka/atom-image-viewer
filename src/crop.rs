@@ -56,11 +56,10 @@ fn permitted(
     cancel: &AtomicBool,
 ) -> Result<()> {
     ensure!(!cancel.load(Ordering::Acquire), "Uložení bylo zrušeno");
-    let p = p
-        .read()
-        .map_err(|_| anyhow::anyhow!("Zásady soukromí nejsou dostupné"))?;
     ensure!(
-        p.allows(source) && p.allows(dest) && p.allows(parent),
+        crate::privacy::allows_worker(p, source)
+            && crate::privacy::allows_worker(p, dest)
+            && crate::privacy::allows_worker(p, parent),
         "Přístup je blokován ochranou soukromí"
     );
     Ok(())
@@ -579,16 +578,7 @@ fn save_impl(
     tmp.write_all(&encoded)?;
     tmp.flush()?;
     tmp.as_file().sync_all()?;
-    let guard = policy
-        .read()
-        .map_err(|_| anyhow::anyhow!("Zásady soukromí nejsou dostupné"))?;
-    ensure!(
-        !cancel.load(Ordering::Acquire)
-            && guard.allows(source)
-            && guard.allows(destination)
-            && guard.allows(parent),
-        "Uložení bylo zrušeno nebo blokováno ochranou soukromí"
-    );
+    ensure!(!cancel.load(Ordering::Acquire), "Uložení bylo zrušeno");
     ensure!(
         source_identity(source)? == initial,
         "Zdrojový soubor se změnil"
@@ -600,12 +590,13 @@ fn save_impl(
                 source_identity(source)? == initial,
                 "Zdrojový soubor se změnil"
             );
-            Ok(())
+            crate::privacy::commit_guard(policy, &[source, destination, parent])
         })?;
     } else {
+        let _guard = crate::privacy::commit_guard(policy, &[source, destination, parent])?;
+        ensure!(!cancel.load(Ordering::Acquire), "Uložení bylo zrušeno");
         tmp.persist_noclobber(destination).map_err(|e| e.error)?;
     }
-    drop(guard);
     Ok(CropResult {
         path: destination.to_owned(),
         warnings: if format == image::ImageFormat::Jpeg {

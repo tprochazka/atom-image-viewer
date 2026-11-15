@@ -10,7 +10,7 @@ pub struct Info {
     pub exif: Result<Vec<(String, String)>, String>,
 }
 type Policy = std::sync::Arc<std::sync::RwLock<crate::privacy::PrivacySnapshot>>;
-type PolicyIdentity = (bool, Vec<PathBuf>);
+type PolicyIdentity = (u64, bool, Vec<PathBuf>);
 type Request = (
     u64,
     PathBuf,
@@ -172,7 +172,7 @@ impl Drop for Loader {
     }
 }
 fn policy_identity(snapshot: &crate::privacy::PrivacySnapshot) -> PolicyIdentity {
-    (snapshot.unlocked, snapshot.folders.clone())
+    (snapshot.epoch, snapshot.unlocked, snapshot.folders.clone())
 }
 // Purely lexical: even querying a mapped drive's type can stall the UI.
 fn lane_index(path: &Path) -> usize {

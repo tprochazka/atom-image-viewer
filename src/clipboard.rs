@@ -114,10 +114,7 @@ pub fn copy_image(
     use std::os::windows::ffi::OsStrExt;
     ensure!(hwnd != 0, "Clipboard requires a window handle");
     ensure!(
-        policy
-            .read()
-            .map_err(|_| anyhow::anyhow!("Privacy policy lock poisoned"))?
-            .allows(source),
+        crate::privacy::allows_worker(policy, source),
         "Image is protected"
     );
     let rgba = pixels(image)?;
@@ -234,10 +231,7 @@ mod win {
             bail!("Clipboard is busy");
         }
         let _clipboard = Clipboard;
-        let policy_guard = policy
-            .read()
-            .map_err(|_| anyhow::anyhow!("Privacy policy lock poisoned"))?;
-        ensure!(policy_guard.allows(source), "Image is protected");
+        let _policy_guard = crate::privacy::commit_guard(policy, &[source])?;
         ensure!(
             unsafe { EmptyClipboard() } != 0,
             "Could not empty clipboard"

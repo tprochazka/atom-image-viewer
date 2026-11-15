@@ -5,7 +5,7 @@ pub(super) struct GalleryReveal {
     snapshot: crate::gallery::RevealSnapshot,
     clock: ImageTransition,
     ready: bool,
-    policy: (bool, Vec<PathBuf>),
+    policy: (u64, bool, Vec<PathBuf>),
 }
 
 fn eased(value: f32) -> f32 {
@@ -41,7 +41,7 @@ impl Viewer {
             .policy
             .read()
             .ok()
-            .map(|p| (p.unlocked, p.folders.clone()))?;
+            .map(|p| (p.epoch, p.unlocked, p.folders.clone()))?;
         Some(GalleryReveal {
             path: item.path.clone(),
             snapshot,
@@ -68,10 +68,10 @@ impl Viewer {
             || self.gallery.expanded
             || self.path.as_ref().is_some_and(|p| p != &reveal.path)
             || self.ctx.content_rect().size() != reveal.snapshot.viewport.size()
-            || !self
-                .policy
-                .read()
-                .is_ok_and(|p| (p.unlocked, &p.folders) == (reveal.policy.0, &reveal.policy.1))
+            || !self.policy.read().is_ok_and(|p| {
+                (p.epoch, p.unlocked, &p.folders)
+                    == (reveal.policy.0, reveal.policy.1, &reveal.policy.2)
+            })
             || !self.busy
                 && !self.photo_in_flight
                 && self.displayed_path.as_ref() != Some(&reveal.path);
@@ -106,11 +106,10 @@ impl Viewer {
 
     pub(super) fn paint_gallery_reveal(&self, ui: &egui::Ui, viewport: egui::Rect) -> Option<bool> {
         let reveal = self.gallery_reveal.as_ref()?;
-        if !self
-            .policy
-            .read()
-            .is_ok_and(|p| (p.unlocked, &p.folders) == (reveal.policy.0, &reveal.policy.1))
-        {
+        if !self.policy.read().is_ok_and(|p| {
+            (p.epoch, p.unlocked, &p.folders)
+                == (reveal.policy.0, reveal.policy.1, &reveal.policy.2)
+        }) {
             return Some(false);
         }
         let progress = reveal.progress(self.config.transition_ms);

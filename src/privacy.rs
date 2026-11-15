@@ -221,7 +221,9 @@ pub fn accept_authorized(
     if proof.path != path || !same_policy(&current, &proof.snapshot) {
         return false;
     }
-    crate::privacy_ui::record(&proof.snapshot, &proof.path, true);
+    if !current.unlocked && !current.folders.is_empty() {
+        crate::privacy_ui::record(&proof.snapshot, &proof.path, true);
+    }
     true
 }
 
@@ -237,4 +239,28 @@ pub fn allows_ui(
     ctx: &eframe::egui::Context,
 ) -> bool {
     crate::privacy_ui::allows(policy, path, ctx)
+}
+
+/// Canonical checks run before acquiring the short publication lease. Callers
+/// must stage/copy/validate contents before this lease, then only commit.
+pub(crate) fn commit_guard<'a>(
+    policy: &'a std::sync::RwLock<PrivacySnapshot>,
+    paths: &[&Path],
+) -> anyhow::Result<std::sync::RwLockReadGuard<'a, PrivacySnapshot>> {
+    let expected = policy
+        .read()
+        .map_err(|_| anyhow::anyhow!("Soukromí není dostupné"))?
+        .clone();
+    anyhow::ensure!(
+        paths.iter().all(|path| expected.allows(path)),
+        "Přístup je blokován ochranou soukromí"
+    );
+    let guard = policy
+        .read()
+        .map_err(|_| anyhow::anyhow!("Soukromí není dostupné"))?;
+    anyhow::ensure!(
+        same_policy(&expected, &guard),
+        "Nastavení soukromí se změnilo"
+    );
+    Ok(guard)
 }

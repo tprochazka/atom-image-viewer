@@ -144,7 +144,7 @@ impl Stream {
                 let mut play = 0;
                 loop {
                     if cancelled.load(Ordering::Relaxed)
-                        || !policy.read().is_ok_and(|p| p.allows(&path))
+                        || !crate::privacy::allows_worker(&policy, &path)
                     {
                         return;
                     }
@@ -158,7 +158,7 @@ impl Stream {
                     let mut produced = false;
                     for item in &mut frames {
                         if cancelled.load(Ordering::Relaxed)
-                            || !policy.read().is_ok_and(|p| p.allows(&path))
+                            || !crate::privacy::allows_worker(&policy, &path)
                         {
                             return;
                         }

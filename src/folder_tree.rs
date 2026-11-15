@@ -157,7 +157,7 @@ pub struct FolderTree {
     children: HashMap<PathBuf, Vec<PathBuf>>,
     pending: HashSet<PathBuf>,
     generation: u64,
-    identity: Option<(bool, Vec<PathBuf>)>,
+    identity: Option<(u64, bool, Vec<PathBuf>)>,
     slots: Vec<Option<ListingSlot>>,
     listing_generation: Arc<AtomicU64>,
     listing_policy: Arc<RwLock<PrivacySnapshot>>,
@@ -1042,7 +1042,10 @@ impl FolderTree {
         if visible <= 0.0 {
             return;
         }
-        let identity = policy.read().ok().map(|p| (p.unlocked, p.folders.clone()));
+        let identity = policy
+            .read()
+            .ok()
+            .map(|p| (p.epoch, p.unlocked, p.folders.clone()));
         if self.identity != identity {
             self.identity = identity;
             self.reset();
@@ -2411,6 +2414,7 @@ mod tests {
         let blocked = PathBuf::from(r"\\server\share\blocked");
         let (hook, gate, events) = blocking_hook(blocked.clone(), false);
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
             unlocked: true,
             folders: vec![],
         }));
@@ -2450,6 +2454,7 @@ mod tests {
         let (hook, gate, events) = blocking_hook(blocked.clone(), true);
         let ctx = egui::Context::default();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
             unlocked: true,
             folders: vec![],
         }));
@@ -2602,7 +2607,7 @@ mod tests {
         let path = PathBuf::from("pending-root");
         tree.root = Some(path.clone());
         tree.current = Some(path.clone());
-        tree.identity = Some((true, vec![]));
+        tree.identity = Some((0, true, vec![]));
         tree.pending.insert(path.clone());
         tree.open = true;
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {

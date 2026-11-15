@@ -174,6 +174,7 @@ pub struct PlaybackGridReply {
     pub error: Option<String>,
 }
 pub struct PreviewReply {
+    pub policy: Option<PrivacySnapshot>,
     pub id: u64,
     pub version: u64,
     pub generation: u64,
@@ -916,6 +917,7 @@ fn start_preview_worker(
                     }
                     let before = job.before.min(size);
                     let after = job.after.min(size);
+                    let expected_policy = preview_policy.read().ok().map(|p| p.clone());
                     let preview = match &result {
                         Ok(Session::Mixed(mixed)) => mixed
                             .preview_on_worker(
@@ -946,6 +948,11 @@ fn start_preview_worker(
                     let complete = failed || size >= job.before.max(job.after);
                     if preview_tx
                         .send(PreviewReply {
+                            policy: expected_policy.filter(|expected| {
+                                preview_policy.read().is_ok_and(|current| {
+                                    crate::privacy::same_policy(expected, &current)
+                                })
+                            }),
                             id: job.id,
                             version: job.version,
                             generation: job.generation,
@@ -1090,6 +1097,7 @@ impl Worker {
                         match &command {
                             Command::PlaybackPreview { .. } => {
                                 let _ = playback_preview_tx.send(PreviewReply {
+                                    policy: policy.read().ok().map(|p|p.clone()),
                                     id,
                                     version: session_version,
                                     generation: actor_generation.load(Ordering::Acquire),
@@ -1227,8 +1235,10 @@ impl Worker {
                                 ready.notify_one();
                             }
                         } else {
+                            let expected = policy.read().ok().map(|p|p.clone());
                             let result = session.playback_preview(*before, *after, &policy).map_err(|e| e.to_string());
-                            let _ = playback_preview_tx.send(PreviewReply { id, version: session_version, generation, complete: true, result });
+                            let checked_policy = expected.filter(|expected|policy.read().is_ok_and(|current|crate::privacy::same_policy(expected, &current)));
+                            let _ = playback_preview_tx.send(PreviewReply { policy: checked_policy, id, version: session_version, generation, complete: true, result });
                             ctx.request_repaint();
                         }
                         continue;
