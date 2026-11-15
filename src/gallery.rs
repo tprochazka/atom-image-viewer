@@ -2306,10 +2306,8 @@ impl State {
         }
         self.was_expanded = self.expanded;
         let original_bounds = bounds;
-        let mut drawer_top = bounds.top()
-            + GRID_HEADER_HEIGHT
-            + ctx.global_style().spacing.item_spacing.y
-            + GRID_PADDING;
+        let mut drawer_top =
+            bounds.top() + GRID_HEADER_HEIGHT + ctx.global_style().spacing.item_spacing.y;
         let folder_mode = self.context == Context::Folder;
         let folder_current = self.folder_root.clone().or_else(|| {
             current
@@ -2629,10 +2627,6 @@ impl State {
                             self.center = false;
                         }
                         self.item_focused = false;
-                        if full {
-                            drawer_top = ui.cursor().top() + padding;
-
-                        }
                         let output = scroll
                             .id_salt(if full {
                                 "gallery-grid"
@@ -2850,6 +2844,9 @@ impl State {
                                 ui.painter().set(glow_slot, egui::Shape::Vec(shapes));
                             });
                         if full {
+                            // Anchor to the scroll viewport, not padding inside its
+                            // content: that padding scrolls out of view with the cards.
+                            drawer_top = output.inner_rect.top();
                             self.grid_rect = Some(output.inner_rect);
                             self.grid_offset = output.state.clamped_offset().y;
                             self.grid_scroll_id = Some(output.id);
@@ -6186,6 +6183,23 @@ mod tests {
         assert!(
             (loading_top - ready_top).abs() <= 1.0,
             "loading {loading_top}, ready {ready_top}"
+        );
+        let grid_top = state.grid_rect.unwrap().top();
+        assert!(
+            (ready_top - grid_top).abs() <= 1.0,
+            "drawer {ready_top} must align with visible grid edge {grid_top}"
+        );
+        state.grid_anchor = Some((state.columns * 5, 0.0));
+        for _ in 0..3 {
+            frame(&mut state);
+        }
+        let scrolled_top = ctx
+            .memory(|m| m.area_rect(egui::Id::unique("folder-drawer")))
+            .unwrap()
+            .top();
+        assert!(
+            (scrolled_top - state.grid_rect.unwrap().top()).abs() <= 1.0,
+            "scrolling must not offset the drawer from the grid"
         );
     }
 
