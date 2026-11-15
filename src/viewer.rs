@@ -952,10 +952,51 @@ impl Viewer {
             return;
         }
         if let Some(photo) = &self.photo {
-            let fit = self.geometry_viewport(self.photo_viewport, true);
+            // Keyboard input can arrive after drain() loads a photo but before the
+            // first UI frame has stored its viewport. Reconstruct that frame's
+            // canvas instead of using Rect::NOTHING and producing NaNs.
+            let canvas = if self.photo_viewport.is_positive() {
+                self.photo_viewport
+            } else {
+                let content = self.ctx.content_rect();
+                if self.config.fullscreen {
+                    content
+                } else {
+                    egui::Rect::from_min_max(
+                        content.min + egui::vec2(0.0, self.window_header_height(&self.ctx)),
+                        content.max,
+                    )
+                }
+            };
+            let fit = if self.fit_viewport.is_positive() {
+                self.fit_viewport
+            } else {
+                let style = self.ctx.global_style();
+                let row = self
+                    .ctx
+                    .fonts_mut(|fonts| fonts.row_height(&egui::TextStyle::Button.resolve(&style)));
+                let dock_height = style
+                    .spacing
+                    .interact_size
+                    .y
+                    .max(row + 2.0 * style.spacing.button_padding.y)
+                    + 12.0;
+                Self::fit_area(
+                    canvas,
+                    self.config.fit_between_panels,
+                    self.config.fullscreen,
+                    dock_height,
+                )
+            };
             let native = Vec2::new(photo.original[0] as f32, photo.original[1] as f32) / dpi;
-            self.zoom = (fit.width() / native.x).min(fit.height() / native.y);
-            self.pan += fit.center() - self.photo_viewport.center();
+            if canvas.is_positive() && fit.is_positive() && native.x > 0.0 && native.y > 0.0 {
+                let zoom = (fit.width() / native.x).min(fit.height() / native.y);
+                let pan_delta = fit.center() - canvas.center();
+                if zoom.is_finite() && pan_delta.x.is_finite() && pan_delta.y.is_finite() {
+                    self.zoom = zoom;
+                    self.pan += pan_delta;
+                }
+            }
         }
         self.fit = false;
     }
@@ -6305,6 +6346,60 @@ mod tests {
         }
         let tiny = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(20.0, 30.0));
         assert!(Viewer::fit_area(tiny, true, true, 80.0).is_positive());
+    }
+
+    #[test]
+    fn first_frame_zoom_has_finite_geometry_before_viewport_is_stored() {
+        for fullscreen in [false, true] {
+            for between_panels in [false, true] {
+                let (temp, mut viewer, _, _) = quality_fixture();
+                set_fixture_photo(&mut viewer, temp.path().join("photo.jpg"));
+                viewer.config.fullscreen = fullscreen;
+                viewer.config.fit_between_panels = between_panels;
+                assert!(!viewer.photo_viewport.is_positive());
+                let ctx = viewer.ctx.clone();
+                let mut frame = eframe::Frame::_new_kittest();
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1200.0, 800.0),
+                        )),
+                        events: vec![egui::Event::Key {
+                            key: egui::Key::Plus,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        }],
+                        ..Default::default()
+                    },
+                    |ui| eframe::App::ui(&mut viewer, ui, &mut frame),
+                );
+                output.textures_delta.clear();
+                assert!(!viewer.fit, "zoom shortcut should be consumed");
+                assert!(viewer.zoom.is_finite() && viewer.zoom > 0.0);
+                assert!(viewer.pan.x.is_finite() && viewer.pan.y.is_finite());
+                let expected = Viewer::photo_rect(
+                    viewer.fit_viewport,
+                    [8000, 6000],
+                    ctx.pixels_per_point(),
+                    true,
+                    1.0,
+                    Vec2::ZERO,
+                );
+                let actual = Viewer::photo_rect(
+                    viewer.photo_viewport,
+                    [8000, 6000],
+                    ctx.pixels_per_point(),
+                    false,
+                    viewer.zoom,
+                    viewer.pan,
+                );
+                assert!((actual.center() - expected.center()).length() < 0.01);
+                assert!((actual.size() - expected.size() * 1.2).length() < 0.01);
+            }
+        }
     }
 
     #[test]
