@@ -48,7 +48,11 @@ fn panel_focus_item(ui: &egui::Ui, response: &egui::Response, edits_arrows: bool
     });
 }
 pub(super) fn route_panel_keys(ctx: &egui::Context, dialog: Dialog) -> bool {
-    if !matches!(dialog, Dialog::Settings | Dialog::Slideshow) || egui::Popup::is_any_open(ctx) {
+    if !matches!(
+        dialog,
+        Dialog::Settings | Dialog::Slideshow | Dialog::PhotoInfo
+    ) || egui::Popup::is_any_open(ctx)
+    {
         return false;
     }
     let Some(groups) = ctx.data(|data| data.get_temp::<PanelFocusGroups>(panel_focus_id())) else {
@@ -166,7 +170,10 @@ pub(super) fn route_panel_keys(ctx: &egui::Context, dialog: Dialog) -> bool {
 }
 
 pub(super) fn has_focus(ctx: &egui::Context, dialog: Dialog) -> bool {
-    if !matches!(dialog, Dialog::Settings | Dialog::Slideshow) {
+    if !matches!(
+        dialog,
+        Dialog::Settings | Dialog::Slideshow | Dialog::PhotoInfo
+    ) {
         return false;
     }
     let Some(focused) = ctx.memory(|m| m.focused()) else {
@@ -316,6 +323,7 @@ const SHORTCUT_GROUPS: &[(&str, &[Action])] = &[
         "Prezentace a navigace",
         &[
             Action::SlideshowSettings,
+            Action::PhotoInfo,
             Action::TogglePlayback,
             Action::Previous,
             Action::Next,
@@ -662,7 +670,10 @@ impl Viewer {
         if self.dialog == Dialog::None {
             return;
         }
-        if matches!(self.dialog, Dialog::Settings | Dialog::Slideshow) {
+        if matches!(
+            self.dialog,
+            Dialog::Settings | Dialog::Slideshow | Dialog::PhotoInfo
+        ) {
             self.side_panel(ctx);
             return;
         }
@@ -930,8 +941,11 @@ impl Viewer {
     pub(super) fn side_panel(&mut self, ctx: &egui::Context) -> egui::Rect {
         let bounds = ctx.content_rect();
         let settings = self.dialog == Dialog::Settings;
+        let info = self.dialog == Dialog::PhotoInfo;
         let close_region = if settings {
             2
+        } else if info {
+            1
         } else {
             self.config.slideshow_sources.len() + 1
         };
@@ -1013,7 +1027,13 @@ impl Viewer {
                 header.set_clip_rect(header.clip_rect().intersect(inner));
                 header.horizontal(|ui| {
                     ui.set_min_height(32.0);
-                    ui.heading(if settings { "Nastavení" } else { "Prezentace" });
+                    ui.heading(if settings {
+                        "Nastavení"
+                    } else if info {
+                        "Informace o fotografii"
+                    } else {
+                        "Prezentace"
+                    });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         panel_focus_region(ctx, close_region);
                         let response = crate::folder_tree::FolderTree::close_button(ui);
@@ -1037,7 +1057,7 @@ impl Viewer {
                         close_region + 1
                     },
                 );
-                if panel_footer(&mut footer, &self.status, settings, playing) {
+                if !info && panel_footer(&mut footer, &self.status, settings, playing) {
                     if settings {
                         close = true;
                     } else if playing {
@@ -1157,7 +1177,11 @@ impl Viewer {
                         .show(&mut body, |ui| {
                             ui.set_width((body_rect.width() - 20.0).max(1.0));
                             ui.set_max_width((body_rect.width() - 20.0).max(1.0));
-                            self.slideshow_panel_body(ui);
+                            if info {
+                                self.photo_info_body(ui);
+                            } else {
+                                self.slideshow_panel_body(ui);
+                            }
                         });
                     needed_body_height = contents.content_size.y;
                 }

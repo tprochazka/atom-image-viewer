@@ -15,6 +15,7 @@ pub enum Action {
     Settings,
     Help,
     SlideshowSettings,
+    PhotoInfo,
     TogglePlayback,
     Previous,
     Next,
@@ -49,7 +50,7 @@ pub struct Binding {
 }
 pub type Overrides = BTreeMap<Action, Vec<Binding>>;
 impl Action {
-    pub const ALL: [Action; 34] = [
+    pub const ALL: [Action; 35] = [
         Action::Close,
         Action::Fullscreen,
         Action::OpenImage,
@@ -61,6 +62,7 @@ impl Action {
         Action::Settings,
         Action::Help,
         Action::SlideshowSettings,
+        Action::PhotoInfo,
         Action::TogglePlayback,
         Action::Previous,
         Action::Next,
@@ -98,6 +100,7 @@ impl Action {
             Self::Settings => "Nastavení",
             Self::Help => "Nápověda",
             Self::SlideshowSettings => "Nastavení prezentace",
+            Self::PhotoInfo => "Informace o fotografii",
             Self::TogglePlayback => "Přehrát / pozastavit",
             Self::Previous => "Předchozí",
             Self::Next => "Další",
@@ -195,6 +198,12 @@ impl Action {
             }],
             Self::SlideshowSettings => vec![Binding {
                 key: "S".into(),
+                ctrl: false,
+                shift: false,
+                alt: false,
+            }],
+            Self::PhotoInfo => vec![Binding {
+                key: "I".into(),
                 ctrl: false,
                 shift: false,
                 alt: false,

@@ -1751,6 +1751,15 @@ impl State {
     pub fn key(&mut self, ctx: &egui::Context) -> Option<Item> {
         self.key_with_shortcuts(ctx, &crate::shortcuts::Overrides::default())
     }
+    pub(crate) fn selected_path(&self) -> Option<&std::path::Path> {
+        let selected = self.selection?;
+        self.page
+            .as_ref()?
+            .items
+            .iter()
+            .find(|item| item.index == selected)
+            .map(|item| item.path.as_path())
+    }
     pub fn has_item_focus(&self) -> bool {
         self.item_focused
     }

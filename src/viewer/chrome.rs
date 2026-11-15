@@ -46,6 +46,7 @@ pub(super) enum Icon {
     Sliders,
     Folder,
     Slideshow,
+    Info,
     Previous,
     Next,
     Fit,
@@ -108,6 +109,7 @@ fn controls_restore_kind(settings: &Settings) -> Option<bool> {
 fn icon_action(icon: &Icon, label: &str) -> Option<crate::shortcuts::Action> {
     use crate::shortcuts::Action;
     match icon {
+        Icon::Info => Some(Action::PhotoInfo),
         Icon::Grid => Some(Action::Gallery),
         Icon::Fullscreen => Some(Action::Fullscreen),
         Icon::Sliders => Some(Action::Settings),
@@ -281,6 +283,16 @@ fn icon_button_styled(
                 c + egui::vec2(-8.0, 6.0),
             ];
             p.add(egui::Shape::closed_line(points, stroke));
+        }
+        Icon::Info => {
+            p.circle_stroke(c, 7.0, stroke);
+            p.text(
+                c,
+                egui::Align2::CENTER_CENTER,
+                "i",
+                egui::FontId::proportional(13.0),
+                stroke.color,
+            );
         }
         Icon::Slideshow => {
             p.rect_stroke(
@@ -1518,6 +1530,21 @@ impl Viewer {
                                     ui.add_space(4.0);
                                     ui.separator();
                                     ui.add_space(4.0);
+                                    if icon_button(
+                                        ui,
+                                        Icon::Info,
+                                        if labels { "Informace" } else { "" },
+                                        "Informace o fotografii · I",
+                                        self.dialog == Dialog::PhotoInfo,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.dialog = if self.dialog == Dialog::PhotoInfo {
+                                            Dialog::None
+                                        } else {
+                                            Dialog::PhotoInfo
+                                        };
+                                    }
                                     let star = self
                                         .path
                                         .as_ref()

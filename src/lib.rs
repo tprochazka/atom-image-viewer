@@ -50,6 +50,8 @@ pub mod number_format;
 #[cfg(feature = "gui")]
 pub mod open_with;
 pub mod path_display;
+#[cfg(feature = "gui")]
+mod photo_info;
 pub mod privacy;
 pub mod settings;
 pub mod shortcuts;

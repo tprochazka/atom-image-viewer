@@ -3,6 +3,7 @@ mod chrome;
 mod crop_navigation;
 mod glass;
 mod panels;
+mod photo_info_panel;
 use crate::{
     library::{self, Command, Sort},
     media,
@@ -101,6 +102,7 @@ enum Dialog {
     Rename,
     Move,
     Slideshow,
+    PhotoInfo,
     Unlock,
     Help,
     Browse,
@@ -503,6 +505,7 @@ struct Viewer {
     view: Option<library::View>,
     collection_active: bool,
     gallery: crate::gallery::State,
+    photo_info: Option<crate::photo_info::Loader>,
     gallery_current: Option<PathBuf>,
     gallery_dirty: bool,
     playback_request: Option<(u64, PathBuf, PathBuf, u64, usize)>,
@@ -725,6 +728,7 @@ impl Viewer {
             view: None,
             collection_active: false,
             gallery: crate::gallery::State::default(),
+            photo_info: None,
             gallery_current: None,
             gallery_dirty: false,
             playback_request: None,
@@ -2942,6 +2946,9 @@ impl Viewer {
         }
     }
     fn lock(&mut self) {
+        if let Some(loader) = &mut self.photo_info {
+            loader.select(None, &self.ctx);
+        }
         self.playback_feedback = None;
         self.glass_cache.clear();
         self.backdrop.clear();
@@ -3874,8 +3881,10 @@ impl Viewer {
             return;
         }
         // The two side panels close before the viewer, even while their text fields have focus.
-        if matches!(self.dialog, Dialog::Settings | Dialog::Slideshow)
-            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        if matches!(
+            self.dialog,
+            Dialog::Settings | Dialog::Slideshow | Dialog::PhotoInfo
+        ) && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
             self.dialog = Dialog::None;
             return;
@@ -3919,7 +3928,10 @@ impl Viewer {
             self.set_fullscreen(ctx, !self.config.fullscreen);
         }
         if key!(Close) {
-            if matches!(self.dialog, Dialog::Settings | Dialog::Slideshow) {
+            if matches!(
+                self.dialog,
+                Dialog::Settings | Dialog::Slideshow | Dialog::PhotoInfo
+            ) {
                 self.dialog = Dialog::None;
             } else {
                 self.save();
@@ -3948,6 +3960,15 @@ impl Viewer {
             self.overlay = true;
             return;
         }
+        if key!(PhotoInfo) && matches!(self.dialog, Dialog::None | Dialog::PhotoInfo) {
+            self.dialog = if self.dialog == Dialog::PhotoInfo {
+                Dialog::None
+            } else {
+                Dialog::PhotoInfo
+            };
+            self.overlay = true;
+            return;
+        }
         if key!(Help) {
             self.dialog = Dialog::Help;
             return;
@@ -3968,7 +3989,11 @@ impl Viewer {
             return;
         }
         // Gallery switches modes even if a header control owns keyboard focus.
-        if matches!(self.dialog, Dialog::None | Dialog::Slideshow) && key!(Gallery) {
+        if matches!(
+            self.dialog,
+            Dialog::None | Dialog::Slideshow | Dialog::PhotoInfo
+        ) && key!(Gallery)
+        {
             if self.gallery.expanded {
                 self.cancel_grid_selection();
                 self.gallery.expanded = false;
@@ -4013,7 +4038,7 @@ impl Viewer {
             }
             return;
         }
-        if !matches!(self.dialog, Dialog::None | Dialog::Slideshow)
+        if !matches!(self.dialog, Dialog::None | Dialog::Slideshow | Dialog::PhotoInfo)
             || ctx.text_edit_focused()
             || (self.ui_keyboard_focus
                 || chrome::header_has_focus(ctx)
@@ -4742,7 +4767,10 @@ impl eframe::App for Viewer {
                     chrome::HEADER
                 };
             let mut center_x = canvas_rect.center().x;
-            if matches!(self.dialog, Dialog::Settings | Dialog::Slideshow) {
+            if matches!(
+                self.dialog,
+                Dialog::Settings | Dialog::Slideshow | Dialog::PhotoInfo
+            ) {
                 let width = (if self.dialog == Dialog::Settings {
                     700.0_f32
                 } else {
@@ -4777,7 +4805,7 @@ impl eframe::App for Viewer {
             && !self.gallery.expanded
             && matches!(
                 self.dialog,
-                Dialog::None | Dialog::Slideshow | Dialog::Settings
+                Dialog::None | Dialog::Slideshow | Dialog::Settings | Dialog::PhotoInfo
             )
             && !ctx.text_edit_focused()
             && let Some(direction) = photo_click_direction(&r)
@@ -4831,7 +4859,7 @@ impl eframe::App for Viewer {
             && self.crop_session.is_none()
             && matches!(
                 self.dialog,
-                Dialog::None | Dialog::Slideshow | Dialog::Settings
+                Dialog::None | Dialog::Slideshow | Dialog::Settings | Dialog::PhotoInfo
             )
             && (!self.gallery_dirty || self.gallery.context == crate::gallery::Context::Folder)
         {
@@ -4971,9 +4999,30 @@ impl eframe::App for Viewer {
                     });
                 });
         }
+        let info_path = if self.dialog == Dialog::PhotoInfo {
+            if self.gallery.expanded {
+                self.gallery.selected_path().map(ToOwned::to_owned)
+            } else {
+                self.path.clone()
+            }
+        } else {
+            None
+        };
+        let info_path = info_path.filter(|path| self.allowed(path));
+        if self.dialog == Dialog::PhotoInfo {
+            self.photo_info
+                .get_or_insert_with(Default::default)
+                .select(info_path, &ctx);
+        } else if let Some(loader) = &mut self.photo_info {
+            loader.select(None, &ctx);
+        }
         self.backdrop.update(
             &ctx,
-            self.config.glass_panels && matches!(self.dialog, Dialog::Settings | Dialog::Slideshow),
+            self.config.glass_panels
+                && matches!(
+                    self.dialog,
+                    Dialog::Settings | Dialog::Slideshow | Dialog::PhotoInfo
+                ),
         );
         self.dialogs(&ctx);
         raise_open_popups(&ctx);
