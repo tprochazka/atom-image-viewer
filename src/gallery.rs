@@ -634,6 +634,7 @@ pub struct State {
     textures: std::collections::HashMap<PathBuf, egui::TextureHandle>,
     loading_since: std::collections::HashMap<PathBuf, std::time::Instant>,
     failed_thumbnails: std::collections::HashSet<PathBuf>,
+    deferred_thumbnails: std::collections::HashMap<PathBuf, usize>,
     was_expanded: bool,
     grid_opened: Option<std::time::Instant>,
     chrome_opacity: f32,
@@ -870,6 +871,7 @@ impl Default for State {
             textures: Default::default(),
             loading_since: Default::default(),
             failed_thumbnails: Default::default(),
+            deferred_thumbnails: Default::default(),
             was_expanded: false,
             grid_opened: None,
             chrome_opacity: 1.0,
@@ -969,6 +971,7 @@ impl State {
         self.remove_texture(path);
         self.loading_since.remove(path);
         self.failed_thumbnails.remove(path);
+        self.deferred_thumbnails.remove(path);
         self.thumb_batch.retain(|(p, _)| p != path);
     }
     pub fn restore_deleted(&mut self, path: &PathBuf) {
@@ -1017,6 +1020,7 @@ impl State {
         self.clear_textures();
         self.loading_since.clear();
         self.failed_thumbnails.clear();
+        self.deferred_thumbnails.clear();
         self.glow = GlowState::default();
         self.selection_frame = None;
         self.selection_content_origin = None;
@@ -1675,6 +1679,7 @@ impl State {
             .iter()
             .filter(|(path, size)| {
                 !self.failed_thumbnails.contains(path)
+                    && !self.deferred_thumbnails.contains_key(path)
                     && self
                         .texture_sizes
                         .get(path)
@@ -1682,6 +1687,15 @@ impl State {
             })
             .cloned()
             .collect()
+    }
+
+    fn retry_deferred_thumbnails(&mut self) -> bool {
+        let before = self.deferred_thumbnails.len();
+        self.deferred_thumbnails.retain(|path, budget| {
+            self.thumb_batch.iter().any(|(active, _)| active == path)
+                && self.cache_budget <= *budget
+        });
+        self.deferred_thumbnails.len() != before
     }
 
     fn poll_thumbnails(&mut self, ctx: &egui::Context) {
@@ -1696,7 +1710,9 @@ impl State {
                 Ok(image) => {
                     self.failed_thumbnails.remove(&r.path);
                     if !self.admit_texture(ctx, r.path.clone(), r.size, &image) {
-                        self.failed_thumbnails.insert(r.path);
+                        self.deferred_thumbnails.insert(r.path, self.cache_budget);
+                    } else {
+                        self.deferred_thumbnails.remove(&r.path);
                     }
                 }
                 Err(_) => {
@@ -2460,10 +2476,11 @@ impl State {
             self.loading_since
                 .retain(|path, _| batch.iter().any(|(p, _)| p == path));
             self.failed_thumbnails.clear();
+            self.deferred_thumbnails.clear();
             self.thumb_batch = batch;
         }
         self.poll_thumbnails(ctx);
-        if changed {
+        if self.retry_deferred_thumbnails() || changed {
             let missing = self.missing_thumbnails();
             self.thumbnails
                 .get_or_insert_with(|| crate::thumbnails::Worker::new(ctx.clone(), policy.clone()))
@@ -3131,6 +3148,7 @@ impl State {
             self.loading_since
                 .retain(|path, _| batch.iter().any(|(p, _)| p == path));
             self.failed_thumbnails.clear();
+            self.deferred_thumbnails.clear();
             self.thumb_batch = batch;
         }
         // Mark the current viewport before admitting replies, so visible textures cannot
@@ -3142,7 +3160,7 @@ impl State {
             }
         }
         self.poll_thumbnails(ctx);
-        if changed {
+        if self.retry_deferred_thumbnails() || changed {
             let missing = self.missing_thumbnails();
             self.thumbnails
                 .get_or_insert_with(|| crate::thumbnails::Worker::new(ctx.clone(), policy.clone()))
@@ -6058,6 +6076,25 @@ mod tests {
         assert!(state.admit_texture(&ctx, paths[6].clone(), 512, &image));
         assert!(!state.textures.contains_key(&paths[5]));
         assert!(!state.failed_thumbnails.contains(&paths[6]));
+    }
+
+    #[test]
+    fn deferred_thumbnail_is_retried_only_when_budget_increases() {
+        let mut state = State::default();
+        let path = PathBuf::from("deferred.jpg");
+        state.thumb_batch = vec![(path.clone(), 64)];
+        state.cache_budget = 100;
+        state.deferred_thumbnails.insert(path.clone(), 100);
+        assert!(!state.retry_deferred_thumbnails());
+        assert!(state.missing_thumbnails().is_empty());
+        state.cache_budget = 200;
+        assert!(state.retry_deferred_thumbnails());
+        assert_eq!(state.missing_thumbnails(), vec![(path.clone(), 64)]);
+        let pixels = egui::ColorImage::filled([5, 5], egui::Color32::WHITE);
+        assert!(state.admit_texture(&egui::Context::default(), path.clone(), 64, &pixels));
+        assert!(state.textures.contains_key(&path));
+        assert!(state.missing_thumbnails().is_empty());
+        assert!(!state.retry_deferred_thumbnails());
     }
 
     #[test]

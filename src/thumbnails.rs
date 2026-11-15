@@ -47,11 +47,15 @@ struct State {
     results: [VecDeque<Ready>; 2],
     stopped: bool,
 }
+type DispatchLane = Arc<(Mutex<Option<Batch>>, Condvar)>;
+
 pub struct Worker {
     shared: Arc<(Mutex<State>, Condvar)>,
     policy: Arc<RwLock<PrivacySnapshot>>,
     ctx: egui::Context,
     started: bool,
+    dispatchers: std::collections::HashMap<usize, DispatchLane>,
+    classify: Arc<dyn Fn(&Path) -> bool + Send + Sync>,
 }
 impl Worker {
     pub fn new(ctx: egui::Context, policy: Arc<RwLock<PrivacySnapshot>>) -> Self {
@@ -60,6 +64,8 @@ impl Worker {
             policy,
             ctx,
             started: false,
+            dispatchers: std::collections::HashMap::new(),
+            classify: Arc::new(is_network_path),
         }
     }
     /// Replaces outstanding work. Supply visible items in priority order. Empty batch cancels.
@@ -86,23 +92,77 @@ impl Worker {
                     .expect("thumbnail worker creation failed");
             }
         }
-        let (lock, wake) = &*self.shared;
-        if let Ok(mut state) = lock.lock() {
+        let mut groups: std::collections::HashMap<usize, Vec<(PathBuf, u32)>> =
+            std::collections::HashMap::new();
+        for (path, size) in items.into_iter().take(MAX_BATCH) {
+            groups
+                .entry(path_lane(&path))
+                .or_default()
+                .push((path, size));
+        }
+        let epoch = {
+            let Ok(mut state) = self.shared.0.lock() else {
+                return;
+            };
             state.generation = generation;
             state.epoch = state.epoch.wrapping_add(1);
-            let epoch = state.epoch;
             state.results.iter_mut().for_each(VecDeque::clear);
-            let mut lanes = [Vec::new(), Vec::new()];
-            for (path, size) in items.into_iter().take(MAX_BATCH) {
-                lanes[usize::from(is_network_path(&path))].push((path, size));
+            state.batches = [None, None];
+            self.shared.1.notify_all();
+            state.epoch
+        };
+        for (key, items) in groups {
+            let shared = self.shared.clone();
+            let classify = self.classify.clone();
+            let dispatcher = self.dispatchers.entry(key).or_insert_with(|| {
+                let lane: DispatchLane = Arc::new((Mutex::new(None), Condvar::new()));
+                let worker_lane = lane.clone();
+                thread::Builder::new()
+                    .name("thumbnail-dispatch".into())
+                    .spawn(move || {
+                        loop {
+                            let batch = {
+                                let Ok(mut pending) = worker_lane.0.lock() else {
+                                    return;
+                                };
+                                while pending.is_none() {
+                                    let Ok(next) = worker_lane.1.wait(pending) else {
+                                        return;
+                                    };
+                                    pending = next;
+                                }
+                                pending.take().unwrap()
+                            };
+                            if batch.generation == u64::MAX {
+                                return;
+                            }
+                            let lane = usize::from(
+                                batch.items.front().is_some_and(|(path, _)| classify(path)),
+                            );
+                            let Ok(mut state) = shared.0.lock() else {
+                                return;
+                            };
+                            if state.stopped {
+                                return;
+                            }
+                            if state.generation != batch.generation || state.epoch != batch.epoch {
+                                continue;
+                            }
+                            if let Some(existing) = state.batches[lane].as_mut() {
+                                existing.items.extend(batch.items);
+                            } else {
+                                state.batches[lane] = Some(batch);
+                            }
+                            shared.1.notify_all();
+                        }
+                    })
+                    .expect("thumbnail dispatcher creation failed");
+                lane
+            });
+            if let Ok(mut pending) = dispatcher.0.lock() {
+                *pending = Some(Batch::new(generation, epoch, items));
+                dispatcher.1.notify_one();
             }
-            state.batches = [
-                (!lanes[0].is_empty())
-                    .then(|| Batch::new(generation, epoch, std::mem::take(&mut lanes[0]))),
-                (!lanes[1].is_empty())
-                    .then(|| Batch::new(generation, epoch, std::mem::take(&mut lanes[1]))),
-            ];
-            wake.notify_all();
         }
     }
     /// No filesystem access: discard a result if the policy changed since the worker checked it.
@@ -129,6 +189,12 @@ impl Drop for Worker {
         if let Ok(mut s) = self.shared.0.lock() {
             s.stopped = true;
             self.shared.1.notify_all();
+        }
+        for dispatcher in self.dispatchers.values() {
+            if let Ok(mut pending) = dispatcher.0.lock() {
+                *pending = Some(Batch::new(u64::MAX, 0, vec![]));
+                dispatcher.1.notify_one();
+            }
         }
     }
 }
@@ -176,7 +242,7 @@ fn run_lane<C, L>(
         let mut locked = snapshot.clone();
         locked.unlocked = false;
         let private_or_unknown = !locked.allows(&path);
-        debug_assert_eq!(classify(&path), lane == 1);
+        let _ = &classify;
         let image = loader(&path, size, private_or_unknown, &policy)
             .map(Arc::new)
             .map_err(|e| e.to_string());
@@ -214,6 +280,21 @@ fn run_lane<C, L>(
         });
         drop(s);
         ctx.request_repaint();
+    }
+}
+
+/// A bounded lexical routing key only; workers still perform canonical privacy checks.
+pub(crate) fn path_lane(path: &Path) -> usize {
+    let text = path.as_os_str().to_string_lossy();
+    let drive = text.strip_prefix(r"\\?\").unwrap_or(&text);
+    let bytes = drive.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return usize::from(bytes[0].to_ascii_uppercase() - b'A');
+    }
+    if text.starts_with(r"\\") || text.starts_with("//") {
+        26
+    } else {
+        27
     }
 }
 
@@ -591,6 +672,58 @@ mod tests {
         assert!(!is_network_path(&local));
         assert!(is_network_path(Path::new(r"\\?\UNC\fake\share\photo.jpg")));
         assert!(is_network_path(Path::new(r"\\fake\share\photo.jpg")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn blocked_drive_classification_does_not_block_request_or_local_work() {
+        use std::{
+            sync::mpsc,
+            time::{Duration, Instant},
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("local.png");
+        image::RgbImage::new(2, 2).save(&local).unwrap();
+        let local_drive = path_lane(&local);
+        let blocked_drive = if local_drive == 25 { "Y" } else { "Z" };
+        let blocked = PathBuf::from(format!("{blocked_drive}:\\offline.png"));
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let release_rx = Mutex::new(release_rx);
+        let mut worker = Worker::new(
+            egui::Context::default(),
+            Arc::new(RwLock::new(PrivacySnapshot {
+                folders: vec![],
+                unlocked: true,
+            })),
+        );
+        worker.classify = Arc::new(move |path| {
+            if path_lane(path) != local_drive {
+                entered_tx.send(()).unwrap();
+                release_rx.lock().unwrap().recv().unwrap();
+                true
+            } else {
+                false
+            }
+        });
+        let start = Instant::now();
+        worker.request(1, vec![(blocked, 8), (local.clone(), 8)]);
+        assert!(start.elapsed() < Duration::from_secs(1));
+        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(ready) = worker.poll() {
+                assert_eq!(ready.path, local);
+                assert!(ready.image.is_ok());
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "local work waited for classification"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+        release_tx.send(()).unwrap();
     }
 
     #[test]
