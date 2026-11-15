@@ -9,38 +9,76 @@ pub struct Info {
     pub basic: Vec<(String, String)>,
     pub exif: Result<Vec<(String, String)>, String>,
 }
+type Request = (u64, PathBuf);
+type Reply = (u64, PathBuf, Result<Info, String>);
+type Read = dyn Fn(&Path) -> Result<Info, String> + Send + Sync;
+
+#[derive(Default)]
+struct LaneState {
+    pending: Option<Request>,
+    closed: bool,
+}
+struct Lane {
+    state: std::sync::Mutex<LaneState>,
+    wake: std::sync::Condvar,
+}
+
 pub struct Loader {
-    tx: mpsc::Sender<(u64, PathBuf)>,
-    rx: mpsc::Receiver<(u64, PathBuf, Result<Info, String>)>,
+    lanes: [std::sync::Arc<Lane>; 2],
+    rx: mpsc::Receiver<Reply>,
     generation: u64,
     path: Option<PathBuf>,
     pub result: Option<Result<Info, String>>,
 }
 impl Default for Loader {
     fn default() -> Self {
-        let (tx, requests) = mpsc::channel::<(u64, PathBuf)>();
+        Self::with_reader(std::sync::Arc::new(read))
+    }
+}
+impl Loader {
+    fn with_reader(reader: std::sync::Arc<Read>) -> Self {
         let (replies, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            while let Ok(mut request) = requests.recv() {
-                while let Ok(newer) = requests.try_recv() {
-                    request = newer;
+        let lanes = std::array::from_fn(|_| {
+            let lane = std::sync::Arc::new(Lane {
+                state: std::sync::Mutex::new(LaneState::default()),
+                wake: std::sync::Condvar::new(),
+            });
+            let worker = lane.clone();
+            let replies = replies.clone();
+            let reader = reader.clone();
+            std::thread::spawn(move || {
+                loop {
+                    let request = {
+                        let mut state = worker.state.lock().unwrap();
+                        while state.pending.is_none() && !state.closed {
+                            state = worker.wake.wait(state).unwrap();
+                        }
+                        if state.closed {
+                            break;
+                        }
+                        state.pending.take().unwrap()
+                    };
+                    let result = reader(&request.1);
+                    if replies.send((request.0, request.1, result)).is_err() {
+                        break;
+                    }
                 }
-                let result = read(&request.1);
-                if replies.send((request.0, request.1, result)).is_err() {
-                    break;
-                }
-            }
+            });
+            lane
         });
         Self {
-            tx,
+            lanes,
             rx,
             generation: 0,
             path: None,
             result: None,
         }
     }
-}
-impl Loader {
+    fn accept(&mut self, (generation, path, result): Reply) {
+        if generation == self.generation && self.path.as_ref() == Some(&path) {
+            self.result = Some(result);
+        }
+    }
     pub fn has_path(&self) -> bool {
         self.path.is_some()
     }
@@ -49,17 +87,31 @@ impl Loader {
             self.generation = self.generation.wrapping_add(1);
             self.path = path.clone();
             self.result = None;
+            // Invalidate queued work in both lanes, including on a privacy lock.
+            for lane in &self.lanes {
+                lane.state.lock().unwrap().pending = None;
+            }
             if let Some(path) = path {
-                let _ = self.tx.send((self.generation, path));
+                let lane = &self.lanes[usize::from(crate::thumbnails::is_network_path(&path))];
+                lane.state.lock().unwrap().pending = Some((self.generation, path));
+                lane.wake.notify_one();
             }
         }
-        while let Ok((generation, path, result)) = self.rx.try_recv() {
-            if generation == self.generation && self.path.as_ref() == Some(&path) {
-                self.result = Some(result);
-            }
+        while let Ok(reply) = self.rx.try_recv() {
+            self.accept(reply);
         }
         if self.path.is_some() && self.result.is_none() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+    }
+}
+impl Drop for Loader {
+    fn drop(&mut self) {
+        for lane in &self.lanes {
+            let mut state = lane.state.lock().unwrap();
+            state.pending = None;
+            state.closed = true;
+            lane.wake.notify_one();
         }
     }
 }
@@ -81,8 +133,11 @@ fn read(path: &Path) -> Result<Info, String> {
                 .to_string_lossy()
                 .into_owned(),
         ),
-        ("Cesta".into(), path.to_string_lossy().into_owned()),
-        ("Velikost".into(), format!("{} B", meta.len())),
+        ("Cesta".into(), crate::path_display::display_path(path)),
+        (
+            "Velikost".into(),
+            format!("{} B", crate::number_format::integer(meta.len())),
+        ),
         ("Změněno".into(), time(meta.modified())),
         ("Vytvořeno".into(), time(meta.created())),
     ];
@@ -98,7 +153,13 @@ fn read(path: &Path) -> Result<Info, String> {
                 "Rozlišení (uložená data)".into(),
                 reader.into_dimensions().map_or_else(
                     |e| format!("Nedostupné: {e}"),
-                    |(w, h)| format!("{w} × {h} px"),
+                    |(w, h)| {
+                        format!(
+                            "{} × {} px",
+                            crate::number_format::integer(u64::from(w)),
+                            crate::number_format::integer(u64::from(h))
+                        )
+                    },
                 ),
             ));
         }
@@ -161,5 +222,49 @@ mod tests {
         loader.result = Some(Err("private".into()));
         loader.select(None, &ctx);
         assert!(loader.result.is_none());
+    }
+    #[test]
+    fn blocked_network_does_not_block_local_selection() {
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let release_rx = Mutex::new(release_rx);
+        let reader = Arc::new(move |path: &Path| {
+            if crate::thumbnails::is_network_path(path) {
+                started_tx.send(()).unwrap();
+                release_rx.lock().unwrap().recv().unwrap();
+            }
+            Err(path.to_string_lossy().into_owned())
+        });
+        let ctx = egui::Context::default();
+        let mut loader = Loader::with_reader(reader);
+        loader.select(Some(PathBuf::from(r"\\server\share\photo.jpg")), &ctx);
+        started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        loader.select(Some(PathBuf::from(r"C:\local.jpg")), &ctx);
+        let reply = loader.rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        loader.accept(reply);
+        assert!(matches!(&loader.result, Some(Err(text)) if text == r"C:\local.jpg"));
+        release_tx.send(()).unwrap();
+        let stale = loader.rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        loader.accept(stale);
+        assert!(matches!(&loader.result, Some(Err(text)) if text == r"C:\local.jpg"));
+    }
+    #[test]
+    fn stale_same_path_and_lock_replies_are_rejected() {
+        let ctx = egui::Context::default();
+        let mut loader = Loader::with_reader(std::sync::Arc::new(|_| Err("read".into())));
+        let path = PathBuf::from("same.jpg");
+        loader.select(Some(path.clone()), &ctx);
+        let old = loader.generation;
+        loader.select(Some(PathBuf::from("other.jpg")), &ctx);
+        loader.select(Some(path.clone()), &ctx);
+        loader.accept((old, path.clone(), Err("stale".into())));
+        assert!(loader.result.is_none());
+        let current = loader.generation;
+        loader.select(None, &ctx);
+        loader.accept((current, path, Err("private".into())));
+        assert!(loader.result.is_none());
+        assert!(!loader.has_path());
     }
 }
