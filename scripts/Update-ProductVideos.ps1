@@ -9,7 +9,7 @@ Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $rawDir = Join-Path $root '.local\product-video-raw'
-$names = @('ATOMIMAGEVIEWER_DEMO_ROOT', 'ATOMIMAGEVIEWER_WEB_VIDEOS', 'ATOMIMAGEVIEWER_CONFIG_DIR')
+$names = @('ATOMIMAGEVIEWER_DEMO_ROOT', 'ATOMIMAGEVIEWER_WEB_VIDEOS', 'ATOMIMAGEVIEWER_CONFIG_DIR', 'ATOMIMAGEVIEWER_VIDEO_PILOT')
 $previous = @{}
 foreach ($name in $names) { $previous[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
 function Invoke-Checked([string]$Command, [string[]]$CommandArgs) {
@@ -30,6 +30,7 @@ try {
             [IO.File]::WriteAllText($stateFile, ($state -join "`n"), [Text.UTF8Encoding]::new($false))
             [Environment]::SetEnvironmentVariable('ATOMIMAGEVIEWER_DEMO_ROOT', $DemoRoot, 'Process')
             [Environment]::SetEnvironmentVariable('ATOMIMAGEVIEWER_WEB_VIDEOS', $rawDir, 'Process')
+            [Environment]::SetEnvironmentVariable('ATOMIMAGEVIEWER_VIDEO_PILOT', $null, 'Process')
             [Environment]::SetEnvironmentVariable('ATOMIMAGEVIEWER_CONFIG_DIR', (Join-Path $root '.local\product-video-profile'), 'Process')
             Invoke-Checked 'cargo' @('test', '--locked', '--lib', 'render_product_web_videos', '-j', "$Jobs", '--', '--ignored', '--nocapture')
             Invoke-Checked 'python' @('scripts/update_product_videos.py', '--raw-dir', $rawDir, '--record-capture', $stateFile)

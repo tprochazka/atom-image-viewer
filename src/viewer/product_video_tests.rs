@@ -14,8 +14,11 @@ const FRAMES: u64 = 360;
 fn render_product_web_videos() {
     let root = std::env::var_os("ATOMIMAGEVIEWER_DEMO_ROOT")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"D:\FotoDemo"));
+        .unwrap_or_else(|| PathBuf::from(r"D:\FotoDemo"))
+        .canonicalize()
+        .expect("demo root");
     let photos = demo_images(&root);
+    let pilot = std::env::var_os("ATOMIMAGEVIEWER_VIDEO_PILOT").is_some();
     let landscape = photos
         .iter()
         .find(|p| image::image_dimensions(p).is_ok_and(|(w, h)| w > h))
@@ -59,6 +62,7 @@ fn render_product_web_videos() {
         });
         let settings = Settings {
             glass_panels: true,
+            folder_recursive: true,
             controls_hint_learned: true,
             theme_mode: crate::settings::ThemeMode::Dark,
             palette_source: crate::settings::PaletteSource::Original,
@@ -157,22 +161,6 @@ fn render_product_web_videos() {
                 transition.elapsed = Duration::from_secs_f64((n - start) as f64 / FPS as f64);
                 transition.queued_frame = u64::MAX;
             }
-            if scene == "gallery-detail" && n == 120 {
-                app.gallery_select(crate::gallery::Item {
-                    index: 0,
-                    path: landscape.clone(),
-                    root: Some(root.clone()),
-                    source_position: 0,
-                    playback: None,
-                });
-                assert!(
-                    app.gallery_reveal.is_some(),
-                    "grid did not capture a reveal snapshot"
-                );
-                set_photo(&mut app, &ctx, &landscape);
-                app.busy = false;
-                app.photo_in_flight = false;
-            }
             if scene == "gallery-detail"
                 && n > 120
                 && let Some(reveal) = &mut app.gallery_reveal
@@ -182,12 +170,24 @@ fn render_product_web_videos() {
             if scene == "controls" {
                 if n == 60 {
                     app.star();
+                    assert!(
+                        app.feedback.is_some(),
+                        "favourite action produced no feedback"
+                    );
                 }
                 if n == 180 {
                     app.user_set_playing(true);
+                    assert!(
+                        app.playback_feedback.is_some(),
+                        "play action produced no feedback"
+                    );
                 }
                 if n == 270 {
                     app.user_set_playing(false);
+                    assert!(
+                        app.playback_feedback.is_some(),
+                        "pause action produced no feedback"
+                    );
                 }
                 if n >= 60
                     && let Some(effect) = &mut app.feedback
@@ -203,9 +203,41 @@ fn render_product_web_videos() {
                 app.slideshow_at = Instant::now();
             }
             let file = dir.join(format!("frame-{n:05}.png"));
-            render_video_frame(&ctx, &renderer, WIDTH, HEIGHT, &file, time, |_ctx, ui| {
-                eframe::App::ui(&mut app, ui, &mut frame);
-            });
+            let write_frame = !pilot || [30, 75, 125, 185, 275, 335].contains(&n);
+            render_video_frame(
+                &ctx,
+                &renderer,
+                WIDTH,
+                HEIGHT,
+                write_frame.then_some(file.as_path()),
+                time,
+                |_ctx, ui| {
+                    eframe::App::ui(&mut app, ui, &mut frame);
+                    // Capture while this pass still owns the gallery's shapes,
+                    // exactly as a click handled by the production UI does.
+                    if scene == "gallery-detail" && n == 120 {
+                        app.gallery_select(crate::gallery::Item {
+                            index: 0,
+                            path: landscape.clone(),
+                            root: Some(root.clone()),
+                            source_position: 0,
+                            playback: None,
+                        });
+                        assert!(
+                            app.gallery_reveal.is_some(),
+                            "grid did not capture a reveal snapshot"
+                        );
+                        set_photo(&mut app, &ctx, &landscape);
+                        app.busy = false;
+                        app.photo_in_flight = false;
+                        app.tick_gallery_reveal(ctx.cumulative_frame_nr(), Instant::now(), true);
+                    }
+                },
+            );
+            assert!(
+                matches!(app.gallery.source, Some(crate::gallery::Source::Paths(_))),
+                "scripted recursive collection lost its gallery source at {scene}:{n}"
+            );
         }
         let relative = |path: &PathBuf| {
             path.strip_prefix(&root)

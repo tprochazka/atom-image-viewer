@@ -102,7 +102,7 @@ function initVideos() {
     const frame = document.createElement('div');
     frame.className = 'video-frame';
     const video = document.createElement('video');
-    video.controls = true;
+    video.controls = false;
     video.muted = true;
     video.playsInline = true;
     video.preload = 'none';
@@ -117,6 +117,7 @@ function initVideos() {
     play.append(icon);
     play.addEventListener('click', () => {
       if (!video.getAttribute('src')) video.src = item.src;
+      video.controls = true;
       play.hidden = true;
       video.play().catch(() => { play.hidden = false; });
     });

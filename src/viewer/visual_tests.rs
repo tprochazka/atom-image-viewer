@@ -1553,7 +1553,7 @@ pub(crate) fn render_video_frame(
     state: &RenderState,
     width: u32,
     height: u32,
-    path: &std::path::Path,
+    path: Option<&std::path::Path>,
     time: f64,
     mut paint: impl FnMut(&egui::Context, &mut egui::Ui),
 ) {
@@ -1636,6 +1636,9 @@ pub(crate) fn render_video_frame(
         }
         output.textures_delta.clear();
     }
+    let Some(path) = path else {
+        return;
+    };
     let row = (width * 4).div_ceil(256) * 256;
     let buffer = state.device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("header-readback"),

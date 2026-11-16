@@ -1,8 +1,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import {pathToFileURL} from 'node:url';
 
 const endpoint = 'http://127.0.0.1:8782';
 const site = 'http://127.0.0.1:8781/';
+const fileSite = pathToFileURL(path.resolve('web/index.html')).href;
 const output = path.resolve('.local/product-web-qa');
 await fs.mkdir(output, { recursive: true });
 const version = await (await fetch(`${endpoint}/json/version`)).json();
@@ -10,8 +12,12 @@ const ws = new WebSocket(version.webSocketDebuggerUrl);
 await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
 let sequence = 0;
 const pending = new Map();
+const mediaRequests = [];
 ws.onmessage = ({data}) => {
   const message = JSON.parse(data);
+  if (message.method === 'Network.requestWillBeSent' && /\.mp4(?:$|[?#])/i.test(message.params.request.url)) {
+    mediaRequests.push(message.params.request.url);
+  }
   if (!message.id || !pending.has(message.id)) return;
   const {resolve, reject} = pending.get(message.id);
   pending.delete(message.id);
@@ -45,6 +51,7 @@ async function screenshot(name) {
 try {
   await call('Page.enable');
   await call('Runtime.enable');
+  await call('Network.enable');
   await viewport(1440, 900);
   await call('Page.navigate', {url: site});
   await evaluate("new Promise(resolve => document.readyState === 'complete' ? resolve() : addEventListener('load', resolve, {once:true}))");
@@ -93,10 +100,37 @@ try {
   check('Image assets return HTTP 200', state.failed.length === 0, state);
   state = await evaluate(`(()=>{let r=window.ATOM_RELEASE,b=document.querySelector('#downloadLink');return {available:r?.available,href:b.getAttribute('href'),disabled:b.getAttribute('aria-disabled'),info:document.querySelector('#releaseInfo').textContent}})()`);
   check('Download reflects release manifest', state.available ? !!state.href && state.disabled !== 'true' : !state.href && state.disabled === 'true', state);
+  await evaluate("new Promise(r=>setTimeout(r,400))");
+  state = await evaluate(`(()=>{const cards=[...document.querySelectorAll('#videoGrid .video-card')],items=window.ATOM_VIDEOS||[];return {count:cards.length,manifest:items.length,labels:cards.map((card,i)=>({title:card.querySelector('h3').textContent,aria:card.querySelector('video').getAttribute('aria-label'),play:card.querySelector('.video-play').getAttribute('aria-label'),expected:items[i]?.title?.cs,src:card.querySelector('video').getAttribute('src'),poster:card.querySelector('video').getAttribute('poster'),preload:card.querySelector('video').preload}))}})()`);
+  check('Three Czech video cards without eager media requests', state.count === 3 && state.manifest === 3 && state.labels.every(x => x.title === x.expected && x.aria === x.expected && x.play?.startsWith('Přehrát:') && !x.src && x.poster && x.preload === 'none') && mediaRequests.length === 0, {state, mediaRequests});
+  await screenshot('desktop-cs-videos.png');
+  state = await evaluate(`(async()=>{const cards=[...document.querySelectorAll('#videoGrid .video-card')];const first=cards[0].querySelector('video');window.__qaFirstVideo=first;const playing=new Promise(resolve=>{const timer=setTimeout(()=>resolve(false),20000);first.addEventListener('playing',()=>{clearTimeout(timer);resolve(true)},{once:true})});cards[0].querySelector('.video-play').click();const started=await playing;await new Promise(r=>setTimeout(r,700));return {started,src:first.getAttribute('src'),paused:first.paused,readyState:first.readyState,width:first.videoWidth,height:first.videoHeight,currentTime:first.currentTime,duration:first.duration}})()`);
+  check('First H.264 video starts and decodes 1280px frames', state.started && !state.paused && state.readyState >= 2 && state.width === 1280 && state.currentTime > 0.15 && state.duration > 0 && mediaRequests.some(url => url.includes('/assets/videos/')), {state, mediaRequests});
+  state = await evaluate(`(async()=>{const cards=[...document.querySelectorAll('#videoGrid .video-card')];const first=window.__qaFirstVideo,second=cards[1].querySelector('video');window.__qaSecondVideo=second;const playing=new Promise(resolve=>{const timer=setTimeout(()=>resolve(false),20000);second.addEventListener('playing',()=>{clearTimeout(timer);resolve(true)},{once:true})});cards[1].querySelector('.video-play').click();const started=await playing;await new Promise(r=>setTimeout(r,250));return {started,firstPaused:first.paused,secondPaused:second.paused,secondSrc:second.getAttribute('src'),secondTime:second.currentTime,firstTime:first.currentTime}})()`);
+  check('Starting a second clip pauses the first', state.started && state.firstPaused && !state.secondPaused && state.secondSrc, state);
+  state = await evaluate(`(()=>{const first=window.__qaFirstVideo,second=window.__qaSecondVideo,firstTime=first.currentTime,secondTime=second.currentTime;document.querySelector('#language').click();return {lang:document.documentElement.lang,firstSame:first===document.querySelectorAll('#videoGrid video')[0],secondSame:second===document.querySelectorAll('#videoGrid video')[1],firstBefore:firstTime,firstAfter:first.currentTime,secondBefore:secondTime,secondAfter:second.currentTime,labels:[...document.querySelectorAll('#videoGrid .video-card h3')].map(x=>x.textContent),aria:[...document.querySelectorAll('#videoGrid video')].map(x=>x.getAttribute('aria-label'))}})()`);
+  check('Language switch preserves video elements and playback position', state.lang === 'en' && state.firstSame && state.secondSame && Math.abs(state.firstAfter - state.firstBefore) < 0.05 && Math.abs(state.secondAfter - state.secondBefore) < 0.25 && state.labels.every((label,i)=>label===ATOM_VIDEOS[i].title.en && state.aria[i]===label), state);
+  await evaluate("scrollTo({top:document.body.scrollHeight,behavior:'instant'});new Promise(r=>setTimeout(r,500))");
+  state = await evaluate(`({paused:window.__qaSecondVideo.paused,scroll:document.documentElement.scrollHeight,top:scrollY})`);
+  check('Scrolling the active clip out of view pauses it', state.paused && state.top > 0, state);
+  for (const clickCount of [2, 1]) {
+    await evaluate(`(()=>{for(let i=0;i<${clickCount};i++)document.querySelector('#theme').click()})()`);
+    state = await evaluate(`({dark:document.body.classList.contains('dark'),background:getComputedStyle(document.body).backgroundColor})`);
+    check(clickCount === 2 ? 'Video page renders in light theme' : 'Video page renders in dark theme', clickCount === 2 ? !state.dark : state.dark, state);
+  }
+  await viewport(390, 844);
+  state = await evaluate(`({width:innerWidth,scroll:document.documentElement.scrollWidth,cards:document.querySelectorAll('#videoGrid .video-card').length,columns:getComputedStyle(document.querySelector('#videoGrid')).gridTemplateColumns})`);
+  check('Mobile 390px video cards have no horizontal overflow', state.width === 390 && state.scroll <= state.width && state.cards === 3, state);
+  await screenshot('mobile-390-videos.png');
+  await call('Page.navigate', {url: fileSite});
+  await evaluate("new Promise(resolve => document.readyState === 'complete' ? resolve() : addEventListener('load', resolve, {once:true}))");
+  await new Promise(resolve => setTimeout(resolve, 500));
+  state = await evaluate(`({protocol:location.protocol,videos:window.ATOM_VIDEOS?.length||0,cards:document.querySelectorAll('#videoGrid .video-card').length,source:document.querySelector('#videoGrid video')?.getAttribute('src'),poster:document.querySelector('#videoGrid video')?.getAttribute('poster')})`);
+  check('Video manifest and poster load from file URL without eager video source', state.protocol === 'file:' && state.videos === 3 && state.cards === 3 && !state.source && state.poster, state);
   for (const width of [390, 320]) {
     await viewport(width, 844);
     state = await evaluate(`({width:innerWidth,scroll:document.documentElement.scrollWidth,nav:getComputedStyle(document.querySelector('nav')).display,links:[...document.querySelectorAll('nav a')].filter(x=>x.getBoundingClientRect().width>0).length})`);
-    check(`Mobile ${width}px: no horizontal overflow, navigation visible`, state.scroll <= state.width && state.nav !== 'none' && state.links === 3, state);
+    check(`Mobile ${width}px: no horizontal overflow, navigation visible`, state.scroll <= state.width && state.nav !== 'none' && state.links === 4, state);
     await evaluate("scrollTo({top:0,behavior:'instant'}); new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))");
     await screenshot(`mobile-${width}.png`);
     state = await evaluate(`(()=>{let b=document.querySelectorAll('.details-choice')[4];b.click();let img=document.querySelector('.details-preview-image img');scrollTo({top:document.querySelector('.details-section').offsetTop,behavior:'instant'});return {src:img.getAttribute('src'),selected:b.getAttribute('aria-pressed'),scroll:document.documentElement.scrollWidth,width:innerWidth}})()`);
