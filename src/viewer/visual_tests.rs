@@ -1828,10 +1828,10 @@ fn render_responsive_gallery_header_offscreen() {
     .unwrap();
 
     for (name, width, height, zoom, font, dark, sidebar, overflow) in [
-        ("wide-inline", 1280, 800, 1.0, 14.0, false, false, false),
+        ("wide-inline", 1920, 800, 1.0, 14.0, false, false, false),
         ("wide-sidebar", 1280, 800, 1.0, 18.0, true, true, true),
         ("compact-overflow", 800, 800, 1.25, 18.0, false, false, true),
-        ("dpi-200-font-24", 1280, 900, 2.0, 24.0, true, true, true),
+        ("dpi-200-font-24", 3840, 2160, 2.0, 24.0, true, true, true),
     ] {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("Ukázkové složky");

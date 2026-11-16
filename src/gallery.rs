@@ -1898,7 +1898,19 @@ impl State {
                 .x
                 + 54.0,
         );
-        let path_desired = 200.0 * scale;
+        let path = folder
+            .map(crate::path_display::display_path)
+            .unwrap_or_default();
+        let path_desired = ui
+            .painter()
+            .layout_no_wrap(
+                path.clone(),
+                egui::TextStyle::Body.resolve(ui.style()),
+                ui.visuals().weak_text_color(),
+            )
+            .size()
+            .x
+            + 2.0;
         let minimum_leading = if self.context == Context::Folder {
             search_desired + path_desired + ui.spacing().item_spacing.x + 12.0
         } else {
@@ -1946,7 +1958,48 @@ impl State {
             |ui| {
                 ui.set_max_width(width);
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                if self.context == Context::Folder {
+                let path_own_row = self.context == Context::Folder
+                    && path_desired + search_desired + ui.spacing().item_spacing.x > width;
+                if path_own_row {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(width, row_height),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            #[cfg(test)]
+                            ui.ctx().data_mut(|d| {
+                                d.insert_temp(
+                                    egui::Id::unique("gallery-path-test-rect"),
+                                    ui.max_rect(),
+                                )
+                            });
+                            let label = ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(&path)
+                                        .color(ui.visuals().weak_text_color()),
+                                )
+                                .truncate()
+                                .selectable(false),
+                            );
+                            label.on_hover_text(path.clone());
+                        },
+                    );
+                    let search_and_controls = width >= search_desired + controls + 12.0;
+                    ui.horizontal(|ui| {
+                        self.filename_search_input(ui, search_desired.min(width));
+                        if search_and_controls {
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| self.header_controls(ui, count_slot, overflow, migrate_focus),
+                            );
+                        }
+                    });
+                    if !search_and_controls {
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
+                            |ui| self.header_controls(ui, count_slot, overflow, migrate_focus),
+                        );
+                    }
+                } else if self.context == Context::Folder {
                     let top_width = if inline {
                         (width - controls - 12.0).max(1.0)
                     } else {
@@ -1954,10 +2007,7 @@ impl State {
                     };
                     ui.horizontal(|ui| {
                         let search_width = search_desired.min(
-                            (top_width
-                                - ui.spacing().item_spacing.x
-                                - path_desired.min(top_width * 0.5))
-                            .max(40.0),
+                            (top_width - ui.spacing().item_spacing.x - path_desired).max(40.0),
                         );
                         let path_width =
                             (top_width - search_width - ui.spacing().item_spacing.x).max(1.0);
@@ -1972,9 +2022,6 @@ impl State {
                                         ui.max_rect(),
                                     )
                                 });
-                                let path = folder
-                                    .map(crate::path_display::display_path)
-                                    .unwrap_or_default();
                                 ui.set_min_width(path_width);
                                 ui.set_max_width(path_width);
                                 let label = ui.add(
@@ -1985,7 +2032,7 @@ impl State {
                                     .truncate()
                                     .selectable(false),
                                 );
-                                label.on_hover_text(path);
+                                label.on_hover_text(path.clone());
                             },
                         );
                         self.filename_search_input(ui, search_width);
@@ -1997,7 +2044,7 @@ impl State {
                         }
                     });
                 }
-                if !inline || self.context != Context::Folder {
+                if !path_own_row && (!inline || self.context != Context::Folder) {
                     ui.with_layout(
                         egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
                         |ui| self.header_controls(ui, count_slot, overflow, migrate_focus),
@@ -5976,13 +6023,25 @@ mod tests {
                 ..Default::default()
             };
             let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 300.0));
+            let folder =
+                std::path::Path::new(r"C:\Photos\Holiday travel 2025\Landscape collection");
+            let mut measured_path = 0.0;
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(bounds),
                     ..Default::default()
                 },
                 |ui| {
-                    state.grid_header(ui, width, Some(std::path::Path::new("folder")));
+                    measured_path = ui
+                        .painter()
+                        .layout_no_wrap(
+                            crate::path_display::display_path(folder),
+                            egui::TextStyle::Body.resolve(ui.style()),
+                            ui.visuals().weak_text_color(),
+                        )
+                        .size()
+                        .x;
+                    state.grid_header(ui, width, Some(folder));
                 },
             );
             output.textures_delta.clear();
@@ -6019,10 +6078,74 @@ mod tests {
                 });
                 let scale = egui::TextStyle::Body.resolve(&ctx.global_style()).size / 14.0;
                 assert!(
-                    search.width() >= 219.0 * scale && path.width() >= 199.0 * scale,
-                    "scale {scale}, search {search:?}, path {path:?}"
+                    measured_path > 200.0 * scale
+                        && search.width() >= 219.0 * scale
+                        && path.width() >= measured_path,
+                    "scale {scale}, measured {measured_path}, search {search:?}, path {path:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn long_folder_path_uses_its_own_row_if_it_fits_without_search() {
+        let ctx = egui::Context::default();
+        let folder = std::path::Path::new(r"C:\Photos\Holiday travel 2025\Landscape collection");
+        let text = crate::path_display::display_path(folder);
+        let mut measured = 0.0;
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            measured = ui
+                .painter()
+                .layout_no_wrap(
+                    text.clone(),
+                    egui::TextStyle::Body.resolve(ui.style()),
+                    ui.visuals().weak_text_color(),
+                )
+                .size()
+                .x;
+        });
+        output.textures_delta.clear();
+        for width in [measured + 90.0, measured - 50.0] {
+            let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 400.0));
+            let mut state = State {
+                context: Context::Folder,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    ..Default::default()
+                },
+                |ui| {
+                    state.grid_header(ui, width, Some(folder));
+                },
+            );
+            output.textures_delta.clear();
+            let (path, search) = ctx.data(|d| {
+                (
+                    d.get_temp::<egui::Rect>(egui::Id::unique("gallery-path-test-rect"))
+                        .unwrap(),
+                    d.get_temp::<egui::Rect>(egui::Id::unique("gallery-search-test-rect"))
+                        .unwrap(),
+                )
+            });
+            if width > measured {
+                assert!(
+                    path.width() >= measured,
+                    "path clipped: {path:?}, width {measured}"
+                );
+            } else {
+                assert!(
+                    path.width() > width - 40.0,
+                    "path should use the available row: {path:?}, width {width}"
+                );
+            }
+            assert!(search.width() > 100.0, "search was squeezed: {search:?}");
+            assert!(
+                search.top() >= path.bottom(),
+                "search should be below path: {path:?} {search:?}"
+            );
+            assert!(path.right() <= width + 0.1 && search.right() <= width + 0.1);
         }
     }
 
