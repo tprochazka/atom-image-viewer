@@ -113,11 +113,13 @@ pub struct Settings {
     pub slideshow_seconds: f32,
     pub slideshow_sources: Vec<SlideshowSource>,
     pub slideshow_mode: SlideshowMode,
+    pub slideshow_repeat: bool,
     pub sort: String,
     pub descending: bool,
     pub favorites: Vec<PathBuf>,
     pub favorite_folders: Vec<PathBuf>,
     pub folder_recursive: bool,
+    pub folder_repeat: bool,
     pub delete_permanently: bool,
     pub privacy: crate::privacy::PrivacyConfig,
 }
@@ -154,11 +156,13 @@ impl Default for Settings {
             slideshow_seconds: 4.0,
             slideshow_sources: vec![],
             slideshow_mode: SlideshowMode::Manual,
+            slideshow_repeat: true,
             sort: "name".into(),
             descending: false,
             favorites: vec![],
             favorite_folders: vec![],
             folder_recursive: false,
+            folder_repeat: true,
             delete_permanently: false,
             privacy: Default::default(),
         }
@@ -825,6 +829,27 @@ mod tests {
         assert!(settings.slideshow_sources.is_empty());
         assert_eq!(settings.slideshow_mode, SlideshowMode::Manual);
         assert_eq!(settings.slideshow_roots, vec![PathBuf::from("old")]);
+        assert!(settings.folder_repeat && settings.slideshow_repeat);
+    }
+
+    #[test]
+    fn repeat_preferences_persist_independently() {
+        let settings = Settings {
+            folder_repeat: false,
+            slideshow_repeat: true,
+            ..Settings::default()
+        };
+        let restored: Settings =
+            serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert!(!restored.folder_repeat && restored.slideshow_repeat);
+        let settings = Settings {
+            folder_repeat: true,
+            slideshow_repeat: false,
+            ..settings
+        };
+        let restored: Settings =
+            serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert!(restored.folder_repeat && !restored.slideshow_repeat);
     }
 
     #[test]

@@ -286,6 +286,8 @@ fn render_product_web_screenshots() {
             root: root.clone(),
             catalog: false,
             mixed: false,
+            forward_end: false,
+            backward_end: false,
         });
         app.overlay = !scene.starts_with("fullscreen");
         let expanded = matches!(scene, "folder-grid" | "favorites-grid" | "slideshow-mix");

@@ -1298,6 +1298,19 @@ impl Viewer {
     fn settings_panel_body(&mut self, ui: &mut egui::Ui, category: usize) {
         if category == 0 {
             Self::settings_card(ui, |ui| {
+                ui.heading("Prohlížení");
+                if settings_checkbox(
+                    ui,
+                    &mut self.config.folder_repeat,
+                    "Opakovat prohlížení složky",
+                )
+                .changed()
+                {
+                    self.update_repeat_policy();
+                }
+                settings_checkbox_description(ui, "Platí také pro oblíbené fotografie.");
+            });
+            Self::settings_card(ui, |ui| {
                 ui.heading("Vzhled");
                 ui.label("Režim vzhledu");
                 let mut changed = settings_segments(
@@ -2188,6 +2201,12 @@ impl Viewer {
         }
         Self::panel_card(ui, |ui| {
             ui.heading("Přehrávání");
+            if settings_checkbox(ui, &mut self.config.slideshow_repeat, "Opakovat prezentaci")
+                .changed()
+            {
+                self.update_repeat_policy();
+            }
+            ui.add_space(10.0);
             let old = self.config.slideshow_mode;
             if settings_segments(
                 ui,

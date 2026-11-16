@@ -78,6 +78,17 @@ struct Source {
     descending: bool,
 }
 
+fn next_source_position(last: Option<u64>, len: u64, repeat: bool) -> u64 {
+    if len == 0 {
+        return 0;
+    }
+    if repeat {
+        last.map(|n| (n % len + 1) % len).unwrap_or(0)
+    } else {
+        last.map(|n| n.saturating_add(1).min(len)).unwrap_or(0)
+    }
+}
+
 fn apply_order(
     db: &mut Catalog,
     root: &Path,
@@ -483,7 +494,12 @@ impl PlaybackGridPlanner {
         while round.source_next < mix.sources.len() {
             let i = round.source_next;
             let source = &mix.sources[i];
-            if source.weight > 0 && !source.db.is_empty() {
+            if source.weight > 0
+                && !source.db.is_empty()
+                && (mix.repeat
+                    || next_source_position(self.cursor.last[i], source.db.len(), false)
+                        < source.db.len())
+            {
                 if !budget.take() {
                     return Ok(None);
                 }
@@ -507,11 +523,14 @@ impl PlaybackGridPlanner {
             };
             let source = &mix.sources[winner];
             let len = source.db.len();
-            let start = self.cursor.last[winner]
-                .map(|n| (n % len + 1) % len)
-                .unwrap_or(0);
+            let start = next_source_position(self.cursor.last[winner], len, mix.repeat);
+            let count = if mix.repeat {
+                len
+            } else {
+                len.saturating_sub(start)
+            };
             let mut found = None;
-            while round.scanned < len {
+            while round.scanned < count {
                 if !budget.take() {
                     return Ok(None);
                 }
@@ -590,7 +609,9 @@ impl PlaybackGridPlanner {
                             .or(s.reverse_frontier)
                             .map(|p| (p, false))
                             .or_else(|| s.last.map(|p| (p, true)))
-                            .or_else(|| (!s.db.is_empty()).then(|| (s.db.len() - 1, true)))
+                            .or_else(|| {
+                                (mix.repeat && !s.db.is_empty()).then(|| (s.db.len() - 1, true))
+                            })
                     })
                     .collect(),
                 round: None,
@@ -777,12 +798,18 @@ impl ReversePlanner {
                 continue;
             }
             let (frontier, include) = self.cursor.frontier[i].unwrap();
+            if !mix.repeat && !include && frontier == 0 {
+                round.source_next += 1;
+                round.scanned = 0;
+                continue;
+            }
             let start = if include {
                 frontier % len
             } else {
                 (frontier % len + len - 1) % len
             };
-            while round.scanned < len {
+            let count = if mix.repeat { len } else { start + 1 };
+            while round.scanned < count {
                 if !budget.take() {
                     return Ok(None);
                 }
@@ -833,6 +860,7 @@ impl ReversePlanner {
     }
 }
 pub struct MixedSlideshow {
+    repeat: bool,
     sources: Vec<Source>,
     history: VecDeque<Photo>,
     index: usize,
@@ -852,6 +880,7 @@ type PreviewSourceSnapshot = (
     bool,
 );
 pub(crate) struct MixedPreviewSnapshot {
+    repeat: bool,
     sources: Vec<PreviewSourceSnapshot>,
     history: VecDeque<Photo>,
     index: usize,
@@ -893,6 +922,7 @@ impl MixedPreviewSnapshot {
             })
             .transpose()?;
         Ok(MixedSlideshow {
+            repeat: self.repeat,
             sources,
             history: self.history,
             index: self.index,
@@ -901,13 +931,76 @@ impl MixedPreviewSnapshot {
     }
 }
 impl MixedSlideshow {
+    pub fn set_repeat(&mut self, repeat: bool) {
+        self.repeat = repeat;
+    }
+    /// Pure endpoint evidence; no catalog scan or filesystem access on the UI path.
+    pub fn boundary_flags(&self) -> (bool, bool) {
+        if self.repeat {
+            return (false, false);
+        }
+        let backward = self.index == 0
+            && self.sources.iter().all(|source| {
+                if source.weight == 0 || source.db.is_empty() {
+                    return true;
+                }
+                let first = self
+                    .history
+                    .iter()
+                    .find(|p| p.root == source.root)
+                    .map(|p| p.position)
+                    .or(source.reverse_frontier);
+                match first {
+                    Some(pos) => pos == 0,
+                    None => source.last.is_none(),
+                }
+            });
+        let forward = self.index + 1 >= self.history.len()
+            && self.replay.as_ref().is_none_or(|q| q.front == q.back)
+            && self.sources.iter().all(|s| {
+                s.weight == 0 || s.db.is_empty() || s.last.is_some_and(|pos| pos >= s.db.len() - 1)
+            });
+        (backward, forward)
+    }
+    fn finished_photo(&self, policy: &RwLock<PrivacySnapshot>) -> Option<Photo> {
+        if self.repeat
+            || self.sources.iter().any(|source| {
+                source.weight > 0
+                    && next_source_position(source.last, source.db.len(), false) < source.db.len()
+            })
+        {
+            return None;
+        }
+        self.sources.iter().rev().find_map(|source| {
+            let position = source.last?;
+            let path = source.db.get(position).ok()??;
+            (source.weight > 0
+                && allowed(policy, &source.root)
+                && allowed(policy, &path)
+                && path.is_file())
+            .then(|| Photo {
+                root: source.root.clone(),
+                path,
+                position,
+            })
+        })
+    }
     /// Prepare the first weighted round using existing indexes only. No scan,
     /// index writes or saved cursor changes are allowed while browsing setup.
+    #[cfg(test)]
     pub(crate) fn prepare(
         specs: Vec<SlideshowSource>,
         policy: &RwLock<PrivacySnapshot>,
     ) -> Result<Self> {
+        Self::prepare_with_repeat(specs, policy, true)
+    }
+    pub(crate) fn prepare_with_repeat(
+        specs: Vec<SlideshowSource>,
+        policy: &RwLock<PrivacySnapshot>,
+        repeat: bool,
+    ) -> Result<Self> {
         let mut mix = Self {
+            repeat,
             sources: vec![],
             history: VecDeque::new(),
             index: 0,
@@ -954,6 +1047,7 @@ impl MixedSlideshow {
     }
     pub(crate) fn preview_snapshot(&self) -> MixedPreviewSnapshot {
         MixedPreviewSnapshot {
+            repeat: self.repeat,
             sources: self
                 .sources
                 .iter()
@@ -1011,7 +1105,19 @@ impl MixedSlideshow {
         cancel: &AtomicBool,
         progress: impl Fn(u64),
     ) -> Result<Self> {
+        Self::open_configured_with_repeat(sources, exif, favorites, policy, cancel, progress, true)
+    }
+    pub fn open_configured_with_repeat(
+        sources: Vec<SlideshowSource>,
+        exif: bool,
+        favorites: &[PathBuf],
+        policy: &RwLock<PrivacySnapshot>,
+        cancel: &AtomicBool,
+        progress: impl Fn(u64),
+        repeat: bool,
+    ) -> Result<Self> {
         let mut mix = Self {
+            repeat,
             sources: vec![],
             history: VecDeque::new(),
             index: 0,
@@ -1133,9 +1239,21 @@ impl MixedSlideshow {
                 && allowed(policy, &photo.path)
         });
         let usable = keep_current
+            || (!self.repeat
+                && self.sources.iter().chain(added.iter()).any(|source| {
+                    requested.iter().any(|spec| spec.root == source.root)
+                        && source
+                            .last
+                            .and_then(|pos| source.db.get(pos).ok().flatten())
+                            .is_some_and(|path| allowed(policy, &path) && path.is_file())
+                }))
             || requested.iter().any(|spec| {
                 self.sources.iter().chain(added.iter()).any(|s| {
-                    s.root == spec.root && Self::candidate(s, policy).ok().flatten().is_some()
+                    s.root == spec.root
+                        && Self::candidate(s, policy, self.repeat)
+                            .ok()
+                            .flatten()
+                            .is_some()
                 })
             });
         if !usable {
@@ -1192,13 +1310,19 @@ impl MixedSlideshow {
     fn candidate(
         source: &Source,
         policy: &RwLock<PrivacySnapshot>,
+        repeat: bool,
     ) -> Result<Option<(u64, PathBuf)>> {
         let len = source.db.len();
         if len == 0 || !allowed(policy, &source.root) {
             return Ok(None);
         }
-        let start = source.last.map(|n| (n % len + 1) % len).unwrap_or(0);
-        for n in 0..len {
+        let start = next_source_position(source.last, len, repeat);
+        let count = if repeat {
+            len
+        } else {
+            len.saturating_sub(start)
+        };
+        for n in 0..count {
             let pos = (start + n) % len;
             if let Some(path) = source.db.get(pos)?
                 && allowed(policy, &path)
@@ -1220,7 +1344,12 @@ impl MixedSlideshow {
             .sources
             .iter()
             .enumerate()
-            .filter(|(_, s)| s.weight > 0 && !s.db.is_empty() && allowed(policy, &s.root))
+            .filter(|(_, s)| {
+                s.weight > 0
+                    && !s.db.is_empty()
+                    && allowed(policy, &s.root)
+                    && (self.repeat || next_source_position(s.last, s.db.len(), false) < s.db.len())
+            })
             .map(|(i, _)| i)
             .collect();
         let (i, pos, path) = loop {
@@ -1231,11 +1360,26 @@ impl MixedSlideshow {
                     .cmp(&(sb.score + sb.weight as i64))
                     .then_with(|| b.cmp(&a))
             }) else {
+                if !self.repeat {
+                    if !self.history.is_empty() {
+                        return Ok(());
+                    }
+                    if let Some(photo) = self.finished_photo(policy) {
+                        self.history.push_back(photo);
+                        self.index = 0;
+                        return Ok(());
+                    }
+                }
                 bail!("Žádná dostupná složka neobsahuje odemčené fotografie")
             };
-            match Self::candidate(&self.sources[winner], policy) {
+            match Self::candidate(&self.sources[winner], policy, self.repeat) {
                 Ok(Some((pos, path))) => break (winner, pos, path),
-                _ => eligible.retain(|i| *i != winner),
+                _ => {
+                    if !self.repeat {
+                        self.sources[winner].last = self.sources[winner].db.len().checked_sub(1);
+                    }
+                    eligible.retain(|i| *i != winner);
+                }
             }
         };
         // A failed source receives no credit, and does not affect this round's sum.
@@ -1285,13 +1429,20 @@ impl MixedSlideshow {
                 .find(|p| p.root == source.root)
                 .map(|p| p.position);
             let start = if let Some(pos) = first.or(source.reverse_frontier) {
+                if !self.repeat && pos == 0 {
+                    continue;
+                }
                 (pos % len + len - 1) % len
             } else if let Some(pos) = source.last {
                 pos % len
             } else {
+                if !self.repeat {
+                    continue;
+                }
                 len - 1
             };
-            for n in 0..len {
+            let count = if self.repeat { len } else { start + 1 };
+            for n in 0..count {
                 let pos = (start + len - n) % len;
                 if let Some(path) = source.db.get(pos)?
                     && allowed(policy, &path)
@@ -1389,7 +1540,20 @@ impl MixedSlideshow {
                         allowed(policy, &p.root) && allowed(policy, &p.path) && p.path.is_file();
                 }
                 if !found {
+                    let before = self
+                        .history
+                        .back()
+                        .map(|p| (p.root.clone(), p.path.clone(), p.position));
                     self.consume(policy)?;
+                    if !self.repeat
+                        && before
+                            == self
+                                .history
+                                .back()
+                                .map(|p| (p.root.clone(), p.path.clone(), p.position))
+                    {
+                        break;
+                    }
                 }
             }
         }
@@ -1496,7 +1660,11 @@ impl MixedSlideshow {
         while remaining > 0 && !budget.truncated {
             let mut eligible = Vec::new();
             for (i, source) in self.sources.iter().enumerate() {
-                if source.weight == 0 || source.db.is_empty() {
+                if source.weight == 0
+                    || source.db.is_empty()
+                    || (!self.repeat
+                        && next_source_position(last[i], source.db.len(), false) >= source.db.len())
+                {
                     continue;
                 }
                 if !budget.take() {
@@ -1519,9 +1687,14 @@ impl MixedSlideshow {
                 };
                 let source = &self.sources[winner];
                 let len = source.db.len();
-                let start = last[winner].map(|n| (n % len + 1) % len).unwrap_or(0);
+                let start = next_source_position(last[winner], len, self.repeat);
+                let count = if self.repeat {
+                    len
+                } else {
+                    len.saturating_sub(start)
+                };
                 let mut candidate = None;
-                for n in 0..len {
+                for n in 0..count {
                     if !budget.take() {
                         break;
                     }
@@ -2049,6 +2222,94 @@ mod tests {
     fn snapshot(db: &Catalog) -> Vec<PathBuf> {
         (0..db.len()).map(|i| db.get(i).unwrap().unwrap()).collect()
     }
+    #[test]
+    fn finite_mix_exhausts_unequal_sources_and_preview_without_wrapping() {
+        let (_dir, roots) = fixture();
+        std::fs::remove_file(roots[0].join("2.jpg")).unwrap();
+        std::fs::remove_file(roots[0].join("3.jpg")).unwrap();
+        let policy = policy();
+        let specs: Vec<_> = roots
+            .iter()
+            .enumerate()
+            .map(|(i, root)| SlideshowSource {
+                root: root.clone(),
+                weight: if i == 0 { 90 } else { 10 },
+                ..Default::default()
+            })
+            .collect();
+        for root in &roots {
+            Catalog::build(root, false, |_| {}, &AtomicBool::new(false)).unwrap();
+        }
+        let prepared = MixedSlideshow::prepare_with_repeat(specs.clone(), &policy, false).unwrap();
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1));
+        let preview = prepared
+            .preview_on_worker(0, 20, &policy, cancel, 1)
+            .unwrap();
+        assert_eq!(
+            preview.photos.len(),
+            6,
+            "finite preview must stop after both sources"
+        );
+        let mut planner = PlaybackGridPlanner::new(&prepared, &policy).unwrap();
+        let page = planner.page(&prepared, 0, 20, &policy).unwrap();
+        assert!(page.complete && !page.pending);
+        assert_eq!(page.items, preview.photos);
+        assert!(
+            roots.iter().all(|root| load_cursor(root).is_none()),
+            "preview must not persist cursors"
+        );
+        let mut mix = MixedSlideshow::open_configured_with_repeat(
+            specs.clone(),
+            false,
+            &[],
+            &policy,
+            &AtomicBool::new(false),
+            |_| {},
+            false,
+        )
+        .unwrap();
+        let expected: Vec<_> = preview.photos.iter().map(|p| p.path.clone()).collect();
+        let mut actual = vec![];
+        for i in 0..6 {
+            actual.push(mix.view(&policy).unwrap().path.unwrap());
+            assert_eq!(mix.boundary_flags().1, i == 5);
+            mix.step(1, &policy).unwrap();
+        }
+        assert_eq!(actual, expected);
+        assert_eq!(mix.view(&policy).unwrap().path, actual.last().cloned());
+        assert_eq!(load_cursor(&roots[0]), Some(1));
+        assert_eq!(load_cursor(&roots[1]), Some(3));
+        let mut reopened = MixedSlideshow::open_configured_with_repeat(
+            specs,
+            false,
+            &[],
+            &policy,
+            &AtomicBool::new(false),
+            |_| {},
+            false,
+        )
+        .unwrap();
+        assert!(
+            reopened.boundary_flags().1,
+            "reopening a finished session must not start a new round"
+        );
+        let last = reopened.view(&policy).unwrap().path;
+        reopened.step(1, &policy).unwrap();
+        assert_eq!(reopened.view(&policy).unwrap().path, last);
+        assert_eq!(load_cursor(&roots[0]), Some(1));
+        assert_eq!(load_cursor(&roots[1]), Some(3));
+        for expected in actual.iter().rev().skip(1) {
+            mix.step(-1, &policy).unwrap();
+            assert_eq!(mix.view(&policy).unwrap().path.as_ref(), Some(expected));
+        }
+        assert!(mix.boundary_flags().0);
+        mix.step(-1, &policy).unwrap();
+        assert_eq!(mix.view(&policy).unwrap().path, actual.first().cloned());
+        mix.set_repeat(true);
+        assert_eq!(mix.boundary_flags(), (false, false));
+        mix.step(8, &policy).unwrap();
+        assert!(mix.view(&policy).unwrap().path.is_some());
+    }
     fn cleanup(roots: &[PathBuf]) {
         for root in roots {
             let _ = std::fs::remove_file(cursor_path(root));
@@ -2240,6 +2501,7 @@ mod tests {
         save_cursor(&root, 0).unwrap();
         let cursor_before = std::fs::read(cursor_path(&root)).unwrap();
         let mix = MixedSlideshow {
+            repeat: true,
             sources: vec![Source {
                 root: root.clone(),
                 db,

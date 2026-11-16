@@ -153,7 +153,7 @@ pub enum Source {
     Favorites(Arc<Vec<PathBuf>>),
     VerifiedFavorites(Arc<Vec<PathBuf>>),
     Catalogs(Vec<PathBuf>),
-    Prepared(Vec<crate::settings::SlideshowSource>),
+    Prepared(Vec<crate::settings::SlideshowSource>, bool),
     Playback {
         snapshot: Arc<crate::slideshow::PlaybackPreview>,
         version: u64,
@@ -236,8 +236,12 @@ impl OpenGallery {
         let mut current = None;
         let mut unavailable = 0;
         let source = match &r.source {
-            Source::Prepared(specs) => {
-                let mix = crate::slideshow::MixedSlideshow::prepare(specs.clone(), policy)?;
+            Source::Prepared(specs, repeat) => {
+                let mix = crate::slideshow::MixedSlideshow::prepare_with_repeat(
+                    specs.clone(),
+                    policy,
+                    *repeat,
+                )?;
                 let planner = Box::new(crate::slideshow::PlaybackGridPlanner::new(&mix, policy)?);
                 current = Some(r.origin);
                 total = PAGE_SIZE;
@@ -1522,7 +1526,7 @@ impl State {
     pub fn set_source(&mut self, source: Source) {
         self.detail_selection = None;
         self.strip_snap = true;
-        if matches!(source, Source::Prepared(_)) {
+        if matches!(source, Source::Prepared(..)) {
             self.virtual_origin = PAGE_SIZE;
             self.selection = Some(self.virtual_origin);
         }
@@ -1945,7 +1949,7 @@ impl State {
         }
     }
     pub fn is_prepared(&self) -> bool {
-        matches!(self.source, Some(Source::Prepared(_)))
+        matches!(self.source, Some(Source::Prepared(..)))
     }
     pub fn virtual_origin(&self) -> u64 {
         self.virtual_origin
@@ -4996,7 +5000,7 @@ mod tests {
         let path = PathBuf::from("current.jpg");
         let mut state = State {
             expanded: true,
-            source: Some(Source::Prepared(vec![])),
+            source: Some(Source::Prepared(vec![], true)),
             virtual_origin: 128,
             columns: 5,
             grid_offset: 5.0,
@@ -5076,7 +5080,7 @@ mod tests {
             });
         }
         let policy = unlocked();
-        let mut req = request(Source::Prepared(specs.clone()), None, 0, 4);
+        let mut req = request(Source::Prepared(specs.clone(), true), None, 0, 4);
         req.origin = 128;
         let mut opened = OpenGallery::open(&req, &policy).unwrap();
         let before = opened.page(&req, &policy).unwrap();

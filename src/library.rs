@@ -138,6 +138,10 @@ pub enum Command {
     ResetSource(PathBuf),
     Favorites(Vec<PathBuf>),
     FavoritesAt(Vec<PathBuf>, PathBuf, Vec<PathBuf>),
+    RepeatPolicy {
+        folder: bool,
+        presentation: bool,
+    },
     Step(i64),
     StepPlaybackGrid {
         version: u64,
@@ -196,6 +200,8 @@ pub struct View {
     pub root: PathBuf,
     pub catalog: bool,
     pub mixed: bool,
+    pub forward_end: bool,
+    pub backward_end: bool,
 }
 #[cfg(test)]
 type MaintenanceBlockHook = (PathBuf, mpsc::Sender<()>, mpsc::Receiver<()>);
@@ -277,6 +283,30 @@ pub struct Worker {
     pub progress: Arc<std::sync::atomic::AtomicU64>,
     pub cancel: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
+}
+#[derive(Clone, Copy)]
+struct RepeatPolicy {
+    folder: bool,
+    presentation: bool,
+}
+impl Default for RepeatPolicy {
+    fn default() -> Self {
+        Self {
+            folder: true,
+            presentation: true,
+        }
+    }
+}
+fn step_position(pos: u64, delta: i64, len: u64, repeat: bool) -> u64 {
+    if len == 0 {
+        return 0;
+    }
+    let value = pos as i128 + delta as i128;
+    if repeat {
+        value.rem_euclid(len as i128) as u64
+    } else {
+        value.clamp(0, len as i128 - 1) as u64
+    }
 }
 enum Session {
     Empty,
@@ -432,12 +462,14 @@ impl Session {
         before: usize,
         after: usize,
         policy: &RwLock<PrivacySnapshot>,
+        repeat: RepeatPolicy,
     ) -> anyhow::Result<PlaybackPreview> {
         self.playback_preview_budget(
             before,
             after,
             policy,
             crate::slideshow::PreviewBudget::new(),
+            repeat,
         )
     }
     fn playback_preview_budget(
@@ -446,6 +478,7 @@ impl Session {
         after: usize,
         policy: &RwLock<PrivacySnapshot>,
         mut budget: crate::slideshow::PreviewBudget,
+        repeat: RepeatPolicy,
     ) -> anyhow::Result<PlaybackPreview> {
         if let Session::Mixed(mixed) = self {
             return mixed.preview(before, after, policy);
@@ -460,6 +493,11 @@ impl Session {
             _ => anyhow::bail!("Žádná aktivní knihovna"),
         };
         anyhow::ensure!(len > 0, "Žádné fotografie");
+        let repeating = if catalog {
+            repeat.presentation
+        } else {
+            repeat.folder
+        };
         let get = |pos: u64| -> anyhow::Result<Option<PathBuf>> {
             match self {
                 Session::Folder { entries, .. } => {
@@ -485,11 +523,11 @@ impl Session {
                     if !budget.take() {
                         break;
                     }
-                    pos = if direction < 0 {
-                        (pos + len - 1) % len
-                    } else {
-                        (pos + 1) % len
-                    };
+                    let next = step_position(pos, direction, len, repeating);
+                    if !repeating && next == pos {
+                        break;
+                    }
+                    pos = next;
                     if let Some(path) = get(pos)?
                         && allowed(policy, &path)
                     {
@@ -533,20 +571,27 @@ impl Session {
         &mut self,
         delta: i64,
         policy: &RwLock<PrivacySnapshot>,
+        repeat: RepeatPolicy,
     ) -> anyhow::Result<()> {
         let direction = delta.signum();
         for _ in 0..delta.unsigned_abs() {
             match self {
                 Session::Folder { entries, pos, .. } if !entries.is_empty() => {
-                    *pos = ((*pos as i64 + direction).rem_euclid(entries.len() as i64)) as usize
+                    *pos =
+                        step_position(*pos as u64, direction, entries.len() as u64, repeat.folder)
+                            as usize
                 }
                 Session::Index { db, pos, root } if !db.is_empty() => {
-                    *pos = ((*pos as i64 + direction).rem_euclid(db.len() as i64)) as u64;
+                    *pos = step_position(*pos, direction, db.len(), repeat.presentation);
                     for _ in 0..db.len() {
                         if db.get(*pos)?.is_some_and(|p| allowed(policy, &p)) {
                             break;
                         }
-                        *pos = ((*pos as i64 + direction).rem_euclid(db.len() as i64)) as u64;
+                        let next = step_position(*pos, direction, db.len(), repeat.presentation);
+                        if next == *pos {
+                            break;
+                        }
+                        *pos = next;
                     }
                     save_cursor(root, *pos);
                 }
@@ -560,21 +605,29 @@ impl Session {
         &mut self,
         policy: &RwLock<PrivacySnapshot>,
         direction: i64,
+        repeat: RepeatPolicy,
     ) -> anyhow::Result<()> {
         if let Self::Index { db, pos, .. } = self {
             for _ in 0..db.len() {
                 if db.get(*pos)?.is_some_and(|p| allowed(policy, &p)) {
                     return Ok(());
                 }
-                *pos = ((*pos as i64 + direction).rem_euclid(db.len().max(1) as i64)) as u64;
+                let next = step_position(*pos, direction, db.len(), repeat.presentation);
+                if next == *pos {
+                    break;
+                }
+                *pos = next;
             }
         }
         Ok(())
     }
-    fn view(&self, policy: &RwLock<PrivacySnapshot>) -> anyhow::Result<View> {
+    fn view(&self, policy: &RwLock<PrivacySnapshot>, repeat: RepeatPolicy) -> anyhow::Result<View> {
         if let Self::Mixed(mixed) = self {
             let view = mixed.view(policy)?;
+            let (backward_end, forward_end) = mixed.boundary_flags();
             return Ok(View {
+                backward_end,
+                forward_end,
                 playback_warning: None,
                 source_progress: view.source_progress,
                 path: view.path,
@@ -590,6 +643,8 @@ impl Session {
         let (root, total, pos, catalog) = match self {
             Self::Empty => {
                 return Ok(View {
+                    backward_end: false,
+                    forward_end: false,
                     playback_warning: None,
                     source_progress: vec![],
                     path: None,
@@ -616,12 +671,23 @@ impl Session {
             .filter(|p| allowed(policy, p)))
         };
         let path = get(pos)?;
+        let repeating = if catalog {
+            repeat.presentation
+        } else {
+            repeat.folder
+        };
         // Hints are untrusted: the decoder validates privacy and source identity.
         // In particular, do not resolve offline favorites on this actor merely
         // to warm their cache. Wrap exactly like Next/Previous navigation.
         let mut next = Vec::new();
         if total > 1 {
-            for i in [(pos + 1) % total, (pos + total - 1) % total] {
+            for i in [
+                step_position(pos, 1, total, repeating),
+                step_position(pos, -1, total, repeating),
+            ] {
+                if i == pos {
+                    continue;
+                }
                 let candidate = match self {
                     Self::Folder { entries, .. } => entries.get(i as usize).map(|e| e.path.clone()),
                     Self::Index { db, .. } => db.get(i).ok().flatten(),
@@ -635,6 +701,8 @@ impl Session {
             }
         }
         Ok(View {
+            backward_end: !repeating && total > 0 && pos == 0,
+            forward_end: !repeating && total > 0 && pos + 1 >= total,
             playback_warning: None,
             source_progress: match self {
                 Self::Index { root, db, .. } if allowed(policy, root) => vec![SourceProgress::new(
@@ -862,6 +930,7 @@ struct PreviewJob {
     generation: u64,
     before: usize,
     after: usize,
+    repeat: RepeatPolicy,
 }
 
 type PendingPreview = Arc<(std::sync::Mutex<Option<PreviewJob>>, std::sync::Condvar)>;
@@ -942,6 +1011,7 @@ fn start_preview_worker(
                                     worker_generation.clone(),
                                     job.generation,
                                 ),
+                                job.repeat,
                             )
                             .map_err(|e| e.to_string()),
                         Err(error) => Err(error.clone()),
@@ -1004,6 +1074,7 @@ impl Worker {
                 let mut maintenance_thread: Option<std::thread::JoinHandle<()>> = None;
                 let mut pending_preview: Option<PendingPreview> = None;
                 let mut session = Session::Empty;
+                let mut repeat = RepeatPolicy::default();
                 let mut session_version = 0u64;
                 let mut grid: Option<crate::slideshow::PlaybackGridPlanner> = None;
                 let mut grid_policy: Option<(u64, bool, Vec<PathBuf>)> = None;
@@ -1031,7 +1102,7 @@ impl Worker {
                         if let Some((jump_id, remaining, target)) = jump.take() {
                             if cancelled.load(Ordering::Relaxed) {
                                 let result = session
-                                    .view(&policy)
+                                    .view(&policy, repeat)
                                     .map(|mut v| {
                                         v.playback_warning = Some("Navigace byla zrušena".into());
                                         v
@@ -1058,7 +1129,7 @@ impl Worker {
                                     jump = Some((jump_id, remaining - remaining.signum(), target));
                                 }
                                 Ok(()) => {
-                                    let result=session.view(&policy).map(|mut view|{
+                                    let result=session.view(&policy, repeat).map(|mut view|{
                                     if view.path.as_ref()!=Some(&target.path) || view.root!=target.root || view.position!=target.position {view.playback_warning=Some("Pořadí se během navigace změnilo; zobrazena aktuální fotografie".into());}
                                     view
                                 }).map_err(|e|e.to_string());
@@ -1075,7 +1146,7 @@ impl Worker {
                                 }
                                 Err(error) => {
                                     let result = session
-                                        .view(&policy)
+                                        .view(&policy, repeat)
                                         .map(|mut view| {
                                             view.playback_warning =
                                                 Some(format!("Navigace přerušena: {error}"));
@@ -1136,7 +1207,7 @@ impl Worker {
                         ) && let Some((jump_id, _, _)) = jump.take()
                         {
                             let result = session
-                                .view(&policy)
+                                .view(&policy, repeat)
                                 .map(|mut view| {
                                     view.playback_warning = Some("Navigace byla přerušena".into());
                                     view
@@ -1236,12 +1307,12 @@ impl Worker {
                             let pending = pending_preview.get_or_insert_with(|| start_preview_worker(ctx.clone(), policy.clone(), playback_preview_tx.clone(), actor_generation.clone()));
                             let (lock, ready) = &**pending;
                             if let Ok(mut slot) = lock.lock() {
-                                *slot = Some(PreviewJob { source, id, version: session_version, generation, before: *before, after: *after });
+                                *slot = Some(PreviewJob { source, id, version: session_version, generation, before: *before, after: *after, repeat });
                                 ready.notify_one();
                             }
                         } else {
                             let expected = policy.read().ok().map(|p|p.clone());
-                            let result = session.playback_preview(*before, *after, &policy).map_err(|e| e.to_string());
+                            let result = session.playback_preview(*before, *after, &policy, repeat).map_err(|e| e.to_string());
                             let checked_policy = expected.filter(|expected|policy.read().is_ok_and(|current|crate::privacy::same_policy(expected, &current)));
                             let _ = playback_preview_tx.send(PreviewReply { policy: checked_policy, id, version: session_version, generation, complete: true, result });
                             ctx.request_repaint();
@@ -1304,7 +1375,7 @@ impl Worker {
                         let valid = (|| -> anyhow::Result<()> {
                             anyhow::ensure!(*version == session_version, "Náhled již není aktuální");
                             anyhow::ensure!(target.offset != 0, "Neplatná cílová pozice");
-                            let check = session.playback_preview(0, 0, &policy)?;
+                            let check = session.playback_preview(0, 0, &policy, repeat)?;
                             let actual = &check.photos[check.current_index];
                             anyhow::ensure!(
                                 actual.path == current.path
@@ -1357,6 +1428,7 @@ impl Worker {
                                 (-offset).max(0) as usize,
                                 offset.max(0) as usize,
                                 &policy,
+                                repeat,
                             )?;
                             let actual = &check.photos[check.current_index];
                             anyhow::ensure!(
@@ -1380,8 +1452,8 @@ impl Worker {
                                 actor_generation.fetch_add(1, Ordering::AcqRel);
                                 grid = None;
                                 let result = session
-                                    .advance_preview(delta, &policy)
-                                    .and_then(|_| session.view(&policy))
+                                    .advance_preview(delta, &policy, repeat)
+                                    .and_then(|_| session.view(&policy, repeat))
                                     .map_err(|error| error.to_string());
                                 if results.send(Reply { id, result }).is_err() {
                                     break;
@@ -1589,6 +1661,10 @@ impl Worker {
                                 }
                             }
                             Command::Clear => session = Session::Empty,
+                            Command::RepeatPolicy { folder, presentation } => {
+                                repeat = RepeatPolicy { folder, presentation };
+                                if let Session::Mixed(mixed) = &mut session { mixed.set_repeat(presentation); }
+                            },
                             Command::Shutdown => unreachable!("shutdown handled by actor loop"),
                             Command::OpenFolder {root,current,recursive,sort,descending} => {
                                 let root = root.canonicalize()?;
@@ -1732,7 +1808,7 @@ impl Worker {
                                 }
                                 if sources.is_empty() {
                                     session = Session::Empty;
-                                    return session.view(&policy);
+                                    return session.view(&policy, repeat);
                                 }
                                 cancelled.store(false, Ordering::Relaxed);
                                 scan_progress.store(0, Ordering::Relaxed);
@@ -1745,8 +1821,8 @@ impl Worker {
                                         sources, exif, &favorites, &policy, &cancelled, progress,
                                     )?;
                                 } else {
-                                    session = Session::Mixed(MixedSlideshow::open_configured(
-                                        sources, exif, &favorites, &policy, &cancelled, progress,
+                                    session = Session::Mixed(MixedSlideshow::open_configured_with_repeat(
+                                        sources, exif, &favorites, &policy, &cancelled, progress, repeat.presentation,
                                     )?);
                                 }
                                 if let Some((path, root, position)) = gallery_target {
@@ -1825,14 +1901,11 @@ impl Worker {
                             Command::Step(delta) => match &mut session {
                                 Session::Folder { entries, pos, .. } => {
                                     if !entries.is_empty() {
-                                        *pos = ((*pos as i64 + delta)
-                                            .rem_euclid(entries.len() as i64))
-                                            as usize;
+                                        *pos = step_position(*pos as u64, delta, entries.len() as u64, repeat.folder) as usize;
                                     }
                                 }
                                 Session::Index { db, pos, root } if !db.is_empty() => {
-                                    *pos =
-                                        ((*pos as i64 + delta).rem_euclid(db.len() as i64)) as u64;
+                                    *pos = step_position(*pos, delta, db.len(), repeat.presentation);
                                     save_cursor(root, *pos);
                                 }
                                 Session::Mixed(mixed) => mixed.step(delta, &policy)?,
@@ -1946,8 +2019,8 @@ impl Worker {
                                 _ => {}
                             },
                         }
-                        session.skip_locked(&policy, direction)?;
-                        session.view(&policy)
+                        session.skip_locked(&policy, direction, repeat)?;
+                        session.view(&policy, repeat)
                     })()
                     .map_err(|e| e.to_string());
                     if result.is_err() && command_kind != 3 {
@@ -2403,6 +2476,74 @@ mod preview_tests {
     }
 
     #[test]
+    fn worker_repeat_policies_are_independent_for_folder_and_index() {
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("1.jpg");
+        let last = dir.path().join("2.jpg");
+        std::fs::write(&first, b"x").unwrap();
+        std::fs::write(&last, b"x").unwrap();
+        let policy = Arc::new(RwLock::new(crate::privacy::snapshot(
+            &crate::privacy::PrivacyConfig::default(),
+            false,
+        )));
+        let worker = Worker::new(egui::Context::default(), policy);
+        let send = |id, command| {
+            worker.tx.send((id, command)).unwrap();
+            worker
+                .rx
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap()
+                .result
+                .unwrap()
+        };
+        send(1, Command::Open(first.clone(), Sort::Name, false));
+        assert_eq!(
+            send(2, Command::Step(-1)).path,
+            Some(last.canonicalize().unwrap())
+        );
+        send(
+            3,
+            Command::RepeatPolicy {
+                folder: false,
+                presentation: true,
+            },
+        );
+        let end = send(4, Command::Step(1));
+        assert!(end.forward_end);
+        assert_eq!(end.path, Some(last.canonicalize().unwrap()));
+        assert_eq!(end.next, vec![first.canonicalize().unwrap()]);
+        let index = send(
+            5,
+            Command::Catalog {
+                root: dir.path().to_owned(),
+                scan: true,
+                exif: false,
+                order: SlideshowOrder::Name,
+                descending: false,
+                favorites: vec![],
+            },
+        );
+        assert_eq!(index.total, 2);
+        send(6, Command::Jump(0));
+        assert_eq!(send(7, Command::Step(-1)).position, 1);
+        send(
+            8,
+            Command::RepeatPolicy {
+                folder: true,
+                presentation: false,
+            },
+        );
+        let index_end = send(9, Command::Step(1));
+        assert!(index_end.forward_end);
+        assert_eq!(index_end.position, 1);
+        send(10, Command::Jump(0));
+        let index_start = send(11, Command::Step(-1));
+        assert!(index_start.backward_end);
+        assert_eq!(index_start.position, 0);
+    }
+
+    #[test]
     fn offline_favorites_prefetch_both_neighbors_with_wrap() {
         let policy = RwLock::new(crate::privacy::snapshot(
             &crate::privacy::PrivacyConfig::default(),
@@ -2425,7 +2566,7 @@ mod preview_tests {
                     entries,
                     pos,
                 }
-                .view(&policy)
+                .view(&policy, RepeatPolicy::default())
                 .unwrap();
                 let mut expected = Vec::new();
                 if count > 1 {
@@ -2486,7 +2627,9 @@ mod preview_tests {
             db,
             pos: 0,
         };
-        let preview = session.playback_preview(0, 1, &policy).unwrap();
+        let preview = session
+            .playback_preview(0, 1, &policy, RepeatPolicy::default())
+            .unwrap();
         assert_eq!(crate::slideshow::load_cursor(&root), Some(7));
         assert!(preview.truncated);
         assert_eq!(preview.photos.len(), 1);

@@ -1507,14 +1507,22 @@ impl Viewer {
                             .auto_shrink([true, true])
                             .show(ui, |ui| {
                                 ui.horizontal_centered(|ui| {
-                                    if icon_button(
-                                        ui,
-                                        Icon::Previous,
-                                        if labels { "Předchozí" } else { "" },
-                                        "Předchozí",
-                                        false,
-                                    )
-                                    .clicked()
+                                    let previous_enabled = self.can_step(-1);
+                                    let previous = ui
+                                        .add_enabled_ui(previous_enabled, |ui| {
+                                            icon_button(
+                                                ui,
+                                                Icon::Previous,
+                                                if labels { "Předchozí" } else { "" },
+                                                "Předchozí",
+                                                false,
+                                            )
+                                        })
+                                        .inner;
+                                    if previous.clicked()
+                                        || !previous_enabled
+                                            && previous.contains_pointer()
+                                            && ui.input(|input| input.pointer.primary_clicked())
                                     {
                                         self.navigate(-1);
                                     }
@@ -1547,14 +1555,22 @@ impl Viewer {
                                             self.user_set_playing(!self.playing);
                                         }
                                     }
-                                    if icon_button(
-                                        ui,
-                                        Icon::Next,
-                                        if labels { "Další" } else { "" },
-                                        "Další",
-                                        false,
-                                    )
-                                    .clicked()
+                                    let next_enabled = self.can_step(1);
+                                    let next = ui
+                                        .add_enabled_ui(next_enabled, |ui| {
+                                            icon_button(
+                                                ui,
+                                                Icon::Next,
+                                                if labels { "Další" } else { "" },
+                                                "Další",
+                                                false,
+                                            )
+                                        })
+                                        .inner;
+                                    if next.clicked()
+                                        || !next_enabled
+                                            && next.contains_pointer()
+                                            && ui.input(|input| input.pointer.primary_clicked())
                                     {
                                         self.navigate(1);
                                     }

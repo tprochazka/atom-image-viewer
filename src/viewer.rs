@@ -169,6 +169,7 @@ struct WrapFeedback {
     started: Instant,
     direction: i64,
     color: Color32,
+    boundary: bool,
 }
 fn boundary_wrap_target(position: u64, total: u64, direction: i64) -> Option<u64> {
     if total <= 1 {
@@ -866,6 +867,13 @@ impl Viewer {
             .into_iter()
             .find(|s| format!("{s:?}") == app.config.sort)
             .unwrap_or(Sort::Name);
+        let _ = app.library.tx.send((
+            u64::MAX,
+            Command::RepeatPolicy {
+                folder: app.config.folder_repeat,
+                presentation: app.config.slideshow_repeat,
+            },
+        ));
         if let Some(p) = path {
             let _s = crate::startup_profile::span("initial_open");
             if slide {
@@ -1193,6 +1201,21 @@ impl Viewer {
             (sample.alpha * 255.0) as u8,
         );
         let scale = sample.scale;
+        if effect.boundary {
+            let text = if effect.direction > 0 {
+                "Konec prohlížení"
+            } else {
+                "Začátek prohlížení"
+            };
+            painter.text(
+                center,
+                egui::Align2::CENTER_CENTER,
+                text,
+                egui::FontId::proportional(20.0 * scale),
+                color,
+            );
+            return;
+        }
         let stroke = egui::Stroke::new(3.0 * scale, color);
         let d = if effect.direction > 0 { 1.0 } else { -1.0 };
         for y in [-9.0, 9.0] {
@@ -1773,8 +1796,10 @@ impl Viewer {
                     )))
             }
             crate::gallery::Context::Slideshow => {
-                self.gallery
-                    .set_source(crate::gallery::Source::Prepared(self.mix_sources()));
+                self.gallery.set_source(crate::gallery::Source::Prepared(
+                    self.mix_sources(),
+                    self.config.slideshow_repeat,
+                ));
             }
         }
     }
@@ -2023,6 +2048,7 @@ impl Viewer {
                 | Command::Sort(..)
                 | Command::Star(..)
                 | Command::Relocate(..)
+                | Command::RepeatPolicy { .. }
                 | Command::Clear
         ) {
             let ack = self.gallery.invalidate_release();
@@ -2052,6 +2078,13 @@ impl Viewer {
             self.loading_started = None;
             self.status = "Načítání knihovny není dostupné".into();
         }
+    }
+    fn update_repeat_policy(&mut self) {
+        self.save();
+        self.command(Command::RepeatPolicy {
+            folder: self.config.folder_repeat,
+            presentation: self.config.slideshow_repeat,
+        });
     }
     fn draw_crop_ui(
         &mut self,
@@ -3805,6 +3838,7 @@ impl Viewer {
                             started: Instant::now(),
                             direction,
                             color: self.playback_feedback_color(),
+                            boundary: false,
                         });
                         self.ctx.request_repaint();
                     }
@@ -3865,11 +3899,49 @@ impl Viewer {
             self.loading_started = None;
         }
     }
+    fn can_step(&self, d: i64) -> bool {
+        let Some(view) = &self.view else { return false };
+        if view.total == 0 {
+            return false;
+        }
+        let repeat = if view.catalog || view.mixed {
+            self.config.slideshow_repeat
+        } else {
+            self.config.folder_repeat
+        };
+        if repeat {
+            return true;
+        }
+        if view.mixed {
+            if d > 0 {
+                !view.forward_end
+            } else {
+                !view.backward_end
+            }
+        } else if d > 0 {
+            view.position + 1 < view.total
+        } else {
+            view.position > 0
+        }
+    }
     fn navigate(&mut self, d: i64) {
         self.ready_wrap = None;
         self.restore_feedback_path = None;
         self.navigation_direction = if d < 0 { -1 } else { 1 };
         self.slideshow_at = Instant::now();
+        if self.view.as_ref().is_some_and(|v| v.total > 0) && !self.can_step(d) {
+            if d > 0 {
+                self.playing = false;
+            }
+            self.wrap_feedback = Some(WrapFeedback {
+                started: Instant::now(),
+                direction: d,
+                color: self.playback_feedback_color(),
+                boundary: true,
+            });
+            self.ctx.request_repaint();
+            return;
+        }
         let wrap = self.view.as_ref().and_then(|v| {
             if self.busy || v.mixed || v.total <= 1 || !matches!(d, -1 | 1) {
                 return None;
@@ -5640,6 +5712,8 @@ mod tests {
             root: temp.path().to_path_buf(),
             catalog: false,
             mixed: false,
+            forward_end: false,
+            backward_end: false,
         };
         set_fixture_photo(&mut viewer, paths[1].clone());
         viewer.view = Some(view(1));
@@ -5710,6 +5784,52 @@ mod tests {
         viewer.star();
         assert!(viewer.config.favorites.is_empty());
         assert!(viewer.photo_action_notice.is_some());
+    }
+
+    #[test]
+    fn repeat_preferences_control_boundaries_for_the_actual_session() {
+        let (temp, mut viewer, _media_commands, _media_ready) = quality_fixture();
+        let path = temp.path().join("last.jpg");
+        set_fixture_photo(&mut viewer, path.clone());
+        viewer.view = Some(crate::library::View {
+            playback_warning: None,
+            source_progress: vec![],
+            path: Some(path),
+            next: vec![],
+            total: 3,
+            collection_total: None,
+            position: 2,
+            root: temp.path().to_path_buf(),
+            catalog: false,
+            mixed: false,
+            forward_end: false,
+            backward_end: false,
+        });
+        viewer.config.folder_repeat = false;
+        viewer.config.slideshow_repeat = true;
+        assert!(!viewer.can_step(1));
+        assert!(viewer.can_step(-1));
+        viewer.playing = true;
+        viewer.navigate(1);
+        assert!(!viewer.playing);
+        assert!(
+            viewer
+                .wrap_feedback
+                .as_ref()
+                .is_some_and(|effect| effect.boundary)
+        );
+        viewer.view.as_mut().unwrap().catalog = true;
+        assert!(viewer.can_step(1));
+        viewer.config.slideshow_repeat = false;
+        assert!(!viewer.can_step(1));
+        let view = viewer.view.as_mut().unwrap();
+        view.mixed = true;
+        view.forward_end = false;
+        assert!(viewer.can_step(1));
+        viewer.view.as_mut().unwrap().forward_end = true;
+        assert!(!viewer.can_step(1));
+        viewer.config.slideshow_repeat = true;
+        assert!(viewer.can_step(1));
     }
 
     #[test]
@@ -6008,6 +6128,8 @@ mod tests {
             root: temp.path().to_path_buf(),
             catalog: false,
             mixed: false,
+            forward_end: false,
+            backward_end: false,
         });
         app.handle_media_command(MediaCommand::Next, false);
         assert!(commands.try_recv().is_err());
@@ -6557,6 +6679,8 @@ mod tests {
                 root: root.clone(),
                 catalog: false,
                 mixed: false,
+                forward_end: false,
+                backward_end: false,
             });
             app.path = Some(paths[0].clone());
             app.gallery.context = crate::gallery::Context::Folder;
@@ -6744,6 +6868,8 @@ mod tests {
             root: root.clone(),
             catalog: false,
             mixed: false,
+            forward_end: false,
+            backward_end: false,
         });
         viewer.gallery.sync_policy(&viewer.policy);
         viewer.gallery.context = crate::gallery::Context::Folder;
@@ -7055,6 +7181,8 @@ mod tests {
                     root: PathBuf::new(),
                     catalog: false,
                     mixed: false,
+                    forward_end: false,
+                    backward_end: false,
                 }),
             })
             .unwrap();
@@ -7149,7 +7277,7 @@ mod tests {
         ));
         assert!(matches!(
             viewer.gallery.source,
-            Some(crate::gallery::Source::Prepared(_))
+            Some(crate::gallery::Source::Prepared(..))
         ));
         let prepared =
             crate::slideshow::MixedSlideshow::prepare(viewer.mix_sources(), &policy).unwrap();
