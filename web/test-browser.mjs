@@ -5,7 +5,7 @@ import {pathToFileURL} from 'node:url';
 const endpoint = 'http://127.0.0.1:8782';
 const site = 'http://127.0.0.1:8781/';
 const fileSite = pathToFileURL(path.resolve('web/index.html')).href;
-const output = path.resolve('.local/product-web-qa');
+const output = path.resolve(process.env.ATOM_WEB_QA_DIR ?? '.local/product-web-qa');
 await fs.mkdir(output, { recursive: true });
 const version = await (await fetch(`${endpoint}/json/version`)).json();
 const ws = new WebSocket(version.webSocketDebuggerUrl);
@@ -105,7 +105,7 @@ try {
   await evaluate("(async()=>{document.documentElement.style.scrollBehavior='auto';const section=document.querySelector('.video-section');scrollTo(0,scrollY+section.getBoundingClientRect().top);await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))})()");
   state = await evaluate(`(()=>{const cards=[...document.querySelectorAll('#videoGrid .video-card')],items=window.ATOM_VIDEOS||[];return {heading:document.querySelector('[data-i18n=videosTitle]').textContent,count:cards.length,manifest:items.length,labels:cards.map((card,i)=>({title:card.querySelector('h3').textContent,description:card.querySelector('p').textContent,aria:card.querySelector('.video-frame').getAttribute('aria-label'),expected:items[i]?.title?.cs,poster:card.querySelector('img').getAttribute('src')})),dialog:!!document.querySelector('#videoLightbox'),closed:!document.querySelector('#videoLightbox').open}})()`);
   state.prePlayMp4Requests = mediaRequests.slice();
-  check('Three Czech poster cards and video heading without eager media requests', state.heading === 'Video ukázky' && state.count === 3 && state.manifest === 3 && state.dialog && state.closed && state.labels.every(x => x.title === x.expected && x.aria?.startsWith('Přehrát video:') && x.poster) && state.prePlayMp4Requests.length === 0, {state});
+  check('Five Czech poster cards and video heading without eager media requests', state.heading === 'Video ukázky' && state.count >= 5 && state.count === state.manifest && state.dialog && state.closed && state.labels.every(x => x.title === x.expected && x.aria?.startsWith('Přehrát video:') && x.poster) && state.prePlayMp4Requests.length === 0, {state});
   await screenshot('desktop-cs-videos.png');
   state = await evaluate(`(async()=>{const cards=[...document.querySelectorAll('#videoGrid .video-card')],dialog=document.querySelector('#videoLightbox'),player=document.querySelector('#videoPlayer');window.__qaVideoPlayer=player;const playing=new Promise(resolve=>{const timer=setTimeout(()=>resolve(false),20000);player.addEventListener('playing',()=>{clearTimeout(timer);resolve(true)},{once:true})});cards[0].querySelector('.video-frame').click();const opened=dialog.open,started=await playing;await new Promise(r=>setTimeout(r,700));return {opened,started,src:player.getAttribute('src'),paused:player.paused,readyState:player.readyState,width:player.videoWidth,height:player.videoHeight,currentTime:player.currentTime,duration:player.duration,controls:player.controls,title:document.querySelector('#videoLightboxTitle').textContent,focus:document.activeElement.id}})()`);
   check('Poster opens enlarged dialog and plays decoded 1280px video', state.opened && state.started && !state.paused && state.readyState >= 2 && state.width === 1280 && state.currentTime > 0.15 && state.duration > 0 && state.controls && state.src && state.title && mediaRequests.some(url => url.includes('/assets/videos/')), {state, mediaRequests});
@@ -119,6 +119,8 @@ try {
   check('Next and previous switch clips and autoplay', state.firstSrc !== state.nextSrc && state.nextTitle && state.nextStarted && !state.nextPaused && state.prevStarted && !state.prevPaused && state.prevSrc === state.firstSrc, state);
   state = await evaluate(`(()=>{const player=window.__qaVideoPlayer,time=player.currentTime,index=Number.parseInt(document.querySelector('#videoLightboxCount').textContent,10)-1;document.querySelector('#language').click();return {lang:document.documentElement.lang,same:player===document.querySelector('#videoPlayer'),timeBefore:time,timeAfter:player.currentTime,title:document.querySelector('#videoLightboxTitle').textContent,expected:window.ATOM_VIDEOS[index]?.title.en,description:document.querySelector('#videoLightboxDescription').textContent,expectedDescription:window.ATOM_VIDEOS[index]?.description.en}})()`);
   check('English switch preserves shared player and current position', state.lang === 'en' && state.same && Math.abs(state.timeAfter - state.timeBefore) < 0.05 && state.title === state.expected && state.description === state.expectedDescription, state);
+  state = await evaluate(`(async()=>{const player=window.__qaVideoPlayer,items=window.ATOM_VIDEOS,results=[];const waitPlaying=()=>new Promise(resolve=>{if(!player.paused&&player.readyState>=2)return resolve(true);const timer=setTimeout(()=>resolve(false),20000);player.addEventListener('playing',()=>{clearTimeout(timer);resolve(true)},{once:true})});document.querySelector('#prevVideo').click();for(let i=0;i<items.length;i++){const started=await waitPlaying();await new Promise(r=>setTimeout(r,450));results.push({index:i+1,count:items.length,started,src:player.getAttribute('src'),expected:items[i].src,width:player.videoWidth,height:player.videoHeight,time:player.currentTime,title:document.querySelector('#videoLightboxTitle').textContent});document.querySelector('#nextVideo').click()}return results})()`);
+  check('Every manifest clip decodes and plays through previous/next navigation', state.length >= 5 && state.every((x,i)=>x.index === i+1 && x.started && x.width === 1280 && x.height === 720 && x.time > 0.1 && x.src.endsWith(x.expected.split('/').pop())), state);
   await evaluate("(async()=>{while(localStorage.getItem('atom-web-theme')!=='dark')document.querySelector('#theme').click();await new Promise(r=>setTimeout(r,350))})()");
   state = await evaluate(`({dark:document.body.classList.contains('dark'),open:document.querySelector('#videoLightbox').open})`);
   check('Video dialog renders with dark theme', state.dark && state.open, state);
@@ -152,13 +154,13 @@ try {
   await viewport(390, 844);
   await evaluate("(async()=>{const s=document.querySelector('.video-section');scrollTo(0,scrollY+s.getBoundingClientRect().top);await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))})()");
   state = await evaluate(`({width:innerWidth,scroll:document.documentElement.scrollWidth,cards:document.querySelectorAll('#videoGrid .video-card').length,columns:getComputedStyle(document.querySelector('#videoGrid')).gridTemplateColumns})`);
-  check('Mobile 390px video cards have no horizontal overflow', state.width === 390 && state.scroll <= state.width && state.cards === 3, state);
+  check('Mobile 390px video cards have no horizontal overflow', state.width === 390 && state.scroll <= state.width && state.cards >= 5, state);
   await screenshot('mobile-390-videos.png');
   await call('Page.navigate', {url: fileSite});
   await evaluate("new Promise(resolve => document.readyState === 'complete' ? resolve() : addEventListener('load', resolve, {once:true}))");
   await new Promise(resolve => setTimeout(resolve, 500));
   state = await evaluate(`({protocol:location.protocol,videos:window.ATOM_VIDEOS?.length||0,cards:document.querySelectorAll('#videoGrid .video-card').length,source:document.querySelector('#videoPlayer')?.getAttribute('src'),poster:document.querySelector('#videoGrid img')?.getAttribute('src')})`);
-  check('Video manifest and poster load from file URL without eager video source', state.protocol === 'file:' && state.videos === 3 && state.cards === 3 && !state.source && state.poster, state);
+  check('Video manifest and poster load from file URL without eager video source', state.protocol === 'file:' && state.videos >= 5 && state.cards === state.videos && !state.source && state.poster, state);
   for (const width of [390, 320]) {
     await viewport(width, 844);
     state = await evaluate(`({width:innerWidth,scroll:document.documentElement.scrollWidth,nav:getComputedStyle(document.querySelector('nav')).display,links:[...document.querySelectorAll('nav a')].filter(x=>x.getBoundingClientRect().width>0).length})`);
