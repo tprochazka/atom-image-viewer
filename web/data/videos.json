@@ -65,8 +65,8 @@
     ],
     "photoCreditsUrl": "data/photo-credits.html",
     "provenance": {
-      "gitHeadAtCapture": "e6c4508deac946960fcf957bb798ac254e714dec",
-      "rustSourceSha256AtCapture": "ec9895d5d4bf871dd140c7d021580409f34c2f25647c1bc624aa1a9c15cb9853",
+      "gitHeadAtCapture": "e4a2a2525563d2df4e5a1c7ddc34c4e566edd336",
+      "rustSourceSha256AtCapture": "a7c0ae7224dadee34c0a8f690b7047c63ac1d816f54065096edb28541f299b73",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -1764,7 +1764,7 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-16T15:15:31.648415+00:00",
+      "capturedAtUtc": "2026-11-16T15:58:19.070433+00:00",
       "rawManifestSha256": "c30f59f1d7c2ccde0b2d96cc0cde1f8baa8204962d50bfac3f54176f4ff54abb",
       "captureSourceVerified": true,
       "renderer": {
@@ -1842,8 +1842,8 @@
     ],
     "photoCreditsUrl": "data/photo-credits.html",
     "provenance": {
-      "gitHeadAtCapture": "e6c4508deac946960fcf957bb798ac254e714dec",
-      "rustSourceSha256AtCapture": "ec9895d5d4bf871dd140c7d021580409f34c2f25647c1bc624aa1a9c15cb9853",
+      "gitHeadAtCapture": "e4a2a2525563d2df4e5a1c7ddc34c4e566edd336",
+      "rustSourceSha256AtCapture": "a7c0ae7224dadee34c0a8f690b7047c63ac1d816f54065096edb28541f299b73",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -3541,7 +3541,7 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-16T15:15:31.648415+00:00",
+      "capturedAtUtc": "2026-11-16T15:58:19.070433+00:00",
       "rawManifestSha256": "c30f59f1d7c2ccde0b2d96cc0cde1f8baa8204962d50bfac3f54176f4ff54abb",
       "captureSourceVerified": true,
       "renderer": {
@@ -3570,9 +3570,9 @@
       "cs": "Vybraná fotografie se zvětší z karty galerie do detailu s filmovým pásem.",
       "en": "The selected gallery card expands into the photo view with its filmstrip."
     },
-    "sha256": "b4b17234eed35d7f261a19826b1fe2c4a790666c67447bd391fcd8f32e377816",
-    "posterSha256": "320145f3fa13b42b1ab03f331be4506ad89eea00d3352eb4fc9d019ffb281cc6",
-    "bytes": 1799262,
+    "sha256": "4802a75fa20b962b7504d7b26922b74a4989d18bc8bc5187cfdefd31f3c676ff",
+    "posterSha256": "2732ea72f5490be3024d5e8cc9ce4e0c645478bbf311cbb6f9017cf97d9dd7dc",
+    "bytes": 1775799,
     "captureMethod": "scripted offscreen production egui/wgpu",
     "actions": [
       "gallery selection",
@@ -3619,8 +3619,8 @@
     ],
     "photoCreditsUrl": "data/photo-credits.html",
     "provenance": {
-      "gitHeadAtCapture": "e6c4508deac946960fcf957bb798ac254e714dec",
-      "rustSourceSha256AtCapture": "ec9895d5d4bf871dd140c7d021580409f34c2f25647c1bc624aa1a9c15cb9853",
+      "gitHeadAtCapture": "e4a2a2525563d2df4e5a1c7ddc34c4e566edd336",
+      "rustSourceSha256AtCapture": "a7c0ae7224dadee34c0a8f690b7047c63ac1d816f54065096edb28541f299b73",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -5318,7 +5318,7 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-16T15:15:31.648415+00:00",
+      "capturedAtUtc": "2026-11-16T15:58:19.070433+00:00",
       "rawManifestSha256": "c30f59f1d7c2ccde0b2d96cc0cde1f8baa8204962d50bfac3f54176f4ff54abb",
       "captureSourceVerified": true,
       "renderer": {
@@ -5347,9 +5347,9 @@
       "cs": "Vizuální odezva při přidání do oblíbených, spuštění a pozastavení přehrávání.",
       "en": "Visual feedback for adding a favourite, starting and pausing playback."
     },
-    "sha256": "5777d81125538ecbeb81e09082810aa1da305f0e9b6cf7eaef1d5490d2647fa3",
-    "posterSha256": "c794681c808db78cf4be8b8ceb216163934bebe9ad7f5f5a93e686a240636d9a",
-    "bytes": 646473,
+    "sha256": "d0fae7ebfa9647d5159a7993ea4d6f03861ac69de4a9a78eb423929be119e68d",
+    "posterSha256": "102e75f1ee000b2011438422d48ac6ad3ac32eddb8bfb07032b97ec554afe196",
+    "bytes": 646425,
     "captureMethod": "scripted offscreen production egui/wgpu",
     "actions": [
       "favorite",
@@ -5396,8 +5396,8 @@
     ],
     "photoCreditsUrl": "data/photo-credits.html",
     "provenance": {
-      "gitHeadAtCapture": "e6c4508deac946960fcf957bb798ac254e714dec",
-      "rustSourceSha256AtCapture": "ec9895d5d4bf871dd140c7d021580409f34c2f25647c1bc624aa1a9c15cb9853",
+      "gitHeadAtCapture": "e4a2a2525563d2df4e5a1c7ddc34c4e566edd336",
+      "rustSourceSha256AtCapture": "a7c0ae7224dadee34c0a8f690b7047c63ac1d816f54065096edb28541f299b73",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -7095,7 +7095,7 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-16T15:15:31.648415+00:00",
+      "capturedAtUtc": "2026-11-16T15:58:19.070433+00:00",
       "rawManifestSha256": "c30f59f1d7c2ccde0b2d96cc0cde1f8baa8204962d50bfac3f54176f4ff54abb",
       "captureSourceVerified": true,
       "renderer": {
@@ -7124,9 +7124,9 @@
       "cs": "Animované otevření panelu složek v galerii.",
       "en": "Animated opening of the folder sidebar in the gallery."
     },
-    "sha256": "5d5b1c0d78fea84e5fde1b8cee6bf1845656ce1c61bbc46097fcd7afaa412bd8",
-    "posterSha256": "e9c83676dce986f577b047a2765f81ad3d568b0ca1ba2ddb37ec76792e3d8757",
-    "bytes": 1075616,
+    "sha256": "47b46da268f9de6cc14dd8c4c35f1c5d08ae3069d6d75df6cde00ccfb2f8673d",
+    "posterSha256": "377ae6dbaa3f8984767bb83f80119b2878f463119f3a98bd2dd72417ebe595d3",
+    "bytes": 1081315,
     "captureMethod": "scripted offscreen production egui/wgpu",
     "actions": [
       "open folder sidebar"
@@ -7171,8 +7171,8 @@
     ],
     "photoCreditsUrl": "data/photo-credits.html",
     "provenance": {
-      "gitHeadAtCapture": "e6c4508deac946960fcf957bb798ac254e714dec",
-      "rustSourceSha256AtCapture": "ec9895d5d4bf871dd140c7d021580409f34c2f25647c1bc624aa1a9c15cb9853",
+      "gitHeadAtCapture": "e4a2a2525563d2df4e5a1c7ddc34c4e566edd336",
+      "rustSourceSha256AtCapture": "a7c0ae7224dadee34c0a8f690b7047c63ac1d816f54065096edb28541f299b73",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -8870,7 +8870,7 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-16T15:15:31.648415+00:00",
+      "capturedAtUtc": "2026-11-16T15:58:19.070433+00:00",
       "rawManifestSha256": "c30f59f1d7c2ccde0b2d96cc0cde1f8baa8204962d50bfac3f54176f4ff54abb",
       "captureSourceVerified": true,
       "renderer": {

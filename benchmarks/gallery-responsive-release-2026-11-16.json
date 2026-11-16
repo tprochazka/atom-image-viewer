@@ -1,0 +1,627 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-16T16:00:32.495589+00:00",
+  "status": "deployed",
+  "sha256": "9eb3fc9a35e3e8d10f26eabf01eb3a3ee5bc240c237ef4fb7aefe8dd101a8827",
+  "exe_bytes": 18203648,
+  "deployment": {
+    "build_package_installed_match": true,
+    "start_menu_verified": true,
+    "icon_groups": 2,
+    "source_metadata": {
+      "version": "0.1.0",
+      "commit": "e4a2a2525563d2df4e5a1c7ddc34c4e566edd336",
+      "source_sha256": "9eb3fc9a35e3e8d10f26eabf01eb3a3ee5bc240c237ef4fb7aefe8dd101a8827",
+      "app_id": "ATomSoft.ATomImageViewer",
+      "prog_id": "ATomSoft.ATomImageViewer.Image",
+      "executable_name": "ATomImageViewer.exe",
+      "performance_status": "unmeasured"
+    },
+    "settings": "Preserved; exact viewer closed normally if required; no force termination."
+  },
+  "changes": {
+    "gallery": "Both names and recursive checkboxes move together into shared ellipsis menu when available width/current font cannot fit them inline. Wide layouts retain inline controls. Extremely narrow logical widths may use multiple header rows to keep controls accessible.",
+    "keyboard": "Shared popup navigation, Enter/Space checkbox toggles, Escape closes, focus migration between inline and overflow.",
+    "parent_icon": "Folder with upward arrow distinct from plain sorting direction arrow.",
+    "video_order": [
+      "launch",
+      "transitions",
+      "gallery-detail",
+      "controls",
+      "folder-sidebar"
+    ]
+  },
+  "automated_pipeline": {
+    "runner": "Luna medium",
+    "status": "pass",
+    "rust_passed": 476,
+    "rust_ignored": 30,
+    "python_passed": 36,
+    "checks": [
+      "rustfmt",
+      "strict Clippy",
+      "Rust all targets",
+      "offline PowerShell/Python tools"
+    ]
+  },
+  "visual_checks": {
+    "runner": "Luna medium; root review",
+    "method": "Offscreen production gallery with synthetic fixture",
+    "captures": 4,
+    "files": [
+      ".local/gallery-responsive-visual/gallery-header-compact-overflow.png",
+      ".local/gallery-responsive-visual/gallery-header-dpi-200-font-24.png",
+      ".local/gallery-responsive-visual/gallery-header-wide-inline.png",
+      ".local/gallery-responsive-visual/gallery-header-wide-sidebar.png"
+    ],
+    "cases": [
+      "wide inline",
+      "1280 sidebar and parent icon",
+      "compact overflow popup",
+      "200% UI zoom with 24 point font"
+    ],
+    "limitations": "Extreme 640-logical-pixel width with 24pt text clips the existing main title toolbar; header remains accessible through multirow fallback. No native-window observation."
+  },
+  "web_browser_qa": {
+    "timestamp": "2026-11-16T16:00:01.511Z",
+    "site": "http://127.0.0.1:8781/",
+    "results": [
+      {
+        "name": "Czech default and metadata",
+        "pass": true,
+        "details": {
+          "lang": "cs",
+          "title": "ATomImageViewer — prohlížeč fotografií pro Windows",
+          "description": "Prohlížeč fotografií pro Windows: složky, prezentace a ořez.",
+          "shots": 9,
+          "photos": 26,
+          "release": {
+            "version": "0.1.0",
+            "filename": "ATomImageViewer-0.1.0-win-x64.zip",
+            "bytes": 58346740,
+            "sha256": "2e52b661e57473d2d29d96254a5525ae41a1bbcf532548c53b252d9bd9e19151",
+            "exeSha256": "41d29ac57920bb47f6063b8a50ea4f335b84d47c27a00d82814096640898bda1",
+            "available": true
+          },
+          "hero": "assets/screenshots/photo-strip.webp"
+        }
+      },
+      {
+        "name": "Manifests and screenshot hero",
+        "pass": true,
+        "details": {
+          "lang": "cs",
+          "title": "ATomImageViewer — prohlížeč fotografií pro Windows",
+          "description": "Prohlížeč fotografií pro Windows: složky, prezentace a ořez.",
+          "shots": 9,
+          "photos": 26,
+          "release": {
+            "version": "0.1.0",
+            "filename": "ATomImageViewer-0.1.0-win-x64.zip",
+            "bytes": 58346740,
+            "sha256": "2e52b661e57473d2d29d96254a5525ae41a1bbcf532548c53b252d9bd9e19151",
+            "exeSha256": "41d29ac57920bb47f6063b8a50ea4f335b84d47c27a00d82814096640898bda1",
+            "available": true
+          },
+          "hero": "assets/screenshots/photo-strip.webp"
+        }
+      },
+      {
+        "name": "English metadata, aria and category labels",
+        "pass": true,
+        "details": {
+          "lang": "en",
+          "title": "ATomImageViewer — photo viewer for Windows",
+          "description": "A Windows photo viewer with folder browsing, slideshows and cropping.",
+          "aria": "Close",
+          "labels": [
+            "All",
+            "Browse",
+            "Organize",
+            "Slideshow",
+            "Edit",
+            "Customize"
+          ]
+        }
+      },
+      {
+        "name": "Language persists after reload",
+        "pass": true
+      },
+      {
+        "name": "Theme cycles system, light, dark",
+        "pass": true,
+        "details": {
+          "before": null,
+          "first": "light",
+          "second": "dark",
+          "third": "system"
+        }
+      },
+      {
+        "name": "Dark theme persists after reload",
+        "pass": true
+      },
+      {
+        "name": "Feature and gallery filters",
+        "pass": true,
+        "details": {
+          "features": 2,
+          "gallery": 1,
+          "expected": 1
+        }
+      },
+      {
+        "name": "Feature preview updates on hover and keyboard focus",
+        "pass": true,
+        "details": {
+          "initial": "assets/screenshots/folder-grid-thumb.webp",
+          "hovered": "assets/screenshots/slideshow-mix-thumb.webp",
+          "text": "Weighted folders and favourite priority, manual or automatic mode, pause and resume with visible feedback even while controls are hidden. The SQLite index stores folder contents and photo order. The application remembers the position in each folder; reshuffle explicitly or navigate back before the current session.",
+          "focused": "assets/screenshots/crop-thumb.webp",
+          "selected": "true"
+        }
+      },
+      {
+        "name": "Feature preview opens matching screenshot",
+        "pass": true,
+        "details": "assets/screenshots/crop.webp"
+      },
+      {
+        "name": "Hero opens lightbox; next and keyboard previous",
+        "pass": true,
+        "details": {
+          "open": true,
+          "first": "http://127.0.0.1:8781/assets/screenshots/photo-strip.webp",
+          "second": "http://127.0.0.1:8781/assets/screenshots/folder-grid.webp",
+          "back": "http://127.0.0.1:8781/assets/screenshots/photo-strip.webp"
+        }
+      },
+      {
+        "name": "Arrow right and swipe advance images",
+        "pass": true,
+        "details": {
+          "first": "http://127.0.0.1:8781/assets/screenshots/photo-strip.webp",
+          "next": "http://127.0.0.1:8781/assets/screenshots/folder-grid.webp",
+          "swipe": "http://127.0.0.1:8781/assets/screenshots/favorites-grid.webp"
+        }
+      },
+      {
+        "name": "Escape closes lightbox and restores focus",
+        "pass": true,
+        "details": {
+          "closed": true,
+          "focus": "heroPhoto"
+        }
+      },
+      {
+        "name": "Gallery lightbox closes and restores focus",
+        "pass": true,
+        "details": {
+          "open": true,
+          "closed": true,
+          "focus": true
+        }
+      },
+      {
+        "name": "Photo credits and licence links",
+        "pass": true,
+        "details": {
+          "count": 26,
+          "sources": 26,
+          "licenses": 26
+        }
+      },
+      {
+        "name": "Image assets return HTTP 200",
+        "pass": true,
+        "details": {
+          "count": 46,
+          "failed": []
+        }
+      },
+      {
+        "name": "Download reflects release manifest",
+        "pass": true,
+        "details": {
+          "available": true,
+          "href": "downloads/ATomImageViewer-0.1.0-win-x64.zip",
+          "disabled": null,
+          "info": "WINDOWS x64 · 0.1.0 · ZIP · 55.6 MB"
+        }
+      },
+      {
+        "name": "Launch demo is first; five Czech poster cards have no eager media requests",
+        "pass": true,
+        "details": {
+          "state": {
+            "heading": "Video ukázky",
+            "count": 5,
+            "manifest": 5,
+            "firstId": "launch",
+            "labels": [
+              {
+                "id": "launch",
+                "title": "Ilustrace spuštění aplikace",
+                "description": "Ilustrační kliknutí na ikonu a zobrazení aplikace; nejde o měření rychlosti spuštění.",
+                "aria": "Přehrát video: Ilustrace spuštění aplikace",
+                "expected": "Ilustrace spuštění aplikace",
+                "poster": "assets/videos/launch-poster.webp"
+              },
+              {
+                "id": "transitions",
+                "title": "Přechody fotografií",
+                "description": "Prolnutí, prolnutí s přiblížením a posun mezi fotografií na šířku a portrétem.",
+                "aria": "Přehrát video: Přechody fotografií",
+                "expected": "Přechody fotografií",
+                "poster": "assets/videos/transitions-poster.webp"
+              },
+              {
+                "id": "gallery-detail",
+                "title": "Z galerie do detailu",
+                "description": "Vybraná fotografie se zvětší z karty galerie do detailu s filmovým pásem.",
+                "aria": "Přehrát video: Z galerie do detailu",
+                "expected": "Z galerie do detailu",
+                "poster": "assets/videos/gallery-detail-poster.webp"
+              },
+              {
+                "id": "controls",
+                "title": "Oblíbené a přehrávání",
+                "description": "Vizuální odezva při přidání do oblíbených, spuštění a pozastavení přehrávání.",
+                "aria": "Přehrát video: Oblíbené a přehrávání",
+                "expected": "Oblíbené a přehrávání",
+                "poster": "assets/videos/controls-poster.webp"
+              },
+              {
+                "id": "folder-sidebar",
+                "title": "Panel složek",
+                "description": "Animované otevření panelu složek v galerii.",
+                "aria": "Přehrát video: Panel složek",
+                "expected": "Panel složek",
+                "poster": "assets/videos/folder-sidebar-poster.webp"
+              }
+            ],
+            "dialog": true,
+            "closed": true,
+            "prePlayMp4Requests": []
+          }
+        }
+      },
+      {
+        "name": "Poster opens enlarged dialog and plays decoded 1280px video",
+        "pass": true,
+        "details": {
+          "state": {
+            "opened": true,
+            "started": true,
+            "src": "assets/videos/launch.mp4",
+            "paused": false,
+            "readyState": 4,
+            "width": 1280,
+            "height": 720,
+            "currentTime": 0.7071,
+            "duration": 6,
+            "controls": true,
+            "title": "Ilustrace spuštění aplikace",
+            "focus": "closeVideoLightbox"
+          },
+          "mediaRequests": [
+            "http://127.0.0.1:8781/assets/videos/launch.mp4",
+            "http://127.0.0.1:8781/assets/videos/transitions.mp4",
+            "http://127.0.0.1:8781/assets/videos/gallery-detail.mp4",
+            "http://127.0.0.1:8781/assets/videos/transitions.mp4",
+            "http://127.0.0.1:8781/assets/videos/launch.mp4",
+            "http://127.0.0.1:8781/assets/videos/transitions.mp4",
+            "http://127.0.0.1:8781/assets/videos/gallery-detail.mp4",
+            "http://127.0.0.1:8781/assets/videos/controls.mp4",
+            "http://127.0.0.1:8781/assets/videos/folder-sidebar.mp4",
+            "http://127.0.0.1:8781/assets/videos/launch.mp4",
+            "http://127.0.0.1:8781/assets/videos/transitions.mp4",
+            "http://127.0.0.1:8781/assets/videos/gallery-detail.mp4",
+            "http://127.0.0.1:8781/assets/videos/launch.mp4"
+          ]
+        }
+      },
+      {
+        "name": "ArrowRight advances and plays next clip from modal controls",
+        "pass": true,
+        "details": {
+          "src": "assets/videos/transitions.mp4",
+          "title": "Přechody fotografií",
+          "paused": false,
+          "focus": "closeVideoLightbox"
+        }
+      },
+      {
+        "name": "Next and previous switch clips and autoplay",
+        "pass": true,
+        "details": {
+          "firstSrc": "assets/videos/transitions.mp4",
+          "nextSrc": "assets/videos/gallery-detail.mp4",
+          "nextTitle": "Z galerie do detailu",
+          "nextStarted": true,
+          "nextPaused": false,
+          "prevStarted": true,
+          "prevSrc": "assets/videos/transitions.mp4",
+          "prevPaused": false
+        }
+      },
+      {
+        "name": "English switch preserves shared player and current position",
+        "pass": true,
+        "details": {
+          "lang": "en",
+          "same": true,
+          "timeBefore": 0.2627,
+          "timeAfter": 0.2627,
+          "title": "Photo transitions",
+          "expected": "Photo transitions",
+          "description": "Crossfade, fade with zoom and slide between landscape and portrait photos.",
+          "expectedDescription": "Crossfade, fade with zoom and slide between landscape and portrait photos."
+        }
+      },
+      {
+        "name": "Every manifest clip decodes and plays through previous/next navigation",
+        "pass": true,
+        "details": [
+          {
+            "index": 1,
+            "count": 5,
+            "started": true,
+            "src": "assets/videos/launch.mp4",
+            "expected": "assets/videos/launch.mp4",
+            "width": 1280,
+            "height": 720,
+            "time": 0.4613,
+            "title": "Illustrative app launch"
+          },
+          {
+            "index": 2,
+            "count": 5,
+            "started": true,
+            "src": "assets/videos/transitions.mp4",
+            "expected": "assets/videos/transitions.mp4",
+            "width": 1280,
+            "height": 720,
+            "time": 0.4543,
+            "title": "Photo transitions"
+          },
+          {
+            "index": 3,
+            "count": 5,
+            "started": true,
+            "src": "assets/videos/gallery-detail.mp4",
+            "expected": "assets/videos/gallery-detail.mp4",
+            "width": 1280,
+            "height": 720,
+            "time": 0.4672,
+            "title": "From gallery to detail"
+          },
+          {
+            "index": 4,
+            "count": 5,
+            "started": true,
+            "src": "assets/videos/controls.mp4",
+            "expected": "assets/videos/controls.mp4",
+            "width": 1280,
+            "height": 720,
+            "time": 0.4537,
+            "title": "Favourites and playback"
+          },
+          {
+            "index": 5,
+            "count": 5,
+            "started": true,
+            "src": "assets/videos/folder-sidebar.mp4",
+            "expected": "assets/videos/folder-sidebar.mp4",
+            "width": 1280,
+            "height": 720,
+            "time": 0.4643,
+            "title": "Folder sidebar"
+          }
+        ]
+      },
+      {
+        "name": "Video dialog renders with dark theme",
+        "pass": true,
+        "details": {
+          "dark": true,
+          "open": true
+        }
+      },
+      {
+        "name": "X closes, pauses and unloads player, restores poster focus",
+        "pass": true,
+        "details": {
+          "closed": true,
+          "paused": true,
+          "src": null,
+          "focus": true
+        }
+      },
+      {
+        "name": "Escape closes, unloads and returns focus",
+        "pass": true,
+        "details": {
+          "closed": true,
+          "paused": true,
+          "src": null,
+          "focus": true
+        }
+      },
+      {
+        "name": "Backdrop closes and unloads player with focus restoration",
+        "pass": true,
+        "details": {
+          "closed": true,
+          "paused": true,
+          "src": null,
+          "focus": true
+        }
+      },
+      {
+        "name": "Mobile video dialog stays inside 390px viewport with visible close control",
+        "pass": true,
+        "details": {
+          "width": 390,
+          "height": 844,
+          "left": 0.296875,
+          "right": 374.6875,
+          "top": 21.09375,
+          "bottom": 822.890625,
+          "closeLeft": 323.625,
+          "closeRight": 363,
+          "open": true
+        }
+      },
+      {
+        "name": "Video page renders in light theme",
+        "pass": true,
+        "details": {
+          "dark": false,
+          "background": "rgb(244, 242, 235)"
+        }
+      },
+      {
+        "name": "Video page renders in dark theme",
+        "pass": true,
+        "details": {
+          "dark": true,
+          "background": "rgb(16, 26, 25)"
+        }
+      },
+      {
+        "name": "Mobile 390px video cards have no horizontal overflow",
+        "pass": true,
+        "details": {
+          "width": 390,
+          "scroll": 375,
+          "cards": 5,
+          "columns": "335px"
+        }
+      },
+      {
+        "name": "Video manifest and poster load from file URL without eager video source",
+        "pass": true,
+        "details": {
+          "protocol": "file:",
+          "videos": 5,
+          "cards": 5,
+          "source": null,
+          "poster": "assets/videos/launch-poster.webp"
+        }
+      },
+      {
+        "name": "Mobile 390px: no horizontal overflow, navigation visible",
+        "pass": true,
+        "details": {
+          "width": 390,
+          "scroll": 375,
+          "nav": "flex",
+          "links": 4
+        }
+      },
+      {
+        "name": "Mobile 390px: feature preview tap",
+        "pass": true,
+        "details": {
+          "src": "assets/screenshots/favorites-grid-thumb.webp",
+          "selected": "true",
+          "scroll": 375,
+          "width": 390
+        }
+      },
+      {
+        "name": "Mobile 320px: no horizontal overflow, navigation visible",
+        "pass": true,
+        "details": {
+          "width": 320,
+          "scroll": 305,
+          "nav": "flex",
+          "links": 4
+        }
+      },
+      {
+        "name": "Mobile 320px: feature preview tap",
+        "pass": true,
+        "details": {
+          "src": "assets/screenshots/favorites-grid-thumb.webp",
+          "selected": "true",
+          "scroll": 305,
+          "width": 320
+        }
+      }
+    ]
+  },
+  "product_media": {
+    "existing_screenshots": "Retained with original dated provenance; only videos regenerated in this change.",
+    "contact_sheet": ".local/folder-sidebar-responsive-contact-sheet.png",
+    "capture_source": "e4a2a25",
+    "scenes": 5,
+    "frames": 1800,
+    "width": 1280,
+    "height": 720,
+    "fps": 60,
+    "seconds_per_scene": 6,
+    "renderer": "Dx12 / NVIDIA RTX 4090",
+    "verification": "All frames decoded, H.264 and faststart checked. Updated sidebar contact sheet reviewed.",
+    "method": "Fixed-clock offscreen production UI, illustrative launch icon/click; not measured animation frame pacing or startup.",
+    "videos": [
+      {
+        "id": "launch",
+        "sha256": "2e85500a6ecd35587431a42da509a2a40a21dd2e90bbc8f2649a815df0bc00ad",
+        "bytes": 1156730,
+        "provenance": {
+          "gitHeadAtCapture": "e4a2a2525563d2df4e5a1c7ddc34c4e566edd336",
+          "rustSourceSha256AtCapture": "a7c0ae7224dadee34c0a8f690b7047c63ac1d816f54065096edb28541f299b73",
+          "capturedAtUtc": "2026-11-16T15:58:19.070433+00:00"
+        }
+      },
+      {
+        "id": "transitions",
+        "sha256": "eddc52567957ed04f1a5bb28b58adfc76be56011be08ccd799c1af3c745704d3",
+        "bytes": 2635103,
+        "provenance": {
+          "gitHeadAtCapture": "e4a2a2525563d2df4e5a1c7ddc34c4e566edd336",
+          "rustSourceSha256AtCapture": "a7c0ae7224dadee34c0a8f690b7047c63ac1d816f54065096edb28541f299b73",
+          "capturedAtUtc": "2026-11-16T15:58:19.070433+00:00"
+        }
+      },
+      {
+        "id": "gallery-detail",
+        "sha256": "4802a75fa20b962b7504d7b26922b74a4989d18bc8bc5187cfdefd31f3c676ff",
+        "bytes": 1775799,
+        "provenance": {
+          "gitHeadAtCapture": "e4a2a2525563d2df4e5a1c7ddc34c4e566edd336",
+          "rustSourceSha256AtCapture": "a7c0ae7224dadee34c0a8f690b7047c63ac1d816f54065096edb28541f299b73",
+          "capturedAtUtc": "2026-11-16T15:58:19.070433+00:00"
+        }
+      },
+      {
+        "id": "controls",
+        "sha256": "d0fae7ebfa9647d5159a7993ea4d6f03861ac69de4a9a78eb423929be119e68d",
+        "bytes": 646425,
+        "provenance": {
+          "gitHeadAtCapture": "e4a2a2525563d2df4e5a1c7ddc34c4e566edd336",
+          "rustSourceSha256AtCapture": "a7c0ae7224dadee34c0a8f690b7047c63ac1d816f54065096edb28541f299b73",
+          "capturedAtUtc": "2026-11-16T15:58:19.070433+00:00"
+        }
+      },
+      {
+        "id": "folder-sidebar",
+        "sha256": "47b46da268f9de6cc14dd8c4c35f1c5d08ae3069d6d75df6cde00ccfb2f8673d",
+        "bytes": 1081315,
+        "provenance": {
+          "gitHeadAtCapture": "e4a2a2525563d2df4e5a1c7ddc34c4e566edd336",
+          "rustSourceSha256AtCapture": "a7c0ae7224dadee34c0a8f690b7047c63ac1d816f54065096edb28541f299b73",
+          "capturedAtUtc": "2026-11-16T15:58:19.070433+00:00"
+        }
+      }
+    ]
+  },
+  "performance": {
+    "status": "unmeasured",
+    "baseline": ".local/performance-reference/2026-11-16-gallery-responsive",
+    "note": "Original installed executable/dependencies preserved before changes. No quiet matched paired startup/frame-pacing measurement."
+  }
+}
