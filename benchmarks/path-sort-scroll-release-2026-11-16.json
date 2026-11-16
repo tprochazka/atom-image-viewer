@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-16T01:13:18.443727+00:00",
+  "status": "deployed",
+  "sha256": "6425e03b874f1a073ed905b3dc33f2d39bab2c75f5b3bf2fe616acc9a90e9dc3",
+  "exe_bytes": 18189824,
+  "deployment": {
+    "build_package_installed_match": true,
+    "start_menu_verified": true,
+    "icon_groups": 2,
+    "source_metadata": {
+      "version": "0.1.0",
+      "commit": "a5c3f34ffbc8d6490bb2ffc896f4f497b56643e6",
+      "source_sha256": "6425e03b874f1a073ed905b3dc33f2d39bab2c75f5b3bf2fe616acc9a90e9dc3",
+      "app_id": "ATomSoft.ATomImageViewer",
+      "prog_id": "ATomSoft.ATomImageViewer.Image",
+      "executable_name": "ATomImageViewer.exe",
+      "performance_status": "unmeasured"
+    },
+    "settings": "Preserved; normal close only for exact viewer executable if running; no force termination."
+  },
+  "changes": [
+    "Path sort groups parent directory components, then filenames using natural numeric ordering and deterministic ties. Shared in-memory key and SQLite scalar/collation; existing catalog order codes preserved.",
+    "Manual gallery scrolling no longer triggers passive focus reveal. If the old candidate is offscreen, keyboard navigation resumes from the current visible viewport near the pointer (otherwise center); wheel itself does not change the candidate or detail.",
+    "Short filmstrips are centered as a group; overflowing strips retain scrolling.",
+    "Confirmed last-to-first and first-to-last steps show repeat feedback after target pixels are accepted. Ordinary steps and singleton lists do not. Weighted mixed presentations intentionally have no whole-collection completion claim.",
+    "Delete, crop, copy and open-with keep stable visual availability during routine loading. Actions retain target/readiness checks; clicks that cannot safely proceed show a short wait notice rather than touching old media. Clear/lock removes transient state.",
+    "Independent persisted folder_repeat and slideshow_repeat settings default true for compatibility. Finite folder/favorites/index navigation clamps and disables only true boundary arrows; attempts show a boundary notice and stop automatic playback at the end.",
+    "Finite weighted presentations consume remaining entries behind each saved cursor; exhausted sources leave scheduling. Live playback, worker snapshots, strip preview and virtual grid share the policy. Reopening a completed session retains its endpoint and cursors."
+  ],
+  "automated_pipeline": {
+    "status": "pass",
+    "runner": "Luna medium",
+    "rust_passed": 472,
+    "rust_ignored": 27,
+    "python_passed": 27,
+    "checks": [
+      "rustfmt",
+      "strict Clippy",
+      "Rust all targets",
+      "offline PowerShell/Python tools"
+    ]
+  },
+  "regression_checks": {
+    "wheel_before": "600-item actual egui wheel scenario returned scroll offset to zero before the fix.",
+    "wheel_after": "The same scenario holds the viewport during idle and keyboard navigation resumes in the visible region.",
+    "strip": "Actual egui geometry checks centered 1 and 3 thumbnails at 800px; 20 items retain the scrollable left edge.",
+    "path": "Natural order, reverse order, invalid Unicode distinction, reopen, read-only preview, rescan and delete/undo tested.",
+    "wrap": "Controlled Viewer library/media channel test verifies no feedback on an ordinary step, no premature feedback before decoded pixels, feedback after accepted target and cleanup on lock.",
+    "action_target": "Loading navigation test calls rename, move, copy and favorite while the old photo remains present; no action targets the previous photo.",
+    "finite_presentation": "Unequal 2+4 photo sources at 90/10 weights: preview, grid and actual sequence match, six total entries, endpoint does not wrap, saved cursors survive reopen, backwards history and re-enabled repetition work."
+  },
+  "runtime_limits": [
+    "No native GUI or physical keyboard/mouse observation performed.",
+    "No quiet paired startup or frame-pacing benchmark performed.",
+    "Infinite weighted playback has no global seen-all round marker; finite mode ends when active source cursors are exhausted."
+  ],
+  "visual_checks": {
+    "runner": "Luna medium",
+    "short_strip_synthetic_captures": 6,
+    "product_scenes": 9,
+    "method": "Offscreen GPU renders; short-strip centering asserted and selected outputs visually inspected. Product captures refreshed against committed runtime source."
+  },
+  "performance": {
+    "status": "unmeasured",
+    "baseline": ".local/performance-reference/2026-11-16-path-sort",
+    "note": "Original installed executable and dependencies frozen before editing; functional tests are not performance measurements."
+  },
+  "previous_release": "grid-focus-hover-release-2026-11-16.json"
+}
