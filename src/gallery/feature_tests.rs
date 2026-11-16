@@ -277,8 +277,20 @@ fn folder_header_wraps_without_overlapping_controls_or_grid() {
                         width - GRID_PADDING,
                         Some(std::path::Path::new(r"C:\long readable folder\subfolder")),
                     );
+                    let search_key = if ctx
+                        .data(|d| {
+                            d.get_temp::<egui::Rect>(egui::Id::unique(
+                                "gallery-search-icon-test-rect",
+                            ))
+                        })
+                        .is_some()
+                    {
+                        "gallery-search-icon-test-rect"
+                    } else {
+                        "gallery-search-test-rect"
+                    };
                     let mut keys = vec![
-                        "gallery-search-test-rect",
+                        search_key,
                         "gallery-sort-test-rect",
                         "gallery-count-test-rect",
                     ];

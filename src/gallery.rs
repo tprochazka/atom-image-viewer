@@ -1561,7 +1561,12 @@ impl State {
     pub fn take_sort_change(&mut self) -> Option<(crate::library::Sort, bool)> {
         self.sort_change.take()
     }
-    fn filename_search_input(&mut self, ui: &mut egui::Ui, width: f32) {
+    fn filename_search_input(
+        &mut self,
+        ui: &mut egui::Ui,
+        width: f32,
+        register: bool,
+    ) -> egui::Response {
         let height = ui
             .spacing()
             .interact_size
@@ -1576,7 +1581,9 @@ impl State {
                 .align(egui::Align2::LEFT_CENTER)
                 .margin(egui::vec2(27.0, 5.0)),
         );
-        self.register_header_control(&response, header_navigation::Kind::Text);
+        if register {
+            self.register_header_control(&response, header_navigation::Kind::Text);
+        }
         let color = ui.visuals().weak_text_color();
         let center = egui::pos2(response.rect.left() + 12.0, response.rect.center().y - 1.0);
         ui.painter()
@@ -1593,7 +1600,13 @@ impl State {
             let clear = ui
                 .put(rect, egui::Button::new("×").frame(false))
                 .on_hover_text("Vymazat hledání");
-            self.register_header_control(&clear, header_navigation::Kind::Button);
+            #[cfg(test)]
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(egui::Id::unique("gallery-search-clear-test-id"), clear.id)
+            });
+            if register {
+                self.register_header_control(&clear, header_navigation::Kind::Button);
+            }
             if clear.clicked() {
                 self.search_query.clear();
                 response.request_focus();
@@ -1603,6 +1616,7 @@ impl State {
         ui.ctx().data_mut(|d| {
             d.insert_temp(egui::Id::unique("gallery-search-test-rect"), response.rect)
         });
+        response
     }
     fn header_controls(
         &mut self,
@@ -1610,6 +1624,7 @@ impl State {
         count_slot: f32,
         overflow: bool,
         migrate_focus: bool,
+        sort_width: f32,
     ) {
         let row_height =
             (ui.text_style_height(&egui::TextStyle::Body) + 12.0).max(GRID_HEADER_HEIGHT.max(32.0));
@@ -1627,7 +1642,7 @@ impl State {
         };
         let mut controls = vec![("count", count_slot)];
         if self.context == Context::Folder {
-            controls.push(("sort", 204.0 * scale));
+            controls.push(("sort", sort_width));
             if !overflow {
                 controls.push(("recursive", label_width("Včetně podsložek")));
             }
@@ -1640,13 +1655,9 @@ impl State {
         let left = ui.max_rect().left();
         let right = ui.max_rect().right();
         let mut edge = right;
-        let mut top = ui.cursor().top();
+        let top = ui.cursor().top();
         for (control, desired_width) in controls {
-            let width = desired_width.min(right - left).max(1.0);
-            if edge < right && edge - width < left {
-                edge = right;
-                top += row_height + ui.spacing().item_spacing.y;
-            }
+            let width = desired_width.min((edge - left).max(0.0)).max(0.0);
             let rect = egui::Rect::from_min_size(
                 egui::pos2(edge - width, top),
                 egui::vec2(width, row_height),
@@ -1657,6 +1668,7 @@ impl State {
                     .max_rect(rect)
                     .layout(egui::Layout::left_to_right(egui::Align::Center)),
                 |ui| {
+                    ui.set_clip_rect(ui.clip_rect().intersect(rect));
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                     match control {
                         "count" => {
@@ -1693,7 +1705,7 @@ impl State {
                                         "Řazení: {}",
                                         self.sort_options.0.label()
                                     ))
-                                    .width((width - 38.0 * scale).max(20.0))
+                                    .width((width - 38.0 * scale).max(1.0))
                                     .wrap_mode(egui::TextWrapMode::Truncate),
                                 |ui, menu| {
                                     for sort in crate::library::Sort::ALL {
@@ -1832,12 +1844,8 @@ impl State {
             );
             #[cfg(test)]
             if control == "sort" {
-                ui.ctx().data_mut(|d| {
-                    d.insert_temp(
-                        egui::Id::unique("gallery-sort-test-rect"),
-                        response.response.rect,
-                    )
-                });
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(egui::Id::unique("gallery-sort-test-rect"), rect));
             }
             edge = rect.left() - ui.spacing().item_spacing.x;
             let _ = response;
@@ -1854,69 +1862,80 @@ impl State {
         folder: Option<&std::path::Path>,
     ) {
         self.header_navigation.begin();
-        let gutter = ui.spacing().scroll.allocated_width();
-        let left = ui.max_rect().left() + GRID_PADDING + gutter;
+        let left = ui.max_rect().left() + GRID_PADDING + ui.spacing().scroll.allocated_width();
         let width = (cards_right - left).max(1.0);
-        let count_slot = ui
-            .painter()
-            .layout_no_wrap(
-                file_count(100_000_000),
-                egui::TextStyle::Body.resolve(ui.style()),
-                ui.visuals().text_color(),
-            )
-            .size()
-            .x;
-        let label_width = |text: &str| {
+        let top = ui.cursor().top();
+        let height =
+            (ui.text_style_height(&egui::TextStyle::Body) + 12.0).max(GRID_HEADER_HEIGHT.max(32.0));
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let scale = font.size / 14.0;
+        let text_width = |text: &str| {
             ui.painter()
-                .layout_no_wrap(
-                    text.into(),
-                    egui::TextStyle::Body.resolve(ui.style()),
-                    ui.visuals().text_color(),
-                )
+                .layout_no_wrap(text.to_owned(), font.clone(), ui.visuals().text_color())
                 .size()
                 .x
-                + 38.0
         };
-        let full_controls = count_slot
-            + label_width("Zobrazovat názvy")
-            + if self.context == Context::Folder {
-                label_width("Včetně podsložek")
-                    + 204.0 * (egui::TextStyle::Body.resolve(ui.style()).size / 14.0)
-            } else {
-                0.0
-            }
-            + 4.0 * ui.spacing().item_spacing.x;
-        let scale = egui::TextStyle::Body.resolve(ui.style()).size / 14.0;
-        let search_desired = (220.0 * scale).max(
-            ui.painter()
-                .layout_no_wrap(
-                    "Hledat podle názvu".into(),
-                    egui::TextStyle::Body.resolve(ui.style()),
-                    ui.visuals().text_color(),
-                )
-                .size()
-                .x
-                + 54.0,
-        );
         let path = folder
             .map(crate::path_display::display_path)
             .unwrap_or_default();
-        let path_desired = ui
-            .painter()
-            .layout_no_wrap(
-                path.clone(),
-                egui::TextStyle::Body.resolve(ui.style()),
-                ui.visuals().weak_text_color(),
-            )
-            .size()
-            .x
-            + 2.0;
-        let minimum_leading = if self.context == Context::Folder {
-            search_desired + path_desired + ui.spacing().item_spacing.x + 12.0
+        let path_width = text_width(&path) + 2.0;
+        let count_actual =
+            text_width(&file_count(self.page.as_ref().map_or(0, |page| page.total))) + 12.0;
+        let mut count = (text_width(&file_count(100_000_000)) + 12.0).max(count_actual);
+        let count_min = text_width("…") + 2.0;
+        let search_desired = (220.0 * scale).max(text_width("Hledat podle názvu") + 54.0);
+        let search_icon = 32.0;
+        let gap = ui.spacing().item_spacing.x;
+        let is_folder = self.context == Context::Folder;
+        let sort_full = if is_folder { 204.0 * scale } else { 0.0 };
+        let names = text_width("Zobrazovat názvy") + 38.0;
+        let recursive = if is_folder {
+            text_width("Včetně podsložek") + 38.0
         } else {
             0.0
         };
-        let overflow = width < full_controls + minimum_leading;
+        let leading = if is_folder {
+            path_width + search_desired + gap * 2.0
+        } else {
+            0.0
+        };
+        let inline_options = names + recursive + if is_folder { gap } else { 0.0 };
+        let overflow = width < leading + count + sort_full + inline_options + gap * 2.0;
+        let options_width = if overflow { 40.0 } else { inline_options };
+        let mut controls_width =
+            count + sort_full + options_width + if is_folder { gap * 2.0 } else { gap };
+        if is_folder && width < leading + controls_width {
+            count = count_actual;
+            controls_width = count + sort_full + options_width + gap * 2.0;
+        }
+        let compact_search = is_folder && width < leading + controls_width;
+        let search_width = if is_folder {
+            if compact_search {
+                search_icon
+            } else {
+                search_desired
+            }
+        } else {
+            0.0
+        };
+        // Even tiny viewports retain one row; compress count and sort before clipping the path.
+        let fixed = if is_folder {
+            search_width + gap * 2.0
+        } else {
+            0.0
+        };
+        let budget = (width - fixed).max(0.0);
+        let mut sort_width = sort_full;
+        if controls_width > budget {
+            let excess = controls_width - budget;
+            let count_cut = excess.min((count - count_min).max(0.0));
+            count -= count_cut;
+            let remaining = excess - count_cut;
+            sort_width = (sort_width - remaining).max(0.0);
+            controls_width =
+                (count + sort_width + options_width + if is_folder { gap * 2.0 } else { gap })
+                    .min(budget);
+        }
         let focused = ui.ctx().memory(|m| m.focused());
         let migrate_focus = !egui::Popup::is_any_open(ui.ctx())
             && ui.ctx().data(|d| {
@@ -1933,133 +1952,153 @@ impl State {
             });
         ui.ctx()
             .data_mut(|d| d.insert_temp(egui::Id::unique("gallery-header-overflow"), overflow));
-        let controls = if overflow {
-            count_slot
-                + 40.0
-                + if self.context == Context::Folder {
-                    204.0 * (egui::TextStyle::Body.resolve(ui.style()).size / 14.0)
-                } else {
-                    0.0
-                }
-                + 3.0 * ui.spacing().item_spacing.x
-        } else {
-            full_controls
-        };
-        let inline = width >= controls + minimum_leading;
-        let row_height =
-            (ui.text_style_height(&egui::TextStyle::Body) + 12.0).max(GRID_HEADER_HEIGHT.max(32.0));
-        let response = ui.scope_builder(
-            egui::UiBuilder::new()
-                .max_rect(egui::Rect::from_min_size(
-                    egui::pos2(left, ui.cursor().top()),
-                    egui::vec2(width, row_height),
-                ))
-                .layout(egui::Layout::top_down(egui::Align::Min)),
-            |ui| {
-                ui.set_max_width(width);
-                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                let path_own_row = self.context == Context::Folder
-                    && path_desired + search_desired + ui.spacing().item_spacing.x > width;
-                if path_own_row {
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(width, row_height),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            #[cfg(test)]
-                            ui.ctx().data_mut(|d| {
-                                d.insert_temp(
-                                    egui::Id::unique("gallery-path-test-rect"),
-                                    ui.max_rect(),
-                                )
+        let popup_id = egui::Id::unique("gallery-search-popup");
+        let query_id = egui::Id::unique("gallery-filename-query");
+        let old_compact = ui
+            .ctx()
+            .data(|d| d.get_temp::<bool>(egui::Id::unique("gallery-search-compact")))
+            .unwrap_or(compact_search);
+        let popup_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+        let move_to_inline = old_compact && !compact_search && popup_open;
+        let move_to_popup = !old_compact && compact_search && focused == Some(query_id);
+        if move_to_inline {
+            egui::Popup::close_id(ui.ctx(), popup_id);
+        }
+        if move_to_popup {
+            egui::Popup::open_id(ui.ctx(), popup_id);
+        }
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(egui::Id::unique("gallery-search-compact"), compact_search)
+        });
+        let controls_left = (left + width - controls_width).max(left);
+        let leading_right = (controls_left - if is_folder { gap } else { 0.0 }).max(left);
+        if is_folder {
+            let search_left = (leading_right - search_width).max(left);
+            let path_right = (search_left - gap).max(left);
+            let path_rect = egui::Rect::from_min_max(
+                egui::pos2(left, top),
+                egui::pos2(path_right, top + height),
+            );
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(path_rect)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                |ui| {
+                    ui.set_clip_rect(ui.clip_rect().intersect(path_rect));
+                    ui.set_max_width(path_rect.width());
+                    #[cfg(test)]
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(egui::Id::unique("gallery-path-test-rect"), path_rect)
+                    });
+                    let label = ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(&path).color(ui.visuals().weak_text_color()),
+                        )
+                        .truncate()
+                        .selectable(false),
+                    );
+                    label.on_hover_text(path.clone());
+                },
+            );
+            let search_rect = egui::Rect::from_min_size(
+                egui::pos2(search_left, top),
+                egui::vec2(search_width, height),
+            );
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .scope_id(egui::Id::unique("gallery-search-scope"))
+                    .max_rect(search_rect)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                |ui| {
+                    if compact_search {
+                        let mut button = egui::Button::new("");
+                        if !self.search_query.is_empty() {
+                            button = button.fill(crate::theme::accent(ui.ctx()));
+                        }
+                        let response = ui.add_sized(egui::vec2(search_width, height), button);
+                        let rect = response.rect;
+                        response.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::Role::Button,
+                                ui.is_enabled(),
+                                "Hledat podle názvu",
+                            )
+                        });
+                        let color = if self.search_query.is_empty() {
+                            ui.visuals().text_color()
+                        } else {
+                            crate::theme::on_accent(ui.ctx())
+                        };
+                        let center = rect.center() - egui::vec2(2.0, 2.0);
+                        ui.painter()
+                            .circle_stroke(center, 5.0, egui::Stroke::new(1.6, color));
+                        ui.painter().line_segment(
+                            [center + egui::vec2(3.5, 3.5), center + egui::vec2(8.0, 8.0)],
+                            egui::Stroke::new(1.6, color),
+                        );
+                        self.register_header_control(&response, header_navigation::Kind::Button);
+                        #[cfg(test)]
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(egui::Id::unique("gallery-search-icon-test-rect"), rect);
+                            d.insert_temp(
+                                egui::Id::unique("gallery-search-icon-test-id"),
+                                response.id,
+                            );
+                        });
+                        let response = response.on_hover_text(if self.search_query.is_empty() {
+                            "Hledat podle názvu".to_owned()
+                        } else {
+                            format!("Hledání: {}", self.search_query)
+                        });
+                        let clicked = response.clicked() || move_to_popup;
+                        let escape = egui::Popup::is_id_open(ui.ctx(), popup_id)
+                            && ui.input(|input| input.key_pressed(egui::Key::Escape));
+                        egui::Popup::menu(&response)
+                            .id(popup_id)
+                            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                            .show(|ui| {
+                                let input = self.filename_search_input(ui, search_desired, false);
+                                if clicked {
+                                    input.request_focus();
+                                    ui.ctx()
+                                        .memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+                                }
                             });
-                            let label = ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(&path)
-                                        .color(ui.visuals().weak_text_color()),
-                                )
-                                .truncate()
-                                .selectable(false),
-                            );
-                            label.on_hover_text(path.clone());
-                        },
-                    );
-                    let search_and_controls = width >= search_desired + controls + 12.0;
-                    ui.horizontal(|ui| {
-                        self.filename_search_input(ui, search_desired.min(width));
-                        if search_and_controls {
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| self.header_controls(ui, count_slot, overflow, migrate_focus),
-                            );
+                        if escape {
+                            egui::Popup::close_id(ui.ctx(), popup_id);
+                            response.request_focus();
+                            ui.ctx()
+                                .memory_mut(|m| m.move_focus(egui::FocusDirection::None));
                         }
-                    });
-                    if !search_and_controls {
-                        ui.with_layout(
-                            egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
-                            |ui| self.header_controls(ui, count_slot, overflow, migrate_focus),
-                        );
-                    }
-                } else if self.context == Context::Folder {
-                    let top_width = if inline {
-                        (width - controls - 12.0).max(1.0)
                     } else {
-                        width
-                    };
-                    ui.horizontal(|ui| {
-                        let search_width = search_desired.min(
-                            (top_width - ui.spacing().item_spacing.x - path_desired).max(40.0),
-                        );
-                        let path_width =
-                            (top_width - search_width - ui.spacing().item_spacing.x).max(1.0);
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(path_width, row_height),
-                            egui::Layout::left_to_right(egui::Align::Center),
-                            |ui| {
-                                #[cfg(test)]
-                                ui.ctx().data_mut(|d| {
-                                    d.insert_temp(
-                                        egui::Id::unique("gallery-path-test-rect"),
-                                        ui.max_rect(),
-                                    )
-                                });
-                                ui.set_min_width(path_width);
-                                ui.set_max_width(path_width);
-                                let label = ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(&path)
-                                            .color(ui.visuals().weak_text_color()),
-                                    )
-                                    .truncate()
-                                    .selectable(false),
-                                );
-                                label.on_hover_text(path.clone());
-                            },
-                        );
-                        self.filename_search_input(ui, search_width);
-                        if inline {
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| self.header_controls(ui, count_slot, overflow, migrate_focus),
-                            );
+                        let input = self.filename_search_input(ui, search_width, true);
+                        if move_to_inline {
+                            input.request_focus();
+                            ui.ctx()
+                                .memory_mut(|m| m.move_focus(egui::FocusDirection::None));
                         }
-                    });
-                }
-                if !path_own_row && (!inline || self.context != Context::Folder) {
-                    ui.with_layout(
-                        egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
-                        |ui| self.header_controls(ui, count_slot, overflow, migrate_focus),
-                    );
-                }
+                    }
+                },
+            );
+        }
+        let controls_rect = egui::Rect::from_min_max(
+            egui::pos2(controls_left, top),
+            egui::pos2(left + width, top + height),
+        );
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(controls_rect)
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+            |ui| {
+                self.header_controls(ui, count, overflow, migrate_focus, sort_width);
             },
         );
+        let header_rect =
+            egui::Rect::from_min_size(egui::pos2(left, top), egui::vec2(width, height));
+        ui.advance_cursor_after_rect(header_rect);
         #[cfg(test)]
-        ui.ctx().data_mut(|d| {
-            d.insert_temp(
-                egui::Id::unique("gallery-header-test-rect"),
-                response.response.rect,
-            )
-        });
-        let _ = response;
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::unique("gallery-header-test-rect"), header_rect));
     }
     fn reset_search_page(&mut self) {
         self.generation = self.generation.wrapping_add(1);
@@ -6068,85 +6107,153 @@ mod tests {
                 );
             }
             if width == 950.0 {
-                let (search, path) = ctx.data(|d| {
-                    (
-                        d.get_temp::<egui::Rect>(egui::Id::unique("gallery-search-test-rect"))
-                            .unwrap(),
-                        d.get_temp::<egui::Rect>(egui::Id::unique("gallery-path-test-rect"))
-                            .unwrap(),
-                    )
+                let path = ctx.data(|d| {
+                    d.get_temp::<egui::Rect>(egui::Id::unique("gallery-path-test-rect"))
+                        .unwrap()
                 });
-                let scale = egui::TextStyle::Body.resolve(&ctx.global_style()).size / 14.0;
                 assert!(
-                    measured_path > 200.0 * scale
-                        && search.width() >= 219.0 * scale
-                        && path.width() >= measured_path,
-                    "scale {scale}, measured {measured_path}, search {search:?}, path {path:?}"
+                    path.width() >= measured_path,
+                    "path should remain visible: {path:?}, measured {measured_path}"
                 );
             }
         }
     }
 
     #[test]
-    fn long_folder_path_uses_its_own_row_if_it_fits_without_search() {
+    fn long_folder_path_and_search_stay_on_one_row() {
+        for width in [200.0, 320.0, 650.0, 917.0, 950.0] {
+            for font_size in [14.0, 24.0] {
+                let ctx = egui::Context::default();
+                ctx.global_style_mut(|s| {
+                    s.text_styles
+                        .insert(egui::TextStyle::Body, egui::FontId::proportional(font_size));
+                });
+                let mut state = State {
+                    context: Context::Folder,
+                    ..Default::default()
+                };
+                let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 300.0));
+                let mut expected_row = 0.0;
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(bounds),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        expected_row = (ui.text_style_height(&egui::TextStyle::Body) + 12.0)
+                            .max(GRID_HEADER_HEIGHT.max(32.0));
+                        state.grid_header(
+                            ui,
+                            width,
+                            Some(std::path::Path::new(
+                                r"C:\Photos\Holiday travel 2025\Landscape collection",
+                            )),
+                        );
+                    },
+                );
+                output.textures_delta.clear();
+                let (path, search, sort, header) = ctx.data(|d| {
+                    (
+                        d.get_temp::<egui::Rect>(egui::Id::unique("gallery-path-test-rect"))
+                            .unwrap(),
+                        d.get_temp::<egui::Rect>(egui::Id::unique("gallery-search-test-rect"))
+                            .or_else(|| {
+                                d.get_temp::<egui::Rect>(egui::Id::unique(
+                                    "gallery-search-icon-test-rect",
+                                ))
+                            })
+                            .unwrap(),
+                        d.get_temp::<egui::Rect>(egui::Id::unique("gallery-sort-test-rect"))
+                            .unwrap(),
+                        d.get_temp::<egui::Rect>(egui::Id::unique("gallery-header-test-rect"))
+                            .unwrap(),
+                    )
+                });
+                assert!((header.height() - expected_row).abs() < 0.1);
+                for rect in [path, search, sort] {
+                    assert!(
+                        (rect.center().y - header.center().y).abs() < 0.1,
+                        "{width}/{font_size}: {rect:?}, header {header:?}"
+                    );
+                    assert!(rect.left() >= -0.1 && rect.right() <= width + 0.1);
+                }
+                assert!(!path.shrink(0.1).intersects(search.shrink(0.1)));
+                assert!(path.right() <= width + 0.1 && search.right() <= width + 0.1);
+            }
+        }
+    }
+
+    #[test]
+    fn compact_search_popup_accepts_input_clears_and_returns_focus_on_escape() {
         let ctx = egui::Context::default();
-        let folder = std::path::Path::new(r"C:\Photos\Holiday travel 2025\Landscape collection");
-        let text = crate::path_display::display_path(folder);
-        let mut measured = 0.0;
-        let mut output = ctx.run_ui(Default::default(), |ui| {
-            measured = ui
-                .painter()
-                .layout_no_wrap(
-                    text.clone(),
-                    egui::TextStyle::Body.resolve(ui.style()),
-                    ui.visuals().weak_text_color(),
-                )
-                .size()
-                .x;
-        });
-        output.textures_delta.clear();
-        for width in [measured + 90.0, measured - 50.0] {
-            let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 400.0));
-            let mut state = State {
-                context: Context::Folder,
-                ..Default::default()
-            };
+        let mut state = State {
+            context: Context::Folder,
+            ..Default::default()
+        };
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320.0, 300.0));
+        let frame = |state: &mut State, events: Vec<egui::Event>| {
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(bounds),
+                    events,
                     ..Default::default()
                 },
                 |ui| {
-                    state.grid_header(ui, width, Some(folder));
+                    state.grid_header(
+                        ui,
+                        320.0,
+                        Some(std::path::Path::new(
+                            "a very long folder name that cannot fit beside controls",
+                        )),
+                    );
                 },
             );
             output.textures_delta.clear();
-            let (path, search) = ctx.data(|d| {
-                (
-                    d.get_temp::<egui::Rect>(egui::Id::unique("gallery-path-test-rect"))
-                        .unwrap(),
-                    d.get_temp::<egui::Rect>(egui::Id::unique("gallery-search-test-rect"))
-                        .unwrap(),
-                )
-            });
-            if width > measured {
-                assert!(
-                    path.width() >= measured,
-                    "path clipped: {path:?}, width {measured}"
-                );
-            } else {
-                assert!(
-                    path.width() > width - 40.0,
-                    "path should use the available row: {path:?}, width {width}"
-                );
-            }
-            assert!(search.width() > 100.0, "search was squeezed: {search:?}");
-            assert!(
-                search.top() >= path.bottom(),
-                "search should be below path: {path:?} {search:?}"
-            );
-            assert!(path.right() <= width + 0.1 && search.right() <= width + 0.1);
-        }
+        };
+        let key = |key| {
+            [true, false]
+                .into_iter()
+                .map(|pressed| egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                })
+                .collect()
+        };
+        frame(&mut state, vec![]);
+        let icon = ctx.data(|d| {
+            d.get_temp::<egui::Id>(egui::Id::unique("gallery-search-icon-test-id"))
+                .unwrap()
+        });
+        ctx.memory_mut(|m| m.request_focus(icon));
+        frame(&mut state, key(egui::Key::Enter));
+        frame(&mut state, vec![]);
+        assert!(egui::Popup::is_id_open(
+            &ctx,
+            egui::Id::unique("gallery-search-popup")
+        ));
+        assert_eq!(
+            ctx.memory(|m| m.focused()),
+            Some(egui::Id::unique("gallery-filename-query"))
+        );
+        frame(&mut state, vec![egui::Event::Text("photo".into())]);
+        assert_eq!(state.search_query, "photo");
+        frame(&mut state, vec![]);
+        let clear = ctx.data(|d| {
+            d.get_temp::<egui::Id>(egui::Id::unique("gallery-search-clear-test-id"))
+                .unwrap()
+        });
+        ctx.memory_mut(|m| m.request_focus(clear));
+        frame(&mut state, key(egui::Key::Space));
+        assert!(state.search_query.is_empty());
+        frame(&mut state, key(egui::Key::Escape));
+        assert!(!egui::Popup::is_id_open(
+            &ctx,
+            egui::Id::unique("gallery-search-popup")
+        ));
+        assert_eq!(ctx.memory(|m| m.focused()), Some(icon));
     }
 
     #[test]
