@@ -203,6 +203,8 @@ mod tests {
             original: [size[0] as u32 * 100, size[1] as u32 * 100],
             source_original: [size[0] as u32 * 100, size[1] as u32 * 100],
             source_orientation: 1,
+            crop_supported: true,
+            rotate_supported: true,
             source_identity: crate::crop::SourceIdentity {
                 len: 1,
                 modified_ns: None,

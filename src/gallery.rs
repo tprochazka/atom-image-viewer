@@ -1,5 +1,6 @@
 //! Bounded asynchronous gallery access. Filesystem, privacy and SQLite stay off UI.
 use crate::{catalog::Catalog, privacy::PrivacySnapshot};
+mod group_layout;
 mod header_navigation;
 mod search;
 #[cfg(test)]
@@ -12,6 +13,7 @@ use std::{
 pub const PAGE_SIZE: u64 = 128;
 pub const MAX_PAGES: u64 = 8;
 pub const STRIP_HEIGHT: f32 = 120.0;
+const GROUP_HEADER_HEIGHT: f32 = 34.0;
 pub(crate) struct RevealSnapshot {
     pub shapes: Vec<egui::epaint::ClippedShape>,
     pub thumbnail: egui::TextureHandle,
@@ -174,6 +176,7 @@ pub struct Item {
     pub playback: Option<PlaybackPick>,
 }
 pub struct Page {
+    groups: Option<Arc<group_layout::GroupIndex>>,
     pub generation: u64,
     pub start: u64,
     pub total: u64,
@@ -182,6 +185,7 @@ pub struct Page {
     pub unavailable: usize,
 }
 pub struct Request {
+    group_root: Option<PathBuf>,
     pub revision: u64,
     pub generation: u64,
     pub start: u64,
@@ -202,6 +206,7 @@ enum Work {
 pub struct Worker {
     tx: mpsc::Sender<Work>,
     pub rx: mpsc::Receiver<Reply>,
+    cancel: Arc<std::sync::atomic::AtomicU64>,
 }
 fn allowed(policy: &RwLock<PrivacySnapshot>, path: &std::path::Path) -> bool {
     crate::privacy::allows_worker(policy, path)
@@ -223,6 +228,8 @@ enum OpenSource {
     },
 }
 struct OpenGallery {
+    groups: Option<Arc<group_layout::GroupIndex>>,
+    group_root: Option<PathBuf>,
     generation: u64,
     source: OpenSource,
     total: u64,
@@ -231,7 +238,11 @@ struct OpenGallery {
     unavailable: usize,
 }
 impl OpenGallery {
-    fn open(r: &Request, policy: &RwLock<PrivacySnapshot>) -> anyhow::Result<Self> {
+    fn open(
+        r: &Request,
+        policy: &RwLock<PrivacySnapshot>,
+        cancelled: &impl Fn() -> bool,
+    ) -> anyhow::Result<Self> {
         let mut total = 0;
         let mut current = None;
         let mut unavailable = 0;
@@ -302,7 +313,46 @@ impl OpenGallery {
                 OpenSource::Catalogs(catalogs)
             }
         };
+        let groups = if let Some(root) = &r.group_root {
+            let snapshot = policy
+                .read()
+                .map_err(|_| anyhow::anyhow!("Privacy policy unavailable"))?
+                .clone();
+            let permitted = |parent: &std::path::Path| {
+                snapshot.unlocked || snapshot.folders.is_empty() || snapshot.allows(parent)
+            };
+            let index = match &source {
+                OpenSource::Paths(paths, _) => Some(
+                    group_layout::GroupIndex::build(paths.iter(), root, permitted, cancelled)
+                        .ok_or_else(|| anyhow::anyhow!("Grouping cancelled"))?,
+                ),
+                OpenSource::FolderMatches { paths, positions } => Some(
+                    group_layout::GroupIndex::build(
+                        positions.iter().map(|i| &paths[*i]),
+                        root,
+                        permitted,
+                        cancelled,
+                    )
+                    .ok_or_else(|| anyhow::anyhow!("Grouping cancelled"))?,
+                ),
+                _ => None,
+            };
+            let current = policy
+                .read()
+                .map_err(|_| anyhow::anyhow!("Privacy policy unavailable"))?;
+            anyhow::ensure!(
+                current.epoch == snapshot.epoch
+                    && current.unlocked == snapshot.unlocked
+                    && current.folders == snapshot.folders,
+                "Privacy policy changed while grouping"
+            );
+            index.filter(|index| !index.groups.is_empty()).map(Arc::new)
+        } else {
+            None
+        };
         Ok(Self {
+            groups,
+            group_root: r.group_root.clone(),
             generation: r.generation,
             source,
             total,
@@ -378,6 +428,7 @@ impl OpenGallery {
                     PAGE_SIZE
                 };
             return Ok(Page {
+                groups: self.groups.clone(),
                 generation: r.generation,
                 start,
                 total,
@@ -401,6 +452,7 @@ impl OpenGallery {
             .saturating_add(PAGE_SIZE * r.pages.clamp(1, MAX_PAGES))
             .min(self.total);
         let mut page = Page {
+            groups: self.groups.clone(),
             generation: r.generation,
             start,
             total: self.total,
@@ -487,6 +539,8 @@ impl Worker {
     pub fn new(ctx: egui::Context, policy: Arc<RwLock<PrivacySnapshot>>) -> Self {
         let (tx, commands) = mpsc::channel::<Work>();
         let (replies, rx) = mpsc::channel();
+        let cancel = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let worker_cancel = cancel.clone();
         std::thread::Builder::new()
             .name("gallery-pages".into())
             .spawn(move || {
@@ -518,14 +572,22 @@ impl Worker {
                     if pending.is_some() {
                         continue;
                     }
+                    let token = worker_cancel.load(std::sync::atomic::Ordering::Acquire);
+                    let cancelled =
+                        || worker_cancel.load(std::sync::atomic::Ordering::Acquire) != token;
                     let result = (|| -> anyhow::Result<Page> {
-                        if open.as_ref().is_none_or(|s| s.generation != r.generation) {
-                            open = Some(OpenGallery::open(&r, &policy)?);
+                        if open.as_ref().is_none_or(|s| {
+                            s.generation != r.generation || s.group_root != r.group_root
+                        }) {
+                            open = Some(OpenGallery::open(&r, &policy, &cancelled)?);
                         }
                         open.as_mut().unwrap().update_current(r.current.as_ref())?;
                         open.as_mut().unwrap().page(&r, &policy)
                     })()
                     .map_err(|e| e.to_string());
+                    if cancelled() {
+                        continue;
+                    }
                     if replies
                         .send(Reply {
                             revision: r.revision,
@@ -540,7 +602,7 @@ impl Worker {
                 }
             })
             .expect("gallery worker");
-        Self { tx, rx }
+        Self { tx, rx, cancel }
     }
 }
 
@@ -788,6 +850,8 @@ pub struct State {
     pub selection: Option<u64>,
     center: bool,
     columns: u64,
+    group_layout: Option<Arc<group_layout::GroupLayout>>,
+    group_header_height: f32,
     grid_scale: f32,
     grid_step: egui::Vec2,
     grid_gutter: f32,
@@ -869,8 +933,13 @@ impl State {
             folder_recursive: true,
             expanded,
             source: Some(Source::Paths(paths.clone())),
-            worker: Some(Worker { tx, rx }),
+            worker: Some(Worker {
+                tx,
+                rx,
+                cancel: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            }),
             page: Some(Page {
+                groups: None,
                 generation: 0,
                 start: 0,
                 total: paths.len() as u64,
@@ -942,8 +1011,13 @@ impl State {
             folder_root: Some(root),
             expanded: true,
             source: Some(Source::Paths(paths)),
-            worker: Some(Worker { tx, rx }),
+            worker: Some(Worker {
+                tx,
+                rx,
+                cancel: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            }),
             page: Some(Page {
+                groups: None,
                 generation: 0,
                 start: 0,
                 total: 24,
@@ -1043,6 +1117,8 @@ impl Default for State {
             selection: None,
             center: false,
             columns: 1,
+            group_layout: None,
+            group_header_height: GROUP_HEADER_HEIGHT,
             grid_scale: 1.0,
             grid_step: egui::vec2(165.0, 150.0),
             grid_gutter: 0.0,
@@ -1160,6 +1236,7 @@ impl State {
         }
         self.favorite_pending = None;
         self.page = None;
+        self.group_layout = None;
         self.hidden_grid_indices.clear();
         self.source = None;
         self.strip_offset = 0.0;
@@ -1203,6 +1280,9 @@ impl State {
         }
         let (ack, ready) = mpsc::channel();
         if let Some(worker) = &self.worker {
+            worker
+                .cancel
+                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
             let _ = worker.tx.send(Work::Release(ack));
         } else {
             let _ = ack.send(());
@@ -1305,6 +1385,7 @@ impl State {
         self.selection = Some(current as u64);
         self.center = true;
         self.page = Some(Page {
+            groups: None,
             generation: self.generation,
             start: 0,
             total: snapshot.photos.len() as u64,
@@ -1385,6 +1466,7 @@ impl State {
         }
         let current = snapshot.photos[snapshot.current_index].clone();
         let page = self.page.get_or_insert_with(|| Page {
+            groups: None,
             generation: self.generation,
             start: 0,
             total: 0,
@@ -1524,6 +1606,12 @@ impl State {
         }
     }
     pub fn set_source(&mut self, source: Source) {
+        if self.context == Context::Folder
+            && self.folder_recursive
+            && self.sort_options.0 == crate::library::Sort::Path
+        {
+            self.reset_search_page();
+        }
         self.detail_selection = None;
         self.strip_snap = true;
         if matches!(source, Source::Prepared(..)) {
@@ -1553,6 +1641,14 @@ impl State {
         };
     }
     pub fn set_sort_options(&mut self, sort: crate::library::Sort, descending: bool) {
+        if self.context == Context::Folder
+            && self.folder_recursive
+            && self.sort_options != (sort, descending)
+            && (self.sort_options.0 == crate::library::Sort::Path
+                || sort == crate::library::Sort::Path)
+        {
+            self.reset_search_page();
+        }
         self.sort_options = (sort, descending);
     }
     pub fn set_sort_enabled(&mut self, enabled: bool) {
@@ -1737,6 +1833,12 @@ impl State {
                             }
                             if self.sort_options != old {
                                 self.sort_change = Some(self.sort_options);
+                                if self.folder_recursive
+                                    && (old.0 == crate::library::Sort::Path
+                                        || self.sort_options.0 == crate::library::Sort::Path)
+                                {
+                                    self.reset_search_page();
+                                }
                             }
                             #[cfg(test)]
                             ui.ctx().data_mut(|d| {
@@ -1768,6 +1870,9 @@ impl State {
                             });
                             if response.changed() {
                                 self.recursive_change = Some(self.folder_recursive);
+                                if self.sort_options.0 == crate::library::Sort::Path {
+                                    self.reset_search_page();
+                                }
                             }
                         }
                         "more" => {
@@ -2106,8 +2211,14 @@ impl State {
             .data_mut(|d| d.insert_temp(egui::Id::unique("gallery-header-test-rect"), header_rect));
     }
     fn reset_search_page(&mut self) {
+        if let Some(worker) = &self.worker {
+            worker
+                .cancel
+                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        }
         self.generation = self.generation.wrapping_add(1);
         self.page = None;
+        self.group_layout = None;
         self.requested = None;
         self.selection = None;
         self.center = true;
@@ -2243,6 +2354,7 @@ impl State {
                 })
                 .collect();
             self.page = Some(Page {
+                groups: None,
                 generation: self.generation,
                 start: request.0,
                 total,
@@ -2278,7 +2390,18 @@ impl State {
             .worker
             .get_or_insert_with(|| Worker::new(ctx.clone(), policy.clone()));
         self.revision = self.revision.wrapping_add(1);
+        worker
+            .cancel
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let _ = worker.tx.send(Work::Page(Request {
+            group_root: if self.context == Context::Folder
+                && self.folder_recursive
+                && self.sort_options.0 == crate::library::Sort::Path
+            {
+                self.folder_root.clone()
+            } else {
+                None
+            },
             revision: self.revision,
             generation: self.generation,
             start: request.0,
@@ -2564,13 +2687,45 @@ impl State {
         if self.grid_anchor.is_none()
             && let Some(index) = self.selection
         {
-            let y = GRID_PADDING + (index / self.columns.max(1)) as f32 * self.grid_step.y
-                - self.grid_offset;
+            let y = GRID_PADDING + self.grid_position(index).1 - self.grid_offset;
             if y + self.grid_step.y >= 0.0 && y <= rect.height() {
                 self.grid_anchor = Some((index, y));
             } else {
                 self.center = true;
             }
+        }
+    }
+    fn grid_position(&self, index: u64) -> (u64, f32) {
+        if let Some(layout) = &self.group_layout {
+            layout.position(index, self.grid_step.y, self.group_header_height)
+        } else {
+            (
+                index % self.columns.max(1),
+                (index / self.columns.max(1)) as f32 * self.grid_step.y,
+            )
+        }
+    }
+    fn grid_index_at(&self, y: f32, column: u64, total: u64) -> u64 {
+        if let Some(layout) = &self.group_layout {
+            layout.at_y(
+                y.max(0.0),
+                column,
+                self.grid_step.y,
+                self.group_header_height,
+            )
+        } else {
+            (((y.max(0.0) / self.grid_step.y.max(1.0)).floor() as u64) * self.columns.max(1)
+                + column.min(self.columns.saturating_sub(1)))
+            .min(total.saturating_sub(1))
+        }
+    }
+    fn grid_move_rows(&self, index: u64, rows: i64, total: u64) -> u64 {
+        if let Some(layout) = &self.group_layout {
+            layout.move_rows(index, rows)
+        } else {
+            index
+                .saturating_add_signed(rows.saturating_mul(self.columns.max(1) as i64))
+                .min(total.saturating_sub(1))
         }
     }
     pub(crate) fn grid_thumbnail_scale(&self) -> f32 {
@@ -2638,14 +2793,13 @@ impl State {
                 let col = ((pointer.x - rect.left() - GRID_PADDING - self.grid_gutter).max(0.0)
                     / step.x)
                     .floor() as u64;
-                let row = ((pointer.y - rect.top() + self.grid_offset - GRID_PADDING).max(0.0)
-                    / step.y)
-                    .floor() as u64;
-                let index = row
-                    .saturating_mul(self.columns)
-                    .saturating_add(col.min(self.columns.saturating_sub(1)));
+                let index = self.grid_index_at(
+                    pointer.y - rect.top() + self.grid_offset - GRID_PADDING,
+                    col,
+                    self.page.as_ref().map_or(0, |page| page.total),
+                );
                 if self.page.as_ref().is_some_and(|p| index < p.total) {
-                    let top = GRID_PADDING + row as f32 * step.y - self.grid_offset;
+                    let top = GRID_PADDING + self.grid_position(index).1 - self.grid_offset;
                     self.grid_anchor = Some((index, top));
                 }
             }
@@ -2830,22 +2984,18 @@ impl State {
         let col = ((point.x - rect.left() - GRID_PADDING - self.grid_gutter) / self.grid_step.x)
             .round()
             .max(0.0) as u64;
-        let row = ((point.y - rect.top() + self.grid_offset - GRID_PADDING) / self.grid_step.y)
-            .round()
-            .max(0.0) as u64;
-        self.selection = Some(
-            row.saturating_mul(self.columns)
-                .saturating_add(col.min(self.columns - 1))
-                .min(page.total - 1),
-        );
+        self.selection = Some(self.grid_index_at(
+            point.y - rect.top() + self.grid_offset - GRID_PADDING,
+            col,
+            page.total,
+        ));
         self.request_grid_focus();
     }
     fn index_visible_in_grid(&self, index: u64) -> bool {
         let Some(rect) = self.grid_rect else {
             return false;
         };
-        let top = GRID_PADDING + (index / self.columns.max(1)) as f32 * self.grid_step.y
-            - self.grid_offset;
+        let top = GRID_PADDING + self.grid_position(index).1 - self.grid_offset;
         top < rect.height() && top + self.grid_step.y - 10.0 > 0.0
     }
     fn visible_navigation_anchor(&self, pointer: Option<egui::Pos2>) -> Option<u64> {
@@ -2857,16 +3007,14 @@ impl State {
         let point = pointer
             .filter(|point| rect.contains(*point))
             .unwrap_or(rect.center());
-        let columns = self.columns.max(1);
         let center = |index: u64| {
             egui::pos2(
                 rect.left()
                     + GRID_PADDING
                     + self.grid_gutter
-                    + (index % columns) as f32 * self.grid_step.x
+                    + self.grid_position(index).0 as f32 * self.grid_step.x
                     + (self.grid_step.x - 10.0).max(0.0) * 0.5,
-                rect.top() + GRID_PADDING + (index / columns) as f32 * self.grid_step.y
-                    - self.grid_offset
+                rect.top() + GRID_PADDING + self.grid_position(index).1 - self.grid_offset
                     + (self.grid_step.y - 10.0).max(0.0) * 0.5,
             )
         };
@@ -2887,13 +3035,14 @@ impl State {
             return Some(item.index);
         }
         // A delayed page must not send keyboard navigation back to old data.
-        let row = ((point.y - rect.top() + self.grid_offset - GRID_PADDING).max(0.0)
-            / self.grid_step.y.max(1.0))
-        .floor() as u64;
         let column = ((point.x - rect.left() - GRID_PADDING - self.grid_gutter).max(0.0)
             / self.grid_step.x.max(1.0))
         .floor() as u64;
-        Some((row.saturating_mul(columns) + column.min(columns - 1)).min(page.total - 1))
+        Some(self.grid_index_at(
+            point.y - rect.top() + self.grid_offset - GRID_PADDING,
+            column,
+            page.total,
+        ))
     }
     pub fn focus_below_header(&mut self, ctx: &egui::Context, point: egui::Pos2) {
         if self.has_open_folder_tree() && self.grid_rect.is_some_and(|rect| point.x < rect.left()) {
@@ -3048,7 +3197,7 @@ impl State {
         let rows = self.grid_rect.map_or(1, |rect| {
             (rect.height() / self.grid_step.y.max(1.0)).floor().max(1.0) as u64
         });
-        let page_step = rows.saturating_mul(self.columns.max(1));
+
         for (action, key, forward) in [
             (Action::Previous, "PageUp", false),
             (Action::Next, "PageDown", true),
@@ -3060,12 +3209,26 @@ impl State {
             if crate::shortcuts::consume_bindings(ctx, &bindings, true) {
                 navigated = true;
                 ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
-                index = if forward {
-                    index
-                        .saturating_add(page_step)
-                        .min(page.total.saturating_sub(1))
+                index = if self.group_layout.is_some() {
+                    let (column, top) = self.grid_position(index);
+                    let distance = self
+                        .grid_rect
+                        .map_or(self.grid_step.y, |rect| rect.height())
+                        .max(self.grid_step.y);
+                    let target = self.grid_index_at(
+                        top + if forward { distance } else { -distance },
+                        column,
+                        page.total,
+                    );
+                    if target == index {
+                        self.grid_move_rows(index, if forward { 1 } else { -1 }, page.total)
+                    } else {
+                        target
+                    }
+                } else if forward {
+                    self.grid_move_rows(index, rows as i64, page.total)
                 } else {
-                    index.saturating_sub(page_step)
+                    self.grid_move_rows(index, -(rows as i64), page.total)
                 };
             }
         }
@@ -3098,7 +3261,7 @@ impl State {
         if consume(ctx, shortcuts, Action::Previous, true) {
             navigated = true;
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
-            if index.is_multiple_of(self.columns.max(1)) && self.has_open_folder_tree() {
+            if self.grid_position(index).0 == 0 && self.has_open_folder_tree() {
                 let point = self
                     .grid_focus_id
                     .and_then(|id| ctx.read_response(id))
@@ -3125,7 +3288,13 @@ impl State {
         if consume(ctx, shortcuts, Action::GalleryUp, true) {
             navigated = true;
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
-            if index < self.columns {
+            if self
+                .group_layout
+                .as_ref()
+                .map_or(index < self.columns.max(1), |layout| {
+                    layout.move_rows(index, -1) == index
+                })
+            {
                 if let Some(response) = self.grid_focus_id.and_then(|id| ctx.read_response(id)) {
                     if !self.focus_grid_header(ctx, response.rect.center())
                         && !Self::focus_header_at(ctx, response.rect.center().x)
@@ -3139,14 +3308,12 @@ impl State {
                 self.relinquish_grid_focus();
                 return None;
             }
-            index = index.saturating_sub(self.columns);
+            index = self.grid_move_rows(index, -1, page.total);
         }
         if consume(ctx, shortcuts, Action::GalleryDown, true) {
             navigated = true;
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
-            index = index
-                .saturating_add(self.columns)
-                .min(page.total.saturating_sub(1));
+            index = self.grid_move_rows(index, 1, page.total);
         }
         let activate = consume(ctx, shortcuts, Action::Activate, false);
         if navigated || activate {
@@ -3216,6 +3383,17 @@ impl State {
         }
     }
     pub fn set_folder_options(&mut self, root: Option<PathBuf>, recursive: bool) {
+        if self.context == Context::Folder
+            && self.sort_options.0 == crate::library::Sort::Path
+            && (self.folder_recursive != recursive
+                || root.as_ref().is_some_and(|new_root| {
+                    self.folder_root
+                        .as_ref()
+                        .is_none_or(|old| !crate::settings::same_folder(old, new_root))
+                }))
+        {
+            self.reset_search_page();
+        }
         if let Some(root) = root {
             if self
                 .folder_root
@@ -3881,22 +4059,39 @@ impl State {
                     };
                     let padding_x = padding + gutter + strip_center;
                     if full {
+                        let header_height = ui.text_style_height(&egui::TextStyle::Body) + 14.0;
                         if self.grid_anchor.is_none()
                             && !self.center
                             && self.grid_rect.is_some()
-                            && (self.columns != columns || (self.grid_step.y - step.y).abs() > 0.01)
+                            && (self.columns != columns
+                                || (self.grid_step.y - step.y).abs() > 0.01
+                                || (self.group_header_height - header_height).abs() > 0.01)
                         {
-                            let row = ((self.grid_offset - GRID_PADDING).max(0.0)
-                                / self.grid_step.y)
-                                .floor() as u64;
-                            let top =
-                                GRID_PADDING + row as f32 * self.grid_step.y - self.grid_offset;
-                            self.grid_anchor = Some((row * self.columns.max(1), top));
+                            let index =
+                                self.grid_index_at(self.grid_offset - GRID_PADDING, 0, total);
+                            let top = GRID_PADDING + self.grid_position(index).1 - self.grid_offset;
+                            self.grid_anchor = Some((index, top));
                         }
+                        self.group_header_height = header_height;
                         self.grid_step = step;
                         self.grid_gutter = gutter;
                     }
                     self.columns = columns;
+                    if full {
+                        let groups = page.groups.as_ref();
+                        let stale = match (&self.group_layout, groups) {
+                            (Some(layout), Some(groups)) => {
+                                layout.columns != columns || !Arc::ptr_eq(&layout.index, groups)
+                            }
+                            (None, None) => false,
+                            _ => true,
+                        };
+                        if stale {
+                            self.group_layout = groups.map(|groups| {
+                                Arc::new(group_layout::GroupLayout::new(groups.clone(), columns))
+                            });
+                        }
+                    }
                     let rows = if full { total.div_ceil(columns) } else { 1 };
                     let mut scroll = if full {
                         egui::ScrollArea::vertical()
@@ -3933,7 +4128,7 @@ impl State {
                         if let Some((index, y)) = self.grid_anchor.take() {
                             reset_strip_motion(ctx, self.grid_scroll_id);
                             scroll = scroll.vertical_scroll_offset(
-                                ((index / columns) as f32 * step.y + padding - y).max(0.0),
+                                (self.grid_position(index).1 + padding - y).max(0.0),
                             );
                             self.center = false;
                         } else if self.center
@@ -3941,7 +4136,7 @@ impl State {
                         {
                             reset_strip_motion(ctx, self.grid_scroll_id);
                             scroll = scroll.vertical_scroll_offset(
-                                ((index / columns) as f32 * step.y + padding
+                                (self.grid_position(index).1 + padding
                                     - if prepared || self.playback_grid {
                                         padding
                                     } else {
@@ -4045,6 +4240,29 @@ impl State {
                         self.center = false;
                     }
                     self.item_focused = false;
+                    let group_layout = self.group_layout.clone();
+                    let header_height = self.group_header_height;
+                    let grid_position = |index: u64| {
+                        group_layout.as_ref().map_or_else(
+                            || {
+                                (
+                                    index % columns.max(1),
+                                    (index / columns.max(1)) as f32 * step.y,
+                                )
+                            },
+                            |layout| layout.position(index, step.y, header_height),
+                        )
+                    };
+                    let grid_index_at = |y: f32, column: u64| {
+                        group_layout.as_ref().map_or_else(
+                            || {
+                                (((y.max(0.0) / step.y.max(1.0)).floor() as u64) * columns.max(1)
+                                    + column.min(columns.saturating_sub(1)))
+                                .min(total.saturating_sub(1))
+                            },
+                            |layout| layout.at_y(y.max(0.0), column, step.y, header_height),
+                        )
+                    };
                     let output = scroll
                         .id_salt(if full {
                             "gallery-grid"
@@ -4055,7 +4273,12 @@ impl State {
                             let content = if full {
                                 egui::vec2(
                                     ui.available_width(),
-                                    rows as f32 * step.y + 2.0 * padding,
+                                    group_layout
+                                        .as_ref()
+                                        .map_or(rows as f32 * step.y, |layout| {
+                                            layout.height(step.y, header_height)
+                                        })
+                                        + 2.0 * padding,
                                 )
                             } else {
                                 egui::vec2(
@@ -4072,8 +4295,8 @@ impl State {
                                 let mut target = egui::Rect::from_min_size(
                                     all.min
                                         + egui::vec2(
-                                            padding_x + (index % columns) as f32 * step.x,
-                                            padding + (index / columns) as f32 * step.y,
+                                            padding_x + grid_position(index).0 as f32 * step.x,
+                                            padding + grid_position(index).1,
                                         ),
                                     cell,
                                 );
@@ -4092,7 +4315,12 @@ impl State {
                                     ),
                                 );
                             }
-                            let (first, last) = if full {
+                            let (first, last) = if full && group_layout.is_some() {
+                                let first = grid_index_at(vis.min.y - padding - step.y, 0);
+                                let last = grid_index_at(vis.max.y - padding + step.y, columns - 1)
+                                    .saturating_add(1);
+                                (first, last)
+                            } else if full {
                                 (
                                     (((vis.min.y - padding).max(0.0) / step.y).floor() as u64)
                                         .saturating_sub(1)
@@ -4132,6 +4360,75 @@ impl State {
                                     .div_ceil(PAGE_SIZE)
                                     .clamp(1, MAX_PAGES),
                             );
+                            #[cfg(test)]
+                            ctx.data_mut(|data| data.insert_temp(egui::Id::unique("test-group-heading-positions"), Vec::<(String, f32, f32)>::new()));
+                            if full && let Some(layout) = &group_layout {
+                                let first_group =
+                                    layout.group_for_index(first.min(total.saturating_sub(1)));
+                                let last_group = layout.group_for_index(
+                                    last.saturating_sub(1).min(total.saturating_sub(1)),
+                                );
+                                for n in first_group..=last_group {
+                                    let group = &layout.index.groups[n];
+                                    if let Some(parent) = &group.header
+                                        && page
+                                            .items
+                                            .get(
+                                                page.items.partition_point(|item| {
+                                                    item.index < group.start
+                                                }),
+                                            )
+                                            .is_some_and(|item| {
+                                                item.index < group.end
+                                                    && !self.tombstones.contains(&item.path)
+                                            })
+                                    {
+                                        let y = all.top()
+                                            + padding
+                                            + layout.top(n, step.y, header_height);
+                                        let rect = egui::Rect::from_min_size(
+                                            egui::pos2(all.left() + padding_x, y),
+                                            egui::vec2(
+                                                (all.width() - padding_x - padding).max(0.0),
+                                                header_height,
+                                            ),
+                                        );
+                                        if ui.clip_rect().intersects(rect) {
+                                            let text = crate::path_display::display_path(parent);
+                                            let mut heading = ui.new_child(
+                                                egui::UiBuilder::new()
+                                                    .max_rect(rect)
+                                                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                                            );
+                                            heading.set_clip_rect(heading.clip_rect().intersect(rect));
+                                            heading.set_max_width(rect.width());
+                                            heading.add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(&text)
+                                                        .color(heading.visuals().weak_text_color()),
+                                                )
+                                                .truncate()
+                                                .halign(egui::Align::LEFT)
+                                                .selectable(false),
+                                            )
+                                            .on_hover_text(text.clone());
+                                            #[cfg(test)]
+                                            {
+                                                let mut text_x = None;
+                                                ui.painter().for_each_shape(|shape| {
+                                                    if let egui::Shape::Text(shape) = &shape.shape
+                                                        && shape.galley.job.text == text {
+                                                        text_x = Some(shape.pos.x);
+                                                    }
+                                                });
+                                                if let Some(text_x) = text_x {
+                                                    ctx.data_mut(|data| data.get_temp_mut_or_default::<Vec<(String, f32, f32)>>(egui::Id::unique("test-group-heading-positions")).push((text, rect.left(), text_x)));
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             let mut selected_rect = None;
                             let glow_slot = ui.painter().add(egui::Shape::Noop);
                             let pointer = ctx.input(|i| i.pointer.hover_pos());
@@ -4156,16 +4453,13 @@ impl State {
                                 .take(MAX_VISIBLE_THUMBNAILS)
                             {
                                 let (x, y) = if full {
-                                    (item.index % columns, item.index / columns)
+                                    grid_position(item.index)
                                 } else {
-                                    (item.index, 0)
+                                    (item.index, 0.0)
                                 };
                                 let rect = egui::Rect::from_min_size(
                                     all.min
-                                        + egui::vec2(
-                                            padding_x + x as f32 * step.x,
-                                            padding + y as f32 * step.y,
-                                        ),
+                                        + egui::vec2(padding_x + x as f32 * step.x, padding + y),
                                     cell,
                                 );
                                 #[cfg(test)]
@@ -4812,6 +5106,249 @@ mod tests {
     use super::*;
 
     #[test]
+    fn grouped_page_keys_move_at_least_one_row_in_short_viewport() {
+        let paths: Vec<_> = [
+            "root/a/1.png",
+            "root/a/2.png",
+            "root/b/3.png",
+            "root/b/4.png",
+        ]
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+        let groups = Arc::new(
+            group_layout::GroupIndex::build(
+                paths.iter(),
+                std::path::Path::new("root"),
+                |_| true,
+                || false,
+            )
+            .unwrap(),
+        );
+        let ctx = egui::Context::default();
+        let mut state = State {
+            expanded: true,
+            columns: 2,
+            grid_step: egui::vec2(100.0, 100.0),
+            grid_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(200.0, 5.0),
+            )),
+            selection: Some(0),
+            item_focused: true,
+            grid_focus_intent: true,
+            group_layout: Some(Arc::new(group_layout::GroupLayout::new(groups, 2))),
+            page: Some(Page {
+                groups: None,
+                generation: 0,
+                start: 0,
+                total: 4,
+                current: None,
+                items: vec![],
+                unavailable: 0,
+            }),
+            ..Default::default()
+        };
+        let run = |state: &mut State, key| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events: vec![egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                    ..Default::default()
+                },
+                |ui| {
+                    state.key_with_shortcuts(ui.ctx(), &crate::shortcuts::Overrides::default());
+                },
+            );
+            output.textures_delta.clear();
+        };
+        run(&mut state, egui::Key::PageDown);
+        assert_eq!(state.selection, Some(2));
+        state.manual_grid_scroll = false;
+        run(&mut state, egui::Key::PageUp);
+        assert_eq!(state.selection, Some(0));
+    }
+
+    #[test]
+    fn grouped_worker_pages_keep_real_indices_for_paths_and_filtered_matches() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let sub = root.join("sub");
+        let hidden = root.join("protected");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(&hidden).unwrap();
+        let paths = Arc::new(vec![
+            root.join("a.png"),
+            sub.join("b.png"),
+            sub.join("c.png"),
+            hidden.join("d.png"),
+        ]);
+        for path in paths.iter() {
+            image::RgbaImage::from_pixel(2, 2, image::Rgba([20, 40, 60, 255]))
+                .save(path)
+                .unwrap();
+        }
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 1,
+            folders: vec![hidden.clone()],
+            unlocked: false,
+        }));
+        let worker = Worker::new(egui::Context::default(), policy.clone());
+        let run = |source, generation| {
+            worker
+                .tx
+                .send(Work::Page(Request {
+                    group_root: Some(root.clone()),
+                    revision: generation,
+                    generation,
+                    start: 0,
+                    pages: 1,
+                    origin: 0,
+                    source,
+                    current: None,
+                }))
+                .unwrap();
+            worker
+                .rx
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap()
+                .result
+                .unwrap()
+        };
+        let page = run(Source::Paths(paths.clone()), 1);
+        assert_eq!(
+            page.items.iter().map(|item| item.index).collect::<Vec<_>>(),
+            vec![0, 1, 2]
+        );
+        let groups = page.groups.as_ref().unwrap();
+        assert_eq!(
+            groups
+                .groups
+                .iter()
+                .map(|g| (g.start, g.end))
+                .collect::<Vec<_>>(),
+            vec![(0, 1), (1, 3), (3, 4)]
+        );
+        assert!(groups.groups[0].header.is_none());
+        assert_eq!(groups.groups[1].header.as_ref(), Some(&sub));
+        assert!(groups.groups[2].header.is_none());
+        let filtered = run(
+            Source::FolderMatches {
+                paths,
+                positions: Arc::new(vec![1, 3]),
+            },
+            2,
+        );
+        assert_eq!(
+            filtered
+                .items
+                .iter()
+                .map(|item| item.index)
+                .collect::<Vec<_>>(),
+            vec![0]
+        );
+        let groups = filtered.groups.as_ref().unwrap();
+        assert_eq!(groups.groups.len(), 2);
+        assert_eq!(groups.groups[0].header.as_ref(), Some(&sub));
+        assert!(groups.groups[1].header.is_none());
+        let mut state = State {
+            context: Context::Folder,
+            folder_recursive: false,
+            folder_root: Some(root),
+            sort_options: (crate::library::Sort::Path, false),
+            ..Default::default()
+        };
+        let (tx, rx) = mpsc::channel();
+        let (_reply, replies) = mpsc::channel();
+        state.worker = Some(Worker {
+            tx,
+            rx: replies,
+            cancel: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        });
+        state.source = Some(Source::Paths(Arc::new(vec![])));
+        state.fetch(&egui::Context::default(), &policy, 0, 1, None);
+        let Work::Page(request) = rx.try_recv().unwrap() else {
+            panic!("page request")
+        };
+        assert!(request.group_root.is_none());
+        state.folder_recursive = true;
+        state.sort_options.0 = crate::library::Sort::Name;
+        state.requested = None;
+        state.fetch(&egui::Context::default(), &policy, 0, 1, None);
+        let Work::Page(request) = rx.try_recv().unwrap() else {
+            panic!("page request")
+        };
+        assert!(request.group_root.is_none());
+    }
+
+    #[test]
+    fn gallery_up_from_each_first_row_item_focuses_header() {
+        let paths: Vec<_> = (0..6)
+            .map(|i| PathBuf::from(format!("root/sub/{i}.jpg")))
+            .collect();
+        for grouped in [false, true] {
+            for index in 0..3 {
+                let index_data = Arc::new(
+                    group_layout::GroupIndex::build(
+                        paths.iter(),
+                        std::path::Path::new("root"),
+                        |_| true,
+                        || false,
+                    )
+                    .unwrap(),
+                );
+                let ctx = egui::Context::default();
+                let mut state = State {
+                    expanded: true,
+                    columns: 3,
+                    selection: Some(index),
+                    item_focused: true,
+                    grid_focus_intent: true,
+                    group_layout: grouped
+                        .then(|| Arc::new(group_layout::GroupLayout::new(index_data, 3))),
+                    page: Some(Page {
+                        groups: None,
+                        generation: 0,
+                        start: 0,
+                        total: 6,
+                        current: None,
+                        items: vec![],
+                        unavailable: 0,
+                    }),
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        events: vec![egui::Event::Key {
+                            key: egui::Key::ArrowUp,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        }],
+                        ..Default::default()
+                    },
+                    |ui| {
+                        state.key_with_shortcuts(ui.ctx(), &crate::shortcuts::Overrides::default());
+                    },
+                );
+                output.textures_delta.clear();
+                assert!(
+                    state.toolbar_focus,
+                    "first-row index {index} should leave grid (grouped={grouped})"
+                );
+                assert_eq!(state.selection, Some(index));
+                assert!(!state.grid_focus_intent);
+            }
+        }
+    }
+
+    #[test]
     fn opening_focus_survives_disabled_fade_frames_after_async_page() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Arc::new(
@@ -5029,6 +5566,7 @@ mod tests {
             selection: Some(0),
             columns: 3,
             page: Some(Page {
+                groups: None,
                 generation: 0,
                 start: 0,
                 total: 3,
@@ -5227,6 +5765,7 @@ mod tests {
             )),
             selection: Some(128),
             page: Some(Page {
+                groups: None,
                 generation: 0,
                 start: 128,
                 total: 384,
@@ -5299,7 +5838,7 @@ mod tests {
         let policy = unlocked();
         let mut req = request(Source::Prepared(specs.clone(), true), None, 0, 4);
         req.origin = 128;
-        let mut opened = OpenGallery::open(&req, &policy).unwrap();
+        let mut opened = OpenGallery::open(&req, &policy, &|| false).unwrap();
         let before = opened.page(&req, &policy).unwrap();
         assert_eq!(before.current, Some(128));
         assert_eq!(before.items.len(), 512);
@@ -5340,8 +5879,13 @@ mod tests {
             selection: Some(1),
             focus_selection: true,
             grid_focus_intent: true,
-            worker: Some(Worker { tx, rx }),
+            worker: Some(Worker {
+                tx,
+                rx,
+                cancel: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            }),
             page: Some(Page {
+                groups: None,
                 generation: 0,
                 start: 0,
                 total: 50,
@@ -5439,6 +5983,7 @@ mod tests {
             playback: None,
         };
         state.page = Some(Page {
+            groups: None,
             generation: 0,
             start: 0,
             total: 3,
@@ -5721,6 +6266,7 @@ mod tests {
         let other = PathBuf::from("02.jpg");
         let mut state = State {
             page: Some(Page {
+                groups: None,
                 generation: 0,
                 start: 0,
                 total: 2,
@@ -5831,6 +6377,7 @@ mod tests {
     }
     fn request(source: Source, current: Option<PathBuf>, start: u64, pages: u64) -> Request {
         Request {
+            group_root: None,
             origin: 0,
             revision: 1,
             generation: 1,
@@ -5910,7 +6457,7 @@ mod tests {
             99,
         );
         let policy = unlocked();
-        let mut opened = OpenGallery::open(&req, &policy).unwrap();
+        let mut opened = OpenGallery::open(&req, &policy, &|| false).unwrap();
         assert_eq!(opened.total, 262_400);
         assert_eq!(opened.current, Some(262_321));
         let page = opened.page(&req, &policy).unwrap();
@@ -5960,7 +6507,7 @@ mod tests {
             0,
             1,
         );
-        let mut opened = OpenGallery::open(&req, &policy).unwrap();
+        let mut opened = OpenGallery::open(&req, &policy, &|| false).unwrap();
         let page = opened.page(&req, &policy).unwrap();
         assert_eq!((page.total, page.unavailable, page.items.len()), (3, 1, 3));
         *policy.write().unwrap() = PrivacySnapshot {
@@ -6013,7 +6560,11 @@ mod tests {
         // No consumer exists for this channel, so a page must be served locally.
         let (tx, _blocked_worker) = mpsc::channel();
         let (_unused_reply, rx) = mpsc::channel();
-        state.worker = Some(Worker { tx, rx });
+        state.worker = Some(Worker {
+            tx,
+            rx,
+            cancel: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        });
         state.fetch(&ctx, &policy, 0, 1, Some(local.clone()));
         let page = state
             .page
@@ -6050,7 +6601,7 @@ mod tests {
             unlocked: false,
         });
         let req = request(Source::Favorites(paths), Some(local.clone()), 0, 1);
-        let mut opened = OpenGallery::open(&req, &policy).unwrap();
+        let mut opened = OpenGallery::open(&req, &policy, &|| false).unwrap();
         let page = opened.page(&req, &policy).unwrap();
         assert_eq!(page.current, Some(1));
         assert_eq!(
@@ -6381,8 +6932,13 @@ mod tests {
                 expanded: true,
                 context,
                 source: Some(Source::Paths(paths)),
-                worker: Some(Worker { tx, rx }),
+                worker: Some(Worker {
+                    tx,
+                    rx,
+                    cancel: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                }),
                 page: Some(Page {
+                    groups: None,
                     generation: 0,
                     start: 0,
                     total: 500,
@@ -6445,8 +7001,13 @@ mod tests {
             selection: Some(0),
             focus_selection: true,
             grid_focus_intent: true,
-            worker: Some(Worker { tx, rx }),
+            worker: Some(Worker {
+                tx,
+                rx,
+                cancel: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            }),
             page: Some(Page {
+                groups: None,
                 generation: 0,
                 start: 0,
                 total: 500,
@@ -6559,8 +7120,13 @@ mod tests {
                 focus_selection: true,
                 grid_focus_intent: true,
                 grid_scale: scale,
-                worker: Some(Worker { tx, rx }),
+                worker: Some(Worker {
+                    tx,
+                    rx,
+                    cancel: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                }),
                 page: Some(Page {
+                    groups: None,
                     generation: 0,
                     start: 0,
                     total: 500,
@@ -6885,8 +7451,13 @@ mod tests {
             selection: Some(20),
             focus_selection: true,
             grid_focus_intent: true,
-            worker: Some(Worker { tx, rx }),
+            worker: Some(Worker {
+                tx,
+                rx,
+                cancel: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            }),
             page: Some(Page {
+                groups: None,
                 generation: 0,
                 start: 0,
                 total: 100,
@@ -7452,7 +8023,11 @@ mod tests {
         let (tx, _commands) = mpsc::channel();
         let (_send, rx) = mpsc::channel();
         let mut state = State {
-            worker: Some(Worker { tx, rx }),
+            worker: Some(Worker {
+                tx,
+                rx,
+                cancel: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            }),
             ..Default::default()
         };
         let snapshot = |current: i32| {
@@ -7656,7 +8231,11 @@ mod tests {
         let (tx, _commands) = mpsc::channel();
         let (_send, rx) = mpsc::channel();
         let mut state = State {
-            worker: Some(Worker { tx, rx }),
+            worker: Some(Worker {
+                tx,
+                rx,
+                cancel: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            }),
             ..Default::default()
         };
         let snapshot = |current: i32, before: i32, after: i32| {
@@ -7781,6 +8360,7 @@ mod tests {
             source: Some(Source::Paths(Arc::new(paths.clone()))),
             requested: Some((0, 1)),
             page: Some(Page {
+                groups: None,
                 generation: 0,
                 start: 0,
                 total: 100,
@@ -7849,7 +8429,7 @@ mod tests {
         assert!(state.textures.contains_key(&b.path));
         assert!(state.is_playback());
         let req = request(state.source.clone().unwrap(), Some(b.path.clone()), 0, 1);
-        let mut opened = OpenGallery::open(&req, &policy).unwrap();
+        let mut opened = OpenGallery::open(&req, &policy, &|| false).unwrap();
         let page = opened.page(&req, &policy).unwrap();
         assert_eq!(page.current, Some(1));
         assert_eq!(page.items.len(), 3);
@@ -7968,7 +8548,11 @@ mod tests {
         let mut state = State {
             generation: 5,
             revision: 8,
-            worker: Some(Worker { tx: requests, rx }),
+            worker: Some(Worker {
+                tx: requests,
+                rx,
+                cancel: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            }),
             ..Default::default()
         };
         let path = PathBuf::from("retained.jpg");
@@ -7982,6 +8566,7 @@ mod tests {
             generation,
             revision,
             result: Ok(Page {
+                groups: None,
                 generation,
                 start: 0,
                 total: 10,

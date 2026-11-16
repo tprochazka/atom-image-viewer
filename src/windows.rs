@@ -135,9 +135,26 @@ pub fn open_default_apps() -> Result<()> {
             "ms-settings:defaultapps?registeredAppUser={}",
             crate::identity::app().app_id
         );
-        std::process::Command::new("explorer.exe")
-            .arg(uri)
-            .spawn()?;
+        use windows::{
+            Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+            core::{HSTRING, PCWSTR},
+        };
+        let uri = HSTRING::from(uri);
+        let result = unsafe {
+            ShellExecuteW(
+                None,
+                windows::core::w!("open"),
+                PCWSTR(uri.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        ensure!(
+            (result.0 as isize) > 32,
+            "Nastavení výchozích aplikací se nepodařilo otevřít (kód {}).",
+            result.0 as isize
+        );
     }
     Ok(())
 }

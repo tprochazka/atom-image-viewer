@@ -294,6 +294,8 @@ fn render_crop_controls_offscreen() {
                         original: [1080, 2400],
                         source_original: [1080, 2400],
                         source_orientation: 1,
+                        crop_supported: true,
+                        rotate_supported: true,
                         source_identity: identity.clone(),
                         applied_crop: None,
                         sidecar_warning: None,
@@ -893,6 +895,7 @@ fn render_settings_and_slideshow_offscreen() {
                         view_formats: &[],
                     });
                     let view = target.create_view(&Default::default());
+                    let mut previous_settings_panel: Option<egui::Rect> = None;
                     for category in 0..6usize {
                         if height == 4000 && category != 1 {
                             continue;
@@ -1039,7 +1042,18 @@ fn render_settings_and_slideshow_offscreen() {
                         let preferred_bottom =
                             (strip_rect.top() - 12.0).clamp(safe_top, safe_bottom);
                         let preferred_height = (preferred_bottom - preferred_top).max(0.0);
-                        let expanded = anchored && required > preferred_height + 1.0;
+                        let comfort = 420.0 * (crate::theme::font_size(&ctx, 14.0) / 14.0).max(1.0);
+                        let expanded = anchored && comfort > preferred_height + 1.0;
+                        if category < 5 {
+                            if let Some(previous) = previous_settings_panel {
+                                assert_eq!(
+                                    panel, previous,
+                                    "settings panel moved when category changed"
+                                );
+                            } else {
+                                previous_settings_panel = Some(panel);
+                            }
+                        }
                         let placement_ok = if anchored {
                             if expanded {
                                 let expected_top = (content.top()
@@ -1339,6 +1353,8 @@ fn render_header_and_folder_tree_offscreen() {
             original: [width, height],
             source_original: [width, height],
             source_orientation: 1,
+            crop_supported: true,
+            rotate_supported: true,
             source_identity: crate::crop::SourceIdentity {
                 len: 0,
                 modified_ns: None,
@@ -2029,6 +2045,8 @@ fn render_opening_fade_stages_offscreen() {
         original: [800, 600],
         source_original: [800, 600],
         source_orientation: 1,
+        crop_supported: true,
+        rotate_supported: true,
         source_identity: crate::crop::SourceIdentity {
             len: 0,
             modified_ns: None,
@@ -2151,6 +2169,8 @@ fn capture_landscape_portrait_fadezoom_sequence() {
         original: [1600, 900],
         source_original: [1600, 900],
         source_orientation: 1,
+        crop_supported: true,
+        rotate_supported: true,
         source_identity: crate::crop::SourceIdentity {
             len: 0,
             modified_ns: None,
@@ -2181,6 +2201,8 @@ fn capture_landscape_portrait_fadezoom_sequence() {
         original: [900, 1600],
         source_original: [900, 1600],
         source_orientation: 1,
+        crop_supported: true,
+        rotate_supported: true,
         source_identity: crate::crop::SourceIdentity {
             len: 0,
             modified_ns: None,

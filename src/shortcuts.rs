@@ -23,6 +23,7 @@ pub enum Action {
     Last,
     Fit,
     ActualSize,
+    CycleImageScale,
     ZoomIn,
     ZoomOut,
     PanLeft,
@@ -54,7 +55,7 @@ pub struct Binding {
 }
 pub type Overrides = BTreeMap<Action, Vec<Binding>>;
 impl Action {
-    pub const ALL: [Action; 39] = [
+    pub const ALL: [Action; 40] = [
         Action::Close,
         Action::Fullscreen,
         Action::OpenImage,
@@ -74,6 +75,7 @@ impl Action {
         Action::Last,
         Action::Fit,
         Action::ActualSize,
+        Action::CycleImageScale,
         Action::ZoomIn,
         Action::ZoomOut,
         Action::PanLeft,
@@ -116,6 +118,7 @@ impl Action {
             Self::Last => "Poslední",
             Self::Fit => "Přizpůsobit",
             Self::ActualSize => "Skutečná velikost",
+            Self::CycleImageScale => "Přepnout režim přizpůsobení",
             Self::ZoomIn => "Přiblížit",
             Self::ZoomOut => "Oddálit",
             Self::PanLeft => "Posunout obrázek doleva",
@@ -266,6 +269,7 @@ impl Action {
                 shift: false,
                 alt: false,
             }],
+            Self::CycleImageScale => vec![],
             Self::Fit => vec![
                 Binding {
                     key: "0".into(),

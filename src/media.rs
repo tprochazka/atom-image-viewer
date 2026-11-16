@@ -2,7 +2,7 @@
 use eframe::egui;
 use image::{ImageDecoder, ImageReader};
 use std::{
-    io::BufReader,
+    io::{BufReader, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, RwLock, mpsc},
     time::Instant,
@@ -14,6 +14,8 @@ pub struct Photo {
     pub original: [u32; 2],
     pub source_original: [u32; 2],
     pub source_orientation: u8,
+    pub crop_supported: bool,
+    pub rotate_supported: bool,
     pub source_identity: crate::crop::SourceIdentity,
     pub applied_crop: Option<crate::crop::Bounds>,
     pub sidecar_warning: Option<String>,
@@ -63,6 +65,21 @@ pub struct Worker {
     pub rx: mpsc::Receiver<Ready>,
     context: Arc<RwLock<Option<egui::Context>>>,
 }
+fn source_capabilities(
+    path: &Path,
+    format: Option<image::ImageFormat>,
+    static_png: bool,
+) -> (bool, bool) {
+    let jpeg = format == Some(image::ImageFormat::Jpeg);
+    let crop = jpeg || (format == Some(image::ImageFormat::Png) && static_png);
+    let rotate = jpeg
+        && path.extension().is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("jpg")
+                || extension.eq_ignore_ascii_case("jpeg")
+                || extension.eq_ignore_ascii_case("jpe")
+        });
+    (crop, rotate)
+}
 fn load(
     path: &Path,
     id: u64,
@@ -97,7 +114,20 @@ fn load(
         )
     };
     let (mut reader, source_identity, opened_file) = reader;
-    let is_jpeg = reader.format() == Some(image::ImageFormat::Jpeg);
+    let format = reader.format();
+    let is_jpeg = format == Some(image::ImageFormat::Jpeg);
+    let static_png = if format == Some(image::ImageFormat::Png) {
+        let mut buffered = reader.into_inner();
+        let position = buffered.stream_position()?;
+        let supported =
+            crate::crop_edits::is_supported_static_reader(&mut buffered).unwrap_or(false);
+        buffered.seek(SeekFrom::Start(position))?;
+        reader = ImageReader::with_format(buffered, image::ImageFormat::Png);
+        supported
+    } else {
+        false
+    };
+    let (crop_supported, rotate_supported) = source_capabilities(path, format, static_png);
     let sidecar = crate::crop_edits::sidecar_path(path)?;
     let has_sidecar = match std::fs::symlink_metadata(&sidecar) {
         Ok(_) => true,
@@ -235,6 +265,8 @@ fn load(
         original,
         source_original,
         source_orientation,
+        crop_supported,
+        rotate_supported,
         source_identity,
         applied_crop,
         sidecar_warning,
@@ -595,6 +627,55 @@ impl Worker {
 mod tests {
     use super::*;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn source_capabilities_distinguish_static_and_animated_formats() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("still.png");
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([1, 2, 3, 255]))
+            .save(&png)
+            .unwrap();
+        assert_eq!(
+            source_capabilities(
+                &png,
+                Some(image::ImageFormat::Png),
+                crate::crop_edits::is_supported_static(&png).unwrap()
+            ),
+            (true, false)
+        );
+        let apng = dir.path().join("animated.png");
+        let mut bytes = std::fs::read(&png).unwrap();
+        bytes.splice(8..8, [0, 0, 0, 0, b'a', b'c', b'T', b'L', 0, 0, 0, 0]);
+        std::fs::write(&apng, bytes).unwrap();
+        assert_eq!(
+            source_capabilities(
+                &apng,
+                Some(image::ImageFormat::Png),
+                crate::crop_edits::is_supported_static(&apng).unwrap()
+            ),
+            (false, false)
+        );
+        assert_eq!(
+            source_capabilities(&png, Some(image::ImageFormat::Gif), false),
+            (false, false)
+        );
+        assert_eq!(
+            source_capabilities(
+                Path::new("photo.jpg"),
+                Some(image::ImageFormat::Jpeg),
+                false
+            ),
+            (true, true)
+        );
+        assert_eq!(
+            source_capabilities(
+                Path::new("photo.png"),
+                Some(image::ImageFormat::Jpeg),
+                false
+            ),
+            (true, false)
+        );
+    }
 
     #[test]
     fn denied_decode_emits_terminal_reply() {

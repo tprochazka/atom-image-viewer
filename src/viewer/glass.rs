@@ -93,6 +93,8 @@ mod tests {
             original: [8, 8],
             source_original: [8, 8],
             source_orientation: 1,
+            crop_supported: true,
+            rotate_supported: true,
             source_identity: crate::crop::SourceIdentity {
                 len: 0,
                 modified_ns: None,

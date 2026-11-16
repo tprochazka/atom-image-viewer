@@ -17,6 +17,7 @@ fn grid_paging_and_endpoints_use_viewport_rows_and_native_input() {
                 )),
                 grid_step: egui::vec2(160.0, 150.0),
                 page: Some(Page {
+                    groups: None,
                     generation: 0,
                     start: 0,
                     total: 97,
@@ -421,6 +422,7 @@ fn filtered_detail_selection_maps_to_full_strip_and_keeps_gpu_cache() {
         std::thread::yield_now();
     }
     state.page = Some(Page {
+        groups: None,
         generation: state.generation,
         start: 0,
         total: 1,

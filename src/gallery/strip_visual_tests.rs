@@ -75,3 +75,133 @@ fn render_short_filmstrip_centering_offscreen() {
         }
     }
 }
+
+#[test]
+#[ignore = "offscreen grouped folder grid with synthetic thumbnails"]
+fn render_grouped_folder_grid_offscreen() {
+    let out = PathBuf::from(".local/grouped-folder-grid-visual");
+    std::fs::create_dir_all(&out).unwrap();
+    let config = WgpuConfiguration::default();
+    let WgpuSetup::CreateNew(setup) = config.wgpu_setup.clone() else {
+        unreachable!()
+    };
+    let instance = wgpu::Instance::new(setup.instance_descriptor);
+    let renderer = pollster::block_on(RenderState::create(
+        &config,
+        &instance,
+        None,
+        RendererOptions::default(),
+    ))
+    .unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Fotografie");
+    let mut paths = Vec::new();
+    for (folder, count) in [
+        ("", 3),
+        ("Cesty a příroda", 13),
+        ("Rodina s dlouhým názvem složky pro ověření zkrácení", 12),
+    ] {
+        let dir = root.join(folder);
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in 0..count {
+            paths.push(dir.join(format!("Ukázková fotografie {n}.png")));
+        }
+    }
+    let thumbs = paths
+        .iter()
+        .enumerate()
+        .map(|(n, path)| {
+            (
+                path.clone(),
+                Arc::new(egui::ColorImage::filled(
+                    [96, 64],
+                    egui::Color32::from_rgb((n * 31) as u8, 100, 150),
+                )),
+            )
+        })
+        .collect();
+    for font in [14.0, 24.0] {
+        let ctx = egui::Context::default();
+        let settings = crate::settings::Settings {
+            font_size: font,
+            theme_mode: crate::settings::ThemeMode::Dark,
+            ..Default::default()
+        };
+        crate::theme::ThemeState::default().update(&ctx, &settings, true);
+        let policy = Arc::new(RwLock::new(crate::privacy::snapshot(
+            &settings.privacy,
+            true,
+        )));
+        let mut gallery = State::product_fixture(
+            &ctx,
+            policy.clone(),
+            root.clone(),
+            paths.clone(),
+            &thumbs,
+            true,
+            false,
+        );
+        gallery.folder_recursive = true;
+        gallery.sort_options = (crate::library::Sort::Path, false);
+        gallery.restore_show_names(true);
+        gallery.set_filename_font_size(font);
+        let groups = Arc::new(
+            group_layout::GroupIndex::build(paths.iter(), &root, |_| true, || false).unwrap(),
+        );
+        gallery.page.as_mut().unwrap().groups = Some(groups);
+        let render = |gallery: &mut State, suffix: &str| {
+            crate::viewer::visual_tests::render_visual_frame(
+                &ctx,
+                &renderer,
+                1100,
+                750,
+                &out.join(format!("grouped-{font}-{suffix}.png")),
+                |ctx, ui| {
+                    ui.painter()
+                        .rect_filled(ctx.content_rect(), 0, egui::Color32::BLACK);
+                    gallery.show(ctx, &policy, None, true, true, ctx.content_rect(), true);
+                },
+            );
+        };
+        render(&mut gallery, "top");
+        let positions = ctx
+            .data(|data| {
+                data.get_temp::<Vec<(String, f32, f32)>>(egui::Id::unique(
+                    "test-group-heading-positions",
+                ))
+            })
+            .unwrap();
+        let short = positions
+            .iter()
+            .find(|(text, _, _)| text.contains("Cesty a příroda"))
+            .expect("short heading painted");
+        assert!(
+            (short.1 - short.2).abs() < 1.0,
+            "short heading text must start at the grid edge: {short:?}"
+        );
+        let layout = gallery.group_layout.as_ref().expect("group layout");
+        assert_eq!(layout.index.groups.len(), 3);
+        let next = layout.move_rows(2, 1);
+        assert_eq!(next, 5);
+        assert_eq!(layout.move_rows(next, -1), 2);
+        gallery.selection = Some(24);
+        gallery.center = true;
+        render(&mut gallery, "scrolled");
+        assert!(gallery.grid_offset > 0.0);
+        let positions = ctx
+            .data(|data| {
+                data.get_temp::<Vec<(String, f32, f32)>>(egui::Id::unique(
+                    "test-group-heading-positions",
+                ))
+            })
+            .unwrap();
+        let long = positions
+            .iter()
+            .find(|(text, _, _)| text.contains("Rodina s dlouhým názvem"))
+            .expect("long heading painted");
+        assert!(
+            (long.1 - long.2).abs() < 1.0,
+            "long heading text must start at the grid edge: {long:?}"
+        );
+    }
+}

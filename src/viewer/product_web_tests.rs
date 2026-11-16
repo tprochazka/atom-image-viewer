@@ -117,6 +117,8 @@ pub(super) fn set_photo(app: &mut Viewer, ctx: &egui::Context, path: &Path) {
         original,
         source_original: original,
         source_orientation: 1,
+        crop_supported: true,
+        rotate_supported: true,
         source_identity: identity,
         applied_crop: None,
         sidecar_warning: None,

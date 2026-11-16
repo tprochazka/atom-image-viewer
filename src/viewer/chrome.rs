@@ -2,15 +2,62 @@ use super::*;
 
 pub(super) const HEADER: f32 = 48.0;
 
+fn detail_metadata_line(
+    photo: &media::Photo,
+    view: Option<&library::View>,
+    displayed: Option<&std::path::Path>,
+) -> String {
+    use chrono::Datelike;
+    let taken = photo
+        .metadata
+        .taken
+        .and_then(|value| chrono::DateTime::from_timestamp(value, 0))
+        .map(|date| format!("{}. {}. {}", date.day(), date.month(), date.year()));
+    let modified = || {
+        let nanos = photo
+            .source_identity
+            .modified_ns
+            .as_ref()?
+            .parse::<i128>()
+            .ok()?;
+        let seconds = i64::try_from(nanos.div_euclid(1_000_000_000)).ok()?;
+        let subsec = nanos.rem_euclid(1_000_000_000) as u32;
+        let date = chrono::DateTime::from_timestamp(seconds, subsec)?.with_timezone(&chrono::Local);
+        Some(format!("{}. {}. {}", date.day(), date.month(), date.year()))
+    };
+    let mut pieces = Vec::new();
+    if let Some(date) = taken.or_else(modified) {
+        pieces.push(date);
+    }
+    pieces.push(format!(
+        "{} × {} px",
+        crate::number_format::integer(u64::from(photo.original[0])),
+        crate::number_format::integer(u64::from(photo.original[1]))
+    ));
+    if let Some(view) = view.filter(|v| {
+        v.total > 0 && v.position < v.total && v.path.as_deref() == displayed && displayed.is_some()
+    }) {
+        pieces.push(format!(
+            "{} / {}",
+            crate::number_format::integer(view.position + 1),
+            crate::number_format::integer(view.total)
+        ));
+    }
+    pieces.join("  ·  ")
+}
+
 #[derive(Default)]
 pub(super) struct HoverPanels {
     top: bool,
+    info: bool,
     bottom: bool,
     strip: bool,
     top_until: f64,
+    info_until: f64,
     bottom_until: f64,
     strip_until: f64,
     top_alpha: f32,
+    info_alpha: f32,
     bottom_alpha: f32,
     strip_alpha: f32,
 }
@@ -25,13 +72,25 @@ impl HoverPanels {
         now: f64,
     ) {
         let inside = pointer.filter(|p| rect.contains(*p));
-        let top = inside.is_some_and(|p| p.y <= rect.top() + if self.top { 84.0 } else { 32.0 });
+        let top = inside.is_some_and(|p| {
+            p.x < rect.center().x && p.y <= rect.top() + if self.top { 84.0 } else { 32.0 }
+        });
+        let info = inside.is_some_and(|p| {
+            p.x >= rect.center().x && p.y <= rect.top() + if self.info { 84.0 } else { 32.0 }
+        });
         let strip_top = (rect.bottom() - crate::gallery::STRIP_HEIGHT).max(rect.top());
         let dock_top = (strip_top - dock_height - 5.0).max(rect.top());
         let over_strip = inside.is_some_and(|p| p.y >= strip_top);
         let over_dock = inside.is_some_and(|p| p.y >= dock_top && p.y < strip_top);
         if top || keep_focused && self.top {
             self.top_until = now + 0.65;
+        } else if info && !keep_focused {
+            self.top_until = now;
+        }
+        if info || keep_focused && self.info {
+            self.info_until = now + 0.65;
+        } else if top && !keep_focused {
+            self.info_until = now;
         }
         if over_dock || keep_focused && self.bottom {
             self.bottom_until = now + 0.65;
@@ -44,6 +103,7 @@ impl HoverPanels {
             self.strip_until = now;
         }
         self.top = now < self.top_until;
+        self.info = now < self.info_until;
         self.bottom = now < self.bottom_until;
         self.strip = now < self.strip_until;
     }
@@ -62,6 +122,9 @@ pub(super) enum Icon {
     Previous,
     Next,
     Fit,
+    FitBetween,
+    ActualSize,
+    ZoomCustom,
     ZoomOut,
     ZoomIn,
     Rename,
@@ -204,7 +267,7 @@ fn controls_restore_kind(settings: &Settings) -> Option<bool> {
         settings.show_controls_button.then_some(false)
     }
 }
-fn icon_action(icon: &Icon, selected: bool) -> Option<crate::shortcuts::Action> {
+fn icon_action(icon: &Icon, _selected: bool) -> Option<crate::shortcuts::Action> {
     use crate::shortcuts::Action;
     match icon {
         Icon::Info => Some(Action::PhotoInfo),
@@ -212,8 +275,9 @@ fn icon_action(icon: &Icon, selected: bool) -> Option<crate::shortcuts::Action> 
         Icon::Fullscreen => Some(Action::Fullscreen),
         Icon::Sliders => Some(Action::Settings),
         Icon::Star => Some(Action::Favorite),
-        Icon::Fit if selected => Some(Action::ActualSize),
-        Icon::Fit => Some(Action::Fit),
+        Icon::Fit | Icon::FitBetween | Icon::ActualSize | Icon::ZoomCustom => {
+            Some(Action::CycleImageScale)
+        }
         Icon::Play | Icon::Pause => Some(Action::TogglePlayback),
         Icon::Previous => Some(Action::Previous),
         Icon::Next => Some(Action::Next),
@@ -503,6 +567,30 @@ pub(super) fn icon_button_styled(
                     stroke,
                 );
             }
+        }
+        Icon::FitBetween => {
+            for y in [-7.0, 7.0] {
+                p.line_segment([c + egui::vec2(-8.0, y), c + egui::vec2(8.0, y)], stroke);
+            }
+            p.rect_stroke(
+                egui::Rect::from_center_size(c, egui::vec2(13.0, 7.0)),
+                1.0,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
+        Icon::ActualSize => {
+            p.text(
+                c,
+                egui::Align2::CENTER_CENTER,
+                "1:1",
+                egui::FontId::proportional(11.0),
+                color,
+            );
+        }
+        Icon::ZoomCustom => {
+            p.circle_stroke(c + egui::vec2(-2.0, -2.0), 5.5, stroke);
+            p.line_segment([c + egui::vec2(2.0, 2.0), c + egui::vec2(7.0, 7.0)], stroke);
         }
         Icon::ZoomOut | Icon::ZoomIn => {
             p.circle_stroke(c + egui::vec2(-2.0, -2.0), 5.5, stroke);
@@ -806,8 +894,14 @@ fn fullscreen_header_natural_width(ctx: &egui::Context) -> f32 {
 }
 fn fullscreen_header_width(ctx: &egui::Context, rect: egui::Rect) -> f32 {
     let measured = ctx
-        .data_mut(|data| data.get_temp::<f32>(egui::Id::unique("fullscreen-header-content-width")))
-        .unwrap_or(760.0);
+        .data(|data| {
+            let previous_width =
+                data.get_temp::<f32>(egui::Id::unique("fullscreen-header-viewport-width"));
+            (previous_width == Some(rect.width()))
+                .then(|| data.get_temp::<f32>(egui::Id::unique("fullscreen-header-content-width")))
+                .flatten()
+        })
+        .unwrap_or_else(|| fullscreen_header_natural_width(ctx));
     measured.min((rect.width() - 24.0).max(0.0))
 }
 
@@ -1028,9 +1122,11 @@ impl Viewer {
         }
         if !self.config.auto_reveal_panels || self.crop_session.is_some() {
             self.hover_panels.top = false;
+            self.hover_panels.info = false;
             self.hover_panels.bottom = false;
             self.hover_panels.strip = false;
             self.hover_panels.top_until = 0.0;
+            self.hover_panels.info_until = 0.0;
             self.hover_panels.bottom_until = 0.0;
             self.hover_panels.strip_until = 0.0;
         } else {
@@ -1045,9 +1141,14 @@ impl Viewer {
                 .dock_rect
                 .map_or(fallback_height, |r| r.height().max(fallback_height));
             let now = ctx.input(|i| i.time);
+            let pointer = if self.cursor_hidden() {
+                None
+            } else {
+                ctx.input(|i| i.pointer.hover_pos())
+            };
             self.hover_panels.update(
                 rect,
-                ctx.input(|i| i.pointer.hover_pos()),
+                pointer,
                 dock_height,
                 focused || egui::Popup::is_any_open(ctx),
                 now,
@@ -1057,9 +1158,10 @@ impl Viewer {
                 && self.dialog == Dialog::None
                 && !self.gallery.expanded
                 && self.restore_button_ready(ctx)
-                && ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| {
+                && pointer.is_some_and(|p| {
                     rect.contains(p)
-                        && ((p.y <= rect.top() + 32.0 && self.hover_panels.top)
+                        && ((p.y <= rect.top() + 32.0
+                            && (self.hover_panels.top || self.hover_panels.info))
                             || (p.y >= rect.bottom() - 32.0 && self.hover_panels.strip))
                 })
             {
@@ -1067,6 +1169,7 @@ impl Viewer {
             }
             for deadline in [
                 self.hover_panels.top_until,
+                self.hover_panels.info_until,
                 self.hover_panels.bottom_until,
                 self.hover_panels.strip_until,
             ] {
@@ -1083,6 +1186,15 @@ impl Viewer {
         self.hover_panels.top_alpha = ctx.animate_value_with_time(
             egui::Id::unique("top-controls-opacity"),
             if self.top_controls_visible() {
+                1.0
+            } else {
+                0.0
+            },
+            duration,
+        );
+        self.hover_panels.info_alpha = ctx.animate_value_with_time(
+            egui::Id::unique("info-controls-opacity"),
+            if self.info_controls_visible() {
                 1.0
             } else {
                 0.0
@@ -1123,6 +1235,12 @@ impl Viewer {
             || self.dialog != Dialog::None
             || self.hover_panels.top
     }
+    fn info_controls_visible(&self) -> bool {
+        self.overlay
+            || self.gallery.expanded
+            || self.dialog != Dialog::None
+            || self.hover_panels.info
+    }
     pub(super) fn bottom_controls_visible(&self) -> bool {
         self.overlay
             || self.gallery.expanded
@@ -1131,6 +1249,7 @@ impl Viewer {
     }
     pub(super) fn any_controls_visible(&self) -> bool {
         self.top_controls_visible()
+            || self.info_controls_visible()
             || self.bottom_controls_visible()
             || self.strip_controls_visible()
     }
@@ -1142,6 +1261,7 @@ impl Viewer {
     }
     pub(super) fn controls_painting(&self) -> bool {
         self.top_controls_alpha() > 0.0
+            || self.hover_panels.info_alpha > 0.0
             || self.bottom_controls_alpha() > 0.0
             || self.strip_controls_alpha() > 0.0
     }
@@ -1159,9 +1279,7 @@ impl Viewer {
                 },
             egui::vec2(
                 if full {
-                    fullscreen_header_width(ctx, rect).max(
-                        fullscreen_header_natural_width(ctx).min((rect.width() - 24.0).max(0.0)),
-                    )
+                    fullscreen_header_width(ctx, rect)
                 } else {
                     rect.width()
                 },
@@ -1201,8 +1319,11 @@ impl Viewer {
                     ui.set_min_width(header.width() - 12.0);
                     ui.horizontal_centered(|ui| {
                         let mut header_buttons = Vec::new();
-                        let controls_width =
-                            (header.width() - 12.0 - if full { 0.0 } else { 150.0 }).max(0.0);
+                        let controls_width = if full {
+                            (rect.width() - 24.0 - 12.0).max(0.0)
+                        } else {
+                            (header.width() - 12.0 - 150.0).max(0.0)
+                        };
                         let title_text_width = if full { 0.0 } else {
                             let font = egui::FontId::proportional(crate::theme::font_size(ctx, 12.0));
                             let natural = ui.painter().layout_no_wrap("ATomImageViewer".into(), font.clone(), ui.visuals().text_color()).size().x;
@@ -1223,7 +1344,7 @@ impl Viewer {
                             .horizontal_scroll_offset(0.0)
                             .max_width(controls_width)
                             .max_height(36.0)
-                            .auto_shrink([false, true])
+                            .auto_shrink([full, true])
                             .show(ui, |ui| {
                                 let content = ui.horizontal_centered(|ui| {
                                     if !full {
@@ -1490,6 +1611,7 @@ impl Viewer {
                                         ctx.data_mut(|data| data.insert_temp(id, width));
                                         ctx.request_repaint();
                                     }
+                                    ctx.data_mut(|data| data.insert_temp(egui::Id::unique("fullscreen-header-viewport-width"), rect.width()));
                                 }
                             });
                         #[cfg(test)]
@@ -1541,7 +1663,7 @@ impl Viewer {
     ) {
         self.native_header(ctx, rect, self.top_controls_alpha() > 0.0);
         if !self.gallery.expanded {
-            if self.top_controls_alpha() > 0.0
+            if self.hover_panels.info_alpha > 0.0
                 && let Some(path) = self.displayed_path.clone().filter(|p| self.allowed(p))
             {
                 let max_text_width = ((rect.width() * 0.55).max(160.0) - 20.0).max(1.0);
@@ -1556,14 +1678,10 @@ impl Viewer {
                     )
                     .size()
                     .x;
-                let resolution = self.photo.as_ref().map(|photo| {
-                    format!(
-                        "{} × {} px",
-                        crate::number_format::integer(u64::from(photo.original[0])),
-                        crate::number_format::integer(u64::from(photo.original[1]))
-                    )
+                let details = self.photo.as_ref().map(|photo| {
+                    detail_metadata_line(photo, self.view.as_ref(), self.displayed_path.as_deref())
                 });
-                let resolution_width = resolution.as_ref().map_or(0.0, |text| {
+                let details_width = details.as_ref().map_or(0.0, |text| {
                     painter
                         .layout_no_wrap(
                             text.clone(),
@@ -1573,10 +1691,7 @@ impl Viewer {
                         .size()
                         .x
                 });
-                let content_width = path_width
-                    .max(resolution_width)
-                    .min(max_text_width)
-                    .max(1.0);
+                let content_width = path_width.max(details_width).min(max_text_width).max(1.0);
                 let metadata_width = content_width + 20.0;
                 let metadata_clear =
                     fullscreen_header_width(ctx, rect) + metadata_width + 30.0 <= rect.width();
@@ -1587,7 +1702,7 @@ impl Viewer {
                         76.0
                     };
                 let y = snackbar.map_or(base_y, |n| (n.bottom() + 10.0).max(base_y));
-                let alpha = self.top_controls_alpha() * self.gallery_detail_alpha();
+                let alpha = self.hover_panels.info_alpha * self.gallery_detail_alpha();
                 let metadata = egui::Area::new(egui::Id::unique("photo-full-path"))
                     .fade_in(false)
                     .order(egui::Order::Middle)
@@ -1615,19 +1730,11 @@ impl Viewer {
                                         )
                                         .wrap(),
                                     );
-                                    if let Some(photo) = &self.photo {
+                                    if let Some(details) = &details {
                                         ui.label(
-                                            RichText::new(format!(
-                                                "{} × {} px",
-                                                crate::number_format::integer(u64::from(
-                                                    photo.original[0]
-                                                )),
-                                                crate::number_format::integer(u64::from(
-                                                    photo.original[1]
-                                                ))
-                                            ))
-                                            .size(crate::theme::font_size(ui.ctx(), 12.0))
-                                            .color(ui.visuals().weak_text_color()),
+                                            RichText::new(details)
+                                                .size(crate::theme::font_size(ui.ctx(), 12.0))
+                                                .color(ui.visuals().weak_text_color()),
                                         );
                                     }
                                 });
@@ -1747,21 +1854,34 @@ impl Viewer {
                                     ui.add_space(4.0);
                                     if icon_button(
                                         ui,
-                                        Icon::Fit,
-                                        if labels { "Přizpůsobit" } else { "" },
                                         if self.fit {
-                                            "Skutečná velikost 1:1"
+                                            if self.fit_between_visible_panels {
+                                                Icon::FitBetween
+                                            } else {
+                                                Icon::Fit
+                                            }
+                                        } else if (self.zoom - 1.0).abs() < 0.001 {
+                                            Icon::ActualSize
                                         } else {
-                                            "Přizpůsobit oknu"
+                                            Icon::ZoomCustom
                                         },
-                                        self.fit,
+                                        if labels { "Zobrazení" } else { "" },
+                                        if self.fit {
+                                            if self.fit_between_visible_panels {
+                                                "Zobrazení: mezi panely"
+                                            } else {
+                                                "Zobrazení: celé plátno"
+                                            }
+                                        } else if (self.zoom - 1.0).abs() < 0.001 {
+                                            "Zobrazení: 1:1"
+                                        } else {
+                                            "Zobrazení: ruční přiblížení"
+                                        },
+                                        false,
                                     )
                                     .clicked()
                                     {
-                                        self.finish_transition();
-                                        self.fit = !self.fit;
-                                        self.zoom = 1.0;
-                                        self.pan = Vec2::ZERO;
+                                        self.cycle_image_scale();
                                     }
                                     if icon_button(
                                         ui,
@@ -1870,29 +1990,39 @@ impl Viewer {
                                     ui.add_space(4.0);
                                     ui.separator();
                                     ui.add_space(4.0);
-                                    if icon_button(
-                                        ui,
-                                        Icon::Rotate,
-                                        if labels { "Otočit" } else { "" },
-                                        "Otočit · JPEG EXIF · R",
-                                        false,
-                                    )
-                                    .clicked()
-                                    {
+                                    let rotate = ui
+                                        .add_enabled_ui(self.rotate_supported(), |ui| {
+                                            icon_button(
+                                                ui,
+                                                Icon::Rotate,
+                                                if labels { "Otočit" } else { "" },
+                                                "Otočit · JPEG EXIF · R",
+                                                false,
+                                            )
+                                        })
+                                        .inner
+                                        .on_disabled_hover_text(
+                                            "Trvalé otočení je dostupné pro JPEG",
+                                        );
+                                    if rotate.clicked() {
                                         self.rotate(true);
                                     }
                                     ui.add_enabled_ui(
-                                        self.path.is_some() && !self.delete_pending,
+                                        self.path.is_some()
+                                            && !self.delete_pending
+                                            && self.crop_supported(),
                                         |ui| {
-                                            if icon_button(
+                                            let response = icon_button(
                                                 ui,
                                                 Icon::Crop,
                                                 if labels { "Ořez" } else { "" },
                                                 "Ořez · C",
                                                 false,
                                             )
-                                            .clicked()
-                                            {
+                                            .on_disabled_hover_text(
+                                                "Ořez není dostupný pro animované obrázky",
+                                            );
+                                            if response.clicked() {
                                                 if !can_target_displayed(
                                                     self.busy,
                                                     self.path.as_ref(),
@@ -2205,6 +2335,85 @@ mod shortcut_hint_tests {
     use super::*;
 
     #[test]
+    fn detail_line_uses_camera_date_then_local_modified_and_matching_source_position() {
+        use chrono::{Datelike, NaiveDate};
+        let taken = NaiveDate::from_ymd_opt(2021, 3, 14)
+            .unwrap()
+            .and_hms_opt(0, 15, 0)
+            .unwrap()
+            .and_utc()
+            .timestamp();
+        let mut photo = media::Photo {
+            pixels: Arc::new(egui::ColorImage::filled([1, 1], Color32::WHITE)),
+            crop_supported: true,
+            rotate_supported: true,
+            reduced_preview: false,
+            original: [1920, 1080],
+            source_original: [1920, 1080],
+            source_orientation: 1,
+            source_identity: crate::crop::SourceIdentity {
+                len: 0,
+                modified_ns: Some("1609502400000000000".into()),
+            },
+            applied_crop: None,
+            sidecar_warning: None,
+            sidecar_present: false,
+            metadata: crate::metadata::PhotoMetadata {
+                taken: Some(taken),
+                ..Default::default()
+            },
+            elapsed_ms: 0.0,
+        };
+        let path = PathBuf::from("photo.jpg");
+        let mut view = library::View {
+            playback_warning: None,
+            source_progress: vec![],
+            path: Some(path.clone()),
+            next: vec![],
+            total: 15,
+            collection_total: Some(500),
+            position: 2,
+            root: PathBuf::new(),
+            catalog: true,
+            mixed: true,
+            forward_end: false,
+            backward_end: false,
+        };
+        let line = detail_metadata_line(&photo, Some(&view), Some(&path));
+        assert!(line.starts_with("14. 3. 2021  ·  "), "{line}");
+        assert!(line.ends_with("3 / 15"), "{line}");
+        view.path = Some(PathBuf::from("other.jpg"));
+        assert!(!detail_metadata_line(&photo, Some(&view), Some(&path)).contains("3 / 15"));
+        photo.metadata.taken = None;
+        let local = chrono::DateTime::from_timestamp(1_609_502_400, 0)
+            .unwrap()
+            .with_timezone(&chrono::Local);
+        let expected = format!("{}. {}. {}", local.day(), local.month(), local.year());
+        assert!(detail_metadata_line(&photo, None, Some(&path)).starts_with(&expected));
+        photo.source_identity.modified_ns = Some("invalid".into());
+        assert_eq!(
+            detail_metadata_line(&photo, None, Some(&path)),
+            format!(
+                "{} × {} px",
+                crate::number_format::integer(1920),
+                crate::number_format::integer(1080)
+            )
+        );
+    }
+
+    #[test]
+    fn top_edge_halves_have_independent_deadlines() {
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
+        let mut panels = HoverPanels::default();
+        panels.update(rect, Some(egui::pos2(100.0, 10.0)), 40.0, false, 1.0);
+        assert!(panels.top && !panels.info);
+        panels.update(rect, Some(egui::pos2(900.0, 10.0)), 40.0, false, 1.1);
+        assert!(!panels.top && panels.info);
+        panels.update(rect, None, 40.0, false, 2.0);
+        assert!(!panels.top && !panels.info);
+    }
+
+    #[test]
     fn icon_help_keeps_accessibility_and_avoids_duplicate_visible_labels() {
         let ctx = egui::Context::default();
         let (accessible, tooltip) = icon_help(
@@ -2250,11 +2459,11 @@ mod shortcut_hint_tests {
         assert_eq!(tooltip, "Ctrl+F8");
         assert_eq!(
             icon_action(&Icon::Fit, false),
-            Some(crate::shortcuts::Action::Fit)
+            Some(crate::shortcuts::Action::CycleImageScale)
         );
         assert_eq!(
             icon_action(&Icon::Fit, true),
-            Some(crate::shortcuts::Action::ActualSize)
+            Some(crate::shortcuts::Action::CycleImageScale)
         );
     }
 
@@ -3157,10 +3366,7 @@ mod shortcut_hint_tests {
                         },
                     egui::vec2(
                         if fullscreen {
-                            fullscreen_header_width(&ctx, bounds).max(
-                                fullscreen_header_natural_width(&ctx)
-                                    .min((bounds.width() - 24.0).max(0.0)),
-                            )
+                            fullscreen_header_width(&ctx, bounds)
                         } else {
                             bounds.width()
                         },
@@ -3259,7 +3465,7 @@ mod shortcut_hint_tests {
             app.top_controls_alpha()
         };
         let middle = egui::pos2(500.0, 350.0);
-        let edge = egui::pos2(500.0, 12.0);
+        let edge = egui::pos2(250.0, 12.0);
         assert_eq!(run(1.0, middle), 0.0);
         let _ = run(2.0, edge);
         let appearing = run(2.05, edge);
@@ -3320,7 +3526,7 @@ mod shortcut_hint_tests {
             );
             output.textures_delta.clear();
         };
-        run(&mut app, 1.0, egui::pos2(500.0, 12.0), false);
+        run(&mut app, 1.0, egui::pos2(250.0, 12.0), false);
         assert!(app.top_controls_visible() && !app.bottom_controls_visible());
         assert!(
             !app.overlay,
@@ -3331,6 +3537,7 @@ mod shortcut_hint_tests {
         assert!(
             app.overlay
                 && app.top_controls_visible()
+                && app.info_controls_visible()
                 && app.bottom_controls_visible()
                 && app.strip_controls_visible()
         );

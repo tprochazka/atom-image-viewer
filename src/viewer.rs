@@ -548,6 +548,7 @@ struct Viewer {
     backdrop: backdrop::Backdrop,
     photo_viewport: egui::Rect,
     fit_viewport: egui::Rect,
+    fit_between_visible_panels: bool,
     ui_collection: crate::gallery::Context,
     hover_panels: chrome::HoverPanels,
     ui_keyboard_focus: bool,
@@ -624,6 +625,7 @@ struct Viewer {
     progress_dialog_open: bool,
     path: Option<PathBuf>,
     displayed_path: Option<PathBuf>,
+    last_photo_capabilities: (bool, bool),
     displayed_pixels: Option<Arc<egui::ColorImage>>,
     texture: Option<egui::TextureHandle>,
     transition: Option<ImageTransition>,
@@ -662,6 +664,9 @@ struct Viewer {
     started: Instant,
     first_drawn: bool,
     ui_frames: u64,
+    cursor_hidden: bool,
+    cursor_hide_origin: Option<egui::Pos2>,
+    cursor_hide_pending: bool,
     restore_marked: bool,
     first_photo_at: Option<Instant>,
     animation: Option<crate::animation::Stream>,
@@ -769,11 +774,14 @@ impl Viewer {
             )
         };
         let (send, events) = mpsc::channel();
+        let initial_scale = config.initial_scale_mode();
         let mut app = Self {
             rotation: None,
             backdrop: backdrop::Backdrop::default(),
             photo_viewport: egui::Rect::NOTHING,
             fit_viewport: egui::Rect::NOTHING,
+            fit_between_visible_panels: initial_scale
+                == crate::settings::InitialScaleMode::BetweenPanels,
             ui_collection: crate::gallery::Context::Folder,
             hover_panels: chrome::HoverPanels::default(),
             ui_keyboard_focus: false,
@@ -855,6 +863,7 @@ impl Viewer {
             progress_dialog_open: false,
             path: None,
             displayed_path: None,
+            last_photo_capabilities: (false, false),
             displayed_pixels: None,
             texture: None,
             transition: None,
@@ -884,7 +893,7 @@ impl Viewer {
             descending: false,
             playing: false,
             slideshow_at: Instant::now(),
-            fit: true,
+            fit: initial_scale != crate::settings::InitialScaleMode::ActualSize,
             zoom: 1.0,
             pan: Vec2::ZERO,
             ui_zoom,
@@ -893,6 +902,9 @@ impl Viewer {
             started: Instant::now(),
             first_drawn: false,
             ui_frames: 0,
+            cursor_hidden: false,
+            cursor_hide_origin: None,
+            cursor_hide_pending: false,
             restore_marked: false,
             first_photo_at: None,
             animation: None,
@@ -1368,6 +1380,53 @@ impl Viewer {
             canvas.max - egui::vec2(0.0, bottom),
         )
     }
+    fn fit_area_for_visible_panels(&self, canvas: egui::Rect, dock_height: f32) -> egui::Rect {
+        if !self.fit_between_visible_panels || self.crop_session.is_some() {
+            return canvas;
+        }
+        let top_visible = self.config.fullscreen && self.top_controls_visible();
+        let dock_visible = self.bottom_controls_visible();
+        let strip_visible = self.strip_controls_visible();
+        if top_visible && dock_visible && strip_visible {
+            return Self::fit_area(canvas, true, true, dock_height);
+        }
+        let top = if top_visible {
+            chrome::HEADER + 24.0
+        } else {
+            0.0
+        };
+        let bottom = if dock_visible {
+            crate::gallery::STRIP_HEIGHT + 5.0 + dock_height
+        } else if strip_visible {
+            crate::gallery::STRIP_HEIGHT
+        } else {
+            0.0
+        };
+        let available = (canvas.height() - 1.0).max(0.0);
+        let top = top.min(available);
+        let bottom = bottom.min((available - top).max(0.0));
+        egui::Rect::from_min_max(
+            canvas.min + egui::vec2(0.0, top),
+            canvas.max - egui::vec2(0.0, bottom),
+        )
+    }
+    fn cycle_image_scale(&mut self) {
+        self.finish_transition();
+        if self.fit {
+            if self.fit_between_visible_panels {
+                self.fit = false;
+            } else {
+                self.fit_between_visible_panels = true;
+            }
+        } else if (self.zoom - 1.0).abs() < 0.001 {
+            self.fit = true;
+            self.fit_between_visible_panels = false;
+        } else {
+            self.fit = false;
+        }
+        self.zoom = 1.0;
+        self.pan = Vec2::ZERO;
+    }
     fn geometry_viewport(&self, canvas: egui::Rect, fit: bool) -> egui::Rect {
         if fit && self.fit_viewport.is_positive() {
             self.fit_viewport
@@ -1409,12 +1468,7 @@ impl Viewer {
                     .y
                     .max(row + 2.0 * style.spacing.button_padding.y)
                     + 12.0;
-                Self::fit_area(
-                    canvas,
-                    self.config.fit_between_panels,
-                    self.config.fullscreen,
-                    dock_height,
-                )
+                self.fit_area_for_visible_panels(canvas, dock_height)
             };
             let native = Vec2::new(photo.original[0] as f32, photo.original[1] as f32) / dpi;
             if canvas.is_positive() && fit.is_positive() && native.x > 0.0 && native.y > 0.0 {
@@ -2383,6 +2437,20 @@ impl Viewer {
         self.crop_session = Some(session);
         self.crop_action(action);
     }
+    pub(super) fn crop_supported(&self) -> bool {
+        self.photo
+            .as_ref()
+            .map_or(self.busy && self.last_photo_capabilities.0, |photo| {
+                photo.crop_supported
+            })
+    }
+    pub(super) fn rotate_supported(&self) -> bool {
+        self.photo
+            .as_ref()
+            .map_or(self.busy && self.last_photo_capabilities.1, |photo| {
+                photo.rotate_supported
+            })
+    }
     fn begin_crop(&mut self) {
         Self::reset_crop_pan(&self.ctx);
         self.feedback = None;
@@ -2401,6 +2469,10 @@ impl Viewer {
             return;
         };
         if !self.allowed(&path) {
+            return;
+        }
+        if !photo.crop_supported {
+            self.status = "Ořez je dostupný pouze pro statický JPEG nebo PNG".into();
             return;
         }
         self.playing = false;
@@ -2634,6 +2706,9 @@ impl Viewer {
         self.photo_request += 1;
         self.finish_transition();
         if self.displayed_path.as_ref() != Some(&p) {
+            if let Some(photo) = &self.photo {
+                self.last_photo_capabilities = (photo.crop_supported, photo.rotate_supported);
+            }
             if let Some(frame) = self
                 .texture
                 .as_ref()
@@ -2731,6 +2806,7 @@ impl Viewer {
         self.pending_prefetch.clear();
         self.path = None;
         self.displayed_path = None;
+        self.last_photo_capabilities = (false, false);
         self.displayed_pixels = None;
         self.photo = None;
         self.texture = None;
@@ -3034,12 +3110,73 @@ impl Viewer {
         });
         self.ctx.request_repaint();
     }
+    pub(super) fn cursor_hidden(&self) -> bool {
+        self.cursor_hidden
+    }
+    fn hide_cursor_for_detail(&mut self) {
+        if self.dialog != Dialog::None
+            || self.gallery.expanded
+            || self.crop_session.is_some()
+            || self.ctx.egui_wants_keyboard_input()
+            || !self.ctx.input(|input| input.focused)
+        {
+            return;
+        }
+        if !self.cursor_hidden {
+            self.cursor_hide_origin = self.ctx.input(|input| input.pointer.hover_pos());
+            self.cursor_hidden = true;
+            self.ctx
+                .send_viewport_cmd(egui::ViewportCommand::CursorVisible(false));
+        }
+    }
+    fn update_cursor_visibility(&mut self, ctx: &egui::Context) {
+        if ctx.input(|input| {
+            !input.focused
+                || input.events.iter().any(|event| {
+                    matches!(
+                        event,
+                        egui::Event::PointerGone | egui::Event::WindowFocused(false)
+                    )
+                })
+        }) {
+            self.cursor_hide_pending = false;
+        }
+        if self.cursor_hidden {
+            let restore = self.dialog != Dialog::None
+                || self.gallery.expanded
+                || self.crop_session.is_some()
+                || ctx.input(|input| {
+                    !input.focused
+                        || input.events.iter().any(|event| match event {
+                            egui::Event::PointerGone | egui::Event::WindowFocused(false) => true,
+                            egui::Event::PointerMoved(pos) => self.cursor_hide_origin != Some(*pos),
+                            _ => false,
+                        })
+                });
+            if restore {
+                self.cursor_hidden = false;
+                self.cursor_hide_origin = None;
+                ctx.send_viewport_cmd(egui::ViewportCommand::CursorVisible(true));
+            }
+        }
+        if self.cursor_hide_pending
+            && self.dialog == Dialog::None
+            && !self.gallery.expanded
+            && self.crop_session.is_none()
+        {
+            self.cursor_hide_pending = false;
+            self.hide_cursor_for_detail();
+        }
+    }
     fn user_set_playing(&mut self, playing: bool) {
         if self.playing == playing {
             return;
         }
         let previous = self.playing;
         self.set_playing(playing);
+        if playing {
+            self.hide_cursor_for_detail();
+        }
         self.playback_feedback_for_change(previous);
     }
     fn handle_media_command(&mut self, command: MediaCommand, foreground: bool) {
@@ -3081,6 +3218,11 @@ impl Viewer {
             self.open_mixed();
         }
         self.set_playing(true);
+        if self.dialog == Dialog::Slideshow {
+            self.cursor_hide_pending = true;
+        } else {
+            self.hide_cursor_for_detail();
+        }
     }
     fn interval_control(&mut self, ui: &mut egui::Ui) {
         let mut seconds = self.config.slideshow_seconds as f64;
@@ -3290,20 +3432,16 @@ impl Viewer {
         else {
             return;
         };
-        if !p.extension().is_some_and(|e| {
-            e.eq_ignore_ascii_case("jpg")
-                || e.eq_ignore_ascii_case("jpeg")
-                || e.eq_ignore_ascii_case("jpe")
-        }) {
-            self.status = "Trvalé otočení bez přepočtu je zatím dostupné pro JPEG".into();
-            return;
-        }
         if self.busy || self.photo_in_flight || self.delete_pending || self.rotation.is_some() {
             return;
         }
         let Some(photo) = self.photo.clone() else {
             return;
         };
+        if !photo.rotate_supported {
+            self.status = "Trvalé otočení bez přepočtu je zatím dostupné pro JPEG".into();
+            return;
+        }
         if let Some(texture) = self.texture.clone() {
             self.finish_transition();
             self.playing = false;
@@ -4557,18 +4695,22 @@ impl Viewer {
             })
         {
             self.navigate(1);
+            self.hide_cursor_for_detail();
         }
         if repeated!(Previous)
             || ctx
                 .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::BrowserBack))
         {
             self.navigate(-1);
+            self.hide_cursor_for_detail();
         }
         if key!(First) {
             self.command(Command::Jump(0));
+            self.hide_cursor_for_detail();
         }
         if key!(Last) {
             self.command(Command::Jump(u64::MAX));
+            self.hide_cursor_for_detail();
         }
         if key!(Overlay) {
             self.overlay = !self.overlay;
@@ -4627,6 +4769,7 @@ impl Viewer {
             if delta != Vec2::ZERO {
                 self.finish_transition();
                 self.pan += delta;
+                self.hide_cursor_for_detail();
                 ctx.request_repaint();
             }
         }
@@ -4648,6 +4791,7 @@ impl Viewer {
         if key!(Fit) {
             self.finish_transition();
             self.fit = true;
+            self.fit_between_visible_panels = false;
             self.pan = Vec2::ZERO;
         }
         if key!(ActualSize) {
@@ -4655,6 +4799,9 @@ impl Viewer {
             self.fit = false;
             self.zoom = 1.0;
             self.pan = Vec2::ZERO;
+        }
+        if key!(CycleImageScale) {
+            self.cycle_image_scale();
         }
     }
     fn tick_animation(&mut self) {
@@ -4726,6 +4873,7 @@ impl eframe::App for Viewer {
             .then(|| crate::startup_profile::span_request("ui_frame", self.ui_frames));
         self.ui_frames = self.ui_frames.saturating_add(1);
         let ctx = ui.ctx().clone();
+        self.update_cursor_visibility(&ctx);
         self.drain();
         self.tick_rotation();
         if self.gallery_open_pending && !self.busy && !self.gallery_dirty {
@@ -5096,12 +5244,7 @@ impl eframe::App for Viewer {
         let dock_height = ui.spacing().interact_size.y.max(
             ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y,
         ) + 12.0;
-        self.fit_viewport = Self::fit_area(
-            rect,
-            self.config.fit_between_panels && self.crop_session.is_none(),
-            self.config.fullscreen,
-            dock_height,
-        );
+        self.fit_viewport = self.fit_area_for_visible_panels(rect, dock_height);
         if self.crop_session.is_some() {
             self.crop_navigation(ui, photo_viewport);
         }
@@ -5808,6 +5951,8 @@ mod tests {
             original: [8000, 6000],
             source_original: [8000, 6000],
             source_orientation: 1,
+            crop_supported: true,
+            rotate_supported: true,
             source_identity: crate::crop::SourceIdentity {
                 len: 1,
                 modified_ns: None,
@@ -5831,6 +5976,138 @@ mod tests {
         viewer.photo = Some(photo);
         viewer.path = Some(path.clone());
         viewer.displayed_path = Some(path);
+    }
+
+    #[test]
+    fn photo_capabilities_stay_visible_while_loading_but_cannot_edit_old_photo() {
+        let (temp, mut viewer, commands, _ready) = quality_fixture();
+        let old = temp.path().join("old.jpg");
+        set_fixture_photo(&mut viewer, old);
+        assert!(viewer.crop_supported() && viewer.rotate_supported());
+        viewer.request(temp.path().join("next.gif"), vec![]);
+        assert!(matches!(commands.try_recv(), Ok(media::Command::Load(_))));
+        assert!(viewer.crop_supported() && viewer.rotate_supported());
+        viewer.begin_crop();
+        viewer.rotate(true);
+        assert!(viewer.crop_session.is_none());
+        assert!(viewer.rotation.is_none());
+        viewer.clear();
+        assert!(!viewer.crop_supported() && !viewer.rotate_supported());
+        viewer.busy = false;
+        set_fixture_photo(&mut viewer, temp.path().join("animated.gif"));
+        let photo = Arc::get_mut(viewer.photo.as_mut().unwrap()).unwrap();
+        photo.crop_supported = false;
+        photo.rotate_supported = false;
+        assert!(!viewer.crop_supported() && !viewer.rotate_supported());
+        viewer.begin_crop();
+        assert!(viewer.crop_session.is_none());
+        assert!(viewer.status.contains("Ořez"));
+        viewer.rotate(true);
+        assert!(viewer.rotation.is_none());
+        assert!(viewer.status.contains("JPEG"));
+    }
+
+    #[test]
+    fn cursor_hides_on_keyboard_navigation_and_restores_on_real_movement() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        set_fixture_photo(&mut viewer, temp.path().join("photo.jpg"));
+        let ctx = viewer.ctx.clone();
+        let run = |viewer: &mut Viewer, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    viewer.update_cursor_visibility(ui.ctx());
+                    viewer.keyboard(ui.ctx());
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let pos = egui::pos2(80.0, 90.0);
+        let _ = run(&mut viewer, vec![egui::Event::PointerMoved(pos)]);
+        let output = run(
+            &mut viewer,
+            vec![egui::Event::Key {
+                key: egui::Key::ArrowRight,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(viewer.cursor_hidden());
+        assert!(
+            output
+                .viewport_output
+                .values()
+                .flat_map(|v| &v.commands)
+                .any(|c| matches!(c, egui::ViewportCommand::CursorVisible(false)))
+        );
+        let output = run(&mut viewer, vec![egui::Event::PointerMoved(pos)]);
+        assert!(viewer.cursor_hidden());
+        assert!(
+            !output
+                .viewport_output
+                .values()
+                .flat_map(|v| &v.commands)
+                .any(|c| matches!(c, egui::ViewportCommand::CursorVisible(_)))
+        );
+        let output = run(
+            &mut viewer,
+            vec![egui::Event::PointerMoved(pos + egui::vec2(1.0, 0.0))],
+        );
+        assert!(!viewer.cursor_hidden());
+        assert!(
+            output
+                .viewport_output
+                .values()
+                .flat_map(|v| &v.commands)
+                .any(|c| matches!(c, egui::ViewportCommand::CursorVisible(true)))
+        );
+        viewer.gallery.expanded = true;
+        let _ = run(
+            &mut viewer,
+            vec![egui::Event::Key {
+                key: egui::Key::ArrowRight,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(!viewer.cursor_hidden());
+    }
+
+    #[test]
+    fn cursor_restores_on_focus_loss_and_hides_on_user_play() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        set_fixture_photo(&mut viewer, temp.path().join("photo.jpg"));
+        let ctx = viewer.ctx.clone();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |_ui| {
+            viewer.user_set_playing(true)
+        });
+        output.textures_delta.clear();
+        assert!(viewer.cursor_hidden());
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                focused: false,
+                events: vec![egui::Event::WindowFocused(false)],
+                ..Default::default()
+            },
+            |ui| viewer.update_cursor_visibility(ui.ctx()),
+        );
+        output.textures_delta.clear();
+        assert!(!viewer.cursor_hidden());
+        assert!(
+            output
+                .viewport_output
+                .values()
+                .flat_map(|v| &v.commands)
+                .any(|c| matches!(c, egui::ViewportCommand::CursorVisible(true)))
+        );
     }
 
     #[test]
@@ -8589,6 +8866,80 @@ mod tests {
         }
     }
     #[test]
+    fn scale_cycle_is_session_only_and_skips_custom_zoom_to_actual() {
+        let (_temp, mut viewer, _, _) = quality_fixture();
+        viewer.fit = false;
+        viewer.zoom = 1.0;
+        let original_default = viewer.config.initial_scale_mode;
+        viewer.cycle_image_scale();
+        assert!(viewer.fit && !viewer.fit_between_visible_panels);
+        viewer.cycle_image_scale();
+        assert!(viewer.fit && viewer.fit_between_visible_panels);
+        viewer.cycle_image_scale();
+        assert!(!viewer.fit && viewer.zoom == 1.0);
+        viewer.zoom = 1.8;
+        viewer.cycle_image_scale();
+        assert!(!viewer.fit && viewer.zoom == 1.0);
+        assert_eq!(viewer.config.initial_scale_mode, original_default);
+    }
+
+    #[test]
+    fn fit_between_panels_reserves_only_shown_toolbars_not_info_bubble() {
+        let (_temp, mut viewer, _, _) = quality_fixture();
+        viewer.config.fullscreen = true;
+        viewer.config.auto_reveal_panels = true;
+        viewer.fit_between_visible_panels = true;
+        viewer.overlay = false;
+        let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
+        let ctx = viewer.ctx.clone();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(canvas),
+                time: Some(1.0),
+                events: vec![egui::Event::PointerMoved(egui::pos2(900.0, 10.0))],
+                ..Default::default()
+            },
+            |ui| viewer.update_hover_panels(ui.ctx(), canvas),
+        );
+        output.textures_delta.clear();
+        assert!(!viewer.top_controls_visible() && !viewer.bottom_controls_visible());
+        assert_eq!(viewer.fit_area_for_visible_panels(canvas, 48.0), canvas);
+        viewer.overlay = true;
+        let visible = viewer.fit_area_for_visible_panels(canvas, 48.0);
+        assert!(visible.top() > canvas.top() && visible.bottom() < canvas.bottom());
+    }
+
+    #[test]
+    fn fit_between_panels_keeps_space_below_dock_when_strip_is_hidden() {
+        let (_temp, mut viewer, _, _) = quality_fixture();
+        viewer.config.fullscreen = true;
+        viewer.config.auto_reveal_panels = true;
+        viewer.fit_between_visible_panels = true;
+        viewer.overlay = false;
+        let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
+        let ctx = viewer.ctx.clone();
+        let pointer = egui::pos2(500.0, canvas.bottom() - crate::gallery::STRIP_HEIGHT - 10.0);
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(canvas),
+                time: Some(1.0),
+                events: vec![egui::Event::PointerMoved(pointer)],
+                ..Default::default()
+            },
+            |ui| viewer.update_hover_panels(ui.ctx(), canvas),
+        );
+        output.textures_delta.clear();
+        assert!(viewer.bottom_controls_visible());
+        assert!(!viewer.strip_controls_visible());
+        let area = viewer.fit_area_for_visible_panels(canvas, 48.0);
+        // The dock remains anchored above the strip's slot even when the strip is hidden.
+        assert_eq!(
+            area.bottom(),
+            canvas.bottom() - crate::gallery::STRIP_HEIGHT - 5.0 - 48.0
+        );
+    }
+
+    #[test]
     fn fit_area_keeps_default_canvas_and_reserves_stable_panel_space() {
         let canvas = egui::Rect::from_min_size(egui::pos2(0.0, 48.0), egui::vec2(1200.0, 752.0));
         for fullscreen in [false, true] {
@@ -8623,7 +8974,7 @@ mod tests {
                 let (temp, mut viewer, _, _) = quality_fixture();
                 set_fixture_photo(&mut viewer, temp.path().join("photo.jpg"));
                 viewer.config.fullscreen = fullscreen;
-                viewer.config.fit_between_panels = between_panels;
+                viewer.fit_between_visible_panels = between_panels;
                 assert!(!viewer.photo_viewport.is_positive());
                 let ctx = viewer.ctx.clone();
                 let mut frame = eframe::Frame::_new_kittest();

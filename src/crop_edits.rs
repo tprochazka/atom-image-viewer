@@ -36,7 +36,10 @@ pub fn sidecar_path(source: &Path) -> Result<PathBuf> {
 /// Permit only real JPEG or non-animated PNG. The PNG pre-IDAT scan is bounded;
 /// APNG requires acTL before IDAT. A malformed or excessive header fails closed.
 pub fn is_supported_static(source: &Path) -> Result<bool> {
-    let mut file = fs::File::open(source)?;
+    is_supported_static_reader(&mut fs::File::open(source)?)
+}
+
+pub(crate) fn is_supported_static_reader(file: &mut (impl Read + Seek)) -> Result<bool> {
     let mut signature = [0u8; 8];
     file.read_exact(&mut signature)?;
     if signature.starts_with(&[0xff, 0xd8, 0xff]) {

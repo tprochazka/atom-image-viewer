@@ -66,6 +66,12 @@ pub enum PaletteSource {
     System,
     Custom,
 }
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InitialScaleMode {
+    ActualSize,
+    Canvas,
+    BetweenPanels,
+}
 fn deserialize_font_size<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<f32, D::Error> {
@@ -100,6 +106,7 @@ pub struct Settings {
     pub reduce_motion: bool,
     pub thumbnail_fill: bool,
     pub fit_between_panels: bool,
+    pub initial_scale_mode: Option<InitialScaleMode>,
     pub thumbnail_cache_auto: bool,
     pub thumbnail_cache_mib: u32,
     pub glass_panels: bool,
@@ -143,6 +150,7 @@ impl Default for Settings {
             reduce_motion: false,
             thumbnail_fill: true,
             fit_between_panels: false,
+            initial_scale_mode: None,
             thumbnail_cache_auto: true,
             thumbnail_cache_mib: 256,
             glass_panels: true,
@@ -169,6 +177,14 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    pub fn initial_scale_mode(&self) -> InitialScaleMode {
+        self.initial_scale_mode
+            .unwrap_or(if self.fit_between_panels {
+                InitialScaleMode::BetweenPanels
+            } else {
+                InitialScaleMode::Canvas
+            })
+    }
     pub fn path() -> PathBuf {
         if let Some(root) = config_override() {
             return root.join("settings.json");
@@ -607,6 +623,21 @@ mod tests {
                 .unwrap()
                 .fit_between_panels
         );
+    }
+
+    #[test]
+    fn initial_scale_mode_migrates_legacy_and_round_trips() {
+        let old: Settings = serde_json::from_str(r#"{"fit_between_panels":true}"#).unwrap();
+        assert_eq!(old.initial_scale_mode(), InitialScaleMode::BetweenPanels);
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.initial_scale_mode(), InitialScaleMode::Canvas);
+        let settings = Settings {
+            initial_scale_mode: Some(InitialScaleMode::ActualSize),
+            ..old
+        };
+        let restored: Settings =
+            serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert_eq!(restored.initial_scale_mode(), InitialScaleMode::ActualSize);
     }
 
     #[test]

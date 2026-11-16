@@ -29,7 +29,11 @@ impl PagingHarness {
             was_expanded: true,
             source: Some(Source::Paths(paths)),
             selection: Some(0),
-            worker: Some(Worker { tx, rx }),
+            worker: Some(Worker {
+                tx,
+                rx,
+                cancel: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            }),
             page: Some(Self::page(0, 0, PAGE_SIZE)),
             requested: Some((0, 1)),
             ..Default::default()
@@ -47,6 +51,7 @@ impl PagingHarness {
     }
     fn page(generation: u64, start: u64, count: u64) -> Page {
         Page {
+            groups: None,
             generation,
             start,
             total: 600,

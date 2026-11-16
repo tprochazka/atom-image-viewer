@@ -345,6 +345,7 @@ const SHORTCUT_GROUPS: &[(&str, &[Action])] = &[
         &[
             Action::Fit,
             Action::ActualSize,
+            Action::CycleImageScale,
             Action::ZoomIn,
             Action::ZoomOut,
             Action::PanLeft,
@@ -592,11 +593,11 @@ fn panel_vertical_band(
     fullscreen: bool,
     metadata: Option<egui::Rect>,
     strip: Option<egui::Rect>,
-    needed: f32,
+    comfort: f32,
     title_height: f32,
 ) -> (f32, f32) {
     let (top, bottom) = settings_vertical_band(bounds, metadata, strip, 0.0);
-    if needed > bottom - top + 1.0 {
+    if comfort > bottom - top + 1.0 {
         let safe_top =
             (bounds.top() + if fullscreen { 0.0 } else { title_height }).min(bounds.bottom());
         (safe_top, bounds.bottom())
@@ -605,20 +606,9 @@ fn panel_vertical_band(
     }
 }
 
-#[derive(Clone, Copy)]
-struct PanelContentMeasure {
-    settings: bool,
-    category: usize,
-    width: f32,
-    font_size: f32,
-    height: f32,
-}
 #[cfg(test)]
 pub(super) fn visual_panel_required_height(ctx: &egui::Context) -> Option<f32> {
-    ctx.data(|data| {
-        data.get_temp::<PanelContentMeasure>(egui::Id::unique("side-panel-content-measure"))
-    })
-    .map(|measure| measure.height)
+    ctx.data(|data| data.get_temp::<f32>(egui::Id::unique("side-panel-content-measure")))
 }
 fn current_panel_anchor(ctx: &egui::Context, key: &str) -> Option<egui::Rect> {
     ctx.data(|d| d.get_temp::<(u64, egui::Rect)>(egui::Id::unique(key)))
@@ -985,21 +975,7 @@ impl Viewer {
         });
         let width =
             (if settings { 700.0_f32 } else { 650.0_f32 }).min((bounds.width() - 16.0).max(1.0));
-        let category = ctx.data(|d| {
-            d.get_temp::<usize>(egui::Id::unique("settings-category"))
-                .unwrap_or(0)
-        });
-        let measure_id = egui::Id::unique("side-panel-content-measure");
         let font_size = crate::theme::font_size(ctx, 14.0);
-        let needed = ctx
-            .data(|d| d.get_temp::<PanelContentMeasure>(measure_id))
-            .filter(|m| {
-                m.settings == settings
-                    && m.category == category
-                    && m.width == width
-                    && m.font_size == font_size
-            })
-            .map_or(0.0, |m| m.height);
         let metadata = Some(stable_panel_metadata_anchor(
             ctx,
             bounds,
@@ -1008,15 +984,16 @@ impl Viewer {
             current_panel_anchor(ctx, "settings-metadata-rect"),
         ));
         let strip = current_panel_anchor(ctx, "settings-filmstrip-rect");
-        let (preferred_top, preferred_bottom) =
-            settings_vertical_band(bounds, metadata, strip, 0.0);
+        // Geometry depends on the window and typography, never the selected
+        // category or the amount of content in its scroll area.
+        let comfort = 420.0 * (font_size / 14.0).max(1.0);
         let (top, bottom) = panel_vertical_band(
             bounds,
             settings,
             self.config.fullscreen,
             metadata,
             strip,
-            needed,
+            comfort,
             self.window_header_height(ctx),
         );
         let height = (bottom - top).max(1.0);
@@ -1107,6 +1084,7 @@ impl Viewer {
                 body.set_max_size(body_rect.size());
                 body.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                 let body_height = body_rect.height();
+                #[cfg(test)]
                 let mut needed_body_height = 0.0_f32;
                 if settings {
                     let category_id = egui::Id::unique("settings-category");
@@ -1122,7 +1100,7 @@ impl Viewer {
                                 egui::Layout::top_down(egui::Align::Min),
                                 |ui| {
                                     ui.set_width(nav_width);
-                                    let navigation = egui::ScrollArea::vertical()
+                                    let _navigation = egui::ScrollArea::vertical()
                                         .id_salt("settings-navigation")
                                         .max_height(body_height)
                                         .auto_shrink([false, false])
@@ -1162,8 +1140,11 @@ impl Viewer {
                                                     }
                                                 });
                                         });
-                                    needed_body_height =
-                                        needed_body_height.max(navigation.content_size.y);
+                                    #[cfg(test)]
+                                    {
+                                        needed_body_height =
+                                            needed_body_height.max(_navigation.content_size.y);
+                                    }
                                 },
                             );
                             ui.separator();
@@ -1173,7 +1154,7 @@ impl Viewer {
                                 |ui| {
                                     ui.set_width(body_width);
                                     ui.set_max_width(body_width);
-                                    let contents = egui::ScrollArea::vertical()
+                                    let _contents = egui::ScrollArea::vertical()
                                         .id_salt(("settings-body", category))
                                         .max_height(body_height)
                                         .auto_shrink([false, false])
@@ -1184,8 +1165,11 @@ impl Viewer {
                                             ui.set_max_width(width);
                                             self.settings_panel_body(ui, category);
                                         });
-                                    needed_body_height =
-                                        needed_body_height.max(contents.content_size.y);
+                                    #[cfg(test)]
+                                    {
+                                        needed_body_height =
+                                            needed_body_height.max(_contents.content_size.y);
+                                    }
                                 },
                             );
                         },
@@ -1193,7 +1177,7 @@ impl Viewer {
                     ctx.data_mut(|d| d.insert_temp(category_id, category));
                 } else {
                     panel_focus_region(ctx, 0);
-                    let contents = egui::ScrollArea::vertical()
+                    let _contents = egui::ScrollArea::vertical()
                         .id_salt("side-panel-body")
                         .max_height(body_height)
                         .auto_shrink([false, false])
@@ -1206,24 +1190,17 @@ impl Viewer {
                                 self.slideshow_panel_body(ui);
                             }
                         });
-                    needed_body_height = contents.content_size.y;
+                    #[cfg(test)]
+                    {
+                        needed_body_height = _contents.content_size.y;
+                    }
                 }
+                #[cfg(test)]
                 let needed_height = 28.0
                     + header.min_rect().height()
                     + footer.min_rect().height()
                     + 2.0 * ui.spacing().item_spacing.y
                     + needed_body_height;
-                let measured_category = ctx.data(|d| {
-                    d.get_temp::<usize>(egui::Id::unique("settings-category"))
-                        .unwrap_or(0)
-                });
-                let measurement = PanelContentMeasure {
-                    settings,
-                    category: measured_category,
-                    width,
-                    font_size,
-                    height: needed_height,
-                };
                 #[cfg(test)]
                 ctx.data_mut(|d| {
                     d.insert_temp(
@@ -1231,11 +1208,13 @@ impl Viewer {
                         (body_rect, needed_body_height),
                     )
                 });
-                let preferred_height = preferred_bottom - preferred_top;
-                if (needed > preferred_height + 1.0) != (needed_height > preferred_height + 1.0) {
-                    ctx.request_discard("side panel content changes available band");
-                }
-                ctx.data_mut(|d| d.insert_temp(measure_id, measurement));
+                #[cfg(test)]
+                ctx.data_mut(|d| {
+                    d.insert_temp(
+                        egui::Id::unique("side-panel-content-measure"),
+                        needed_height,
+                    )
+                });
             });
         ctx.data_mut(|data| {
             if let Some(groups) = data.get_temp::<PanelFocusGroups>(panel_focus_work_id()) {
@@ -1369,7 +1348,11 @@ impl Viewer {
                                     d.insert_temp(
                                         egui::Id::unique("test-color-swatch"),
                                         response.rect,
-                                    )
+                                    );
+                                    d.insert_temp(
+                                        egui::Id::unique("test-color-popup-id"),
+                                        popup_id,
+                                    );
                                 });
                                 response
                             })
@@ -1415,18 +1398,26 @@ impl Viewer {
             });
             Self::settings_card(ui, |ui| {
                 ui.heading("Panely");
-                if settings_checkbox(
+                ui.label("Výchozí zobrazení po spuštění");
+                let mut initial = self.config.initial_scale_mode();
+                if settings_segments(
                     ui,
-                    &mut self.config.fit_between_panels,
-                    "Přizpůsobit fotografii mezi panely",
-                )
-                .changed()
-                {
+                    &mut initial,
+                    &[
+                        (crate::settings::InitialScaleMode::ActualSize, "1:1"),
+                        (crate::settings::InitialScaleMode::Canvas, "Celé plátno"),
+                        (
+                            crate::settings::InitialScaleMode::BetweenPanels,
+                            "Mezi panely",
+                        ),
+                    ],
+                ) {
+                    self.config.initial_scale_mode = Some(initial);
                     self.save();
                 }
                 settings_checkbox_description(
                     ui,
-                    "Při přizpůsobení ponechá místo pro horní nabídku a spodní ovládání. Ruční přiblížení a posun mohou využít celou plochu.",
+                    "Výchozí režim se použije po spuštění. Mezi panely zohlední právě zobrazené ovládání; ruční přiblížení a posun mohou využít celou plochu.",
                 );
                 let mut changed =
                     settings_checkbox(ui, &mut self.config.glass_panels, "Průhledné panely")
@@ -1649,22 +1640,15 @@ impl Viewer {
                 ui.add_space(8.0);
                 ui.label(RichText::new("Windows a výchozí aplikace").strong());
                 ui.label("Zaregistrujte podporované formáty; výchozí aplikaci vyberete v nastavení Windows.");
-                let register = ui.button("Zaregistrovat formáty");
-                panel_focus_item(ui, &register, false);
-                if register.clicked() {
-                    self.status = match crate::windows::register() {
-                        Ok(()) => {
-                            "Registrace hotová. Výchozí aplikaci zvolte v Nastavení Windows.".into()
-                        }
+                let defaults = ui.button("Nastavit jako výchozí prohlížeč obrázků…");
+                panel_focus_item(ui, &defaults, false);
+                if defaults.clicked() {
+                    self.status = match crate::windows::register()
+                        .and_then(|()| crate::windows::open_default_apps())
+                    {
+                        Ok(()) => "Vyberte výchozí aplikaci v Nastavení Windows.".into(),
                         Err(e) => e.to_string(),
                     };
-                }
-                let defaults = ui.button("Otevřít výchozí aplikace Windows");
-                panel_focus_item(ui, &defaults, false);
-                if defaults.clicked()
-                    && let Err(e) = crate::windows::open_default_apps()
-                {
-                    self.status = e.to_string();
                 }
             });
         }
@@ -2934,6 +2918,9 @@ mod panel_geometry_tests {
                 handled
             };
             run(None);
+            // The first Area pass measures its contents; collect focusable
+            // responses after egui has committed the panel layout.
+            run(None);
             let all: PanelFocusGroups = ctx.data(|data| data.get_temp(panel_focus_id()).unwrap());
             let groups: Vec<_> = all
                 .groups
@@ -3046,6 +3033,84 @@ mod panel_geometry_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn panel_geometry_stays_fixed_when_category_or_source_count_changes() {
+        let ctx = egui::Context::default();
+        let temp = tempfile::tempdir().unwrap();
+        let config = Settings {
+            fullscreen: false,
+            ..Default::default()
+        };
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
+        let media = media::Worker::start(policy.clone());
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            String::new(),
+            None,
+            false,
+            config,
+            policy,
+            media,
+            temp.path().join("settings.json"),
+        );
+        app.progress_dialog_open = true;
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 900.0));
+        let frame = |app: &mut Viewer| {
+            let mut rect = egui::Rect::NOTHING;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    ..Default::default()
+                },
+                |ui| {
+                    let pass = ui.ctx().cumulative_pass_nr();
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(
+                            egui::Id::unique("settings-metadata-rect"),
+                            (
+                                pass,
+                                egui::Rect::from_min_max(
+                                    egui::pos2(900.0, 76.0),
+                                    egui::pos2(1260.0, 150.0),
+                                ),
+                            ),
+                        );
+                        d.insert_temp(
+                            egui::Id::unique("settings-filmstrip-rect"),
+                            (
+                                pass,
+                                egui::Rect::from_min_max(egui::pos2(0.0, 780.0), bounds.max),
+                            ),
+                        );
+                    });
+                    rect = app.side_panel(ui.ctx());
+                },
+            );
+            output.textures_delta.clear();
+            rect
+        };
+        app.dialog = Dialog::Settings;
+        let expected = frame(&mut app);
+        for category in 0..5 {
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("settings-category"), category));
+            assert_eq!(frame(&mut app), expected, "category {category}");
+        }
+        app.dialog = Dialog::Slideshow;
+        app.config.slideshow_sources = vec![SlideshowSource {
+            root: temp.path().join("one"),
+            ..Default::default()
+        }];
+        let expected = frame(&mut app);
+        app.config.slideshow_sources = (0..8)
+            .map(|i| SlideshowSource {
+                root: temp.path().join(format!("source-{i}")),
+                ..Default::default()
+            })
+            .collect();
+        assert_eq!(frame(&mut app), expected);
     }
 
     #[test]
@@ -3288,7 +3353,10 @@ mod panel_geometry_tests {
         frame(click(swatch));
         assert!(egui::Popup::is_any_open(&ctx), "first open");
         frame(vec![]);
-        frame(click(swatch + egui::vec2(-100.0, 90.0)));
+        let popup_id: egui::Id =
+            ctx.data(|d| d.get_temp(egui::Id::unique("test-color-popup-id")).unwrap());
+        let popup = ctx.memory(|m| m.area_rect(popup_id)).expect("picker area");
+        frame(click(popup.left_top() + egui::vec2(70.0, 110.0)));
         let first: Settings =
             serde_json::from_slice(&std::fs::read(temp.path().join("settings.json")).unwrap())
                 .unwrap();
@@ -3299,7 +3367,8 @@ mod panel_geometry_tests {
         frame(click(swatch));
         assert!(egui::Popup::is_any_open(&ctx), "second open");
         frame(vec![]);
-        frame(click(swatch + egui::vec2(-150.0, 120.0)));
+        let popup = ctx.memory(|m| m.area_rect(popup_id)).expect("picker area");
+        frame(click(popup.left_top() + egui::vec2(190.0, 160.0)));
         drop(frame);
         assert_ne!(
             app.config.base_color,
