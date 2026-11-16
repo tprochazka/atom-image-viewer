@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-16T16:25:42.981353+00:00",
+  "status": "deployed",
+  "sha256": "92ce2b22f68922e7fb8a53b254a6e89e95ada758721516c306d22555dc41041a",
+  "exe_bytes": 18208256,
+  "deployment": {
+    "build_package_installed_match": true,
+    "start_menu_verified": true,
+    "icon_groups": 2,
+    "source_metadata": {
+      "version": "0.1.0",
+      "commit": "8d03b9e4dec7889f1846e5dcd2d44fcd909614c1",
+      "source_sha256": "92ce2b22f68922e7fb8a53b254a6e89e95ada758721516c306d22555dc41041a",
+      "app_id": "ATomSoft.ATomImageViewer",
+      "prog_id": "ATomSoft.ATomImageViewer.Image",
+      "executable_name": "ATomImageViewer.exe",
+      "performance_status": "unmeasured"
+    },
+    "settings": "Preserved; viewer closed normally if necessary; no force termination."
+  },
+  "changes": {
+    "gallery": "Collapse both checkboxes before shrinking path/search to tiny sizes. Measure the full current display path with the actual font; there is no fixed 200-point path budget. Reserve a readable search field and collapse checkbox options first. If needed, let the path have its own row; truncate only when the path itself is wider than available space. Measurement uses the existing display string without filesystem access.",
+    "keyboard": "Existing shared popup and responsive focus transfer retained."
+  },
+  "automated_pipeline": {
+    "runner": "Luna medium",
+    "status": "pass",
+    "rust_passed": 477,
+    "rust_ignored": 30,
+    "python_passed": 36,
+    "checks": [
+      "rustfmt",
+      "strict Clippy",
+      "Rust all targets",
+      "offline PowerShell/Python tools"
+    ]
+  },
+  "visual_checks": {
+    "runner": "Luna medium; root review",
+    "method": "Offscreen production gallery with synthetic fixtures",
+    "captures": 4,
+    "files": [
+      ".local/gallery-early-collapse-visual-dynamic/gallery-header-compact-overflow.png",
+      ".local/gallery-early-collapse-visual-dynamic/gallery-header-dpi-200-font-24.png",
+      ".local/gallery-early-collapse-visual-dynamic/gallery-header-wide-inline.png",
+      ".local/gallery-early-collapse-visual-dynamic/gallery-header-wide-sidebar.png"
+    ],
+    "cases": [
+      "wide inline",
+      "sidebar",
+      "compact popup",
+      "4K at 200% zoom and 24pt font"
+    ],
+    "native_gui": "Not observed in a native window; no startup/frame-pacing measurements.",
+    "limitations": "At an extreme 640x450 logical viewport with 24pt text, the added path rows can leave insufficient sidebar height; the compact 200%/24pt diagnostic placed the parent button 2.3 logical points below the viewport. This case is not claimed passed. The 4K/200% case is checked separately."
+  },
+  "regression_checks": [
+    "Header collapses options based on measured actual path and search widths; long paths can use a dedicated row.",
+    "Very narrow header keeps controls within viewport with row fallback.",
+    "Popup keyboard toggles and focus transfer on resize."
+  ],
+  "product_media": {
+    "status": "Unchanged, retains dated capture provenance e4a2a25. No media recapture or current-source media validation claimed."
+  },
+  "performance": {
+    "status": "unmeasured",
+    "baseline": ".local/performance-reference/2026-11-16-gallery-early-collapse",
+    "note": "Installed executable and dependencies preserved before changes; no quiet matched paired benchmark."
+  }
+}
