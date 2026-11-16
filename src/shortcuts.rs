@@ -25,6 +25,10 @@ pub enum Action {
     ActualSize,
     ZoomIn,
     ZoomOut,
+    PanLeft,
+    PanRight,
+    PanUp,
+    PanDown,
     Favorite,
     Rename,
     Move,
@@ -50,7 +54,7 @@ pub struct Binding {
 }
 pub type Overrides = BTreeMap<Action, Vec<Binding>>;
 impl Action {
-    pub const ALL: [Action; 35] = [
+    pub const ALL: [Action; 39] = [
         Action::Close,
         Action::Fullscreen,
         Action::OpenImage,
@@ -72,6 +76,10 @@ impl Action {
         Action::ActualSize,
         Action::ZoomIn,
         Action::ZoomOut,
+        Action::PanLeft,
+        Action::PanRight,
+        Action::PanUp,
+        Action::PanDown,
         Action::Favorite,
         Action::Rename,
         Action::Move,
@@ -110,6 +118,10 @@ impl Action {
             Self::ActualSize => "Skutečná velikost",
             Self::ZoomIn => "Přiblížit",
             Self::ZoomOut => "Oddálit",
+            Self::PanLeft => "Posunout obrázek doleva",
+            Self::PanRight => "Posunout obrázek doprava",
+            Self::PanUp => "Posunout obrázek nahoru",
+            Self::PanDown => "Posunout obrázek dolů",
             Self::Favorite => "Oblíbené",
             Self::Rename => "Přejmenovat",
             Self::Move => "Přesunout",
@@ -282,6 +294,27 @@ impl Action {
                 shift: false,
                 alt: false,
             }],
+            Self::PanLeft | Self::PanRight | Self::PanUp | Self::PanDown => {
+                let key = match self {
+                    Self::PanLeft => "Left",
+                    Self::PanRight => "Right",
+                    Self::PanUp => "Up",
+                    Self::PanDown => "Down",
+                    _ => unreachable!(),
+                };
+                vec![
+                    Binding {
+                        key: key.into(),
+                        ctrl: true,
+                        ..Binding::default()
+                    },
+                    Binding {
+                        key: key.into(),
+                        shift: true,
+                        ..Binding::default()
+                    },
+                ]
+            }
             Self::Favorite => vec![Binding {
                 key: "F".into(),
                 ctrl: false,
@@ -371,9 +404,24 @@ pub fn default_bindings(action: Action) -> Vec<Binding> {
     action.default_bindings()
 }
 pub fn bindings(map: &Overrides, action: &Action) -> Vec<Binding> {
-    map.get(action)
-        .cloned()
-        .unwrap_or_else(|| action.default_bindings())
+    if let Some(assigned) = map.get(action) {
+        return assigned.clone();
+    }
+    let mut defaults = action.default_bindings();
+    if matches!(
+        action,
+        Action::PanLeft | Action::PanRight | Action::PanUp | Action::PanDown
+    ) {
+        defaults.retain(|candidate| {
+            let candidate = normalized(candidate);
+            !map.iter()
+                .filter(|(other, _)| *other != action)
+                .flat_map(|(_, values)| values)
+                .filter_map(normalized)
+                .any(|other| Some(other) == candidate)
+        });
+    }
+    defaults
 }
 /// Restoring one action must not steal a default key reassigned to another.
 pub fn reset_action(map: &mut Overrides, action: Action) -> Result<(), String> {
@@ -659,6 +707,22 @@ pub(crate) fn consume_bindings(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pan_defaults_defer_to_legacy_custom_assignments() {
+        let ctrl_left = Binding {
+            key: "Left".into(),
+            ctrl: true,
+            ..Binding::default()
+        };
+        let mut map = Overrides::new();
+        assert!(bindings(&map, &Action::PanLeft).contains(&ctrl_left));
+        assert!(validate_assignment(&map, Action::Favorite, &ctrl_left).is_err());
+        map.insert(Action::Favorite, vec![ctrl_left.clone()]);
+        assert!(!bindings(&map, &Action::PanLeft).contains(&ctrl_left));
+        assert_eq!(bindings(&map, &Action::PanLeft).len(), 1);
+        assert_eq!(bindings(&map, &Action::Favorite), vec![ctrl_left]);
+    }
+
     #[test]
     fn num_multiply_is_editable_and_conflicts_with_fit() {
         let key = Binding {

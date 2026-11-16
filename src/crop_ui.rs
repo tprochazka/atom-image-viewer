@@ -126,7 +126,6 @@ pub(crate) struct CropInteraction {
     pub moving: bool,
     pub snapped: bool,
     pub fine: bool,
-    pub handle_label: &'static str,
 }
 
 pub struct State {
@@ -171,7 +170,6 @@ impl State {
             moving: self.selected == Handle::Move,
             snapped: self.snap_x.is_some() || self.snap_y.is_some(),
             fine: self.fine_anchor.is_some(),
-            handle_label: handle_label(self.selected),
         }
     }
     #[cfg(test)]

@@ -365,6 +365,7 @@ fn render_product_web_screenshots() {
                 cancel: Arc::new(AtomicBool::new(false)),
                 saving: false,
                 message: None,
+                help_visible: true,
             });
         }
         let filename = format!("{scene}.png");

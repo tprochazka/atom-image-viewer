@@ -1599,9 +1599,14 @@ impl State {
             );
             let clear = ui
                 .put(rect, egui::Button::new("×").frame(false))
+                .on_hover_cursor(egui::CursorIcon::Default)
                 .on_hover_text("Vymazat hledání");
             #[cfg(test)]
             ui.ctx().data_mut(|d| {
+                d.insert_temp(
+                    egui::Id::unique("gallery-search-clear-test-rect"),
+                    clear.rect,
+                );
                 d.insert_temp(egui::Id::unique("gallery-search-clear-test-id"), clear.id)
             });
             if register {
@@ -6191,7 +6196,7 @@ mod tests {
             ..Default::default()
         };
         let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320.0, 300.0));
-        let frame = |state: &mut State, events: Vec<egui::Event>| {
+        let frame = |state: &mut State, events: Vec<egui::Event>| -> egui::CursorIcon {
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(bounds),
@@ -6208,7 +6213,9 @@ mod tests {
                     );
                 },
             );
+            let cursor_icon = output.platform_output.cursor_icon;
             output.textures_delta.clear();
+            cursor_icon
         };
         let key = |key| {
             [true, false]
@@ -6241,6 +6248,30 @@ mod tests {
         frame(&mut state, vec![egui::Event::Text("photo".into())]);
         assert_eq!(state.search_query, "photo");
         frame(&mut state, vec![]);
+        let search_rect = ctx.data(|d| {
+            d.get_temp::<egui::Rect>(egui::Id::unique("gallery-search-test-rect"))
+                .unwrap()
+        });
+        let clear_rect = ctx.data(|d| {
+            d.get_temp::<egui::Rect>(egui::Id::unique("gallery-search-clear-test-rect"))
+                .unwrap()
+        });
+        assert_eq!(
+            frame(
+                &mut state,
+                vec![egui::Event::PointerMoved(search_rect.center())]
+            ),
+            egui::CursorIcon::Text,
+            "search input retains its I-beam cursor"
+        );
+        assert_eq!(
+            frame(
+                &mut state,
+                vec![egui::Event::PointerMoved(clear_rect.center())]
+            ),
+            egui::CursorIcon::Default,
+            "clear button uses the default arrow cursor"
+        );
         let clear = ctx.data(|d| {
             d.get_temp::<egui::Id>(egui::Id::unique("gallery-search-clear-test-id"))
                 .unwrap()

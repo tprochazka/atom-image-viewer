@@ -318,6 +318,7 @@ fn render_crop_controls_offscreen() {
                         cancel: Arc::new(AtomicBool::new(false)),
                         saving: false,
                         message: None,
+                        help_visible: true,
                     });
                     let mut frame = eframe::Frame::_new_kittest();
                     render_visual_frame(
@@ -1396,6 +1397,36 @@ fn render_header_and_folder_tree_offscreen() {
                     && header.bottom() <= content.bottom() + 1.0,
                 "header bounds: {header:?} / {content:?}"
             );
+            if width == 760 && font == 24.0 && dark && zoom == 1.0 && mode == "photo-before" {
+                let buttons: Vec<egui::Id> = ctx.data(|data| {
+                    data.get_temp(egui::Id::unique("header-keyboard-buttons"))
+                        .unwrap()
+                });
+                let anchor = ctx.read_response(*buttons.last().unwrap()).unwrap();
+                let popup = egui::Popup::menu(&anchor).get_id();
+                egui::Popup::open_id(&ctx, popup);
+                for _ in 0..2 {
+                    render_visual_frame(
+                        &ctx,
+                        &state,
+                        width,
+                        height,
+                        &out.join("header-overflow-shortcuts.png"),
+                        |ctx, ui| {
+                            let rect = ctx.content_rect();
+                            ui.painter().image(
+                                photo_texture.id(),
+                                rect,
+                                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                                Color32::WHITE,
+                            );
+                            app.native_header(ctx, rect, true);
+                        },
+                    );
+                }
+                assert!(egui::Popup::is_id_open(&ctx, popup));
+                egui::Popup::close_id(&ctx, popup);
+            }
             manifest.push(serde_json::json!({"file":name,"width":width,"height":height,"font":font,"dark":dark,"zoom":zoom,"mode":mode,"header":[header.left(),header.top(),header.right(),header.bottom()]}));
         }
     }

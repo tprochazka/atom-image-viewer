@@ -52,11 +52,11 @@ fn photo_drag_delta(response: &egui::Response) -> Vec2 {
 }
 
 fn crop_help_rows(state: &crate::crop_ui::CropInteraction) -> Vec<(&'static str, &'static str)> {
-    let mut rows = vec![
-        ("LMB", "uvnitř výřezu: posun výřezu"),
-        ("LMB", "mimo výřez: posun fotografie"),
-        ("MMB", "posun fotografie"),
-    ];
+    let mut rows = Vec::new();
+    if !state.focused {
+        rows.push(("mouse-left", "uvnitř výřezu: posun výřezu"));
+        rows.push(("mouse-middle", "posun fotografie"));
+    }
     if state.dragging {
         rows.push(("Alt", "dočasně vypnout přichycení"));
     }
@@ -85,11 +85,59 @@ fn crop_help_row(ui: &mut egui::Ui, key: &str, text: &str) {
                     .corner_radius(4)
                     .inner_margin(egui::Margin::symmetric(5, 2))
                     .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(key)
-                                .strong()
-                                .color(Color32::from_rgb(25, 25, 25)),
-                        );
+                        if key == "mouse-left" || key == "mouse-middle" {
+                            let (rect, response) = ui
+                                .allocate_exact_size(egui::vec2(16.0, 20.0), egui::Sense::hover());
+                            let label = if key == "mouse-left" {
+                                "Levé tlačítko myši"
+                            } else {
+                                "Prostřední tlačítko myši"
+                            };
+                            response.widget_info(|| {
+                                egui::WidgetInfo::labeled(egui::Role::Label, true, label)
+                            });
+                            response.on_hover_text(label);
+                            let ink = Color32::from_rgb(25, 25, 25);
+                            let body = rect.shrink2(egui::vec2(2.0, 1.0));
+                            ui.painter().rect_stroke(
+                                body,
+                                5,
+                                egui::Stroke::new(1.2, ink),
+                                egui::StrokeKind::Inside,
+                            );
+                            ui.painter().line_segment(
+                                [
+                                    egui::pos2(body.left(), body.top() + 7.0),
+                                    egui::pos2(body.right(), body.top() + 7.0),
+                                ],
+                                egui::Stroke::new(1.0, ink),
+                            );
+                            if key == "mouse-left" {
+                                ui.painter().rect_filled(
+                                    egui::Rect::from_min_max(
+                                        body.min + egui::vec2(1.5, 1.5),
+                                        body.min + egui::vec2(5.5, 6.0),
+                                    ),
+                                    1,
+                                    ink,
+                                );
+                            } else {
+                                ui.painter().rect_filled(
+                                    egui::Rect::from_center_size(
+                                        egui::pos2(body.center().x, body.top() + 5.0),
+                                        egui::vec2(2.5, 5.0),
+                                    ),
+                                    1,
+                                    ink,
+                                );
+                            }
+                        } else {
+                            ui.label(
+                                RichText::new(key)
+                                    .strong()
+                                    .color(Color32::from_rgb(25, 25, 25)),
+                            );
+                        }
                     });
             }
             ui.add(egui::Label::new(text).wrap());
@@ -295,6 +343,7 @@ struct CropSession {
     cancel: Arc<AtomicBool>,
     saving: bool,
     message: Option<String>,
+    help_visible: bool,
 }
 enum CropCompletion {
     Saved,
@@ -2246,57 +2295,70 @@ impl Viewer {
                     }
                 });
             });
-        egui::Area::new(egui::Id::unique("crop-help"))
-            .fade_in(false)
-            .order(egui::Order::Foreground)
-            .interactable(false)
-            .constrain(false)
-            .pivot(egui::Align2::RIGHT_TOP)
-            .fixed_pos(egui::pos2(
-                viewport.right() - 12.0,
-                if title_slot.is_none()
-                    && panel.right() + 16.0 <= viewport.right() - help_width - 12.0
-                {
-                    panel.top()
-                } else {
-                    panel.bottom() + 8.0
-                },
-            ))
-            .show(ui.ctx(), |ui| {
-                egui::Frame::new()
-                    .fill(if self.config.glass_panels {
-                        crate::theme::glass_tint(ui.ctx())
+        if session.help_visible {
+            let help = egui::Area::new(egui::Id::unique("crop-help"))
+                .fade_in(false)
+                .order(egui::Order::Foreground)
+                .interactable(false)
+                .constrain(false)
+                .pivot(egui::Align2::RIGHT_TOP)
+                .fixed_pos(egui::pos2(
+                    viewport.right() - 12.0,
+                    if title_slot.is_none()
+                        && panel.right() + 16.0 <= viewport.right() - help_width - 12.0
+                    {
+                        panel.top()
                     } else {
-                        crate::theme::surface(ui.ctx())
-                    })
-                    .corner_radius(12)
-                    .inner_margin(10)
-                    .show(ui, |ui| {
-                        ui.set_width((help_width - 20.0).max(1.0));
-                        if let (Some(state), Some(photo)) = (&session.state, &self.photo) {
-                            let interaction = state.interaction();
-                            for (key, text) in crop_help_rows(&interaction) {
-                                crop_help_row(ui, key, text);
+                        panel.bottom() + 8.0
+                    },
+                ))
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::new()
+                        .fill(if self.config.glass_panels {
+                            crate::theme::glass_tint(ui.ctx())
+                        } else {
+                            crate::theme::surface(ui.ctx())
+                        })
+                        .corner_radius(12)
+                        .inner_margin(10)
+                        .show(ui, |ui| {
+                            ui.set_width((help_width - 20.0).max(1.0));
+                            ui.allocate_space(egui::vec2(ui.available_width(), 32.0));
+                            if let (Some(state), Some(photo)) = (&session.state, &self.photo) {
+                                let interaction = state.interaction();
+                                for (key, text) in crop_help_rows(&interaction) {
+                                    crop_help_row(ui, key, text);
+                                }
+                                if photo.pixels.size[0] < session.original[0] as usize
+                                    || photo.pixels.size[1] < session.original[1] as usize
+                                {
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(
+                                            ui.available_width(),
+                                            ui.spacing().interact_size.y,
+                                        ),
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| state.details(ui, session.original, photo.pixels.size),
+                                    );
+                                }
                             }
-                            if interaction.focused {
-                                crop_help_row(
-                                    ui,
-                                    "",
-                                    &format!("Vybráno: {}", interaction.handle_label),
-                                );
-                            }
-                            if photo.pixels.size[0] < session.original[0] as usize
-                                || photo.pixels.size[1] < session.original[1] as usize
-                            {
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| state.details(ui, session.original, photo.pixels.size),
-                                );
-                            }
-                        }
+                        });
+                });
+            egui::Area::new(egui::Id::unique("crop-help-close"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(help.response.rect.right_top() + egui::vec2(-42.0, 10.0))
+                .constrain(false)
+                .show(ui.ctx(), |ui| {
+                    let close = crate::folder_tree::FolderTree::close_button(ui);
+                    #[cfg(test)]
+                    ui.ctx().data_mut(|data| {
+                        data.insert_temp(egui::Id::unique("test-crop-help-close"), close.rect)
                     });
-            });
+                    if close.clicked() {
+                        session.help_visible = false;
+                    }
+                });
+        }
         if session.saving || session.message.is_some() {
             egui::Area::new(egui::Id::unique("crop-status"))
                 .fade_in(false)
@@ -2360,6 +2422,7 @@ impl Viewer {
             cancel: Arc::new(AtomicBool::new(false)),
             saving: false,
             message: None,
+            help_visible: true,
         });
         self.fit = true;
         self.zoom = 1.0;
@@ -4531,6 +4594,42 @@ impl Viewer {
         if key!(TogglePlayback) {
             self.user_set_playing(!self.playing);
         }
+        if self.dialog == Dialog::None
+            && !ctx.egui_wants_keyboard_input()
+            && self.texture.is_some()
+            && self.photo.is_some()
+            && ctx.input(|input| {
+                input
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, egui::Event::Key { pressed: true, .. }))
+            })
+        {
+            let mut delta = Vec2::ZERO;
+            for (action, direction) in [
+                (Action::PanLeft, egui::vec2(-1.0, 0.0)),
+                (Action::PanRight, egui::vec2(1.0, 0.0)),
+                (Action::PanUp, egui::vec2(0.0, -1.0)),
+                (Action::PanDown, egui::vec2(0.0, 1.0)),
+            ] {
+                let bindings = shortcuts::bindings(&self.config.shortcuts, &action);
+                for (fast, step) in [(false, 8.0), (true, 64.0)] {
+                    let keys: Vec<_> = bindings
+                        .iter()
+                        .filter(|binding| binding.shift == fast)
+                        .cloned()
+                        .collect();
+                    while shortcuts::consume_bindings(ctx, &keys, true) {
+                        delta += direction * step;
+                    }
+                }
+            }
+            if delta != Vec2::ZERO {
+                self.finish_transition();
+                self.pan += delta;
+                ctx.request_repaint();
+            }
+        }
         let mut zoom_steps = Vec::new();
         while repeated!(ZoomIn) {
             zoom_steps.push(1.2);
@@ -5639,7 +5738,6 @@ mod tests {
             moving: false,
             snapped: false,
             fine: false,
-            handle_label: "Horní hrana",
         };
         let keys = |state: &crate::crop_ui::CropInteraction| {
             crop_help_rows(state)
@@ -5671,6 +5769,8 @@ mod tests {
         state.focused = true;
         assert!(keys(&state).contains(&"Šipky"));
         assert!(keys(&state).contains(&"Shift"));
+        assert!(!keys(&state).contains(&"mouse-left"));
+        assert!(!keys(&state).contains(&"mouse-middle"));
     }
     fn quality_fixture() -> (
         tempfile::TempDir,
@@ -5731,6 +5831,147 @@ mod tests {
         viewer.photo = Some(photo);
         viewer.path = Some(path.clone());
         viewer.displayed_path = Some(path);
+    }
+
+    #[test]
+    fn crop_help_close_click_does_not_move_crop_or_photo() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        set_fixture_photo(&mut viewer, temp.path().join("photo.jpg"));
+        viewer.begin_crop();
+        viewer.photo_in_flight = false;
+        viewer.crop_session.as_mut().unwrap().state = Some(crate::crop_ui::State::new());
+        let ctx = viewer.ctx.clone();
+        let mut frame = eframe::Frame::_new_kittest();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
+        let mut run = |viewer: &mut Viewer, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ui| eframe::App::ui(viewer, ui, &mut frame),
+            );
+            output.textures_delta.clear();
+        };
+        run(&mut viewer, vec![]);
+        run(&mut viewer, vec![]);
+        let rect = ctx
+            .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("test-crop-help-close")))
+            .expect("close button");
+        let help = ctx
+            .memory(|m| m.area_rect(egui::Id::unique("crop-help")))
+            .unwrap();
+        assert!(
+            help.height() < 200.0,
+            "help panel should be compact: {help:?}"
+        );
+        let before = viewer
+            .crop_session
+            .as_ref()
+            .unwrap()
+            .state
+            .as_ref()
+            .unwrap()
+            .test_bounds([8000, 6000]);
+        let pan = viewer.pan;
+        for pressed in [true, false] {
+            run(
+                &mut viewer,
+                vec![
+                    egui::Event::PointerMoved(rect.center()),
+                    egui::Event::PointerButton {
+                        pos: rect.center(),
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        let session = viewer.crop_session.as_ref().unwrap();
+        assert!(!session.help_visible);
+        assert_eq!(
+            session.state.as_ref().unwrap().test_bounds([8000, 6000]),
+            before
+        );
+        assert_eq!(viewer.pan, pan);
+    }
+
+    #[test]
+    fn crop_help_visibility_is_scoped_to_session() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        set_fixture_photo(&mut viewer, temp.path().join("photo.jpg"));
+        viewer.begin_crop();
+        let session = viewer.crop_session.as_mut().expect("crop session");
+        assert!(session.help_visible);
+        session.help_visible = false;
+        assert!(!viewer.crop_session.as_ref().unwrap().help_visible);
+        viewer.cancel_crop(false);
+        viewer.photo_in_flight = false;
+        viewer.begin_crop();
+        assert!(viewer.crop_session.as_ref().unwrap().help_visible);
+    }
+
+    #[test]
+    fn keyboard_pan_respects_view_state_and_navigation() {
+        use crate::shortcuts::{Action, Binding};
+        let (temp, mut viewer, _, _) = quality_fixture();
+        set_fixture_photo(&mut viewer, temp.path().join("photo.jpg"));
+        let ctx = viewer.ctx.clone();
+        let press = |viewer: &mut Viewer, key, modifiers| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events: vec![egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers,
+                    }],
+                    ..Default::default()
+                },
+                |ui| viewer.keyboard(ui.ctx()),
+            );
+            output.textures_delta.clear();
+        };
+        let ctrl = egui::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+        let shift = egui::Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        viewer.fit = true;
+        viewer.zoom = 1.75;
+        press(&mut viewer, egui::Key::ArrowLeft, ctrl);
+        press(&mut viewer, egui::Key::ArrowUp, ctrl);
+        press(&mut viewer, egui::Key::ArrowRight, shift);
+        press(&mut viewer, egui::Key::ArrowDown, shift);
+        assert_eq!(viewer.pan, egui::vec2(56.0, 56.0));
+        assert!(viewer.fit);
+        assert_eq!(viewer.zoom, 1.75);
+        press(&mut viewer, egui::Key::ArrowLeft, egui::Modifiers::NONE);
+        assert_eq!(viewer.navigation_direction, -1);
+        assert_eq!(viewer.pan, egui::vec2(56.0, 56.0));
+        viewer.dialog = Dialog::Help;
+        press(&mut viewer, egui::Key::ArrowLeft, ctrl);
+        assert_eq!(viewer.pan, egui::vec2(56.0, 56.0));
+        viewer.dialog = Dialog::None;
+        viewer.gallery.expanded = true;
+        press(&mut viewer, egui::Key::ArrowLeft, ctrl);
+        assert_eq!(viewer.pan, egui::vec2(56.0, 56.0));
+        viewer.gallery.expanded = false;
+        viewer.config.shortcuts.insert(
+            Action::PanLeft,
+            vec![Binding {
+                key: "J".into(),
+                ..Default::default()
+            }],
+        );
+        press(&mut viewer, egui::Key::J, egui::Modifiers::NONE);
+        assert_eq!(viewer.pan, egui::vec2(48.0, 56.0));
     }
 
     #[test]

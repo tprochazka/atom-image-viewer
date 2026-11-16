@@ -92,6 +92,91 @@ fn shortcut_hint(ctx: &egui::Context, text: &str, action: crate::shortcuts::Acti
         format!("{base} · {names}")
     }
 }
+fn header_menu_item(
+    ui: &mut egui::Ui,
+    label: &str,
+    action: crate::shortcuts::Action,
+) -> egui::Response {
+    let shortcuts = crate::shortcuts::bindings(&crate::shortcuts::current(ui.ctx()), &action)
+        .iter()
+        .map(crate::shortcuts::Binding::display)
+        .collect::<Vec<_>>()
+        .join(" / ");
+    ui.add(egui::Button::new(label).shortcut_text(shortcuts))
+}
+
+fn header_icon_width(ui: &egui::Ui, label: &str) -> f32 {
+    let font = egui::FontId::proportional(crate::theme::font_size(ui.ctx(), 13.0));
+    let text = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, ui.visuals().text_color());
+    34.0 + if label.is_empty() {
+        0.0
+    } else {
+        text.size().x + 5.0
+    }
+}
+
+fn header_visibility(ui: &egui::Ui, width: f32, title_width: f32) -> ([bool; 6], [bool; 6]) {
+    let labels = [
+        "Aktivní složka",
+        "Oblíbené",
+        "Prezentace",
+        "Galerie",
+        "Celá obrazovka",
+        "Nastavení",
+    ];
+    let mut visible = [true; 6];
+    let mut show_labels = [true; 6];
+    let gap = ui.spacing().item_spacing.x;
+    let needed = |visible: &[bool; 6], show_labels: &[bool; 6]| {
+        let buttons: f32 = labels
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| visible[*index])
+            .map(|(index, label)| {
+                header_icon_width(ui, if show_labels[index] { label } else { "" })
+            })
+            .sum();
+        let group = visible[..3].iter().any(|shown| *shown);
+        let groups = usize::from(group) + visible[3..].iter().filter(|shown| **shown).count() + 1;
+        title_width
+            + buttons
+            + header_icon_width(ui, "")
+            + (if group { 2.0 } else { 0.0 })
+            + gap * groups as f32
+            + 12.0
+    };
+    for index in [5, 4, 3, 2, 1, 0] {
+        if needed(&visible, &show_labels) <= width {
+            break;
+        }
+        show_labels[index] = false;
+    }
+    for index in [5, 4, 3, 2, 1, 0] {
+        if needed(&visible, &show_labels) <= width {
+            break;
+        }
+        visible[index] = false;
+    }
+    (visible, show_labels)
+}
+
+fn stable_header_button(
+    ui: &mut egui::Ui,
+    id: &'static str,
+    icon: Icon,
+    label: &str,
+    help: &str,
+    selected: bool,
+    segment: bool,
+) -> egui::Response {
+    ui.scope_builder(
+        egui::UiBuilder::new().scope_id(egui::Id::unique(("native-header-button", id))),
+        |ui| icon_button_styled(ui, icon, label, help, selected, segment),
+    )
+    .inner
+}
 fn controls_restore_text(settings: &Settings, introductory: bool) -> String {
     let names = crate::shortcuts::bindings(&settings.shortcuts, &crate::shortcuts::Action::Overlay)
         .iter()
@@ -119,14 +204,16 @@ fn controls_restore_kind(settings: &Settings) -> Option<bool> {
         settings.show_controls_button.then_some(false)
     }
 }
-fn icon_action(icon: &Icon, label: &str) -> Option<crate::shortcuts::Action> {
+fn icon_action(icon: &Icon, selected: bool) -> Option<crate::shortcuts::Action> {
     use crate::shortcuts::Action;
     match icon {
         Icon::Info => Some(Action::PhotoInfo),
         Icon::Grid => Some(Action::Gallery),
         Icon::Fullscreen => Some(Action::Fullscreen),
         Icon::Sliders => Some(Action::Settings),
-        Icon::Star if label.is_empty() => Some(Action::Favorite),
+        Icon::Star => Some(Action::Favorite),
+        Icon::Fit if selected => Some(Action::ActualSize),
+        Icon::Fit => Some(Action::Fit),
         Icon::Play | Icon::Pause => Some(Action::TogglePlayback),
         Icon::Previous => Some(Action::Previous),
         Icon::Next => Some(Action::Next),
@@ -151,6 +238,45 @@ pub(super) fn icon_button(
     icon_button_styled(ui, icon, label, help, selected, false)
 }
 
+fn icon_help(
+    ctx: &egui::Context,
+    action: Option<crate::shortcuts::Action>,
+    label: &str,
+    help: &str,
+) -> (String, String) {
+    let mut parts = help.split(" · ");
+    let semantic = parts.next().unwrap_or(help);
+    let hint = action
+        .map(|action| {
+            crate::shortcuts::bindings(&crate::shortcuts::current(ctx), &action)
+                .iter()
+                .map(crate::shortcuts::Binding::display)
+                .collect::<Vec<_>>()
+                .join(" / ")
+        })
+        .unwrap_or_default();
+    let extra = if action.is_some() {
+        parts.skip(1).collect::<Vec<_>>().join(" · ")
+    } else {
+        parts.collect::<Vec<_>>().join(" · ")
+    };
+    let combine = |values: &[&str]| {
+        values
+            .iter()
+            .copied()
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ")
+    };
+    let accessible = combine(&[semantic, &hint, &extra]);
+    let tooltip = if label.is_empty() || !semantic.eq_ignore_ascii_case(label) {
+        accessible.clone()
+    } else {
+        combine(&[&hint, &extra])
+    };
+    (accessible, tooltip)
+}
+
 pub(super) fn icon_button_styled(
     ui: &mut egui::Ui,
     icon: Icon,
@@ -159,10 +285,12 @@ pub(super) fn icon_button_styled(
     selected: bool,
     source_segment: bool,
 ) -> egui::Response {
-    let help = icon_action(&icon, label).map_or_else(
-        || help.to_owned(),
-        |action| shortcut_hint(ui.ctx(), help, action),
-    );
+    let action = if source_segment {
+        None
+    } else {
+        icon_action(&icon, selected)
+    };
+    let (accessible, tooltip) = icon_help(ui.ctx(), action, label, help);
     let font = egui::FontId::proportional(crate::theme::font_size(ui.ctx(), 13.0));
     let text =
         ui.painter()
@@ -179,9 +307,9 @@ pub(super) fn icon_button_styled(
     );
     response.widget_info(|| {
         if source_segment {
-            egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, &help)
+            egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, &accessible)
         } else {
-            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &help)
+            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &accessible)
         }
     });
     let pressed = response.is_pointer_button_down_on();
@@ -544,7 +672,11 @@ pub(super) fn icon_button_styled(
             color,
         );
     }
-    response.on_hover_text(help)
+    if tooltip.is_empty() {
+        response
+    } else {
+        response.on_hover_text(tooltip)
+    }
 }
 
 fn blend_fill(base: Color32, tint: Color32, amount: f32) -> Color32 {
@@ -650,6 +782,28 @@ fn caption_button(ui: &mut egui::Ui, icon: CaptionIcon, help: &str) -> egui::Res
     response.on_hover_text(help)
 }
 
+fn fullscreen_header_natural_width(ctx: &egui::Context) -> f32 {
+    let font = egui::FontId::proportional(crate::theme::font_size(ctx, 13.0));
+    let natural: f32 = [
+        "Aktivní složka",
+        "Oblíbené",
+        "Prezentace",
+        "Galerie",
+        "Celá obrazovka",
+        "Nastavení",
+    ]
+    .iter()
+    .map(|label| {
+        39.0 + ctx.fonts_mut(|fonts| {
+            fonts
+                .layout_no_wrap((*label).to_owned(), font.clone(), Color32::WHITE)
+                .size()
+                .x
+        })
+    })
+    .sum();
+    natural + 34.0 + 2.0 + 12.0 + 12.0 + 7.0 * ctx.global_style().spacing.item_spacing.x
+}
 fn fullscreen_header_width(ctx: &egui::Context, rect: egui::Rect) -> f32 {
     let measured = ctx
         .data_mut(|data| data.get_temp::<f32>(egui::Id::unique("fullscreen-header-content-width")))
@@ -722,7 +876,6 @@ fn focus_header_buttons(ctx: &egui::Context, buttons: &[egui::Response]) -> bool
             },
         );
     });
-    buttons[next].scroll_to_me(Some(egui::Align::Center));
     true
 }
 
@@ -1006,7 +1159,9 @@ impl Viewer {
                 },
             egui::vec2(
                 if full {
-                    fullscreen_header_width(ctx, rect)
+                    fullscreen_header_width(ctx, rect).max(
+                        fullscreen_header_natural_width(ctx).min((rect.width() - 24.0).max(0.0)),
+                    )
                 } else {
                     rect.width()
                 },
@@ -1017,6 +1172,9 @@ impl Viewer {
         egui::Area::new(egui::Id::unique("native-header"))
             .fade_in(false)
             .order(egui::Order::Foreground)
+            // The header already has explicit viewport-bounded dimensions;
+            // do not let a cached wider Area shift it during window resize.
+            .constrain(false)
             .fixed_pos(header.min)
             .show(ctx, |ui| {
                 ui.multiply_opacity(alpha);
@@ -1045,8 +1203,24 @@ impl Viewer {
                         let mut header_buttons = Vec::new();
                         let controls_width =
                             (header.width() - 12.0 - if full { 0.0 } else { 150.0 }).max(0.0);
+                        let title_text_width = if full { 0.0 } else {
+                            let font = egui::FontId::proportional(crate::theme::font_size(ctx, 12.0));
+                            let natural = ui.painter().layout_no_wrap("ATomImageViewer".into(), font.clone(), ui.visuals().text_color()).size().x;
+                            let limit = if controls { (controls_width - 20.0 - 34.0 - 3.0 * ui.spacing().item_spacing.x - 8.0).max(0.0) } else { natural };
+                            let ellipsis = ui.painter().layout_no_wrap("…".into(), font, ui.visuals().text_color()).size().x;
+                            if limit < ellipsis { 0.0 } else { natural.min(limit) }
+                        };
+                        let title_width = if full { 0.0 } else { 20.0 + title_text_width + 2.0 * ui.spacing().item_spacing.x + 8.0 };
+                        let (visible, show_labels) = if controls { header_visibility(ui, controls_width, title_width) } else { ([false; 6], [false; 6]) };
+                        #[cfg(test)]
+                        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("test-header-visibility"), (visible, show_labels)));
+                        let prior_buttons = ctx.data(|d| d.get_temp::<Vec<egui::Id>>(egui::Id::unique("header-keyboard-buttons"))).unwrap_or_default();
+                        let prior_focus = ctx.memory(|m| m.focused());
                         let scroll = egui::ScrollArea::horizontal()
                             .id_salt("header-controls-scroll")
+                            // All retained controls fit the measured viewport. Drop any
+                            // offset persisted by an earlier, wider focused header.
+                            .horizontal_scroll_offset(0.0)
                             .max_width(controls_width)
                             .max_height(36.0)
                             .auto_shrink([false, true])
@@ -1054,10 +1228,12 @@ impl Viewer {
                                 let content = ui.horizontal_centered(|ui| {
                                     if !full {
                                         app_icon(ui);
-                                        ui.label(
-                                            RichText::new("ATomImageViewer")
-                                                .size(crate::theme::font_size(ui.ctx(), 12.0)),
-                                        );
+                                        if title_text_width > 0.0 {
+                                            ui.add_sized(egui::vec2(title_text_width, ui.spacing().interact_size.y), egui::Label::new(
+                                                RichText::new("ATomImageViewer")
+                                                    .size(crate::theme::font_size(ui.ctx(), 12.0)),
+                                            ).truncate());
+                                        }
                                         ui.add_space(8.0);
                                         if self.crop_session.is_some() {
                                             let left = ui.next_widget_position().x;
@@ -1095,7 +1271,7 @@ impl Viewer {
                                         )
                                     });
                                     if controls {
-                                        let compact = header.width() < 820.0;
+                                        if visible[..3].iter().any(|shown| *shown) {
                                         let group = egui::Frame::new()
                                             .inner_margin(1)
                                             .corner_radius(12)
@@ -1124,11 +1300,14 @@ impl Viewer {
                                                             "Prezentace",
                                                         ),
                                                     ];
-                                                    for (kind, icon, label, short) in options {
-                                                        let response = icon_button_styled(
+                                                    for (index, (kind, icon, label, _short)) in options.into_iter().enumerate() {
+                                                        if !visible[index] { continue; }
+                                                        let id = ["folder", "favorites", "slideshow"][index];
+                                                        let response = stable_header_button(
                                                             ui,
+                                                            id,
                                                             icon,
-                                                            if compact { short } else { label },
+                                                            if show_labels[index] { label } else { "" },
                                                             label,
                                                             self.ui_collection == kind,
                                                             true,
@@ -1150,12 +1329,15 @@ impl Viewer {
                                                 group.response.rect,
                                             )
                                         });
-                                        let gallery_button = icon_button(
+                                        }
+                                        if visible[3] {
+                                        let gallery_button = stable_header_button(
                                             ui,
+                                            "gallery",
                                             Icon::Grid,
-                                            "Galerie",
+                                            if show_labels[3] { "Galerie" } else { "" },
                                             "Galerie · G",
-                                            self.gallery.expanded,
+                                            self.gallery.expanded, false,
                                         );
                                         if self.gallery.take_toolbar_focus() {
                                             gallery_button.request_focus();
@@ -1172,125 +1354,110 @@ impl Viewer {
                                                 self.gallery_expand();
                                             }
                                         }
+                                        }
                                     }
                                     if controls {
-                                        ui.add_space(12.0);
-                                        let fullscreen_button = icon_button(
+                                        if visible[4] || visible[5] { ui.add_space(12.0); }
+                                        if visible[4] {
+                                        let fullscreen_button = stable_header_button(
                                             ui,
+                                            "fullscreen",
                                             Icon::Fullscreen,
-                                            "Celá obrazovka",
+                                            if show_labels[4] { "Celá obrazovka" } else { "" },
                                             "Celá obrazovka · F11",
-                                            full,
+                                            full, false,
                                         );
                                         header_buttons.push(fullscreen_button.clone());
                                         if fullscreen_button.clicked() {
                                             self.set_fullscreen(ctx, !full);
                                         }
-                                        let settings_button = icon_button(
+                                        }
+                                        if visible[5] {
+                                        let settings_button = stable_header_button(
                                             ui,
+                                            "settings",
                                             Icon::Sliders,
+                                            if show_labels[5] { "Nastavení" } else { "" },
                                             "Nastavení",
-                                            "Nastavení",
-                                            self.dialog == Dialog::Settings,
+                                            self.dialog == Dialog::Settings, false,
                                         );
                                         header_buttons.push(settings_button.clone());
                                         if settings_button.clicked() {
                                             self.dialog = Dialog::Settings;
                                         }
-                                        let overflow_response = icon_button(
+                                        }
+                                        let overflow_response = stable_header_button(
                                             ui,
+                                            "more",
                                             Icon::More,
                                             "",
                                             "Další možnosti",
-                                            false,
+                                            false, false,
                                         );
+                                        if !visible[3] && self.gallery.take_toolbar_focus() {
+                                            overflow_response.request_focus();
+                                            ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+                                        }
+                                        if prior_focus.is_some_and(|id| prior_buttons.contains(&id))
+                                            && !header_buttons.iter().any(|button| Some(button.id) == prior_focus)
+                                            && Some(overflow_response.id) != prior_focus
+                                            && !egui::Popup::is_any_open(ctx)
+                                        {
+                                            overflow_response.request_focus();
+                                            ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+                                        }
                                         crate::menu_navigation::popup(
                                             &overflow_response,
                                             Some([
-                                                header_buttons.last().unwrap().id,
-                                                header_buttons[0].id,
+                                                header_buttons.last().map_or(overflow_response.id, |button| button.id),
+                                                header_buttons.first().map_or(overflow_response.id, |button| button.id),
                                             ]),
                                             |ui, menu| {
-                                                let first = menu.item(ui.button(shortcut_hint(
-                                                    ui.ctx(),
-                                                    "Otevřít obrázek…",
-                                                    crate::shortcuts::Action::OpenImage,
-                                                )));
-                                                if first.clicked() {
-                                                    self.pick(false, false);
-                                                    ui.close();
+                                                if menu.item(header_menu_item(ui, "Otevřít obrázek…", crate::shortcuts::Action::OpenImage)).clicked() {
+                                                    self.pick(false, false); ui.close();
                                                 }
-                                                if menu
-                                                    .item(ui.button(shortcut_hint(
-                                                        ui.ctx(),
-                                                        "Otevřít složku…",
-                                                        crate::shortcuts::Action::OpenFolder,
-                                                    )))
-                                                    .clicked()
-                                                {
-                                                    self.pick(true, false);
-                                                    ui.close();
+                                                if menu.item(header_menu_item(ui, "Otevřít složku…", crate::shortcuts::Action::OpenFolder)).clicked() {
+                                                    self.pick(true, false); ui.close();
+                                                }
+                                                if visible.iter().any(|shown| !shown) {
+                                                    ui.separator();
+                                                    for (index, kind, label) in [
+                                                        (0, crate::gallery::Context::Folder, "Aktivní složka"),
+                                                        (1, crate::gallery::Context::Favorites, "Oblíbené"),
+                                                        (2, crate::gallery::Context::Slideshow, "Prezentace"),
+                                                    ] {
+                                                        if !visible[index] && menu.item(ui.selectable_label(self.ui_collection == kind, label)).clicked() {
+                                                            self.ui_keyboard_focus = true;
+                                                            self.choose_collection(kind);
+                                                            ui.close();
+                                                        }
+                                                    }
+                                                    if !visible[3] && menu.item(header_menu_item(ui, "Galerie", crate::shortcuts::Action::Gallery)).clicked() {
+                                                        if self.gallery.expanded { self.gallery.expanded = false; self.cancel_grid_selection(); }
+                                                        else { self.gallery_expand(); }
+                                                        ui.close();
+                                                    }
+                                                    if !visible[4] && menu.item(header_menu_item(ui, "Celá obrazovka", crate::shortcuts::Action::Fullscreen)).clicked() {
+                                                        self.set_fullscreen(ctx, !full); ui.close();
+                                                    }
+                                                    if !visible[5] && menu.item(header_menu_item(ui, "Nastavení", crate::shortcuts::Action::Settings)).clicked() {
+                                                        self.dialog = Dialog::Settings; ui.close();
+                                                    }
                                                 }
                                                 ui.separator();
-                                                let settings_item =
-                                                    menu.item(ui.button(shortcut_hint(
-                                                        ui.ctx(),
-                                                        "Nastavení",
-                                                        crate::shortcuts::Action::Settings,
-                                                    )));
+                                                let help = menu.item(header_menu_item(ui, "Ovládání", crate::shortcuts::Action::Help));
                                                 #[cfg(test)]
-                                                ctx.data_mut(|data| {
-                                                    data.insert_temp(
-                                                        egui::Id::unique(
-                                                            "test-overflow-settings-item",
-                                                        ),
-                                                        settings_item.id,
-                                                    )
-                                                });
-                                                if settings_item.clicked() {
-                                                    self.dialog = Dialog::Settings;
+                                                ctx.data_mut(|data| data.insert_temp(egui::Id::unique("test-overflow-help-item"), help.id));
+                                                if help.clicked() { self.dialog = Dialog::Help; ui.close(); }
+                                                let lock = if self.unlocked {
+                                                    header_menu_item(ui, "Zamknout", crate::shortcuts::Action::Lock)
+                                                } else { ui.button("Odemknout…") };
+                                                if menu.item(lock).clicked() {
+                                                    if self.unlocked { self.lock(); } else { self.dialog = Dialog::Unlock; }
                                                     ui.close();
                                                 }
-                                                if menu
-                                                    .item(ui.button(shortcut_hint(
-                                                        ui.ctx(),
-                                                        "Ovládání",
-                                                        crate::shortcuts::Action::Help,
-                                                    )))
-                                                    .clicked()
-                                                {
-                                                    self.dialog = Dialog::Help;
-                                                    ui.close();
-                                                }
-                                                if menu
-                                                    .item(ui.button(if self.unlocked {
-                                                        shortcut_hint(
-                                                            ui.ctx(),
-                                                            "Zamknout",
-                                                            crate::shortcuts::Action::Lock,
-                                                        )
-                                                    } else {
-                                                        "Odemknout…".to_owned()
-                                                    }))
-                                                    .clicked()
-                                                {
-                                                    if self.unlocked {
-                                                        self.lock();
-                                                    } else {
-                                                        self.dialog = Dialog::Unlock;
-                                                    }
-                                                    ui.close();
-                                                }
-                                                if menu
-                                                    .item(ui.button(shortcut_hint(
-                                                        ui.ctx(),
-                                                        "Skrýt ovládání",
-                                                        crate::shortcuts::Action::Overlay,
-                                                    )))
-                                                    .clicked()
-                                                {
-                                                    self.overlay = false;
-                                                    ui.close();
+                                                if menu.item(header_menu_item(ui, "Skrýt ovládání", crate::shortcuts::Action::Overlay)).clicked() {
+                                                    self.overlay = false; ui.close();
                                                 }
                                             },
                                         );
@@ -1330,7 +1497,8 @@ impl Viewer {
                             data.insert_temp(
                                 egui::Id::unique("test-header-scroll"),
                                 (scroll.content_size, scroll.inner_rect),
-                            )
+                            );
+                            data.insert_temp(egui::Id::unique("test-header-scroll-offset"), scroll.state.unclamped_offset().x);
                         });
                         #[cfg(not(test))]
                         let _ = scroll;
@@ -2037,6 +2205,60 @@ mod shortcut_hint_tests {
     use super::*;
 
     #[test]
+    fn icon_help_keeps_accessibility_and_avoids_duplicate_visible_labels() {
+        let ctx = egui::Context::default();
+        let (accessible, tooltip) = icon_help(
+            &ctx,
+            Some(crate::shortcuts::Action::Gallery),
+            "Galerie",
+            "Galerie · G",
+        );
+        assert_eq!(accessible, "Galerie · G");
+        assert_eq!(tooltip, "G");
+        let (accessible, tooltip) = icon_help(
+            &ctx,
+            Some(crate::shortcuts::Action::Gallery),
+            "",
+            "Galerie · G",
+        );
+        assert_eq!(accessible, "Galerie · G");
+        assert_eq!(tooltip, "Galerie · G");
+        let (accessible, tooltip) = icon_help(&ctx, None, "Oblíbené", "Oblíbené");
+        assert_eq!(accessible, "Oblíbené");
+        assert!(tooltip.is_empty());
+        let (_, tooltip) = icon_help(
+            &ctx,
+            Some(crate::shortcuts::Action::Delete),
+            "Smazat",
+            "Smazat · Delete · vrácení přes Zpět",
+        );
+        assert!(tooltip.contains("vrácení přes Zpět"));
+        let mut overrides = crate::shortcuts::Overrides::default();
+        overrides.insert(
+            crate::shortcuts::Action::Favorite,
+            vec![crate::shortcuts::Binding {
+                key: "F8".into(),
+                ctrl: true,
+                ..Default::default()
+            }],
+        );
+        crate::shortcuts::publish(&ctx, &overrides);
+        let action = icon_action(&Icon::Star, false);
+        assert_eq!(action, Some(crate::shortcuts::Action::Favorite));
+        let (accessible, tooltip) = icon_help(&ctx, action, "Oblíbená", "Oblíbená · F");
+        assert_eq!(accessible, "Oblíbená · Ctrl+F8");
+        assert_eq!(tooltip, "Ctrl+F8");
+        assert_eq!(
+            icon_action(&Icon::Fit, false),
+            Some(crate::shortcuts::Action::Fit)
+        );
+        assert_eq!(
+            icon_action(&Icon::Fit, true),
+            Some(crate::shortcuts::Action::ActualSize)
+        );
+    }
+
+    #[test]
     fn overflow_menu_keyboard_open_navigate_activate_and_escape() {
         fn frame(app: &mut Viewer, ctx: &egui::Context, key: Option<egui::Key>) -> bool {
             let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 800.0));
@@ -2116,7 +2338,7 @@ mod shortcut_hint_tests {
             frame(&mut app, &ctx, None);
         }
         let settings_item: egui::Id = ctx.data(|data| {
-            data.get_temp(egui::Id::unique("test-overflow-settings-item"))
+            data.get_temp(egui::Id::unique("test-overflow-help-item"))
                 .unwrap()
         });
         assert_eq!(
@@ -2125,10 +2347,7 @@ mod shortcut_hint_tests {
             "do not activate an unexpected menu action"
         );
         frame(&mut app, &ctx, Some(egui::Key::Enter));
-        assert!(
-            app.dialog == Dialog::Settings,
-            "Enter should activate Settings"
-        );
+        assert!(app.dialog == Dialog::Help, "Enter should activate Help");
         app.dialog = Dialog::None;
         ctx.memory_mut(|memory| memory.request_focus(anchor));
         frame(&mut app, &ctx, None);
@@ -2171,7 +2390,7 @@ mod shortcut_hint_tests {
             frame(&mut app, &ctx, None);
         }
         let settings_item: egui::Id = ctx.data(|data| {
-            data.get_temp(egui::Id::unique("test-overflow-settings-item"))
+            data.get_temp(egui::Id::unique("test-overflow-help-item"))
                 .unwrap()
         });
         assert_eq!(
@@ -2181,7 +2400,7 @@ mod shortcut_hint_tests {
         );
         frame(&mut app, &ctx, Some(egui::Key::Space));
         assert!(
-            app.dialog == Dialog::Settings,
+            app.dialog == Dialog::Help,
             "Space should activate the focused menu item"
         );
         app.dialog = Dialog::None;
@@ -2423,6 +2642,89 @@ mod shortcut_hint_tests {
             path,
         );
         (ctx, app)
+    }
+
+    #[test]
+    fn header_retains_reachable_controls_and_moves_hidden_focus_to_menu() {
+        for fullscreen in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let (ctx, mut app) = hint_viewer(
+                Settings {
+                    fullscreen,
+                    auto_reveal_panels: false,
+                    ..Default::default()
+                },
+                temp.path().join("settings.json"),
+            );
+            app.overlay = true;
+            let render = |app: &mut Viewer, width: f32| {
+                let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.0));
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(bounds),
+                        ..Default::default()
+                    },
+                    |_ui| app.native_header(&ctx, bounds, true),
+                );
+                output.textures_delta.clear();
+            };
+            render(&mut app, 1400.0);
+            render(&mut app, 1400.0);
+            let wide: Vec<egui::Id> = ctx.data(|d| {
+                d.get_temp(egui::Id::unique("header-keyboard-buttons"))
+                    .unwrap()
+            });
+            assert_eq!(wide.len(), 7);
+            let settings = wide[wide.len() - 2];
+            if fullscreen {
+                render(&mut app, 420.0);
+                let (visible, labels): ([bool; 6], [bool; 6]) = ctx.data(|d| {
+                    d.get_temp(egui::Id::unique("test-header-visibility"))
+                        .unwrap()
+                });
+                assert!(visible.iter().all(|shown| *shown));
+                assert!(labels.iter().any(|shown| !shown));
+                render(&mut app, 1400.0);
+            }
+            ctx.memory_mut(|m| m.request_focus(settings));
+            let narrow_width = if fullscreen { 240.0 } else { 420.0 };
+            render(&mut app, narrow_width);
+            render(&mut app, narrow_width);
+            let narrow: Vec<egui::Id> = ctx.data(|d| {
+                d.get_temp(egui::Id::unique("header-keyboard-buttons"))
+                    .unwrap()
+            });
+            let menu = *narrow.last().unwrap();
+            assert!(!narrow.contains(&settings));
+            assert_eq!(ctx.memory(|m| m.focused()), Some(menu));
+            let (_, clip): (egui::Vec2, egui::Rect) =
+                ctx.data(|d| d.get_temp(egui::Id::unique("test-header-scroll")).unwrap());
+            let offset: f32 = ctx.data(|d| {
+                d.get_temp(egui::Id::unique("test-header-scroll-offset"))
+                    .unwrap()
+            });
+            assert!(
+                offset.abs() < 0.1,
+                "header retained a scroll offset: {offset}"
+            );
+            for id in &narrow {
+                let rect = ctx.read_response(*id).unwrap().rect;
+                assert!(
+                    rect.left() >= clip.left() - 1.0 && rect.right() <= clip.right() + 1.0,
+                    "{width:?} {rect:?} {clip:?}",
+                    width = narrow_width
+                );
+            }
+            let (visible, labels): ([bool; 6], [bool; 6]) = ctx.data(|d| {
+                d.get_temp(egui::Id::unique("test-header-visibility"))
+                    .unwrap()
+            });
+            assert!(!visible[5]);
+            assert!(
+                labels.iter().all(|shown| !shown),
+                "labels must collapse before hiding actions"
+            );
+        }
     }
     #[test]
     fn controls_onboarding_uses_actual_bindings_and_manual_visibility_is_independent() {
@@ -2855,7 +3157,10 @@ mod shortcut_hint_tests {
                         },
                     egui::vec2(
                         if fullscreen {
-                            fullscreen_header_width(&ctx, bounds)
+                            fullscreen_header_width(&ctx, bounds).max(
+                                fullscreen_header_natural_width(&ctx)
+                                    .min((bounds.width() - 24.0).max(0.0)),
+                            )
                         } else {
                             bounds.width()
                         },

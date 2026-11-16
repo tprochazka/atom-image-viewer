@@ -347,6 +347,10 @@ const SHORTCUT_GROUPS: &[(&str, &[Action])] = &[
             Action::ActualSize,
             Action::ZoomIn,
             Action::ZoomOut,
+            Action::PanLeft,
+            Action::PanRight,
+            Action::PanUp,
+            Action::PanDown,
         ],
     ),
     (
@@ -1892,7 +1896,7 @@ impl Viewer {
                                     )
                                 });
                                 if response
-                                    .on_hover_text(format!("Změnit zkratku {name}"))
+                                    .on_hover_text("Změnit klávesovou zkratku")
                                     .clicked()
                                 {
                                     ui.ctx().data_mut(|d| {
