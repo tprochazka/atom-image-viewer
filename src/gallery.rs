@@ -1886,8 +1886,21 @@ impl State {
                 0.0
             }
             + 4.0 * ui.spacing().item_spacing.x;
+        let scale = egui::TextStyle::Body.resolve(ui.style()).size / 14.0;
+        let search_desired = (220.0 * scale).max(
+            ui.painter()
+                .layout_no_wrap(
+                    "Hledat podle názvu".into(),
+                    egui::TextStyle::Body.resolve(ui.style()),
+                    ui.visuals().text_color(),
+                )
+                .size()
+                .x
+                + 54.0,
+        );
+        let path_desired = 200.0 * scale;
         let minimum_leading = if self.context == Context::Folder {
-            220.0
+            search_desired + path_desired + ui.spacing().item_spacing.x + 12.0
         } else {
             0.0
         };
@@ -1940,14 +1953,25 @@ impl State {
                         width
                     };
                     ui.horizontal(|ui| {
-                        let search_width =
-                            (top_width * 0.45).clamp(100.0, 220.0).min(top_width * 0.65);
+                        let search_width = search_desired.min(
+                            (top_width
+                                - ui.spacing().item_spacing.x
+                                - path_desired.min(top_width * 0.5))
+                            .max(40.0),
+                        );
                         let path_width =
                             (top_width - search_width - ui.spacing().item_spacing.x).max(1.0);
                         ui.allocate_ui_with_layout(
                             egui::vec2(path_width, row_height),
                             egui::Layout::left_to_right(egui::Align::Center),
                             |ui| {
+                                #[cfg(test)]
+                                ui.ctx().data_mut(|d| {
+                                    d.insert_temp(
+                                        egui::Id::unique("gallery-path-test-rect"),
+                                        ui.max_rect(),
+                                    )
+                                });
                                 let path = folder
                                     .map(crate::path_display::display_path)
                                     .unwrap_or_default();
@@ -5945,7 +5969,7 @@ mod tests {
     }
     #[test]
     fn gallery_header_moves_both_options_to_menu_when_space_is_limited() {
-        for (width, overflow) in [(1400.0, false), (650.0, true)] {
+        for (width, overflow) in [(1400.0, false), (950.0, true), (650.0, true)] {
             let ctx = egui::Context::default();
             let mut state = State {
                 context: Context::Folder,
@@ -5975,9 +5999,30 @@ mod tests {
             assert_eq!(names.is_some(), !overflow);
             assert_eq!(recursive.is_some(), !overflow);
             assert!(
-                header.height() < 55.0,
-                "header wrapped at {width}: {header:?}"
+                header.left() >= 0.0 && header.right() <= width + 0.1,
+                "{width}: {header:?}"
             );
+            if width >= 950.0 {
+                assert!(
+                    header.height() < 55.0,
+                    "header wrapped at {width}: {header:?}"
+                );
+            }
+            if width == 950.0 {
+                let (search, path) = ctx.data(|d| {
+                    (
+                        d.get_temp::<egui::Rect>(egui::Id::unique("gallery-search-test-rect"))
+                            .unwrap(),
+                        d.get_temp::<egui::Rect>(egui::Id::unique("gallery-path-test-rect"))
+                            .unwrap(),
+                    )
+                });
+                let scale = egui::TextStyle::Body.resolve(&ctx.global_style()).size / 14.0;
+                assert!(
+                    search.width() >= 219.0 * scale && path.width() >= 199.0 * scale,
+                    "scale {scale}, search {search:?}, path {path:?}"
+                );
+            }
         }
     }
 
