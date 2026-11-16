@@ -30,6 +30,7 @@ SCENES = {
                  'Vizuální odezva při přidání do oblíbených, spuštění a pozastavení přehrávání.',
                  'Visual feedback for adding a favourite, starting and pausing playback.'),
 }
+SCENE_ORDER = ('launch', 'transitions', 'gallery-detail', 'controls', 'folder-sidebar')
 POSTERS = {'transitions': 150, 'gallery-detail': 60, 'controls': 75, 'folder-sidebar': 150, 'launch': 30}
 
 
@@ -142,7 +143,7 @@ def encode(raw_dir):
     target = WEB / 'assets/videos'
     target.mkdir(parents=True, exist_ok=True)
     output = []
-    for row in rows:
+    for row in sorted(rows, key=lambda item: SCENE_ORDER.index(item['id'])):
         video = target / f'{row["id"]}.mp4'
         pending = target / f'{row["id"]}.pending.mp4'
         subprocess.run([encoder, '-hide_banner', '-loglevel', 'error', '-y', '-framerate', str(row['fps']),

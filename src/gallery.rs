@@ -1604,7 +1604,13 @@ impl State {
             d.insert_temp(egui::Id::unique("gallery-search-test-rect"), response.rect)
         });
     }
-    fn header_controls(&mut self, ui: &mut egui::Ui, count_slot: f32) {
+    fn header_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        count_slot: f32,
+        overflow: bool,
+        migrate_focus: bool,
+    ) {
         let row_height =
             (ui.text_style_height(&egui::TextStyle::Body) + 12.0).max(GRID_HEADER_HEIGHT.max(32.0));
         let scale = egui::TextStyle::Body.resolve(ui.style()).size / 14.0;
@@ -1622,9 +1628,15 @@ impl State {
         let mut controls = vec![("count", count_slot)];
         if self.context == Context::Folder {
             controls.push(("sort", 204.0 * scale));
-            controls.push(("recursive", label_width("Včetně podsložek")));
+            if !overflow {
+                controls.push(("recursive", label_width("Včetně podsložek")));
+            }
         }
-        controls.push(("names", label_width("Zobrazovat názvy")));
+        if overflow {
+            controls.push(("more", 40.0));
+        } else {
+            controls.push(("names", label_width("Zobrazovat názvy")));
+        }
         let left = ui.max_rect().left();
         let right = ui.max_rect().right();
         let mut edge = right;
@@ -1724,6 +1736,12 @@ impl State {
                                 &response,
                                 header_navigation::Kind::Button,
                             );
+                            ui.ctx().data_mut(|d| {
+                                d.insert_temp(
+                                    egui::Id::unique("gallery-recursive-focus-id"),
+                                    response.id,
+                                )
+                            });
                             #[cfg(test)]
                             ui.ctx().data_mut(|d| {
                                 d.insert_temp(
@@ -1735,6 +1753,50 @@ impl State {
                                 self.recursive_change = Some(self.folder_recursive);
                             }
                         }
+                        "more" => {
+                            let response = ui
+                                .add_sized(egui::vec2(width, row_height), egui::Button::new("•••"))
+                                .on_hover_text("Další možnosti galerie");
+                            ui.ctx().data_mut(|d| {
+                                d.insert_temp(
+                                    egui::Id::unique("gallery-more-focus-id"),
+                                    response.id,
+                                )
+                            });
+                            if migrate_focus {
+                                response.request_focus();
+                                ui.ctx()
+                                    .memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+                            }
+                            self.register_header_control(
+                                &response,
+                                header_navigation::Kind::Button,
+                            );
+                            #[cfg(test)]
+                            ui.ctx().data_mut(|d| {
+                                d.insert_temp(
+                                    egui::Id::unique("gallery-more-test-rect"),
+                                    response.rect,
+                                )
+                            });
+                            crate::menu_navigation::popup(&response, None, |ui, menu| {
+                                if self.context == Context::Folder {
+                                    let response = menu.item(crate::widgets::checkbox(
+                                        ui,
+                                        &mut self.folder_recursive,
+                                        "Včetně podsložek",
+                                    ));
+                                    if response.changed() {
+                                        self.recursive_change = Some(self.folder_recursive);
+                                    }
+                                }
+                                menu.item(crate::widgets::checkbox(
+                                    ui,
+                                    &mut self.show_names,
+                                    "Zobrazovat názvy",
+                                ));
+                            });
+                        }
                         _ => {
                             let response = crate::widgets::checkbox(
                                 ui,
@@ -1745,6 +1807,17 @@ impl State {
                                 &response,
                                 header_navigation::Kind::Button,
                             );
+                            ui.ctx().data_mut(|d| {
+                                d.insert_temp(
+                                    egui::Id::unique("gallery-names-focus-id"),
+                                    response.id,
+                                )
+                            });
+                            if migrate_focus {
+                                response.request_focus();
+                                ui.ctx()
+                                    .memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+                            }
                             #[cfg(test)]
                             ui.ctx().data_mut(|d| {
                                 d.insert_temp(
@@ -1804,21 +1877,50 @@ impl State {
                 .x
                 + 38.0
         };
-        let controls = count_slot
+        let full_controls = count_slot
             + label_width("Zobrazovat názvy")
             + if self.context == Context::Folder {
-                label_width("Včetně podsložek") + 220.0
+                label_width("Včetně podsložek")
+                    + 204.0 * (egui::TextStyle::Body.resolve(ui.style()).size / 14.0)
             } else {
                 0.0
             }
             + 4.0 * ui.spacing().item_spacing.x;
-        let inline = width
-            >= controls
+        let minimum_leading = if self.context == Context::Folder {
+            220.0
+        } else {
+            0.0
+        };
+        let overflow = width < full_controls + minimum_leading;
+        let focused = ui.ctx().memory(|m| m.focused());
+        let migrate_focus = !egui::Popup::is_any_open(ui.ctx())
+            && ui.ctx().data(|d| {
+                let previous = d.get_temp::<bool>(egui::Id::unique("gallery-header-overflow"));
+                let id = |name| d.get_temp::<egui::Id>(egui::Id::unique(name));
+                previous.is_some_and(|old| old != overflow)
+                    && focused.is_some()
+                    && if overflow {
+                        focused == id("gallery-names-focus-id")
+                            || focused == id("gallery-recursive-focus-id")
+                    } else {
+                        focused == id("gallery-more-focus-id")
+                    }
+            });
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::unique("gallery-header-overflow"), overflow));
+        let controls = if overflow {
+            count_slot
+                + 40.0
                 + if self.context == Context::Folder {
-                    300.0
+                    204.0 * (egui::TextStyle::Body.resolve(ui.style()).size / 14.0)
                 } else {
                     0.0
-                };
+                }
+                + 3.0 * ui.spacing().item_spacing.x
+        } else {
+            full_controls
+        };
+        let inline = width >= controls + minimum_leading;
         let row_height =
             (ui.text_style_height(&egui::TextStyle::Body) + 12.0).max(GRID_HEADER_HEIGHT.max(32.0));
         let response = ui.scope_builder(
@@ -1866,7 +1968,7 @@ impl State {
                         if inline {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| self.header_controls(ui, count_slot),
+                                |ui| self.header_controls(ui, count_slot, overflow, migrate_focus),
                             );
                         }
                     });
@@ -1874,7 +1976,7 @@ impl State {
                 if !inline || self.context != Context::Folder {
                     ui.with_layout(
                         egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
-                        |ui| self.header_controls(ui, count_slot),
+                        |ui| self.header_controls(ui, count_slot, overflow, migrate_focus),
                     );
                 }
             },
@@ -5842,6 +5944,127 @@ mod tests {
         );
     }
     #[test]
+    fn gallery_header_moves_both_options_to_menu_when_space_is_limited() {
+        for (width, overflow) in [(1400.0, false), (650.0, true)] {
+            let ctx = egui::Context::default();
+            let mut state = State {
+                context: Context::Folder,
+                ..Default::default()
+            };
+            let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 300.0));
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    ..Default::default()
+                },
+                |ui| {
+                    state.grid_header(ui, width, Some(std::path::Path::new("folder")));
+                },
+            );
+            output.textures_delta.clear();
+            let (more, names, recursive, header) = ctx.data(|d| {
+                (
+                    d.get_temp::<egui::Rect>(egui::Id::unique("gallery-more-test-rect")),
+                    d.get_temp::<egui::Rect>(egui::Id::unique("gallery-names-test-rect")),
+                    d.get_temp::<egui::Rect>(egui::Id::unique("gallery-checkbox-test-rect")),
+                    d.get_temp::<egui::Rect>(egui::Id::unique("gallery-header-test-rect"))
+                        .unwrap(),
+                )
+            });
+            assert_eq!(more.is_some(), overflow);
+            assert_eq!(names.is_some(), !overflow);
+            assert_eq!(recursive.is_some(), !overflow);
+            assert!(
+                header.height() < 55.0,
+                "header wrapped at {width}: {header:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn gallery_header_overflow_popup_toggles_and_migrates_keyboard_focus() {
+        fn frame(state: &mut State, ctx: &egui::Context, width: f32, key: Option<egui::Key>) {
+            let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 300.0));
+            let events = key.map_or_else(Vec::new, |key| {
+                [true, false]
+                    .into_iter()
+                    .map(|pressed| egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    })
+                    .collect()
+            });
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    events,
+                    ..Default::default()
+                },
+                |ui| state.grid_header(ui, width, Some(std::path::Path::new("folder"))),
+            );
+            output.textures_delta.clear();
+        }
+
+        let ctx = egui::Context::default();
+        let mut state = State {
+            context: Context::Folder,
+            folder_recursive: true,
+            show_names: false,
+            ..Default::default()
+        };
+        frame(&mut state, &ctx, 650.0, None);
+        let more = ctx.data(|d| {
+            d.get_temp::<egui::Id>(egui::Id::unique("gallery-more-focus-id"))
+                .unwrap()
+        });
+        ctx.memory_mut(|memory| memory.request_focus(more));
+        frame(&mut state, &ctx, 650.0, Some(egui::Key::Enter));
+        frame(&mut state, &ctx, 650.0, None);
+        assert!(egui::Popup::is_any_open(&ctx));
+
+        frame(&mut state, &ctx, 650.0, Some(egui::Key::Space));
+        frame(&mut state, &ctx, 650.0, None);
+        assert!(!state.folder_recursive, "Space toggles recursive folders");
+        assert_eq!(state.take_recursive_change(), Some(false));
+
+        frame(&mut state, &ctx, 650.0, Some(egui::Key::ArrowDown));
+        frame(&mut state, &ctx, 650.0, None);
+        frame(&mut state, &ctx, 650.0, Some(egui::Key::Space));
+        frame(&mut state, &ctx, 650.0, None);
+        assert!(state.show_names(), "Space toggles filename labels");
+        assert!(egui::Popup::is_any_open(&ctx));
+        frame(&mut state, &ctx, 650.0, Some(egui::Key::Escape));
+        frame(&mut state, &ctx, 650.0, None);
+        assert!(!egui::Popup::is_any_open(&ctx));
+
+        // When the window widens, focus moves from the overflow menu button to
+        // the newly visible inline checkbox without activating it.
+        frame(&mut state, &ctx, 1400.0, None);
+        let names = ctx.data(|d| {
+            d.get_temp::<egui::Id>(egui::Id::unique("gallery-names-focus-id"))
+                .unwrap()
+        });
+        assert_eq!(ctx.memory(|memory| memory.focused()), Some(names));
+        assert!(
+            state.show_names(),
+            "layout migration must not toggle labels"
+        );
+        frame(&mut state, &ctx, 650.0, None);
+        let more = ctx.data(|d| {
+            d.get_temp::<egui::Id>(egui::Id::unique("gallery-more-focus-id"))
+                .unwrap()
+        });
+        assert_eq!(ctx.memory(|memory| memory.focused()), Some(more));
+        assert!(
+            state.show_names(),
+            "reverse migration must preserve setting"
+        );
+    }
+
+    #[test]
     fn grid_header_stays_above_scroll_clip_in_folder_and_favorites() {
         for context in [Context::Folder, Context::Favorites] {
             let ctx = egui::Context::default();
@@ -7823,17 +8046,20 @@ mod tests {
                 );
                 output.textures_delta.clear();
             }
-            let (checkbox, count) = ctx.data(|d| {
+            let (option_control, count) = ctx.data(|d| {
                 (
                     d.get_temp::<egui::Rect>(egui::Id::unique("gallery-checkbox-test-rect"))
+                        .or_else(|| {
+                            d.get_temp::<egui::Rect>(egui::Id::unique("gallery-more-test-rect"))
+                        })
                         .unwrap(),
                     d.get_temp::<egui::Rect>(egui::Id::unique("gallery-count-test-rect"))
                         .unwrap(),
                 )
             });
             assert!(
-                checkbox.left() >= bounds.left() && checkbox.right() <= bounds.right(),
-                "{width}: {checkbox:?}"
+                option_control.left() >= bounds.left() && option_control.right() <= bounds.right(),
+                "{width}: {option_control:?}"
             );
             assert!(
                 count.left() >= bounds.left() && count.right() <= bounds.right(),

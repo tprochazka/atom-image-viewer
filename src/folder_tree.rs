@@ -1570,15 +1570,27 @@ impl FolderTree {
         }
         let c = rect.center();
         let stroke = egui::Stroke::new(1.6, ui.visuals().text_color());
+        ui.painter().add(egui::Shape::line(
+            vec![
+                c + egui::vec2(-10.0, -5.0),
+                c + egui::vec2(-5.0, -5.0),
+                c + egui::vec2(-3.0, -3.0),
+                c + egui::vec2(8.0, -3.0),
+                c + egui::vec2(8.0, 7.0),
+                c + egui::vec2(-10.0, 7.0),
+                c + egui::vec2(-10.0, -5.0),
+            ],
+            stroke,
+        ));
         ui.painter().line_segment(
-            [c + egui::vec2(0.0, 6.0), c + egui::vec2(0.0, -6.0)],
+            [c + egui::vec2(1.0, 4.0), c + egui::vec2(1.0, -7.0)],
             stroke,
         );
         ui.painter().add(egui::Shape::line(
             vec![
-                c + egui::vec2(-5.0, -1.0),
-                c + egui::vec2(0.0, -6.0),
-                c + egui::vec2(5.0, -1.0),
+                c + egui::vec2(-3.0, -3.0),
+                c + egui::vec2(1.0, -7.0),
+                c + egui::vec2(5.0, -3.0),
             ],
             stroke,
         ));

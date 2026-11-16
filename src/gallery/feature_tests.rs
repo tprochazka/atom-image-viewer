@@ -277,13 +277,33 @@ fn folder_header_wraps_without_overlapping_controls_or_grid() {
                         width - GRID_PADDING,
                         Some(std::path::Path::new(r"C:\long readable folder\subfolder")),
                     );
-                    let keys = [
+                    let mut keys = vec![
                         "gallery-search-test-rect",
-                        "gallery-names-test-rect",
-                        "gallery-checkbox-test-rect",
                         "gallery-sort-test-rect",
                         "gallery-count-test-rect",
                     ];
+                    let has_more = ctx
+                        .data(|d| {
+                            d.get_temp::<egui::Rect>(egui::Id::unique("gallery-more-test-rect"))
+                        })
+                        .is_some();
+                    if has_more {
+                        assert!(
+                            ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::unique(
+                                "gallery-names-test-rect"
+                            )))
+                            .is_none()
+                        );
+                        assert!(
+                            ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::unique(
+                                "gallery-checkbox-test-rect"
+                            )))
+                            .is_none()
+                        );
+                        keys.push("gallery-more-test-rect");
+                    } else {
+                        keys.extend(["gallery-names-test-rect", "gallery-checkbox-test-rect"]);
+                    }
                     let rects: Vec<_> = keys
                         .iter()
                         .map(|key| {

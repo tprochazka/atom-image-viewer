@@ -1804,6 +1804,148 @@ fn render_gallery_with_drawer_offscreen() {
 }
 
 #[test]
+#[ignore = "offscreen review of responsive gallery header, overflow menu and folder parent icon"]
+fn render_responsive_gallery_header_offscreen() {
+    let out = std::env::var_os("ATOMIMAGEVIEWER_GALLERY_HEADER_VISUAL_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(".local/gallery-responsive-visual"));
+    std::fs::create_dir_all(&out).unwrap();
+    let mut config = WgpuConfiguration::default();
+    let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup else {
+        unreachable!()
+    };
+    setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    let WgpuSetup::CreateNew(copy) = config.wgpu_setup.clone() else {
+        unreachable!()
+    };
+    let instance = wgpu::Instance::new(copy.instance_descriptor);
+    let renderer = pollster::block_on(RenderState::create(
+        &config,
+        &instance,
+        None,
+        RendererOptions::default(),
+    ))
+    .unwrap();
+
+    for (name, width, height, zoom, font, dark, sidebar, overflow) in [
+        ("wide-inline", 1280, 800, 1.0, 14.0, false, false, false),
+        ("wide-sidebar", 1280, 800, 1.0, 18.0, true, true, true),
+        ("compact-overflow", 800, 800, 1.25, 18.0, false, false, true),
+        ("dpi-200-font-24", 1280, 900, 2.0, 24.0, true, true, true),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Ukázkové složky");
+        std::fs::create_dir(&root).unwrap();
+        for folder in ["Dovolená", "Krajina", "Rodina"] {
+            std::fs::create_dir(root.join(folder)).unwrap();
+        }
+        let ctx = egui::Context::default();
+        let settings = Settings {
+            fullscreen: true,
+            font_size: font,
+            theme_mode: if dark {
+                crate::settings::ThemeMode::Dark
+            } else {
+                crate::settings::ThemeMode::Light
+            },
+            ..Default::default()
+        };
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
+        let media = media::Worker::start(policy.clone());
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            "Responsive gallery header".into(),
+            None,
+            false,
+            settings,
+            policy.clone(),
+            media,
+            temp.path().join("settings.json"),
+        );
+        ctx.set_zoom_factor(zoom);
+        ctx.all_styles_mut(|style| style.animation_time = 0.0);
+        app.gallery = crate::gallery::State::visual_fixture(&ctx, policy.clone(), root.clone());
+        app.gallery.set_folder_options(Some(root.clone()), true);
+        if !sidebar {
+            app.gallery.close_folder_tree();
+        }
+        let path = root.join("Krajina").join("photo-0.jpg");
+        let image_path = out.join(format!("gallery-header-{name}.png"));
+        let mut paint = |ctx: &egui::Context, ui: &mut egui::Ui| {
+            let rect = ctx.content_rect();
+            app.photo_viewport = rect;
+            app.overlay = true;
+            app.update_hover_panels(ctx, rect);
+            app.native_header(ctx, rect, true);
+            let bounds = egui::Rect::from_min_max(rect.min + egui::vec2(0.0, 68.0), rect.max);
+            let _ = app
+                .gallery
+                .show(ctx, &policy, Some(path.clone()), true, false, bounds, false);
+            let _ = ui;
+        };
+        render_visual_frame(&ctx, &renderer, width, height, &image_path, &mut paint);
+
+        let (header, sort, count, more, names, recursive, parent, menu_id) = ctx.data(|data| {
+            (
+                data.get_temp::<egui::Rect>(egui::Id::unique("gallery-header-test-rect")),
+                data.get_temp::<egui::Rect>(egui::Id::unique("gallery-sort-test-rect")),
+                data.get_temp::<egui::Rect>(egui::Id::unique("gallery-count-test-rect")),
+                data.get_temp::<egui::Rect>(egui::Id::unique("gallery-more-test-rect")),
+                data.get_temp::<egui::Rect>(egui::Id::unique("gallery-names-test-rect")),
+                data.get_temp::<egui::Rect>(egui::Id::unique("gallery-checkbox-test-rect")),
+                data.get_temp::<egui::Rect>(egui::Id::unique("folder-parent-test-rect")),
+                data.get_temp::<egui::Id>(egui::Id::unique("gallery-more-focus-id")),
+            )
+        });
+        let content = ctx.content_rect();
+        let header = header.expect("gallery header rect");
+        assert!(header.left() >= content.left() && header.right() <= content.right() + 1.0);
+        assert!(header.top() >= 68.0 && header.bottom() <= content.bottom());
+        assert_eq!(more.is_some(), overflow, "{name}: overflow mode");
+        let _inline_controls = (names, recursive);
+        for (label, rect) in [("sort", sort), ("count", count)] {
+            let rect = rect.unwrap_or_else(|| panic!("{name}: missing {label} rectangle"));
+            assert!(
+                rect.left() >= content.left()
+                    && rect.right() <= content.right() + 1.0
+                    && rect.top() >= header.top()
+                    && rect.bottom() <= header.bottom() + 1.0,
+                "{name}: {label} {rect:?} outside header {header:?}"
+            );
+        }
+        if sidebar {
+            let parent = parent.expect("folder parent icon rect");
+            assert!(
+                parent.left() >= content.left()
+                    && parent.right() <= content.right()
+                    && parent.top() >= 68.0
+                    && parent.bottom() <= content.bottom(),
+                "{name}: parent icon outside content: {parent:?}"
+            );
+        } else {
+            assert!(
+                parent.is_none(),
+                "{name}: hidden folder sidebar has parent icon"
+            );
+        }
+        if name == "compact-overflow" {
+            let more_id = menu_id.expect("overflow menu button id");
+            egui::Popup::open_id(&ctx, more_id.with("popup"));
+            render_visual_frame(&ctx, &renderer, width, height, &image_path, &mut paint);
+            assert!(
+                egui::Popup::is_any_open(&ctx),
+                "overflow menu screenshot should show popup"
+            );
+        }
+    }
+    eprintln!(
+        "Wrote responsive gallery header screenshots to {}",
+        out.display()
+    );
+}
+
+#[test]
 #[ignore = "offscreen GPU checks opening fade against black"]
 fn render_opening_fade_stages_offscreen() {
     let out = std::env::var_os("ATOMIMAGEVIEWER_VISUAL_DIR")
