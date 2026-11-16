@@ -3,6 +3,8 @@ const features=[['browse','Složky a oblíbené','Folders and favourites','Proch
 
 Object.assign(translations.cs,{organize:'Správa',slideshow:'Prezentace',customize:'Přizpůsobení',heroTitle:'Malý, rychlý a všestranný<br><em>prohlížeč obrázků.</em>',heroLead:'Procházejte složky a galerie, spusťte prezentaci z více složek a upravte ořez fotografií.',heroCaption:'UKÁZKA ROZHRANÍ ATOMIMAGEVIEWER',introTitle:'Složky, náhledy<br><em>a oblíbené fotografie.</em>',showcaseTitle:'Přehledné procházení fotografií.',storyTitle:'Prohlížení a úpravy<br><em>podle vašich potřeb.</em>',story3Title:'Nastavení rozhraní a ovládání',featuresTitle:'Funkce pro prohlížení<br><em>a správu fotografií.</em>',galleryTitle:'Ukázky rozhraní<br><em>aplikace.</em>',photosTitle:'Ukázkové fotografie<br><em>a jejich zdroje.</em>',photosIntro:'Fotografie použité ve snímcích aplikace a jejich licence.',downloadTitle:'Stáhnout<br><em>ATomImageViewer.</em>',footerText:'Prohlížeč fotografií pro Windows od ATomSoft.',detailsLabel:'PODROBNÝ PŘEHLED FUNKCÍ',detailsTitle:'Co všechno aplikace umí',photoCredits:'Zobrazit ukázkové fotografie a jejich autory',galleryProvenance:'Automatické snímky skutečného rozhraní aplikace vykreslené offscreen. <a href="data/photo-credits.html">Zdroje fotografií a licence</a>.',downloadInstructions:'Rozbalte ZIP a spusťte aplikaci. Zdrojový kód GPL je součástí balíčku.',unavailable:'Lokální balíček zatím není k dispozici',zoomHero:'Zvětšit snímek aplikace'});
 Object.assign(translations.en,{organize:'Organize',slideshow:'Slideshow',customize:'Customize',heroTitle:'A small, fast and versatile<br><em>image viewer.</em>',heroLead:'Browse folders and galleries, play weighted multi-folder slideshows and crop photographs.',heroCaption:'ATOMIMAGEVIEWER INTERFACE',introTitle:'Folders, thumbnails<br><em>and favourites.</em>',showcaseTitle:'Browse your photographs.',storyTitle:'View and edit<br><em>your way.</em>',story3Title:'Interface and controls',featuresTitle:'Tools to view<br><em>and manage photos.</em>',galleryTitle:'Explore the<br><em>app interface.</em>',photosTitle:'Sample photographs<br><em>and their sources.</em>',photosIntro:'Photographs used in the app screenshots and their licences.',downloadTitle:'Download<br><em>ATomImageViewer.</em>',footerText:'A Windows photo viewer by ATomSoft.',detailsLabel:'DETAILED FEATURES',detailsTitle:'What the application can do',photoCredits:'Show sample photographs and their creators',galleryProvenance:'Automated offscreen renders of the actual app interface. <a href="data/photo-credits.html">Photo credits and licences</a>.',downloadInstructions:'Extract the ZIP and run the application. GPL source code is included in the package.',unavailable:'Local package is not available yet',zoomHero:'Enlarge app screenshot'});
+Object.assign(translations.cs,{navVideos:'Videa',videosLabel:'VIDEO UKÁZKY',videosTitle:'Aplikace v pohybu',videosIntro:'Podívejte se na ovládání a přechody v aplikaci.',videosEmpty:'Video ukázky zatím nejsou k dispozici.',videoPlay:'Přehrát video',videoProvenance:'Automaticky vykreslené ukázky skutečného rozhraní. Beze zvuku. <a href="data/photo-credits.html">Zdroje fotografií a licence</a>.'});
+Object.assign(translations.en,{navVideos:'Videos',videosLabel:'VIDEO DEMOS',videosTitle:'See it in action',videosIntro:'See the app controls and transitions in action.',videosEmpty:'Video demos are not available yet.',videoPlay:'Play video',videoProvenance:'Automated offscreen renders of the actual interface. No audio. <a href="data/photo-credits.html">Photo credits and licences</a>.'});
 const detailItems=[
 [['Formáty a řazení','Formats and sorting'],['JPEG, PNG, WebP, GIF a APNG včetně animací, BMP, TIFF a ICO. Řazení podle názvu, změny, vytvoření, EXIF, velikosti, náhodně nebo podle oblíbených.','JPEG, PNG, WebP, GIF and APNG including animations, BMP, TIFF and ICO. Sort by name, modification, creation, EXIF, size, random order or favourites.']],
 [['Zobrazení a výkon','Viewing and performance'],['Přizpůsobení oknu, 1:1, celá obrazovka, přiblížení a posun; zapamatování zobrazení. Náhledy velkých JPEG, přednačítání sousedů a adaptivní cache. Konfigurovatelný renderer OpenGL nebo DX12. Galerie mění počet celých sloupců a drží stejné okraje; filmový pás zvýrazňuje aktivní fotografii září.','Fit to window, 1:1, full screen, zoom and pan, with remembered view. Scaled previews for large JPEGs, neighbour prefetch and adaptive cache. Configurable OpenGL or DX12 renderer. Gallery zoom uses whole columns with equal margins; the filmstrip highlights the current photo with a soft glow.']],
@@ -86,7 +88,60 @@ function renderFilters(container,keys,active,select){container.replaceChildren()
 function renderFeatures(){renderFilters($('#featureFilters'),['all','browse','edit','manage','privacy'],featureFilter,k=>{featureFilter=k;renderFeatures()});let grid=$('#featureGrid');grid.replaceChildren();features.filter(x=>featureFilter==='all'||x[0]===featureFilter).forEach((x,i)=>{let a=document.createElement('article');a.className='feature-item';let n=document.createElement('span');n.className='feature-index';n.textContent=String(i+1).padStart(2,'0')+' /';let h=document.createElement('h3');h.textContent=x[lang==='cs'?1:2];let p=document.createElement('p');p.textContent=x[lang==='cs'?3:4];a.append(n,h,p);grid.append(a)})}
 function renderGallery(){let categories=[...new Set(shots.map(x=>x.category).filter(Boolean))];renderFilters($('#galleryFilters'),['all',...categories],galleryFilter,k=>{galleryFilter=k;renderGallery()});visible=shots.filter(x=>galleryFilter==='all'||x.category===galleryFilter);let grid=$('#galleryGrid');grid.replaceChildren();$('#galleryEmpty').hidden=shots.length>0;visible.forEach((x,i)=>{let b=document.createElement('button');b.className='gallery-card';let wrap=document.createElement('div');wrap.className='thumb';let img=document.createElement('img');img.src=x.thumbnail||x.src;img.alt=localized(x.alt)||localized(x.title);img.loading='lazy';wrap.append(img);let title=document.createElement('strong');title.textContent=localized(x.title);let caption=document.createElement('small');caption.textContent=localized(x.description);b.append(wrap,title,caption);b.onclick=()=>openImage(i);grid.append(b)})}
 function renderPhotos(){let strip=$('#photoStrip');strip.replaceChildren();photos.forEach(x=>{let f=document.createElement('figure'),img=document.createElement('img'),cap=document.createElement('figcaption');img.src=x.thumbnail||x.src;img.alt=localized(x.alt)||localized(x.title);img.loading='lazy';cap.textContent=[localized(x.title),x.creator].filter(Boolean).join(' · ');if(x.licenseUrl){let l=document.createElement('a');l.href=x.licenseUrl;l.target='_blank';l.rel='noopener noreferrer';l.textContent=' · '+x.license;cap.append(l)}else if(x.license){cap.append(' · '+x.license)}if(x.sourcePage){let a=document.createElement('a');a.href=x.sourcePage;a.target='_blank';a.rel='noopener noreferrer';a.textContent=lang==='cs'?' Zdroj':' Source';cap.append(a)}f.append(img,cap);strip.append(f)});}
+const videos = Array.isArray(window.ATOM_VIDEOS) ? window.ATOM_VIDEOS.filter(video => video && video.src && video.poster) : [];
+const videoCards = [];
+function initVideos() {
+  const grid = $('#videoGrid');
+  $('#videoEmpty').hidden = videos.length > 0;
+  const observer = 'IntersectionObserver' in window ? new IntersectionObserver(entries => {
+    entries.forEach(entry => { if (!entry.isIntersecting) entry.target.pause(); });
+  }, {threshold: 0.01}) : null;
+  videos.forEach(item => {
+    const card = document.createElement('article');
+    card.className = 'video-card';
+    const frame = document.createElement('div');
+    frame.className = 'video-frame';
+    const video = document.createElement('video');
+    video.controls = true;
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = 'none';
+    video.poster = item.poster;
+    if (item.width && item.height) video.style.aspectRatio = `${item.width} / ${item.height}`;
+    const play = document.createElement('button');
+    play.type = 'button';
+    play.className = 'video-play';
+    const icon = document.createElement('span');
+    icon.setAttribute('aria-hidden', 'true');
+    icon.textContent = '▶';
+    play.append(icon);
+    play.addEventListener('click', () => {
+      if (!video.getAttribute('src')) video.src = item.src;
+      play.hidden = true;
+      video.play().catch(() => { play.hidden = false; });
+    });
+    video.addEventListener('play', () => {
+      play.hidden = true;
+      videoCards.forEach(other => { if (other.video !== video) other.video.pause(); });
+    });
+    frame.append(video, play);
+    const title = document.createElement('h3');
+    const description = document.createElement('p');
+    card.append(frame, title, description);
+    grid.append(card);
+    videoCards.push({item, video, play, title, description});
+    if (observer) observer.observe(video);
+  });
+}
+function renderVideos() {
+  videoCards.forEach(({item, video, play, title, description}) => {
+    title.textContent = localized(item.title);
+    description.textContent = localized(item.description);
+    video.setAttribute('aria-label', localized(item.title));
+    play.setAttribute('aria-label', tr('videoPlay') + ': ' + localized(item.title));
+  });
+}
 function renderShowcase(){if(shots[0]){let img=document.createElement('img');img.src=shots[0].src;img.alt=localized(shots[0].alt)||localized(shots[0].title);$('#showcaseImage').replaceChildren(img)}}
-function render(){document.documentElement.lang=lang;document.querySelectorAll('[data-i18n]').forEach(el=>el.innerHTML=tr(el.dataset.i18n));$('#language').textContent=lang==='cs'?'EN':'CZ';$('#language').setAttribute('aria-label',lang==='cs'?'Switch to English':'Přepnout do češtiny');[['#closeLightbox','close'],['#prevImage','prev'],['#nextImage','next'],['#featureFilters','filterFeatures'],['#galleryFilters','filterGallery'],['#lightbox','lightbox']].forEach(([s,k])=>$(s).setAttribute('aria-label',tr(k)));document.querySelector('nav').setAttribute('aria-label',lang==='cs'?'Hlavní navigace':'Main navigation');applyTheme();renderFeatures();renderGallery();renderPhotos();renderShowcase();renderDetails();renderRelease();if($('#lightbox').open)updateImage()}
+function render(){document.documentElement.lang=lang;document.querySelectorAll('[data-i18n]').forEach(el=>el.innerHTML=tr(el.dataset.i18n));$('#language').textContent=lang==='cs'?'EN':'CZ';$('#language').setAttribute('aria-label',lang==='cs'?'Switch to English':'Přepnout do češtiny');[['#closeLightbox','close'],['#prevImage','prev'],['#nextImage','next'],['#featureFilters','filterFeatures'],['#galleryFilters','filterGallery'],['#lightbox','lightbox']].forEach(([s,k])=>$(s).setAttribute('aria-label',tr(k)));document.querySelector('nav').setAttribute('aria-label',lang==='cs'?'Hlavní navigace':'Main navigation');applyTheme();renderFeatures();renderGallery();renderPhotos();renderShowcase();renderDetails();renderRelease();renderVideos();if($('#lightbox').open)updateImage()}
 function updateImage(){if(!visible.length)return;current=(current+visible.length)%visible.length;let x=visible[current];$('#lightboxImage').src=x.src;$('#lightboxImage').alt=localized(x.alt)||localized(x.title);$('#lightboxTitle').textContent=localized(x.title);$('#lightboxDescription').textContent=localized(x.description);$('#lightboxCount').textContent=String(current+1).padStart(2,'0')+' / '+String(visible.length).padStart(2,'0')}
-function openImage(i){current=i;updateImage();$('#lightbox').showModal()}$('#closeLightbox').onclick=()=>$('#lightbox').close();$('#prevImage').onclick=()=>{current--;updateImage()};$('#nextImage').onclick=()=>{current++;updateImage()};document.addEventListener('keydown',e=>{if(!$('#lightbox').open)return;if(e.key==='ArrowLeft'){$('#prevImage').click();e.preventDefault()}if(e.key==='ArrowRight'){$('#nextImage').click();e.preventDefault()}});let startX=0;$('#lightbox').addEventListener('touchstart',e=>{startX=e.changedTouches[0].clientX},{passive:true});$('#lightbox').addEventListener('touchend',e=>{let dx=e.changedTouches[0].clientX-startX;if(Math.abs(dx)>50){current+=dx<0?1:-1;updateImage()}},{passive:true});$('#language').onclick=()=>{lang=lang==='cs'?'en':'cs';localStorage.setItem('atom-web-lang',lang);render()};$('#theme').onclick=()=>{theme=theme==='system'?'light':theme==='light'?'dark':'system';localStorage.setItem('atom-web-theme',theme);applyTheme()};$('#heroPhoto').onclick=()=>{galleryFilter='all';renderGallery();let i=visible.findIndex(x=>x.id==='photo-strip');if(i>=0)openImage(i)};matchMedia('(prefers-color-scheme: dark)').addEventListener('change',applyTheme);render();
+function openImage(i){current=i;updateImage();$('#lightbox').showModal()}$('#closeLightbox').onclick=()=>$('#lightbox').close();$('#prevImage').onclick=()=>{current--;updateImage()};$('#nextImage').onclick=()=>{current++;updateImage()};document.addEventListener('keydown',e=>{if(!$('#lightbox').open)return;if(e.key==='ArrowLeft'){$('#prevImage').click();e.preventDefault()}if(e.key==='ArrowRight'){$('#nextImage').click();e.preventDefault()}});let startX=0;$('#lightbox').addEventListener('touchstart',e=>{startX=e.changedTouches[0].clientX},{passive:true});$('#lightbox').addEventListener('touchend',e=>{let dx=e.changedTouches[0].clientX-startX;if(Math.abs(dx)>50){current+=dx<0?1:-1;updateImage()}},{passive:true});$('#language').onclick=()=>{lang=lang==='cs'?'en':'cs';localStorage.setItem('atom-web-lang',lang);render()};$('#theme').onclick=()=>{theme=theme==='system'?'light':theme==='light'?'dark':'system';localStorage.setItem('atom-web-theme',theme);applyTheme()};$('#heroPhoto').onclick=()=>{galleryFilter='all';renderGallery();let i=visible.findIndex(x=>x.id==='photo-strip');if(i>=0)openImage(i)};matchMedia('(prefers-color-scheme: dark)').addEventListener('change',applyTheme);initVideos();render();

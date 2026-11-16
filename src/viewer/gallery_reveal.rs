@@ -19,6 +19,11 @@ fn morph_rect(from: egui::Rect, to: egui::Rect, progress: f32) -> egui::Rect {
 }
 
 impl GalleryReveal {
+    #[cfg(test)]
+    pub(super) fn test_set_elapsed(&mut self, elapsed: Duration) {
+        self.clock.elapsed = elapsed;
+        self.clock.queued_frame = u64::MAX;
+    }
     fn progress(&self, duration: u32) -> f32 {
         if self.ready {
             motion::elapsed_progress(self.clock.elapsed(), u64::from(duration.clamp(180, 500)))

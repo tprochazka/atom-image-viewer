@@ -5,7 +5,7 @@ use std::path::Path;
 
 // Only explicitly active manifest entries may be captured. Other files under
 // the user's demo directory are neither read as images nor modified.
-fn demo_images(root: &Path) -> Vec<PathBuf> {
+pub(super) fn demo_images(root: &Path) -> Vec<PathBuf> {
     #[cfg(windows)]
     use std::os::windows::process::CommandExt;
     use std::path::Component;
@@ -75,7 +75,9 @@ fn demo_images(root: &Path) -> Vec<PathBuf> {
     result
 }
 
-fn thumbnail_cache(paths: &[PathBuf]) -> std::collections::HashMap<PathBuf, Arc<egui::ColorImage>> {
+pub(super) fn thumbnail_cache(
+    paths: &[PathBuf],
+) -> std::collections::HashMap<PathBuf, Arc<egui::ColorImage>> {
     use image::ImageDecoder;
     paths
         .iter()
@@ -100,7 +102,7 @@ fn thumbnail_cache(paths: &[PathBuf]) -> std::collections::HashMap<PathBuf, Arc<
         .collect()
 }
 
-fn set_photo(app: &mut Viewer, ctx: &egui::Context, path: &Path) {
+pub(super) fn set_photo(app: &mut Viewer, ctx: &egui::Context, path: &Path) {
     let image = image::open(path).expect("read demo photo").to_rgba8();
     let original = [image.width(), image.height()];
     let pixels = Arc::new(egui::ColorImage::from_rgba_unmultiplied(

@@ -5557,6 +5557,8 @@ impl Drop for Viewer {
 }
 
 #[cfg(test)]
+mod product_video_tests;
+#[cfg(test)]
 mod product_web_tests;
 #[cfg(test)]
 pub(crate) mod visual_tests;
