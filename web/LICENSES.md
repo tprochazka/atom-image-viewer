@@ -11,9 +11,9 @@ source pages, license versions and URLs, rendition notes, and checksums are in
 [photo-credits.md](data/photo-credits.md), and
 [the manifest](data/demo-photos.json).
 
-The same photographs appear inside the generated screenshots. Their authors'
+The same photographs appear inside the generated screenshots and videos. Their authors'
 rights and attribution requirements remain applicable to these image
-components. Screenshot manifests link to the complete credit list. Layouts
+components. Screenshot and video manifests link to the complete credit list. Layouts
 use the actual application's offscreen-rendered widgets and a dedicated demo
 profile; they do not establish native-window behavior or performance.
 

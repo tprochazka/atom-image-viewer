@@ -24,6 +24,7 @@ SCENES = {
                  'Vizuální odezva při přidání do oblíbených, spuštění a pozastavení přehrávání.',
                  'Visual feedback for adding a favourite, starting and pausing playback.'),
 }
+POSTERS = {'transitions': 150, 'gallery-detail': 60, 'controls': 75}
 
 
 def ffmpeg_path():
@@ -145,7 +146,8 @@ def encode(raw_dir):
         verify_video(encoder, pending, row)
         pending.replace(video)
         poster = target / f'{row["id"]}-poster.webp'
-        source = inside(raw_dir, f'{row["directory"]}/frame-{row["posterFrame"]:05}.png')
+        poster_frame = POSTERS[row['id']]
+        source = inside(raw_dir, f'{row["directory"]}/frame-{poster_frame:05}.png')
         with Image.open(source) as image:
             image.convert('RGB').save(poster, 'WEBP', quality=87, method=6)
         cs, en, cs_body, en_body = SCENES[row['id']]
@@ -153,7 +155,7 @@ def encode(raw_dir):
         provenance.update(captureSourceVerified=True, renderer=row['renderer'], encoder=version,
                           note='Scripted production UI rendered offscreen at a fixed animation clock; not a native input recording or a performance measurement.')
         output.append({'id': row['id'], 'src': video.relative_to(WEB).as_posix(), 'poster': poster.relative_to(WEB).as_posix(),
-                       'width': row['width'], 'height': row['height'], 'fps': row['fps'],
+                       'width': row['width'], 'height': row['height'], 'fps': row['fps'], 'posterFrame': poster_frame,
                        'durationSeconds': row['frameCount'] / row['fps'], 'frameCount': row['frameCount'],
                        'title': {'cs': cs, 'en': en}, 'description': {'cs': cs_body, 'en': en_body},
                        'sha256': sha(video), 'posterSha256': sha(poster), 'bytes': video.stat().st_size,
