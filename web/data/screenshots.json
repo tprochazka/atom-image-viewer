@@ -3,8 +3,8 @@
     "id": "photo-strip",
     "src": "assets/screenshots/photo-strip.webp",
     "thumbnail": "assets/screenshots/photo-strip-thumb.webp",
-    "sha256": "2e84af56c1671a77d87c715b961449ad20d4e576932e9c42ffb0dfaa964f978d",
-    "thumbnailSha256": "558a5325b5811e7e6e6ad5bb04000a11eb1173fa16316f968d0a45648e7c2660",
+    "sha256": "791813178d8a5e19e2c0ce26c64b6680500df0fe5d30d1dfcb6e5d3fb97e1750",
+    "thumbnailSha256": "7c50207f4b4f6f2c3b4c780ab8c4d659c71bc3256f70aaa4f4e49ae2f9d8cded",
     "category": "browse",
     "title": {
       "cs": "Fotografie a filmový pás",
@@ -25,13 +25,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "4bd2ccdd0af56721afd74ed2e02aaadd293f0b30",
-      "rustSourceSha256AtProcessing": "d744e5ae8de6446e407adce803d0b6a88606417e6c9d64ca740ffd0c426cfb0c",
-      "rawManifestMtimeUtc": "2026-11-15T23:03:32.207330+00:00",
+      "gitHeadAtProcessing": "640104f01cbbb4858d41a05337c68b161c9c598a",
+      "rustSourceSha256AtProcessing": "71b6ffbe38d73126df25c8d66269e16a26b328e0dc2a6b7b125a3c1fe220714d",
+      "rawManifestMtimeUtc": "2026-11-16T00:06:28.224814+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "4bd2ccdd0af56721afd74ed2e02aaadd293f0b30",
-      "rustSourceSha256AtCapture": "d744e5ae8de6446e407adce803d0b6a88606417e6c9d64ca740ffd0c426cfb0c",
+      "gitHeadAtCapture": "640104f01cbbb4858d41a05337c68b161c9c598a",
+      "rustSourceSha256AtCapture": "71b6ffbe38d73126df25c8d66269e16a26b328e0dc2a6b7b125a3c1fe220714d",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -1729,16 +1729,16 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T23:03:32.538138+00:00",
+      "capturedAtUtc": "2026-11-16T00:06:28.587876+00:00",
       "rawManifestSha256": "b249e085dcd92dbd813ac4d214ff8e8d8339e2ee14f374f3393d52f740fbc810",
       "rawCaptureSha256": {
-        "photo-strip.png": "7b7bff1cba4c91b674fb7232c940df5d768693c64eadada9e697a1bc7abf5124",
-        "folder-grid.png": "1f1e6124e136b09f6020c092cc2d772dd0de43cee5a409bf1850f9808164f83a",
-        "favorites-grid.png": "8bd59c3a403e68d1e1c502d25c2eb205ed28d1d540b5808606a3fe8ea5d2539d",
-        "slideshow-mix.png": "a4e797449ebee86497b71fa11644384602fd392751bc5e1a63e67ded874ff844",
+        "photo-strip.png": "bd840cdddc82a03c2ff03aee863e81f4a6eb1af68e02763654abe79d3564a227",
+        "folder-grid.png": "c261e828722275ce0109fa0b956faaf0af5b06934017a90293496e509008f781",
+        "favorites-grid.png": "87ff9e4d91337da1943842aab9c9a224b1b2f8c66b4e77b26b4cad20c99f491a",
+        "slideshow-mix.png": "b6a824291d0921eba266c390ca4f8a7e2d4b6ffbb5af25212470bcf45c83872d",
         "crop.png": "a426a05769bfeb6a0bc8c14d7a305a7fa4a06c0dada6934564a40808079e4b17",
-        "settings-dark.png": "b83e44ba646949e1b0e3423f805b34f615a735bc3be4b8b25697b8a30ab8eac8",
-        "settings-light.png": "58586491a49f9add26c9c2e5033c784fd3a0919394193aa61e45cd799b0698a9",
+        "settings-dark.png": "4587449707c01eb4ddd4e2a71fdb5c6c50aa4bf8fb0f07d9997832df79cc9ddf",
+        "settings-light.png": "72e53ccac2e29a97baba453970aea89da2aedec0cab8fcd21f8bce2af9fc96bb",
         "fullscreen-landscape.png": "214003f48742be67d60cbdcb4248c16d6de9919bf92fbabd8fdd852574c1a17d",
         "fullscreen-portrait.png": "399c686b63ae67722e31c3828877f69013b88e6deaed62792b168c3226d2701c"
       }
@@ -1748,8 +1748,8 @@
     "id": "folder-grid",
     "src": "assets/screenshots/folder-grid.webp",
     "thumbnail": "assets/screenshots/folder-grid-thumb.webp",
-    "sha256": "afeaadebdbdb36e327c3e6a5071f250645f3a809ac5eb986f44095157de15ff4",
-    "thumbnailSha256": "9859f84eaf8996e02ef53913e9e88a04cd17b7f01906be3fda955524e85d82b5",
+    "sha256": "bac2e8422b549e2451683e1682ad6201496000ecfda3f133334875fcafd44891",
+    "thumbnailSha256": "19720646ebcb3d0abce9b95d6609aae80513b48e6ef44207f5736119199e74a5",
     "category": "organize",
     "title": {
       "cs": "Složky a galerie",
@@ -1770,13 +1770,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "4bd2ccdd0af56721afd74ed2e02aaadd293f0b30",
-      "rustSourceSha256AtProcessing": "d744e5ae8de6446e407adce803d0b6a88606417e6c9d64ca740ffd0c426cfb0c",
-      "rawManifestMtimeUtc": "2026-11-15T23:03:32.207330+00:00",
+      "gitHeadAtProcessing": "640104f01cbbb4858d41a05337c68b161c9c598a",
+      "rustSourceSha256AtProcessing": "71b6ffbe38d73126df25c8d66269e16a26b328e0dc2a6b7b125a3c1fe220714d",
+      "rawManifestMtimeUtc": "2026-11-16T00:06:28.224814+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "4bd2ccdd0af56721afd74ed2e02aaadd293f0b30",
-      "rustSourceSha256AtCapture": "d744e5ae8de6446e407adce803d0b6a88606417e6c9d64ca740ffd0c426cfb0c",
+      "gitHeadAtCapture": "640104f01cbbb4858d41a05337c68b161c9c598a",
+      "rustSourceSha256AtCapture": "71b6ffbe38d73126df25c8d66269e16a26b328e0dc2a6b7b125a3c1fe220714d",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -3474,16 +3474,16 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T23:03:32.538138+00:00",
+      "capturedAtUtc": "2026-11-16T00:06:28.587876+00:00",
       "rawManifestSha256": "b249e085dcd92dbd813ac4d214ff8e8d8339e2ee14f374f3393d52f740fbc810",
       "rawCaptureSha256": {
-        "photo-strip.png": "7b7bff1cba4c91b674fb7232c940df5d768693c64eadada9e697a1bc7abf5124",
-        "folder-grid.png": "1f1e6124e136b09f6020c092cc2d772dd0de43cee5a409bf1850f9808164f83a",
-        "favorites-grid.png": "8bd59c3a403e68d1e1c502d25c2eb205ed28d1d540b5808606a3fe8ea5d2539d",
-        "slideshow-mix.png": "a4e797449ebee86497b71fa11644384602fd392751bc5e1a63e67ded874ff844",
+        "photo-strip.png": "bd840cdddc82a03c2ff03aee863e81f4a6eb1af68e02763654abe79d3564a227",
+        "folder-grid.png": "c261e828722275ce0109fa0b956faaf0af5b06934017a90293496e509008f781",
+        "favorites-grid.png": "87ff9e4d91337da1943842aab9c9a224b1b2f8c66b4e77b26b4cad20c99f491a",
+        "slideshow-mix.png": "b6a824291d0921eba266c390ca4f8a7e2d4b6ffbb5af25212470bcf45c83872d",
         "crop.png": "a426a05769bfeb6a0bc8c14d7a305a7fa4a06c0dada6934564a40808079e4b17",
-        "settings-dark.png": "b83e44ba646949e1b0e3423f805b34f615a735bc3be4b8b25697b8a30ab8eac8",
-        "settings-light.png": "58586491a49f9add26c9c2e5033c784fd3a0919394193aa61e45cd799b0698a9",
+        "settings-dark.png": "4587449707c01eb4ddd4e2a71fdb5c6c50aa4bf8fb0f07d9997832df79cc9ddf",
+        "settings-light.png": "72e53ccac2e29a97baba453970aea89da2aedec0cab8fcd21f8bce2af9fc96bb",
         "fullscreen-landscape.png": "214003f48742be67d60cbdcb4248c16d6de9919bf92fbabd8fdd852574c1a17d",
         "fullscreen-portrait.png": "399c686b63ae67722e31c3828877f69013b88e6deaed62792b168c3226d2701c"
       }
@@ -3493,8 +3493,8 @@
     "id": "favorites-grid",
     "src": "assets/screenshots/favorites-grid.webp",
     "thumbnail": "assets/screenshots/favorites-grid-thumb.webp",
-    "sha256": "693a709fe355f0ed8e818c4f464fe7e7b374df2f900482a60824773d56c454b3",
-    "thumbnailSha256": "4c24da8bcc0667bdbd7e896d9fb61b6bcfbd002e05d195776ad514e314e086da",
+    "sha256": "dc275cd615817de629a61253f4181db4bf2cbffea4a4b223871d24f9a38f122b",
+    "thumbnailSha256": "6f468986ea18f91b635018c92677d615d955aadbe2f29626ebe10b1f14a2db81",
     "category": "organize",
     "title": {
       "cs": "Oblíbené fotografie",
@@ -3515,13 +3515,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "4bd2ccdd0af56721afd74ed2e02aaadd293f0b30",
-      "rustSourceSha256AtProcessing": "d744e5ae8de6446e407adce803d0b6a88606417e6c9d64ca740ffd0c426cfb0c",
-      "rawManifestMtimeUtc": "2026-11-15T23:03:32.207330+00:00",
+      "gitHeadAtProcessing": "640104f01cbbb4858d41a05337c68b161c9c598a",
+      "rustSourceSha256AtProcessing": "71b6ffbe38d73126df25c8d66269e16a26b328e0dc2a6b7b125a3c1fe220714d",
+      "rawManifestMtimeUtc": "2026-11-16T00:06:28.224814+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "4bd2ccdd0af56721afd74ed2e02aaadd293f0b30",
-      "rustSourceSha256AtCapture": "d744e5ae8de6446e407adce803d0b6a88606417e6c9d64ca740ffd0c426cfb0c",
+      "gitHeadAtCapture": "640104f01cbbb4858d41a05337c68b161c9c598a",
+      "rustSourceSha256AtCapture": "71b6ffbe38d73126df25c8d66269e16a26b328e0dc2a6b7b125a3c1fe220714d",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -5219,16 +5219,16 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T23:03:32.538138+00:00",
+      "capturedAtUtc": "2026-11-16T00:06:28.587876+00:00",
       "rawManifestSha256": "b249e085dcd92dbd813ac4d214ff8e8d8339e2ee14f374f3393d52f740fbc810",
       "rawCaptureSha256": {
-        "photo-strip.png": "7b7bff1cba4c91b674fb7232c940df5d768693c64eadada9e697a1bc7abf5124",
-        "folder-grid.png": "1f1e6124e136b09f6020c092cc2d772dd0de43cee5a409bf1850f9808164f83a",
-        "favorites-grid.png": "8bd59c3a403e68d1e1c502d25c2eb205ed28d1d540b5808606a3fe8ea5d2539d",
-        "slideshow-mix.png": "a4e797449ebee86497b71fa11644384602fd392751bc5e1a63e67ded874ff844",
+        "photo-strip.png": "bd840cdddc82a03c2ff03aee863e81f4a6eb1af68e02763654abe79d3564a227",
+        "folder-grid.png": "c261e828722275ce0109fa0b956faaf0af5b06934017a90293496e509008f781",
+        "favorites-grid.png": "87ff9e4d91337da1943842aab9c9a224b1b2f8c66b4e77b26b4cad20c99f491a",
+        "slideshow-mix.png": "b6a824291d0921eba266c390ca4f8a7e2d4b6ffbb5af25212470bcf45c83872d",
         "crop.png": "a426a05769bfeb6a0bc8c14d7a305a7fa4a06c0dada6934564a40808079e4b17",
-        "settings-dark.png": "b83e44ba646949e1b0e3423f805b34f615a735bc3be4b8b25697b8a30ab8eac8",
-        "settings-light.png": "58586491a49f9add26c9c2e5033c784fd3a0919394193aa61e45cd799b0698a9",
+        "settings-dark.png": "4587449707c01eb4ddd4e2a71fdb5c6c50aa4bf8fb0f07d9997832df79cc9ddf",
+        "settings-light.png": "72e53ccac2e29a97baba453970aea89da2aedec0cab8fcd21f8bce2af9fc96bb",
         "fullscreen-landscape.png": "214003f48742be67d60cbdcb4248c16d6de9919bf92fbabd8fdd852574c1a17d",
         "fullscreen-portrait.png": "399c686b63ae67722e31c3828877f69013b88e6deaed62792b168c3226d2701c"
       }
@@ -5238,8 +5238,8 @@
     "id": "slideshow-mix",
     "src": "assets/screenshots/slideshow-mix.webp",
     "thumbnail": "assets/screenshots/slideshow-mix-thumb.webp",
-    "sha256": "75b6922272085d3f4497ace657f5e9849db49e519e4fbc6ae74dfa537ec5a299",
-    "thumbnailSha256": "2b34ae6d287abab526190bdfb39ec2511b74265b14058262667824fa53a3d190",
+    "sha256": "4fd242e33b9b913e6e13313eed8686fbd8708584e3a937769137d7c82614903e",
+    "thumbnailSha256": "83fa4994d7fc2c37b39e86b994f6d5981598600ecf4bad69e5c81213674129c3",
     "category": "slideshow",
     "title": {
       "cs": "Prezentace z více složek",
@@ -5260,13 +5260,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "4bd2ccdd0af56721afd74ed2e02aaadd293f0b30",
-      "rustSourceSha256AtProcessing": "d744e5ae8de6446e407adce803d0b6a88606417e6c9d64ca740ffd0c426cfb0c",
-      "rawManifestMtimeUtc": "2026-11-15T23:03:32.207330+00:00",
+      "gitHeadAtProcessing": "640104f01cbbb4858d41a05337c68b161c9c598a",
+      "rustSourceSha256AtProcessing": "71b6ffbe38d73126df25c8d66269e16a26b328e0dc2a6b7b125a3c1fe220714d",
+      "rawManifestMtimeUtc": "2026-11-16T00:06:28.224814+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "4bd2ccdd0af56721afd74ed2e02aaadd293f0b30",
-      "rustSourceSha256AtCapture": "d744e5ae8de6446e407adce803d0b6a88606417e6c9d64ca740ffd0c426cfb0c",
+      "gitHeadAtCapture": "640104f01cbbb4858d41a05337c68b161c9c598a",
+      "rustSourceSha256AtCapture": "71b6ffbe38d73126df25c8d66269e16a26b328e0dc2a6b7b125a3c1fe220714d",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -6964,16 +6964,16 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T23:03:32.538138+00:00",
+      "capturedAtUtc": "2026-11-16T00:06:28.587876+00:00",
       "rawManifestSha256": "b249e085dcd92dbd813ac4d214ff8e8d8339e2ee14f374f3393d52f740fbc810",
       "rawCaptureSha256": {
-        "photo-strip.png": "7b7bff1cba4c91b674fb7232c940df5d768693c64eadada9e697a1bc7abf5124",
-        "folder-grid.png": "1f1e6124e136b09f6020c092cc2d772dd0de43cee5a409bf1850f9808164f83a",
-        "favorites-grid.png": "8bd59c3a403e68d1e1c502d25c2eb205ed28d1d540b5808606a3fe8ea5d2539d",
-        "slideshow-mix.png": "a4e797449ebee86497b71fa11644384602fd392751bc5e1a63e67ded874ff844",
+        "photo-strip.png": "bd840cdddc82a03c2ff03aee863e81f4a6eb1af68e02763654abe79d3564a227",
+        "folder-grid.png": "c261e828722275ce0109fa0b956faaf0af5b06934017a90293496e509008f781",
+        "favorites-grid.png": "87ff9e4d91337da1943842aab9c9a224b1b2f8c66b4e77b26b4cad20c99f491a",
+        "slideshow-mix.png": "b6a824291d0921eba266c390ca4f8a7e2d4b6ffbb5af25212470bcf45c83872d",
         "crop.png": "a426a05769bfeb6a0bc8c14d7a305a7fa4a06c0dada6934564a40808079e4b17",
-        "settings-dark.png": "b83e44ba646949e1b0e3423f805b34f615a735bc3be4b8b25697b8a30ab8eac8",
-        "settings-light.png": "58586491a49f9add26c9c2e5033c784fd3a0919394193aa61e45cd799b0698a9",
+        "settings-dark.png": "4587449707c01eb4ddd4e2a71fdb5c6c50aa4bf8fb0f07d9997832df79cc9ddf",
+        "settings-light.png": "72e53ccac2e29a97baba453970aea89da2aedec0cab8fcd21f8bce2af9fc96bb",
         "fullscreen-landscape.png": "214003f48742be67d60cbdcb4248c16d6de9919bf92fbabd8fdd852574c1a17d",
         "fullscreen-portrait.png": "399c686b63ae67722e31c3828877f69013b88e6deaed62792b168c3226d2701c"
       }
@@ -7005,13 +7005,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "4bd2ccdd0af56721afd74ed2e02aaadd293f0b30",
-      "rustSourceSha256AtProcessing": "d744e5ae8de6446e407adce803d0b6a88606417e6c9d64ca740ffd0c426cfb0c",
-      "rawManifestMtimeUtc": "2026-11-15T23:03:32.207330+00:00",
+      "gitHeadAtProcessing": "640104f01cbbb4858d41a05337c68b161c9c598a",
+      "rustSourceSha256AtProcessing": "71b6ffbe38d73126df25c8d66269e16a26b328e0dc2a6b7b125a3c1fe220714d",
+      "rawManifestMtimeUtc": "2026-11-16T00:06:28.224814+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "4bd2ccdd0af56721afd74ed2e02aaadd293f0b30",
-      "rustSourceSha256AtCapture": "d744e5ae8de6446e407adce803d0b6a88606417e6c9d64ca740ffd0c426cfb0c",
+      "gitHeadAtCapture": "640104f01cbbb4858d41a05337c68b161c9c598a",
+      "rustSourceSha256AtCapture": "71b6ffbe38d73126df25c8d66269e16a26b328e0dc2a6b7b125a3c1fe220714d",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -8709,16 +8709,16 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T23:03:32.538138+00:00",
+      "capturedAtUtc": "2026-11-16T00:06:28.587876+00:00",
       "rawManifestSha256": "b249e085dcd92dbd813ac4d214ff8e8d8339e2ee14f374f3393d52f740fbc810",
       "rawCaptureSha256": {
-        "photo-strip.png": "7b7bff1cba4c91b674fb7232c940df5d768693c64eadada9e697a1bc7abf5124",
-        "folder-grid.png": "1f1e6124e136b09f6020c092cc2d772dd0de43cee5a409bf1850f9808164f83a",
-        "favorites-grid.png": "8bd59c3a403e68d1e1c502d25c2eb205ed28d1d540b5808606a3fe8ea5d2539d",
-        "slideshow-mix.png": "a4e797449ebee86497b71fa11644384602fd392751bc5e1a63e67ded874ff844",
+        "photo-strip.png": "bd840cdddc82a03c2ff03aee863e81f4a6eb1af68e02763654abe79d3564a227",
+        "folder-grid.png": "c261e828722275ce0109fa0b956faaf0af5b06934017a90293496e509008f781",
+        "favorites-grid.png": "87ff9e4d91337da1943842aab9c9a224b1b2f8c66b4e77b26b4cad20c99f491a",
+        "slideshow-mix.png": "b6a824291d0921eba266c390ca4f8a7e2d4b6ffbb5af25212470bcf45c83872d",
         "crop.png": "a426a05769bfeb6a0bc8c14d7a305a7fa4a06c0dada6934564a40808079e4b17",
-        "settings-dark.png": "b83e44ba646949e1b0e3423f805b34f615a735bc3be4b8b25697b8a30ab8eac8",
-        "settings-light.png": "58586491a49f9add26c9c2e5033c784fd3a0919394193aa61e45cd799b0698a9",
+        "settings-dark.png": "4587449707c01eb4ddd4e2a71fdb5c6c50aa4bf8fb0f07d9997832df79cc9ddf",
+        "settings-light.png": "72e53ccac2e29a97baba453970aea89da2aedec0cab8fcd21f8bce2af9fc96bb",
         "fullscreen-landscape.png": "214003f48742be67d60cbdcb4248c16d6de9919bf92fbabd8fdd852574c1a17d",
         "fullscreen-portrait.png": "399c686b63ae67722e31c3828877f69013b88e6deaed62792b168c3226d2701c"
       }
@@ -8728,8 +8728,8 @@
     "id": "settings-dark",
     "src": "assets/screenshots/settings-dark.webp",
     "thumbnail": "assets/screenshots/settings-dark-thumb.webp",
-    "sha256": "d28cbb38aa213efa987f7f4cf4ebc6aad742f963f0625b93a9dd9f96c560926b",
-    "thumbnailSha256": "cd9b27a05ba7fa73d67b8c33a6541da7b1268ffa8ab4cac19a2835a160b9ef44",
+    "sha256": "1f700ed3569bf18d14e69483a60556a92b08a2f854664b274f6a7899c6c89ce2",
+    "thumbnailSha256": "1af1cf74fc0dae85510f05c65a849c03fce55f41998164aec7e81e369b8c9f30",
     "category": "customize",
     "title": {
       "cs": "Tmavý vzhled",
@@ -8750,13 +8750,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "4bd2ccdd0af56721afd74ed2e02aaadd293f0b30",
-      "rustSourceSha256AtProcessing": "d744e5ae8de6446e407adce803d0b6a88606417e6c9d64ca740ffd0c426cfb0c",
-      "rawManifestMtimeUtc": "2026-11-15T23:03:32.207330+00:00",
+      "gitHeadAtProcessing": "640104f01cbbb4858d41a05337c68b161c9c598a",
+      "rustSourceSha256AtProcessing": "71b6ffbe38d73126df25c8d66269e16a26b328e0dc2a6b7b125a3c1fe220714d",
+      "rawManifestMtimeUtc": "2026-11-16T00:06:28.224814+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "4bd2ccdd0af56721afd74ed2e02aaadd293f0b30",
-      "rustSourceSha256AtCapture": "d744e5ae8de6446e407adce803d0b6a88606417e6c9d64ca740ffd0c426cfb0c",
+      "gitHeadAtCapture": "640104f01cbbb4858d41a05337c68b161c9c598a",
+      "rustSourceSha256AtCapture": "71b6ffbe38d73126df25c8d66269e16a26b328e0dc2a6b7b125a3c1fe220714d",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -10454,16 +10454,16 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T23:03:32.538138+00:00",
+      "capturedAtUtc": "2026-11-16T00:06:28.587876+00:00",
       "rawManifestSha256": "b249e085dcd92dbd813ac4d214ff8e8d8339e2ee14f374f3393d52f740fbc810",
       "rawCaptureSha256": {
-        "photo-strip.png": "7b7bff1cba4c91b674fb7232c940df5d768693c64eadada9e697a1bc7abf5124",
-        "folder-grid.png": "1f1e6124e136b09f6020c092cc2d772dd0de43cee5a409bf1850f9808164f83a",
-        "favorites-grid.png": "8bd59c3a403e68d1e1c502d25c2eb205ed28d1d540b5808606a3fe8ea5d2539d",
-        "slideshow-mix.png": "a4e797449ebee86497b71fa11644384602fd392751bc5e1a63e67ded874ff844",
+        "photo-strip.png": "bd840cdddc82a03c2ff03aee863e81f4a6eb1af68e02763654abe79d3564a227",
+        "folder-grid.png": "c261e828722275ce0109fa0b956faaf0af5b06934017a90293496e509008f781",
+        "favorites-grid.png": "87ff9e4d91337da1943842aab9c9a224b1b2f8c66b4e77b26b4cad20c99f491a",
+        "slideshow-mix.png": "b6a824291d0921eba266c390ca4f8a7e2d4b6ffbb5af25212470bcf45c83872d",
         "crop.png": "a426a05769bfeb6a0bc8c14d7a305a7fa4a06c0dada6934564a40808079e4b17",
-        "settings-dark.png": "b83e44ba646949e1b0e3423f805b34f615a735bc3be4b8b25697b8a30ab8eac8",
-        "settings-light.png": "58586491a49f9add26c9c2e5033c784fd3a0919394193aa61e45cd799b0698a9",
+        "settings-dark.png": "4587449707c01eb4ddd4e2a71fdb5c6c50aa4bf8fb0f07d9997832df79cc9ddf",
+        "settings-light.png": "72e53ccac2e29a97baba453970aea89da2aedec0cab8fcd21f8bce2af9fc96bb",
         "fullscreen-landscape.png": "214003f48742be67d60cbdcb4248c16d6de9919bf92fbabd8fdd852574c1a17d",
         "fullscreen-portrait.png": "399c686b63ae67722e31c3828877f69013b88e6deaed62792b168c3226d2701c"
       }
@@ -10473,8 +10473,8 @@
     "id": "settings-light",
     "src": "assets/screenshots/settings-light.webp",
     "thumbnail": "assets/screenshots/settings-light-thumb.webp",
-    "sha256": "a103e0e073d8fc7b647fab979a14bd4173dec2fa0425675e39bd51a667f8cff6",
-    "thumbnailSha256": "bfb07322a2ec3f07eb255ce1885fee2b90deca37d761ca9fc16d4d3e33c898ad",
+    "sha256": "37cc3f824b9a17e6f4b359c3c9a42a374eeca4ae437e652bc735e7c3eb63cb26",
+    "thumbnailSha256": "4f6e08dd2e37ca11b657447ce8590e029bf144250837ef8df43a5f6590a45424",
     "category": "customize",
     "title": {
       "cs": "Světlý vzhled",
@@ -10495,13 +10495,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "4bd2ccdd0af56721afd74ed2e02aaadd293f0b30",
-      "rustSourceSha256AtProcessing": "d744e5ae8de6446e407adce803d0b6a88606417e6c9d64ca740ffd0c426cfb0c",
-      "rawManifestMtimeUtc": "2026-11-15T23:03:32.207330+00:00",
+      "gitHeadAtProcessing": "640104f01cbbb4858d41a05337c68b161c9c598a",
+      "rustSourceSha256AtProcessing": "71b6ffbe38d73126df25c8d66269e16a26b328e0dc2a6b7b125a3c1fe220714d",
+      "rawManifestMtimeUtc": "2026-11-16T00:06:28.224814+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "4bd2ccdd0af56721afd74ed2e02aaadd293f0b30",
-      "rustSourceSha256AtCapture": "d744e5ae8de6446e407adce803d0b6a88606417e6c9d64ca740ffd0c426cfb0c",
+      "gitHeadAtCapture": "640104f01cbbb4858d41a05337c68b161c9c598a",
+      "rustSourceSha256AtCapture": "71b6ffbe38d73126df25c8d66269e16a26b328e0dc2a6b7b125a3c1fe220714d",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -12199,16 +12199,16 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T23:03:32.538138+00:00",
+      "capturedAtUtc": "2026-11-16T00:06:28.587876+00:00",
       "rawManifestSha256": "b249e085dcd92dbd813ac4d214ff8e8d8339e2ee14f374f3393d52f740fbc810",
       "rawCaptureSha256": {
-        "photo-strip.png": "7b7bff1cba4c91b674fb7232c940df5d768693c64eadada9e697a1bc7abf5124",
-        "folder-grid.png": "1f1e6124e136b09f6020c092cc2d772dd0de43cee5a409bf1850f9808164f83a",
-        "favorites-grid.png": "8bd59c3a403e68d1e1c502d25c2eb205ed28d1d540b5808606a3fe8ea5d2539d",
-        "slideshow-mix.png": "a4e797449ebee86497b71fa11644384602fd392751bc5e1a63e67ded874ff844",
+        "photo-strip.png": "bd840cdddc82a03c2ff03aee863e81f4a6eb1af68e02763654abe79d3564a227",
+        "folder-grid.png": "c261e828722275ce0109fa0b956faaf0af5b06934017a90293496e509008f781",
+        "favorites-grid.png": "87ff9e4d91337da1943842aab9c9a224b1b2f8c66b4e77b26b4cad20c99f491a",
+        "slideshow-mix.png": "b6a824291d0921eba266c390ca4f8a7e2d4b6ffbb5af25212470bcf45c83872d",
         "crop.png": "a426a05769bfeb6a0bc8c14d7a305a7fa4a06c0dada6934564a40808079e4b17",
-        "settings-dark.png": "b83e44ba646949e1b0e3423f805b34f615a735bc3be4b8b25697b8a30ab8eac8",
-        "settings-light.png": "58586491a49f9add26c9c2e5033c784fd3a0919394193aa61e45cd799b0698a9",
+        "settings-dark.png": "4587449707c01eb4ddd4e2a71fdb5c6c50aa4bf8fb0f07d9997832df79cc9ddf",
+        "settings-light.png": "72e53ccac2e29a97baba453970aea89da2aedec0cab8fcd21f8bce2af9fc96bb",
         "fullscreen-landscape.png": "214003f48742be67d60cbdcb4248c16d6de9919bf92fbabd8fdd852574c1a17d",
         "fullscreen-portrait.png": "399c686b63ae67722e31c3828877f69013b88e6deaed62792b168c3226d2701c"
       }
@@ -12240,13 +12240,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "4bd2ccdd0af56721afd74ed2e02aaadd293f0b30",
-      "rustSourceSha256AtProcessing": "d744e5ae8de6446e407adce803d0b6a88606417e6c9d64ca740ffd0c426cfb0c",
-      "rawManifestMtimeUtc": "2026-11-15T23:03:32.207330+00:00",
+      "gitHeadAtProcessing": "640104f01cbbb4858d41a05337c68b161c9c598a",
+      "rustSourceSha256AtProcessing": "71b6ffbe38d73126df25c8d66269e16a26b328e0dc2a6b7b125a3c1fe220714d",
+      "rawManifestMtimeUtc": "2026-11-16T00:06:28.224814+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "4bd2ccdd0af56721afd74ed2e02aaadd293f0b30",
-      "rustSourceSha256AtCapture": "d744e5ae8de6446e407adce803d0b6a88606417e6c9d64ca740ffd0c426cfb0c",
+      "gitHeadAtCapture": "640104f01cbbb4858d41a05337c68b161c9c598a",
+      "rustSourceSha256AtCapture": "71b6ffbe38d73126df25c8d66269e16a26b328e0dc2a6b7b125a3c1fe220714d",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -13944,16 +13944,16 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T23:03:32.538138+00:00",
+      "capturedAtUtc": "2026-11-16T00:06:28.587876+00:00",
       "rawManifestSha256": "b249e085dcd92dbd813ac4d214ff8e8d8339e2ee14f374f3393d52f740fbc810",
       "rawCaptureSha256": {
-        "photo-strip.png": "7b7bff1cba4c91b674fb7232c940df5d768693c64eadada9e697a1bc7abf5124",
-        "folder-grid.png": "1f1e6124e136b09f6020c092cc2d772dd0de43cee5a409bf1850f9808164f83a",
-        "favorites-grid.png": "8bd59c3a403e68d1e1c502d25c2eb205ed28d1d540b5808606a3fe8ea5d2539d",
-        "slideshow-mix.png": "a4e797449ebee86497b71fa11644384602fd392751bc5e1a63e67ded874ff844",
+        "photo-strip.png": "bd840cdddc82a03c2ff03aee863e81f4a6eb1af68e02763654abe79d3564a227",
+        "folder-grid.png": "c261e828722275ce0109fa0b956faaf0af5b06934017a90293496e509008f781",
+        "favorites-grid.png": "87ff9e4d91337da1943842aab9c9a224b1b2f8c66b4e77b26b4cad20c99f491a",
+        "slideshow-mix.png": "b6a824291d0921eba266c390ca4f8a7e2d4b6ffbb5af25212470bcf45c83872d",
         "crop.png": "a426a05769bfeb6a0bc8c14d7a305a7fa4a06c0dada6934564a40808079e4b17",
-        "settings-dark.png": "b83e44ba646949e1b0e3423f805b34f615a735bc3be4b8b25697b8a30ab8eac8",
-        "settings-light.png": "58586491a49f9add26c9c2e5033c784fd3a0919394193aa61e45cd799b0698a9",
+        "settings-dark.png": "4587449707c01eb4ddd4e2a71fdb5c6c50aa4bf8fb0f07d9997832df79cc9ddf",
+        "settings-light.png": "72e53ccac2e29a97baba453970aea89da2aedec0cab8fcd21f8bce2af9fc96bb",
         "fullscreen-landscape.png": "214003f48742be67d60cbdcb4248c16d6de9919bf92fbabd8fdd852574c1a17d",
         "fullscreen-portrait.png": "399c686b63ae67722e31c3828877f69013b88e6deaed62792b168c3226d2701c"
       }
@@ -13985,13 +13985,13 @@
     "photoCreditsUrl": "data/photo-credits.html",
     "captureMethod": "offscreen production egui/wgpu",
     "provenance": {
-      "gitHeadAtProcessing": "4bd2ccdd0af56721afd74ed2e02aaadd293f0b30",
-      "rustSourceSha256AtProcessing": "d744e5ae8de6446e407adce803d0b6a88606417e6c9d64ca740ffd0c426cfb0c",
-      "rawManifestMtimeUtc": "2026-11-15T23:03:32.207330+00:00",
+      "gitHeadAtProcessing": "640104f01cbbb4858d41a05337c68b161c9c598a",
+      "rustSourceSha256AtProcessing": "71b6ffbe38d73126df25c8d66269e16a26b328e0dc2a6b7b125a3c1fe220714d",
+      "rawManifestMtimeUtc": "2026-11-16T00:06:28.224814+00:00",
       "captureSourceVerified": true,
       "note": "Source state was identical immediately before and after the capture command.",
-      "gitHeadAtCapture": "4bd2ccdd0af56721afd74ed2e02aaadd293f0b30",
-      "rustSourceSha256AtCapture": "d744e5ae8de6446e407adce803d0b6a88606417e6c9d64ca740ffd0c426cfb0c",
+      "gitHeadAtCapture": "640104f01cbbb4858d41a05337c68b161c9c598a",
+      "rustSourceSha256AtCapture": "71b6ffbe38d73126df25c8d66269e16a26b328e0dc2a6b7b125a3c1fe220714d",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -15689,16 +15689,16 @@
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-15T23:03:32.538138+00:00",
+      "capturedAtUtc": "2026-11-16T00:06:28.587876+00:00",
       "rawManifestSha256": "b249e085dcd92dbd813ac4d214ff8e8d8339e2ee14f374f3393d52f740fbc810",
       "rawCaptureSha256": {
-        "photo-strip.png": "7b7bff1cba4c91b674fb7232c940df5d768693c64eadada9e697a1bc7abf5124",
-        "folder-grid.png": "1f1e6124e136b09f6020c092cc2d772dd0de43cee5a409bf1850f9808164f83a",
-        "favorites-grid.png": "8bd59c3a403e68d1e1c502d25c2eb205ed28d1d540b5808606a3fe8ea5d2539d",
-        "slideshow-mix.png": "a4e797449ebee86497b71fa11644384602fd392751bc5e1a63e67ded874ff844",
+        "photo-strip.png": "bd840cdddc82a03c2ff03aee863e81f4a6eb1af68e02763654abe79d3564a227",
+        "folder-grid.png": "c261e828722275ce0109fa0b956faaf0af5b06934017a90293496e509008f781",
+        "favorites-grid.png": "87ff9e4d91337da1943842aab9c9a224b1b2f8c66b4e77b26b4cad20c99f491a",
+        "slideshow-mix.png": "b6a824291d0921eba266c390ca4f8a7e2d4b6ffbb5af25212470bcf45c83872d",
         "crop.png": "a426a05769bfeb6a0bc8c14d7a305a7fa4a06c0dada6934564a40808079e4b17",
-        "settings-dark.png": "b83e44ba646949e1b0e3423f805b34f615a735bc3be4b8b25697b8a30ab8eac8",
-        "settings-light.png": "58586491a49f9add26c9c2e5033c784fd3a0919394193aa61e45cd799b0698a9",
+        "settings-dark.png": "4587449707c01eb4ddd4e2a71fdb5c6c50aa4bf8fb0f07d9997832df79cc9ddf",
+        "settings-light.png": "72e53ccac2e29a97baba453970aea89da2aedec0cab8fcd21f8bce2af9fc96bb",
         "fullscreen-landscape.png": "214003f48742be67d60cbdcb4248c16d6de9919bf92fbabd8fdd852574c1a17d",
         "fullscreen-portrait.png": "399c686b63ae67722e31c3828877f69013b88e6deaed62792b168c3226d2701c"
       }

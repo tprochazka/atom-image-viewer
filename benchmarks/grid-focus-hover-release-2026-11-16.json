@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-16T00:12:08.360430+00:00",
+  "status": "deployed",
+  "sha256": "62efbe0c7246a5454904f002979d7349490baa15fff1551ed1a9d6a5b1cd8fe1",
+  "exe_bytes": 18139136,
+  "deployment": {
+    "build_package_installed_match": true,
+    "start_menu_verified": true,
+    "icon_groups": 2,
+    "source_metadata": {
+      "version": "0.1.0",
+      "commit": "640104f01cbbb4858d41a05337c68b161c9c598a",
+      "source_sha256": "62efbe0c7246a5454904f002979d7349490baa15fff1551ed1a9d6a5b1cd8fe1",
+      "app_id": "ATomSoft.ATomImageViewer",
+      "prog_id": "ATomSoft.ATomImageViewer.Image",
+      "executable_name": "ATomImageViewer.exe",
+      "performance_status": "unmeasured"
+    },
+    "settings": "Preserved; exact viewer executable closed normally if running. No force termination."
+  },
+  "changes": [
+    "Stable per-card scope IDs include generation, grid/strip, occurrence index and path instead of viewport iteration order.",
+    "Logical grid ownership survives unmounted cards and delayed pages; physical focus reacquires on the chosen card. Foreign controls retain their focus.",
+    "Gallery background captures pointer input without being keyboard-focusable.",
+    "Grid frame is hidden while controls have focus; the selected grid position is retained for return.",
+    "Search/sort/direction/names/recursive header is a Tab region with geometric arrow navigation; horizontal text arrows edit the cursor. Explicit routing cancels previously queued egui focus movement.",
+    "Refreshing after sort/recursive changes preserves header control focus.",
+    "Mouse glow uses 20ms candidate delay and 80ms fade-in; same-card motion no longer resets readiness. Keyboard glow waits for frame settlement.",
+    "Selected/unselected toolbar controls have distinct hover/pressed fills; focus border stays separate. Overflow uses the common vector icon-button renderer."
+  ],
+  "automated_pipeline": {
+    "status": "pass",
+    "runner": "Luna medium",
+    "rust_passed": 457,
+    "rust_ignored": 26,
+    "python_passed": 27,
+    "checks": [
+      "rustfmt",
+      "strict Clippy",
+      "Rust all targets",
+      "offline PowerShell/Python tools"
+    ]
+  },
+  "regression_checks": {
+    "before": "600-item delayed-page UI scenario failed on round 1 PageDown: selection remained 50 instead of 65; egui focus was None.",
+    "after": "The same scenario passes through 180 mixed paging/arrow keys with a controlled 60Hz clock and 3-frame page delivery delay.",
+    "focus": "Tab/ShiftTab, arrow transitions, hidden card frame outside grid, delayed reply cancellation and header focus across refresh tested.",
+    "glow": "Same-card jitter keeps full alpha; keyboard settlement gate and independent mouse timing tested.",
+    "test_harness_fix": "Prepared slideshow ordering test previously hit foreground 20ms preview budget under parallel load (2/16). Test now uses existing step-bounded cancellable worker path; exact sequence, index bytes and cursor assertions retained. Production budget unchanged."
+  },
+  "visual_checks": {
+    "runner": "Luna medium",
+    "toolbar_states": 32,
+    "grid_name_search_layouts": 6,
+    "product_scenes": 9,
+    "extra_window_layouts": 2,
+    "method": "Offscreen egui/GPU renders, real pointer/focus state and distinct hover/pressed pixel assertions; selected outputs visually inspected.",
+    "native_gui": "No native visual GUI or physical mouse/keyboard observation performed."
+  },
+  "performance": {
+    "status": "unmeasured",
+    "baseline": ".local/performance-reference/2026-11-16-grid-focus-glow",
+    "note": "Baseline frozen before edits. No quiet paired startup benchmark or physical frame-pacing measurement."
+  },
+  "previous_release": "presentation-labels-release-2026-11-15.json"
+}
