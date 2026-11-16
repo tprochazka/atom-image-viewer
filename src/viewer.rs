@@ -157,6 +157,32 @@ struct PlaybackFeedback {
     started: Instant,
     color: Color32,
 }
+struct PendingWrap {
+    generation: u64,
+    root: PathBuf,
+    from: PathBuf,
+    target: u64,
+    total: u64,
+    direction: i64,
+}
+struct WrapFeedback {
+    started: Instant,
+    direction: i64,
+    color: Color32,
+}
+fn boundary_wrap_target(position: u64, total: u64, direction: i64) -> Option<u64> {
+    if total <= 1 {
+        return None;
+    }
+    match direction {
+        1 if position == total - 1 => Some(0),
+        -1 if position == 0 => Some(total - 1),
+        _ => None,
+    }
+}
+fn can_target_displayed(busy: bool, path: Option<&PathBuf>, displayed: Option<&PathBuf>) -> bool {
+    !busy && path.is_some() && path == displayed
+}
 fn playback_icon_color(
     pixels: &egui::ColorImage,
     image_rect: egui::Rect,
@@ -490,6 +516,10 @@ struct Viewer {
     delete_capture: Option<PreviousFrame>,
     feedback: Option<Feedback>,
     playback_feedback: Option<PlaybackFeedback>,
+    pending_wrap: Option<PendingWrap>,
+    ready_wrap: Option<(PathBuf, i64)>,
+    wrap_feedback: Option<WrapFeedback>,
+    photo_action_notice: Option<Instant>,
     restore_feedback_path: Option<PathBuf>,
     undo_generation: Option<u64>,
     copy_pending: bool,
@@ -714,6 +744,10 @@ impl Viewer {
             delete_capture: None,
             feedback: None,
             playback_feedback: None,
+            pending_wrap: None,
+            ready_wrap: None,
+            wrap_feedback: None,
+            photo_action_notice: None,
             restore_feedback_path: None,
             undo_generation: None,
             copy_pending: false,
@@ -1131,6 +1165,64 @@ impl Viewer {
                 );
             }
         }
+    }
+    fn paint_wrap_feedback(&mut self, ui: &egui::Ui, viewport: egui::Rect) {
+        let Some(effect) = &self.wrap_feedback else {
+            return;
+        };
+        let kind = motion::FeedbackKind::PlaybackStarted;
+        let sample = motion::feedback_sample(
+            kind,
+            motion::elapsed_progress(effect.started.elapsed(), motion::feedback_duration_ms(kind)),
+            self.config.reduce_motion,
+        );
+        if sample.finished {
+            self.wrap_feedback = None;
+            return;
+        }
+        self.ctx.request_repaint_after(Duration::from_millis(16));
+        if self.gallery.expanded || self.crop_session.is_some() {
+            return;
+        }
+        let painter = ui.painter().with_clip_rect(viewport);
+        let center = viewport.center() - Vec2::new(0.0, 12.0);
+        let color = Color32::from_rgba_unmultiplied(
+            effect.color.r(),
+            effect.color.g(),
+            effect.color.b(),
+            (sample.alpha * 255.0) as u8,
+        );
+        let scale = sample.scale;
+        let stroke = egui::Stroke::new(3.0 * scale, color);
+        let d = if effect.direction > 0 { 1.0 } else { -1.0 };
+        for y in [-9.0, 9.0] {
+            let a = center + Vec2::new(-d * 19.0 * scale, y * scale);
+            let b = center + Vec2::new(d * 19.0 * scale, y * scale);
+            painter.line_segment([a, b], stroke);
+        }
+        for (x, y, dir) in [(19.0 * d, -9.0, d), (-19.0 * d, 9.0, -d)] {
+            let tip = center + Vec2::new(x * scale, y * scale);
+            painter.line_segment(
+                [tip, tip + Vec2::new(-dir * 6.0 * scale, -5.0 * scale)],
+                stroke,
+            );
+            painter.line_segment(
+                [tip, tip + Vec2::new(-dir * 6.0 * scale, 5.0 * scale)],
+                stroke,
+            );
+        }
+        let text = if effect.direction > 0 {
+            "Znovu od začátku"
+        } else {
+            "Zpět na konec"
+        };
+        painter.text(
+            center + Vec2::new(0.0, 30.0 * scale),
+            egui::Align2::CENTER_TOP,
+            text,
+            egui::FontId::proportional(18.0 * scale),
+            color,
+        );
     }
     fn playback_feedback_color(&self) -> Color32 {
         let Some((photo, pixels)) = self.photo.as_ref().zip(self.displayed_pixels.as_ref()) else {
@@ -1873,6 +1965,7 @@ impl Viewer {
         );
     }
     fn command(&mut self, c: Command) {
+        self.ready_wrap = None;
         // Favorites replaces an in-memory path list and does not mutate a catalog.
         if matches!(&c, Command::Favorites(..) | Command::FavoritesAt(..)) {
             self.content_requested = true;
@@ -2507,6 +2600,10 @@ impl Viewer {
         }
     }
     fn clear(&mut self) {
+        self.pending_wrap = None;
+        self.ready_wrap = None;
+        self.wrap_feedback = None;
+        self.photo_action_notice = None;
         self.gallery_reveal = None;
         self.gallery_open_queued = None;
         self.playback_feedback = None;
@@ -3038,6 +3135,10 @@ impl Viewer {
         self.status = "Soukromé složky zamčeny".into();
     }
     fn star(&mut self) {
+        if self.busy {
+            self.photo_action_wait();
+            return;
+        }
         let Some(p) = self
             .path
             .clone()
@@ -3547,6 +3648,16 @@ impl Viewer {
             }
             match r.result {
                 Ok(mut v) => {
+                    if let Some(pending) = self.pending_wrap.take()
+                        && pending.generation == r.id
+                        && !v.mixed
+                        && v.root == pending.root
+                        && v.total == pending.total
+                        && v.position == pending.target
+                        && v.path.as_ref().is_some_and(|path| path != &pending.from)
+                    {
+                        self.ready_wrap = v.path.clone().map(|path| (path, pending.direction));
+                    }
                     if let Some(warning) = v.playback_warning.take() {
                         self.status = warning.clone();
                         self.planned_warning = Some(warning);
@@ -3687,6 +3798,16 @@ impl Viewer {
                         .unwrap_or_else(|| self.planned_warning.take().unwrap_or_default());
                     self.displayed_pixels = Some(p.pixels.clone());
                     self.photo = Some(p);
+                    if let Some((path, direction)) = self.ready_wrap.take()
+                        && path == r.path
+                    {
+                        self.wrap_feedback = Some(WrapFeedback {
+                            started: Instant::now(),
+                            direction,
+                            color: self.playback_feedback_color(),
+                        });
+                        self.ctx.request_repaint();
+                    }
                     if self
                         .restore_feedback_path
                         .take()
@@ -3745,12 +3866,59 @@ impl Viewer {
         }
     }
     fn navigate(&mut self, d: i64) {
+        self.ready_wrap = None;
         self.restore_feedback_path = None;
         self.navigation_direction = if d < 0 { -1 } else { 1 };
         self.slideshow_at = Instant::now();
+        let wrap = self.view.as_ref().and_then(|v| {
+            if self.busy || v.mixed || v.total <= 1 || !matches!(d, -1 | 1) {
+                return None;
+            }
+            let from = v.path.clone()?;
+            if self.path.as_ref() != Some(&from) {
+                return None;
+            }
+            let target = boundary_wrap_target(v.position, v.total, d)?;
+            Some((v.root.clone(), from, target, v.total))
+        });
+        self.pending_wrap = None;
         if self.view.as_ref().is_some_and(|v| v.total > 0) {
             self.command(Command::Step(d));
+            if self.busy
+                && let Some((root, from, target, total)) = wrap
+            {
+                self.pending_wrap = Some(PendingWrap {
+                    generation: self.generation,
+                    root,
+                    from,
+                    target,
+                    total,
+                    direction: d,
+                });
+            }
         }
+    }
+    fn photo_action_wait(&mut self) {
+        self.status = "Počkejte na načtení fotografie".into();
+        self.photo_action_notice = Some(Instant::now());
+        self.ctx.request_repaint();
+    }
+    fn paint_photo_action_notice(&mut self, ui: &egui::Ui, viewport: egui::Rect) {
+        let Some(started) = self.photo_action_notice else {
+            return;
+        };
+        if started.elapsed() >= Duration::from_millis(1400) {
+            self.photo_action_notice = None;
+            return;
+        }
+        self.ctx.request_repaint_after(Duration::from_millis(100));
+        ui.painter().with_clip_rect(viewport).text(
+            viewport.center(),
+            egui::Align2::CENTER_CENTER,
+            "Počkejte na načtení fotografie",
+            egui::FontId::proportional(18.0),
+            self.playback_feedback_color(),
+        );
     }
     fn deletion_roots(&self) -> Vec<PathBuf> {
         // Path access checks can involve slow network I/O. The library worker
@@ -3797,7 +3965,9 @@ impl Viewer {
         }
     }
     fn copy_photo(&mut self) {
-        if self.copy_pending || self.path != self.displayed_path {
+        if self.copy_pending
+            || !can_target_displayed(self.busy, self.path.as_ref(), self.displayed_path.as_ref())
+        {
             return;
         }
         let Some(path) = self.displayed_path.clone().filter(|p| self.allowed(p)) else {
@@ -3963,8 +4133,8 @@ impl Viewer {
         Some(snackbar.response.rect)
     }
     fn rename_dialog(&mut self) {
-        if self.path != self.displayed_path {
-            self.status = "Počkejte na načtení vybrané fotografie".into();
+        if self.busy || self.path != self.displayed_path {
+            self.photo_action_wait();
             return;
         }
         if let Some(p) = &self.path {
@@ -3974,6 +4144,13 @@ impl Viewer {
                 .to_string_lossy()
                 .to_string();
             self.dialog = Dialog::Rename;
+        }
+    }
+    fn move_dialog(&mut self) {
+        if self.busy || self.path.is_none() || self.path != self.displayed_path {
+            self.photo_action_wait();
+        } else {
+            self.dialog = Dialog::Move;
         }
     }
     fn set_fullscreen(&mut self, ctx: &egui::Context, fullscreen: bool) {
@@ -4248,7 +4425,7 @@ impl Viewer {
             self.rename_dialog();
         }
         if key!(Move) {
-            self.dialog = Dialog::Move;
+            self.move_dialog();
         }
         if key!(TogglePlayback) {
             self.user_set_playing(!self.playing);
@@ -4920,6 +5097,8 @@ impl eframe::App for Viewer {
         }
         self.paint_feedback(ui, photo_viewport);
         self.paint_playback_feedback(ui, photo_viewport);
+        self.paint_wrap_feedback(ui, photo_viewport);
+        self.paint_photo_action_notice(ui, photo_viewport);
         if self.photo.is_some()
             && self.crop_session.is_none()
             && !self.gallery.expanded
@@ -5308,10 +5487,32 @@ impl Drop for Viewer {
 #[cfg(test)]
 mod product_web_tests;
 #[cfg(test)]
-mod visual_tests;
+pub(crate) mod visual_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn wrap_feedback_requires_a_real_multi_photo_boundary() {
+        use super::boundary_wrap_target;
+        assert_eq!(boundary_wrap_target(4, 5, 1), Some(0));
+        assert_eq!(boundary_wrap_target(0, 5, -1), Some(4));
+        assert_eq!(boundary_wrap_target(2, 5, 1), None);
+        assert_eq!(boundary_wrap_target(0, 1, 1), None);
+        assert_eq!(boundary_wrap_target(0, 0, -1), None);
+        assert_eq!(boundary_wrap_target(4, 5, 2), None);
+    }
+
+    #[test]
+    fn photo_actions_cannot_target_previous_or_loading_photo() {
+        use super::can_target_displayed;
+        use std::path::PathBuf;
+        let old = PathBuf::from("old.jpg");
+        let next = PathBuf::from("next.jpg");
+        assert!(!can_target_displayed(true, Some(&old), Some(&old)));
+        assert!(!can_target_displayed(false, Some(&next), Some(&old)));
+        assert!(!can_target_displayed(false, None, None));
+        assert!(can_target_displayed(false, Some(&next), Some(&next)));
+    }
     #[test]
     fn crop_help_only_promises_available_interactions() {
         use super::*;
@@ -5413,6 +5614,102 @@ mod tests {
         viewer.photo = Some(photo);
         viewer.path = Some(path.clone());
         viewer.displayed_path = Some(path);
+    }
+
+    #[test]
+    fn wrap_feedback_waits_for_accepted_photo_and_lock_clears_it() {
+        let (temp, mut viewer, media_commands, media_ready) = quality_fixture();
+        let (library_tx, library_commands) = std::sync::mpsc::channel();
+        let original_tx = std::mem::replace(&mut viewer.library.tx, library_tx);
+        let (replies, library_rx) = std::sync::mpsc::channel();
+        let original_rx = std::mem::replace(&mut viewer.library.rx, library_rx);
+        let paths: Vec<_> = (0..3)
+            .map(|i| temp.path().join(format!("{i}.jpg")))
+            .collect();
+        for path in &paths {
+            std::fs::write(path, b"synthetic fixture").unwrap();
+        }
+        let view = |position: usize| crate::library::View {
+            playback_warning: None,
+            source_progress: vec![],
+            path: Some(paths[position].clone()),
+            next: vec![],
+            total: 3,
+            collection_total: None,
+            position: position as u64,
+            root: temp.path().to_path_buf(),
+            catalog: false,
+            mixed: false,
+        };
+        set_fixture_photo(&mut viewer, paths[1].clone());
+        viewer.view = Some(view(1));
+
+        for (destination, wraps) in [(2, false), (0, true)] {
+            viewer.navigate(1);
+            assert!(matches!(
+                library_commands.try_recv().unwrap().1,
+                Command::Step(1)
+            ));
+            replies
+                .send(crate::library::Reply {
+                    id: viewer.generation,
+                    result: Ok(view(destination)),
+                })
+                .unwrap();
+            viewer.drain();
+            assert!(
+                viewer.wrap_feedback.is_none(),
+                "feedback must wait for decoded pixels"
+            );
+            assert_eq!(viewer.ready_wrap.is_some(), wraps);
+            let request = match media_commands.try_recv().unwrap() {
+                media::Command::Load(request) => request,
+                _ => panic!("expected a photo load"),
+            };
+            media_ready
+                .send(media::Ready {
+                    authorization: privacy::authorize_worker(&viewer.policy, &request.path),
+                    id: request.id,
+                    path: request.path.clone(),
+                    photo: Ok(fixture_photo(false)),
+                })
+                .unwrap();
+            viewer.drain();
+            assert_eq!(viewer.displayed_path.as_ref(), Some(&paths[destination]));
+            assert_eq!(viewer.wrap_feedback.is_some(), wraps);
+        }
+        viewer.photo_action_wait();
+        viewer.pending_wrap = Some(PendingWrap {
+            generation: viewer.generation,
+            root: temp.path().to_path_buf(),
+            from: paths[2].clone(),
+            target: 0,
+            total: 3,
+            direction: 1,
+        });
+        viewer.ready_wrap = Some((paths[0].clone(), 1));
+        viewer.lock();
+        assert!(viewer.pending_wrap.is_none() && viewer.ready_wrap.is_none());
+        assert!(viewer.wrap_feedback.is_none() && viewer.photo_action_notice.is_none());
+        viewer.library.tx = original_tx;
+        viewer.library.rx = original_rx;
+    }
+
+    #[test]
+    fn loading_navigation_does_not_act_on_previous_photo() {
+        let (temp, mut viewer, _commands, _ready) = quality_fixture();
+        let old = temp.path().join("old.jpg");
+        set_fixture_photo(&mut viewer, old);
+        viewer.busy = true;
+        viewer.rename_dialog();
+        assert!(viewer.dialog == Dialog::None);
+        viewer.move_dialog();
+        assert!(viewer.dialog == Dialog::None);
+        viewer.copy_photo();
+        assert!(!viewer.copy_pending);
+        viewer.star();
+        assert!(viewer.config.favorites.is_empty());
+        assert!(viewer.photo_action_notice.is_some());
     }
 
     #[test]

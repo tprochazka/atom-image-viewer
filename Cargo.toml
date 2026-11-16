@@ -23,7 +23,7 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 kamadak-exif = "0.6.2"
 natord = "1.0.9"
 rand = "0.10.3"
-rusqlite = { version = "0.41.1", features = ["bundled"] }
+rusqlite = { version = "0.41.1", features = ["bundled", "functions", "collation"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3.27.0"

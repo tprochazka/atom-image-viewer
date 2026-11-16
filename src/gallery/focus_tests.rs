@@ -67,6 +67,20 @@ impl PagingHarness {
         self.input(key, egui::Modifiers::NONE);
     }
     fn input(&mut self, key: Option<egui::Key>, modifiers: egui::Modifiers) {
+        let events = std::iter::once(egui::Event::ModifiersChanged(modifiers))
+            .chain(key.into_iter().flat_map(|key| {
+                [true, false].map(move |pressed| egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers,
+                })
+            }))
+            .collect();
+        self.events(events);
+    }
+    fn events(&mut self, events: Vec<egui::Event>) {
         self.tick += 1;
         while self
             .pending
@@ -93,17 +107,7 @@ impl PagingHarness {
                     egui::vec2(960.0, 640.0),
                 )),
                 time: Some(self.tick as f64 / 60.0),
-                events: std::iter::once(egui::Event::ModifiersChanged(modifiers))
-                    .chain(key.into_iter().flat_map(|key| {
-                        [true, false].map(move |pressed| egui::Event::Key {
-                            key,
-                            physical_key: None,
-                            pressed,
-                            repeat: false,
-                            modifiers,
-                        })
-                    }))
-                    .collect(),
+                events,
                 ..Default::default()
             },
             |ui| {
@@ -163,6 +167,113 @@ impl PagingHarness {
             if let Work::Page(request) = command {
                 self.pending.push_back((self.tick + 3, request));
             }
+        }
+    }
+}
+
+#[test]
+fn wheel_scroll_stays_free_and_keyboard_resumes_in_current_view() {
+    let mut harness = PagingHarness::new();
+    for _ in 0..8 {
+        harness.frame(None);
+    }
+    let selected = harness.state.selection;
+    let pointer = egui::pos2(700.0, 460.0);
+    harness.events(vec![
+        egui::Event::PointerMoved(pointer),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -640.0),
+            modifiers: egui::Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+        },
+    ]);
+    for _ in 0..60 {
+        harness.frame(None);
+    }
+    assert_eq!(
+        harness.state.selection, selected,
+        "wheel itself does not activate or change the candidate"
+    );
+    let scrolled = harness.state.grid_offset;
+    assert!(
+        scrolled > 400.0,
+        "wheel must stay scrolled away: {scrolled}"
+    );
+    for _ in 0..20 {
+        harness.frame(None);
+    }
+    assert!(
+        (harness.state.grid_offset - scrolled).abs() < 1.0,
+        "idle must not recenter old selection"
+    );
+    harness.frame(Some(egui::Key::ArrowRight));
+    for _ in 0..30 {
+        harness.frame(None);
+    }
+    assert!(
+        harness.state.selection.unwrap() >= harness.state.columns * 3,
+        "keyboard resumes on a visible card rather than returning to the original row"
+    );
+    assert!(
+        harness.state.grid_offset > 400.0,
+        "first arrow must not jump back to the old viewport"
+    );
+    assert!(harness.state.item_focused);
+}
+
+#[test]
+fn short_filmstrip_is_centered_and_long_filmstrip_keeps_its_edge() {
+    for count in [1_u64, 3, 20] {
+        let ctx = egui::Context::default();
+        let policy = Arc::new(RwLock::new(crate::privacy::snapshot(
+            &Default::default(),
+            true,
+        )));
+        let temp = tempfile::tempdir().unwrap();
+        let mut state = State::visual_fixture(&ctx, policy.clone(), temp.path().to_path_buf());
+        state.expanded = false;
+        let page = state.page.as_mut().unwrap();
+        page.total = count;
+        page.items.retain(|item| item.index < count);
+        let paths = Arc::new(page.items.iter().map(|item| item.path.clone()).collect());
+        state.source = Some(Source::Paths(paths));
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let frame = |state: &mut State| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    ..Default::default()
+                },
+                |ui| {
+                    state.show(ui.ctx(), &policy, None, true, true, bounds, false);
+                },
+            );
+            output.textures_delta.clear();
+        };
+        for _ in 0..4 {
+            frame(&mut state);
+        }
+        let first = state.selection_frame.unwrap();
+        if count < 20 {
+            let cards_width = (count - 1) as f32 * 122.0 + 112.0;
+            assert!(
+                (first.left() - (800.0 - cards_width) * 0.5).abs() < 1.0,
+                "count={count}, first={first:?}"
+            );
+            state.selection = Some(count - 1);
+            for _ in 0..4 {
+                frame(&mut state);
+            }
+            let last = state.selection_frame.unwrap();
+            assert!((first.left() - (800.0 - last.right())).abs() < 1.0);
+            assert_eq!(state.strip_offset, 0.0);
+        } else {
+            assert!(
+                (first.left() - 8.0).abs() < 1.0,
+                "long strip must remain scrollable from its left edge"
+            );
         }
     }
 }

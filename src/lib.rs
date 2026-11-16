@@ -85,3 +85,5 @@ mod wheel_navigation;
 
 #[cfg(feature = "gui")]
 pub mod widgets;
+
+mod path_order;

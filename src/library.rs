@@ -24,6 +24,7 @@ use std::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sort {
     Name,
+    Path,
     Modified,
     Created,
     Exif,
@@ -32,8 +33,9 @@ pub enum Sort {
     Favorites,
 }
 impl Sort {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Name,
+        Self::Path,
         Self::Modified,
         Self::Created,
         Self::Exif,
@@ -44,6 +46,7 @@ impl Sort {
     pub fn label(self) -> &'static str {
         match self {
             Self::Name => "Název",
+            Self::Path => "Cesta",
             Self::Modified => "Datum změny",
             Self::Created => "Vytvoření souboru",
             Self::Exif => "Pořízení (EXIF)",
@@ -55,6 +58,7 @@ impl Sort {
     fn order(self) -> CatalogOrder {
         match self {
             Self::Name => CatalogOrder::Name,
+            Self::Path => CatalogOrder::Path,
             Self::Modified => CatalogOrder::Modified,
             Self::Created => CatalogOrder::Created,
             Self::Exif => CatalogOrder::Exif,
@@ -388,6 +392,7 @@ fn scan_folder_recursive(
 }
 fn sort_entries(entries: &mut [Entry], sort: Sort, descending: bool) {
     match sort {
+        Sort::Path => entries.sort_by_cached_key(|entry| crate::path_order::Key::new(&entry.path)),
         Sort::Favorites => {
             let favorites: std::collections::HashSet<_> = crate::settings::Settings::load()
                 .favorites
@@ -1991,6 +1996,56 @@ impl Drop for Worker {
 #[cfg(test)]
 mod preview_tests {
     use super::*;
+    #[test]
+    fn path_sort_groups_folders_and_reverses_the_complete_order() {
+        let paths = [
+            "root/b/1.jpg",
+            "root/a/10.jpg",
+            "root/a/2.jpg",
+            "root/root.jpg",
+            "root/a/sub/1.jpg",
+        ];
+        let mut entries: Vec<_> = paths
+            .into_iter()
+            .map(|path| {
+                let path = PathBuf::from(path);
+                Entry {
+                    name: path.file_name().unwrap().to_string_lossy().to_lowercase(),
+                    path,
+                    modified: 0,
+                    created: 0,
+                    exif: None,
+                    size: 0,
+                }
+            })
+            .collect();
+        let expected: Vec<_> = [
+            "root/root.jpg",
+            "root/a/2.jpg",
+            "root/a/10.jpg",
+            "root/a/sub/1.jpg",
+            "root/b/1.jpg",
+        ]
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+        sort_entries(&mut entries, Sort::Path, false);
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| entry.path.clone())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        sort_entries(&mut entries, Sort::Path, true);
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| entry.path.clone())
+                .collect::<Vec<_>>(),
+            expected.into_iter().rev().collect::<Vec<_>>()
+        );
+    }
     #[test]
     fn actor_normalizes_open_paths_and_reuses_folder_snapshot() {
         let temp = tempfile::tempdir().unwrap();

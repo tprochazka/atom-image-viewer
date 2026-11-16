@@ -7,6 +7,7 @@ pub enum SlideshowOrder {
     Stored,
     #[default]
     Name,
+    Path,
     Modified,
     Created,
     Exif,
@@ -15,8 +16,9 @@ pub enum SlideshowOrder {
     Favorites,
 }
 impl SlideshowOrder {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Name,
+        Self::Path,
         Self::Modified,
         Self::Created,
         Self::Exif,
@@ -28,6 +30,7 @@ impl SlideshowOrder {
         match self {
             Self::Stored => "Načítání řazení…",
             Self::Name => "Název",
+            Self::Path => "Cesta",
             Self::Modified => "Datum změny",
             Self::Created => "Vytvoření souboru",
             Self::Exif => "Pořízení (EXIF)",
@@ -48,6 +51,7 @@ impl SlideshowOrder {
         (
             match order {
                 CatalogOrder::Name => Self::Name,
+                CatalogOrder::Path => Self::Path,
                 CatalogOrder::Modified => Self::Modified,
                 CatalogOrder::Created => Self::Created,
                 CatalogOrder::Exif => Self::Exif,
@@ -62,6 +66,7 @@ impl SlideshowOrder {
         Some(match self {
             Self::Stored => return None,
             Self::Name => CatalogOrder::Name,
+            Self::Path => CatalogOrder::Path,
             Self::Modified => CatalogOrder::Modified,
             Self::Created => CatalogOrder::Created,
             Self::Exif => CatalogOrder::Exif,

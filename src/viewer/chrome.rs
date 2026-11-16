@@ -1656,13 +1656,10 @@ impl Viewer {
                                     )
                                     .clicked()
                                     {
-                                        self.dialog = Dialog::Move;
+                                        self.move_dialog();
                                     }
                                     ui.add_enabled_ui(
-                                        !self.busy
-                                            && !self.delete_pending
-                                            && self.transition.is_none()
-                                            && self.path == self.displayed_path,
+                                        self.path.is_some() && !self.delete_pending,
                                         |ui| {
                                             if icon_button(
                                                 ui,
@@ -1673,7 +1670,16 @@ impl Viewer {
                                             )
                                             .clicked()
                                             {
-                                                self.delete_photo();
+                                                if !can_target_displayed(
+                                                    self.busy,
+                                                    self.path.as_ref(),
+                                                    self.displayed_path.as_ref(),
+                                                ) || self.transition.is_some()
+                                                {
+                                                    self.photo_action_wait();
+                                                } else {
+                                                    self.delete_photo();
+                                                }
                                             }
                                         },
                                     );
@@ -1692,10 +1698,7 @@ impl Viewer {
                                         self.rotate(true);
                                     }
                                     ui.add_enabled_ui(
-                                        !self.busy
-                                            && !self.delete_pending
-                                            && self.path == self.displayed_path
-                                            && self.photo.is_some(),
+                                        self.path.is_some() && !self.delete_pending,
                                         |ui| {
                                             if icon_button(
                                                 ui,
@@ -1706,7 +1709,16 @@ impl Viewer {
                                             )
                                             .clicked()
                                             {
-                                                self.begin_crop();
+                                                if !can_target_displayed(
+                                                    self.busy,
+                                                    self.path.as_ref(),
+                                                    self.displayed_path.as_ref(),
+                                                ) || self.photo.is_none()
+                                                {
+                                                    self.photo_action_wait();
+                                                } else {
+                                                    self.begin_crop();
+                                                }
                                             }
                                         },
                                     );
@@ -1714,9 +1726,7 @@ impl Viewer {
                                     ui.separator();
                                     ui.add_space(4.0);
                                     ui.add_enabled_ui(
-                                        !self.copy_pending
-                                            && self.displayed_pixels.is_some()
-                                            && self.path == self.displayed_path,
+                                        self.path.is_some() && !self.copy_pending,
                                         |ui| {
                                             if icon_button(
                                                 ui,
@@ -1727,7 +1737,16 @@ impl Viewer {
                                             )
                                             .clicked()
                                             {
-                                                self.copy_photo();
+                                                if !can_target_displayed(
+                                                    self.busy,
+                                                    self.path.as_ref(),
+                                                    self.displayed_path.as_ref(),
+                                                ) || self.displayed_pixels.is_none()
+                                                {
+                                                    self.photo_action_wait();
+                                                } else {
+                                                    self.copy_photo();
+                                                }
                                             }
                                         },
                                     );
@@ -1811,8 +1830,8 @@ impl Viewer {
         let open_path = self
             .path
             .clone()
-            .filter(|p| self.displayed_path.as_ref() == Some(p) && self.allowed(p));
-        ui.add_enabled_ui(open_path.is_some(), |ui| {
+            .filter(|p| !self.busy && self.displayed_path.as_ref() == Some(p) && self.allowed(p));
+        ui.add_enabled_ui(self.path.is_some(), |ui| {
             let open_with_label = if self
                 .photo
                 .as_ref()
@@ -1841,6 +1860,7 @@ impl Viewer {
                 ui.set_min_width(260.0);
                 ui.set_min_height(320.0);
                 let Some(path) = open_path.clone() else {
+                    ui.label("Počkejte na načtení fotografie");
                     return;
                 };
                 if self.open_with_path.as_ref() != Some(&path) {

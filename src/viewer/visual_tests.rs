@@ -1411,7 +1411,7 @@ fn render_header_and_folder_tree_offscreen() {
     );
 }
 
-pub(super) fn render_visual_frame(
+pub(crate) fn render_visual_frame(
     ctx: &egui::Context,
     state: &RenderState,
     width: u32,

@@ -10,6 +10,7 @@ use walkdir::WalkDir;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CatalogOrder {
     Name,
+    Path,
     Modified,
     Created,
     Exif,
@@ -21,6 +22,7 @@ impl CatalogOrder {
     fn code(self) -> i64 {
         match self {
             Self::Name => 0,
+            Self::Path => 7,
             Self::Modified => 1,
             Self::Created => 2,
             Self::Exif => 3,
@@ -32,6 +34,7 @@ impl CatalogOrder {
     fn from_code(code: i64) -> Option<Self> {
         match code {
             0 => Some(Self::Name),
+            7 => Some(Self::Path),
             1 => Some(Self::Modified),
             2 => Some(Self::Created),
             3 => Some(Self::Exif),
@@ -44,6 +47,7 @@ impl CatalogOrder {
     fn field(self) -> &'static str {
         match self {
             Self::Name => "name",
+            Self::Path => "atom_path(path) COLLATE ATOM_PATH",
             Self::Modified => "modified",
             Self::Created => "created",
             Self::Exif => "exif",
@@ -99,6 +103,25 @@ fn decode(bytes: &[u8]) -> Result<PathBuf> {
     use std::os::unix::ffi::OsStringExt;
     Ok(std::ffi::OsString::from_vec(bytes.to_vec()).into())
 }
+fn register_path_order(conn: &Connection) -> rusqlite::Result<()> {
+    use rusqlite::functions::FunctionFlags;
+    conn.create_scalar_function(
+        "atom_path",
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| {
+            let bytes = ctx.get::<Vec<u8>>(0)?;
+            let path = decode(&bytes).map_err(|error| {
+                rusqlite::Error::UserFunctionError(Box::new(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    error.to_string(),
+                )))
+            })?;
+            Ok(crate::path_order::normalize(&path))
+        },
+    )?;
+    conn.create_collation("ATOM_PATH", crate::path_order::compare)
+}
 fn supported(p: &Path) -> bool {
     crate::files::is_image(p)
 }
@@ -136,6 +159,7 @@ impl Catalog {
     }
     fn open_at_with_flags(root: &Path, db: &Path, flags: OpenFlags) -> Result<Self> {
         let conn = Connection::open_with_flags(db, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+        register_path_order(&conn)?;
         conn.execute_batch("PRAGMA busy_timeout=5000; PRAGMA cache_size=-2048;")?;
         let application_id: i64 = conn.query_row("PRAGMA application_id", [], |r| r.get(0))?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
@@ -213,6 +237,7 @@ impl Catalog {
                 && c.prepare("SELECT value FROM settings WHERE key=?").is_ok()
         });
         if let Some(old) = &previous {
+            register_path_order(old)?;
             // Legacy ordering tables do not have an entry_id index. Build a disk-backed
             // temporary lookup once rather than repeatedly scanning them for every file.
             old.execute_batch("PRAGMA temp_store=FILE; PRAGMA cache_size=-2048; CREATE TEMP TABLE previous_order_positions(entry_id INTEGER PRIMARY KEY, position INTEGER); INSERT INTO previous_order_positions SELECT entry_id, position FROM ordering;")?;
@@ -228,6 +253,7 @@ impl Catalog {
             })
             .unwrap_or(0);
         let mut conn = Connection::open(temp.path())?;
+        register_path_order(&conn)?;
         conn.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA cache_size=-2048; PRAGMA application_id=1280721729; PRAGMA user_version=1; CREATE TABLE entries(id INTEGER PRIMARY KEY, path BLOB NOT NULL UNIQUE, name TEXT NOT NULL, modified INTEGER, created INTEGER, exif TEXT, size INTEGER NOT NULL, random INTEGER NOT NULL, favorite INTEGER NOT NULL DEFAULT 0); CREATE INDEX entries_favorite ON entries(favorite) WHERE favorite<>0; CREATE TABLE ordering(position INTEGER PRIMARY KEY, entry_id INTEGER NOT NULL); CREATE INDEX ordering_entry ON ordering(entry_id); CREATE TABLE settings(key TEXT PRIMARY KEY, value INTEGER NOT NULL); CREATE TABLE pending_deletes(path BLOB PRIMARY KEY, name TEXT NOT NULL, modified INTEGER, created INTEGER, exif TEXT, size INTEGER NOT NULL, random INTEGER NOT NULL, favorite INTEGER NOT NULL, position INTEGER NOT NULL); INSERT INTO settings VALUES('position',0);")?;
         conn.execute_batch(
             "CREATE TEMP TABLE previous_positions(entry_id INTEGER PRIMARY KEY, position INTEGER);",
@@ -737,4 +763,66 @@ fn write_order(conn: &Connection, order: CatalogOrder, descending: bool) -> Resu
         params![order.code(), descending],
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod path_order_tests {
+    use super::*;
+
+    #[test]
+    fn path_order_survives_reopen_rescan_preview_and_undo() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        for name in [
+            "10.jpg",
+            "2.jpg",
+            "a/10.jpg",
+            "a/2.jpg",
+            "a/sub/2.jpg",
+            "a-/2.jpg",
+        ] {
+            let path = root.join(name);
+            std::fs::create_dir_all(path.parent().unwrap())?;
+            std::fs::write(path, b"fixture")?;
+        }
+        let db_path = root.join("catalog.sqlite");
+        let cancel = AtomicBool::new(false);
+        Catalog::build_at(root, &db_path, false, |_| {}, &cancel)?;
+        let expected: Vec<_> = [
+            "2.jpg",
+            "10.jpg",
+            "a/2.jpg",
+            "a/10.jpg",
+            "a/sub/2.jpg",
+            "a-/2.jpg",
+        ]
+        .iter()
+        .map(|p| root.join(p))
+        .collect();
+        let read = |db: &Catalog| -> Result<Vec<PathBuf>> {
+            (0..db.len()).map(|i| Ok(db.get(i)?.unwrap())).collect()
+        };
+        let mut db = Catalog::open_at(root, &db_path)?;
+        db.reorder(CatalogOrder::Path, false)?;
+        assert_eq!(read(&db)?, expected);
+        // Use the catalog's native path spelling for the BLOB identity, as callers do.
+        let restored = db.get(2)?.unwrap();
+        assert_eq!(restored, root.join("a/2.jpg"));
+        assert!(db.stage_delete(&restored)?);
+        assert!(db.undo_delete(&restored)?);
+        assert_eq!(read(&db)?, expected);
+        drop(db);
+        let mut preview = Catalog::open_read_only_at(root, &db_path)?;
+        preview.preview_order(CatalogOrder::Path, true)?;
+        assert_eq!(
+            read(&preview)?,
+            expected.iter().rev().cloned().collect::<Vec<_>>()
+        );
+        drop(preview);
+        Catalog::build_at(root, &db_path, false, |_| {}, &cancel)?;
+        let db = Catalog::open_at(root, &db_path)?;
+        assert_eq!(db.stored_order()?, Some((CatalogOrder::Path, false)));
+        assert_eq!(read(&db)?, expected);
+        Ok(())
+    }
 }

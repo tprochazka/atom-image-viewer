@@ -2,6 +2,8 @@
 use crate::{catalog::Catalog, privacy::PrivacySnapshot};
 mod header_navigation;
 mod search;
+#[cfg(test)]
+mod strip_visual_tests;
 use eframe::egui;
 use std::{
     path::PathBuf,
@@ -791,6 +793,7 @@ pub struct State {
     grid_rect: Option<egui::Rect>,
     visible_card_rects: Vec<(u64, egui::Rect, egui::Rect)>,
     grid_offset: f32,
+    manual_grid_scroll: bool,
     grid_scroll_id: Option<egui::Id>,
     grid_anchor: Option<(u64, f32)>,
     item_focused: bool,
@@ -1044,6 +1047,7 @@ impl Default for State {
             grid_rect: None,
             visible_card_rects: Vec::new(),
             grid_offset: 0.0,
+            manual_grid_scroll: false,
             grid_scroll_id: None,
             grid_anchor: None,
             item_focused: false,
@@ -1172,6 +1176,7 @@ impl State {
         self.recenter_current = false;
         self.grid_anchor = None;
         self.grid_offset = 0.0;
+        self.manual_grid_scroll = false;
         self.center = true;
         self.thumb_batch.clear();
         self.clear_textures();
@@ -1498,6 +1503,7 @@ impl State {
         }
     }
     pub fn reopen_current(&mut self, path: Option<&PathBuf>) {
+        self.manual_grid_scroll = false;
         self.set_current(path);
         self.request_grid_focus();
     }
@@ -2613,6 +2619,61 @@ impl State {
         );
         self.request_grid_focus();
     }
+    fn index_visible_in_grid(&self, index: u64) -> bool {
+        let Some(rect) = self.grid_rect else {
+            return false;
+        };
+        let top = GRID_PADDING + (index / self.columns.max(1)) as f32 * self.grid_step.y
+            - self.grid_offset;
+        top < rect.height() && top + self.grid_step.y - 10.0 > 0.0
+    }
+    fn visible_navigation_anchor(&self, pointer: Option<egui::Pos2>) -> Option<u64> {
+        let rect = self.grid_rect?;
+        let page = self.page.as_ref()?;
+        if page.total == 0 {
+            return None;
+        }
+        let point = pointer
+            .filter(|point| rect.contains(*point))
+            .unwrap_or(rect.center());
+        let columns = self.columns.max(1);
+        let center = |index: u64| {
+            egui::pos2(
+                rect.left()
+                    + GRID_PADDING
+                    + self.grid_gutter
+                    + (index % columns) as f32 * self.grid_step.x
+                    + (self.grid_step.x - 10.0).max(0.0) * 0.5,
+                rect.top() + GRID_PADDING + (index / columns) as f32 * self.grid_step.y
+                    - self.grid_offset
+                    + (self.grid_step.y - 10.0).max(0.0) * 0.5,
+            )
+        };
+        if let Some(item) = page
+            .items
+            .iter()
+            .filter(|item| {
+                self.index_visible_in_grid(item.index)
+                    && !self.tombstones.contains(&item.path)
+                    && !self.hidden_grid_indices.contains(&item.index)
+            })
+            .min_by(|a, b| {
+                center(a.index)
+                    .distance_sq(point)
+                    .total_cmp(&center(b.index).distance_sq(point))
+            })
+        {
+            return Some(item.index);
+        }
+        // A delayed page must not send keyboard navigation back to old data.
+        let row = ((point.y - rect.top() + self.grid_offset - GRID_PADDING).max(0.0)
+            / self.grid_step.y.max(1.0))
+        .floor() as u64;
+        let column = ((point.x - rect.left() - GRID_PADDING - self.grid_gutter).max(0.0)
+            / self.grid_step.x.max(1.0))
+        .floor() as u64;
+        Some((row.saturating_mul(columns) + column.min(columns - 1)).min(page.total - 1))
+    }
     pub fn focus_below_header(&mut self, ctx: &egui::Context, point: egui::Pos2) {
         if self.has_open_folder_tree() && self.grid_rect.is_some_and(|rect| point.x < rect.left()) {
             self.focus_below_grid_header(ctx, point);
@@ -2645,6 +2706,17 @@ impl State {
         }
     }
     pub fn request_grid_focus(&mut self) {
+        if self.manual_grid_scroll {
+            if self
+                .selection
+                .is_none_or(|index| !self.index_visible_in_grid(index))
+            {
+                self.selection = self
+                    .visible_navigation_anchor(self.glow.pointer)
+                    .or(self.selection);
+            }
+            self.manual_grid_scroll = false;
+        }
         self.tree_focus_pending = false;
         self.pending_tree_origin = None;
         self.item_focused = false;
@@ -2653,6 +2725,7 @@ impl State {
         self.pending_focus_origin = None;
     }
     pub fn request_first_grid_item(&mut self) {
+        self.manual_grid_scroll = false;
         self.selection = Some(0);
         self.center = true;
         self.request_grid_focus();
@@ -2739,8 +2812,15 @@ impl State {
         if !self.owns_grid_input(ctx) || self.playback_pending {
             return None;
         }
-        let Some(page) = &self.page else { return None };
         let mut index = self.selection.unwrap_or(0);
+        let resume_visible = self.manual_grid_scroll && !self.index_visible_in_grid(index);
+        if resume_visible {
+            index = self
+                .visible_navigation_anchor(ctx.input(|input| input.pointer.hover_pos()))
+                .unwrap_or(index);
+        }
+        let Some(page) = &self.page else { return None };
+        let mut navigated = false;
         // Page keys share Previous/Next bindings in detail, but move by visible
         // rows in a grid. Consume them before single-card navigation, including
         // input delivered by the Windows native shortcut hook.
@@ -2757,6 +2837,7 @@ impl State {
                 .filter(|binding| binding.key.eq_ignore_ascii_case(key))
                 .collect();
             if crate::shortcuts::consume_bindings(ctx, &bindings, true) {
+                navigated = true;
                 ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
                 index = if forward {
                     index
@@ -2768,6 +2849,7 @@ impl State {
             }
         }
         if consume(ctx, shortcuts, Action::First, true) {
+            navigated = true;
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
             index = if self.is_prepared() || self.playback_grid {
                 page.items
@@ -2780,6 +2862,7 @@ impl State {
             };
         }
         if consume(ctx, shortcuts, Action::Last, true) {
+            navigated = true;
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
             index = if self.is_prepared() || self.playback_grid {
                 page.items
@@ -2792,6 +2875,7 @@ impl State {
             };
         }
         if consume(ctx, shortcuts, Action::Previous, true) {
+            navigated = true;
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
             if index.is_multiple_of(self.columns.max(1)) && self.has_open_folder_tree() {
                 let point = self
@@ -2801,6 +2885,8 @@ impl State {
                 if let (Some(point), Some(tree)) = (point, &mut self.folder_tree)
                     && tree.focus_at(ctx, point)
                 {
+                    self.selection = Some(index);
+                    self.manual_grid_scroll = false;
                     self.item_focused = false;
                     self.focus_selection = false;
                     self.grid_focus_intent = false;
@@ -2811,10 +2897,12 @@ impl State {
             index = index.saturating_sub(1);
         }
         if consume(ctx, shortcuts, Action::Next, true) {
+            navigated = true;
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
             index = index.saturating_add(1).min(page.total.saturating_sub(1));
         }
         if consume(ctx, shortcuts, Action::GalleryUp, true) {
+            navigated = true;
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
             if index < self.columns {
                 if let Some(response) = self.grid_focus_id.and_then(|id| ctx.read_response(id)) {
@@ -2833,19 +2921,27 @@ impl State {
             index = index.saturating_sub(self.columns);
         }
         if consume(ctx, shortcuts, Action::GalleryDown, true) {
+            navigated = true;
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
             index = index
                 .saturating_add(self.columns)
                 .min(page.total.saturating_sub(1));
         }
-        if self.selection != Some(index) {
+        let activate = consume(ctx, shortcuts, Action::Activate, false);
+        if navigated || activate {
+            if resume_visible {
+                self.selection_frame = None;
+                self.selection_content_origin = None;
+                self.selection_velocity = [egui::Vec2::ZERO; 2];
+            }
+            self.manual_grid_scroll = false;
             self.glow.keyboard = true;
             self.selection = Some(index);
             self.focus_selection = true;
             self.grid_focus_intent = true;
             self.pending_focus_origin = None;
         }
-        if consume(ctx, shortcuts, Action::Activate, false) {
+        if activate {
             return page.items.iter().find(|item| item.index == index).cloned();
         }
         None
@@ -3271,6 +3367,25 @@ impl State {
         bounds: egui::Rect,
         glass_panels: bool,
     ) -> (Option<Item>, Option<Context>) {
+        let wheel_scroll = self.expanded
+            && ctx.input(|input| {
+                self.grid_rect.is_some_and(|rect| {
+                    input
+                        .pointer
+                        .hover_pos()
+                        .is_some_and(|point| rect.contains(point))
+                }) && input.raw.events.iter().any(|event| {
+                    matches!(event,
+                    egui::Event::MouseWheel { delta, modifiers, .. }
+                    if delta.y != 0.0 && !modifiers.ctrl && !modifiers.alt && !modifiers.command)
+                })
+            });
+        if wheel_scroll {
+            self.manual_grid_scroll = true;
+            self.focus_selection = false;
+            self.pending_focus_origin = None;
+            self.glow.keyboard = false;
+        }
         if !self.expanded {
             self.focus_selection = false;
             self.grid_focus_intent = false;
@@ -3304,11 +3419,6 @@ impl State {
                 } else {
                     self.pending_focus_origin = Some(focused);
                 }
-            } else if focused.is_none() && self.grid_focus_id.is_some() {
-                // Virtualized cards disappear during scroll/page replacement.
-                // Retain ownership and reacquire the chosen card when it mounts.
-                self.focus_selection = true;
-                self.pending_focus_origin = Some(None);
             } else if self.grid_focus_id.is_some()
                 && focused.is_some()
                 && focused != self.grid_focus_id
@@ -3516,7 +3626,6 @@ impl State {
                     } else {
                         0.0
                     };
-                    let padding_x = padding + gutter;
                     let (columns, mut cell, mut step) = if full {
                         self.grid_reference_width = original_bounds.width();
                         grid_geometry_with_columns(
@@ -3540,6 +3649,16 @@ impl State {
                     };
                     cell.y += name_height;
                     step.y += name_height;
+                    let strip_cards_width = total.saturating_sub(1) as f32 * step.x
+                        + if total > 0 { cell.x } else { 0.0 };
+                    let strip_fits =
+                        !full && strip_cards_width + 2.0 * padding <= ui.available_width();
+                    let strip_center = if strip_fits {
+                        ((ui.available_width() - strip_cards_width) * 0.5 - padding).max(0.0)
+                    } else {
+                        0.0
+                    };
+                    let padding_x = padding + gutter + strip_center;
                     if full {
                         if self.grid_anchor.is_none()
                             && !self.center
@@ -3581,13 +3700,11 @@ impl State {
                             // Our strip spring resets native motion while navigating.
                             // Derive visibility from the actual extent so those resets
                             // cannot restart the scrollbar's entrance animation.
-                            .scroll_bar_visibility(
-                                if total as f32 * step.x + 2.0 * padding > ui.available_width() {
-                                    egui::scroll_area::ScrollBarVisibility::AlwaysVisible
-                                } else {
-                                    egui::scroll_area::ScrollBarVisibility::AlwaysHidden
-                                },
-                            )
+                            .scroll_bar_visibility(if !strip_fits {
+                                egui::scroll_area::ScrollBarVisibility::AlwaysVisible
+                            } else {
+                                egui::scroll_area::ScrollBarVisibility::AlwaysHidden
+                            })
                     };
                     let reveal_grid_focus =
                         full && self.grid_anchor.is_none() && !self.center && self.focus_selection;
@@ -3720,7 +3837,14 @@ impl State {
                                     rows as f32 * step.y + 2.0 * padding,
                                 )
                             } else {
-                                egui::vec2(total as f32 * step.x + 2.0 * padding, step.y + padding)
+                                egui::vec2(
+                                    if strip_fits {
+                                        ui.available_width()
+                                    } else {
+                                        total as f32 * step.x + 2.0 * padding
+                                    },
+                                    step.y + padding,
+                                )
                             };
                             let (all, _) = ui.allocate_exact_size(content, egui::Sense::hover());
                             if reveal_grid_focus && let Some(index) = self.selection {
@@ -3870,8 +3994,13 @@ impl State {
                                     egui::pos2(rect.left(), image_card.bottom()),
                                     rect.max,
                                 );
+                                let reacquire_visible = full
+                                    && self.grid_focus_intent
+                                    && !self.focus_selection
+                                    && ctx.memory(|memory| memory.focused()).is_none()
+                                    && rect.intersects(ui.clip_rect());
                                 if full
-                                    && self.focus_selection
+                                    && (self.focus_selection || reacquire_visible)
                                     && !self.recenter_current
                                     && response.enabled()
                                     && self.selection == Some(item.index)
@@ -3892,7 +4021,9 @@ impl State {
                                         self.grid_focus_intent = true;
                                         self.grid_focus_id = Some(response.id);
                                         self.pending_focus_origin = None;
-                                        self.glow.keyboard = true;
+                                        if !reacquire_visible {
+                                            self.glow.keyboard = true;
+                                        }
                                     }
                                 }
                                 if response.gained_focus() {
@@ -4220,6 +4351,28 @@ impl State {
                         // Anchor to the scroll viewport, not padding inside its
                         // content: that padding scrolls out of view with the cards.
                         drawer_top = output.inner_rect.top();
+                        let dragging = ctx.input(|input| {
+                            input.pointer.any_down()
+                                && input.pointer.delta() != egui::Vec2::ZERO
+                                && input.pointer.interact_pos().is_some_and(|point| {
+                                    egui::Rect::from_min_max(
+                                        output.inner_rect.min,
+                                        egui::pos2(
+                                            original_bounds.right(),
+                                            output.inner_rect.bottom(),
+                                        ),
+                                    )
+                                    .contains(point)
+                                })
+                        });
+                        if dragging
+                            && (self.grid_offset - output.state.clamped_offset().y).abs() > 0.5
+                        {
+                            self.manual_grid_scroll = true;
+                            self.focus_selection = false;
+                            self.pending_focus_origin = None;
+                            self.glow.keyboard = false;
+                        }
                         self.grid_rect = Some(output.inner_rect);
                         self.grid_offset = output.state.clamped_offset().y;
                         self.grid_scroll_id = Some(output.id);
