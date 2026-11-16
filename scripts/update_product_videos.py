@@ -20,11 +20,17 @@ SCENES = {
     'gallery-detail': ('Z galerie do detailu', 'From gallery to detail',
                        'Vybraná fotografie se zvětší z karty galerie do detailu s filmovým pásem.',
                        'The selected gallery card expands into the photo view with its filmstrip.'),
+    'folder-sidebar': ('Panel složek', 'Folder sidebar',
+                       'Animované otevření panelu složek v galerii.',
+                       'Animated opening of the folder sidebar in the gallery.'),
+    'launch': ('Ilustrace spuštění aplikace', 'Illustrative app launch',
+               'Ilustrační kliknutí na ikonu a zobrazení aplikace; nejde o měření rychlosti spuštění.',
+               'Illustrative icon click and app reveal; this is not a startup performance measurement.'),
     'controls': ('Oblíbené a přehrávání', 'Favourites and playback',
                  'Vizuální odezva při přidání do oblíbených, spuštění a pozastavení přehrávání.',
                  'Visual feedback for adding a favourite, starting and pausing playback.'),
 }
-POSTERS = {'transitions': 150, 'gallery-detail': 60, 'controls': 75}
+POSTERS = {'transitions': 150, 'gallery-detail': 60, 'controls': 75, 'folder-sidebar': 150, 'launch': 30}
 
 
 def ffmpeg_path():
@@ -159,7 +165,7 @@ def encode(raw_dir):
                        'durationSeconds': row['frameCount'] / row['fps'], 'frameCount': row['frameCount'],
                        'title': {'cs': cs, 'en': en}, 'description': {'cs': cs_body, 'en': en_body},
                        'sha256': sha(video), 'posterSha256': sha(poster), 'bytes': video.stat().st_size,
-                       'captureMethod': 'scripted offscreen production egui/wgpu', 'actions': row['actions'],
+                       'captureMethod': ('illustrative icon and simulated click, followed by scripted offscreen production egui/wgpu' if row['id'] == 'launch' else 'scripted offscreen production egui/wgpu'), 'actions': row['actions'],
                        'photos': row['photos'], 'photoCreditsUrl': 'data/photo-credits.html', 'provenance': provenance})
     emit('videos', output, 'ATOM_VIDEOS')
     print('Encoded and decoded', len(output), 'verified H.264 video clips')
@@ -167,7 +173,7 @@ def encode(raw_dir):
 
 def verify():
     rows = read_json(WEB / 'data/videos.json')
-    if len(rows) != 3 or {r['id'] for r in rows} != set(SCENES):
+    if len(rows) != len(SCENES) or {r['id'] for r in rows} != set(SCENES):
         raise ValueError('incomplete published video manifest')
     encoder = ffmpeg_path()
     for row in rows:

@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$DemoRoot = 'D:\FotoDemo',
+    [string]$RawDir = '',
     [switch]$SkipCapture,
     [switch]$CheckOnly,
     [ValidateRange(1, 64)][int]$Jobs = 1
@@ -8,7 +9,9 @@ param(
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$rawDir = Join-Path $root '.local\product-video-raw'
+if (-not $RawDir) { $RawDir = Join-Path $root '.local\product-video-raw' }
+elseif (-not [IO.Path]::IsPathRooted($RawDir)) { $RawDir = Join-Path $root $RawDir }
+$RawDir = [IO.Path]::GetFullPath($RawDir)
 $names = @('ATOMIMAGEVIEWER_DEMO_ROOT', 'ATOMIMAGEVIEWER_WEB_VIDEOS', 'ATOMIMAGEVIEWER_CONFIG_DIR', 'ATOMIMAGEVIEWER_VIDEO_PILOT')
 $previous = @{}
 foreach ($name in $names) { $previous[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }

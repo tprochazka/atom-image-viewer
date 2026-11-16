@@ -1216,14 +1216,10 @@ impl Viewer {
         let text_size = painter
             .layout_no_wrap(text.to_owned(), font.clone(), color)
             .size();
-        let badge_size = if effect.boundary {
-            text_size + Vec2::new(36.0, 24.0)
-        } else {
-            Vec2::new(
-                (text_size.x + 36.0).max(120.0 * scale),
-                text_size.y + 90.0 * scale,
-            )
-        };
+        let badge_size = Vec2::new(
+            (text_size.x + 36.0).max(120.0 * scale),
+            text_size.y + 112.0 * scale,
+        );
         let background = if effect.color.r() < 128 {
             Color32::WHITE
         } else {
@@ -1239,31 +1235,27 @@ impl Viewer {
                 (sample.alpha * 200.0) as u8,
             ),
         );
-        if effect.boundary {
-            painter.text(center, egui::Align2::CENTER_CENTER, text, font, color);
-            return;
-        }
         let icon_center = center - Vec2::new(0.0, text_size.y * 0.5 + 8.0 * scale);
-        let stroke = egui::Stroke::new(5.0 * scale, color);
-        let d = if effect.direction > 0 { 1.0 } else { -1.0 };
-        for y in [-18.0, 18.0] {
-            let a = icon_center + Vec2::new(-d * 48.0 * scale, y * scale);
-            let b = icon_center + Vec2::new(d * 48.0 * scale, y * scale);
-            painter.line_segment([a, b], stroke);
-        }
-        for (x, y, dir) in [(48.0 * d, -18.0, d), (-48.0 * d, 18.0, -d)] {
-            let tip = icon_center + Vec2::new(x * scale, y * scale);
-            painter.line_segment(
-                [tip, tip + Vec2::new(-dir * 12.0 * scale, -10.0 * scale)],
-                stroke,
-            );
-            painter.line_segment(
-                [tip, tip + Vec2::new(-dir * 12.0 * scale, 10.0 * scale)],
-                stroke,
-            );
-        }
+        // Adapted from Google Material Symbols first_page / last_page (Apache-2.0);
+        // see docs/licenses/material-symbols. Mirroring selects the other boundary.
+        let first = (effect.direction > 0) != effect.boundary;
+        let mirror = if first { 1.0 } else { -1.0 };
+        let unit = 6.0 * scale;
+        painter.rect_filled(
+            egui::Rect::from_center_size(
+                icon_center + Vec2::new(-5.0 * mirror * unit, 0.0),
+                Vec2::new(2.0 * unit, 12.0 * unit),
+            ),
+            0.0,
+            color,
+        );
+        let point = |x: f32, y: f32| icon_center + Vec2::new(x * mirror * unit, y * unit);
+        painter.add(egui::Shape::line(
+            vec![point(5.7, -5.3), point(0.4, 0.0), point(5.7, 5.3)],
+            egui::Stroke::new(2.0 * unit, color),
+        ));
         painter.text(
-            center + Vec2::new(0.0, 18.0 * scale),
+            center + Vec2::new(0.0, 28.0 * scale),
             egui::Align2::CENTER_TOP,
             text,
             font,

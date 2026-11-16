@@ -3,8 +3,8 @@ const features=[['browse','Složky a oblíbené','Folders and favourites','Proch
 
 Object.assign(translations.cs,{organize:'Správa',slideshow:'Prezentace',customize:'Přizpůsobení',heroTitle:'Malý, rychlý a všestranný<br><em>prohlížeč obrázků.</em>',heroLead:'Procházejte složky a galerie, spusťte prezentaci z více složek a upravte ořez fotografií.',heroCaption:'UKÁZKA ROZHRANÍ ATOMIMAGEVIEWER',introTitle:'Složky, náhledy<br><em>a oblíbené fotografie.</em>',showcaseTitle:'Přehledné procházení fotografií.',storyTitle:'Prohlížení a úpravy<br><em>podle vašich potřeb.</em>',story3Title:'Nastavení rozhraní a ovládání',featuresTitle:'Funkce pro prohlížení<br><em>a správu fotografií.</em>',galleryTitle:'Ukázky rozhraní<br><em>aplikace.</em>',photosTitle:'Ukázkové fotografie<br><em>a jejich zdroje.</em>',photosIntro:'Fotografie použité ve snímcích aplikace a jejich licence.',downloadTitle:'Stáhnout<br><em>ATomImageViewer.</em>',footerText:'Prohlížeč fotografií pro Windows od ATomSoft.',detailsLabel:'PODROBNÝ PŘEHLED FUNKCÍ',detailsTitle:'Co všechno aplikace umí',photoCredits:'Zobrazit ukázkové fotografie a jejich autory',galleryProvenance:'Automatické snímky skutečného rozhraní aplikace vykreslené offscreen. <a href="data/photo-credits.html">Zdroje fotografií a licence</a>.',downloadInstructions:'Rozbalte ZIP a spusťte aplikaci. Zdrojový kód GPL je součástí balíčku.',unavailable:'Lokální balíček zatím není k dispozici',zoomHero:'Zvětšit snímek aplikace'});
 Object.assign(translations.en,{organize:'Organize',slideshow:'Slideshow',customize:'Customize',heroTitle:'A small, fast and versatile<br><em>image viewer.</em>',heroLead:'Browse folders and galleries, play weighted multi-folder slideshows and crop photographs.',heroCaption:'ATOMIMAGEVIEWER INTERFACE',introTitle:'Folders, thumbnails<br><em>and favourites.</em>',showcaseTitle:'Browse your photographs.',storyTitle:'View and edit<br><em>your way.</em>',story3Title:'Interface and controls',featuresTitle:'Tools to view<br><em>and manage photos.</em>',galleryTitle:'Explore the<br><em>app interface.</em>',photosTitle:'Sample photographs<br><em>and their sources.</em>',photosIntro:'Photographs used in the app screenshots and their licences.',downloadTitle:'Download<br><em>ATomImageViewer.</em>',footerText:'A Windows photo viewer by ATomSoft.',detailsLabel:'DETAILED FEATURES',detailsTitle:'What the application can do',photoCredits:'Show sample photographs and their creators',galleryProvenance:'Automated offscreen renders of the actual app interface. <a href="data/photo-credits.html">Photo credits and licences</a>.',downloadInstructions:'Extract the ZIP and run the application. GPL source code is included in the package.',unavailable:'Local package is not available yet',zoomHero:'Enlarge app screenshot'});
-Object.assign(translations.cs,{navVideos:'Videa',videosLabel:'VIDEO UKÁZKY',videosTitle:'Aplikace v pohybu',videosIntro:'Podívejte se na ovládání a přechody v aplikaci.',videosEmpty:'Video ukázky zatím nejsou k dispozici.',videoPlay:'Přehrát video',videoProvenance:'Automaticky vykreslené ukázky skutečného rozhraní. Beze zvuku. <a href="data/photo-credits.html">Zdroje fotografií a licence</a>.'});
-Object.assign(translations.en,{navVideos:'Videos',videosLabel:'VIDEO DEMOS',videosTitle:'See it in action',videosIntro:'See the app controls and transitions in action.',videosEmpty:'Video demos are not available yet.',videoPlay:'Play video',videoProvenance:'Automated offscreen renders of the actual interface. No audio. <a href="data/photo-credits.html">Photo credits and licences</a>.'});
+Object.assign(translations.cs,{navVideos:'Videa',videosLabel:'VIDEO UKÁZKY',videosTitle:'Video ukázky',videosIntro:'Podívejte se na ovládání a přechody v aplikaci.',videosEmpty:'Video ukázky zatím nejsou k dispozici.',videoPlay:'Přehrát video',videoPrev:'Předchozí video',videoNext:'Další video',videoProvenance:'Automaticky vykreslené ukázky skutečného rozhraní. Beze zvuku. <a href="data/photo-credits.html">Zdroje fotografií a licence</a>.'});
+Object.assign(translations.en,{navVideos:'Videos',videosLabel:'VIDEO DEMOS',videosTitle:'Video demos',videosIntro:'See the app controls and transitions in action.',videosEmpty:'Video demos are not available yet.',videoPlay:'Play video',videoPrev:'Previous video',videoNext:'Next video',videoProvenance:'Automated offscreen renders of the actual interface. No audio. <a href="data/photo-credits.html">Photo credits and licences</a>.'});
 const detailItems=[
 [['Formáty a řazení','Formats and sorting'],['JPEG, PNG, WebP, GIF a APNG včetně animací, BMP, TIFF a ICO. Řazení podle názvu, změny, vytvoření, EXIF, velikosti, náhodně nebo podle oblíbených.','JPEG, PNG, WebP, GIF and APNG including animations, BMP, TIFF and ICO. Sort by name, modification, creation, EXIF, size, random order or favourites.']],
 [['Zobrazení a výkon','Viewing and performance'],['Přizpůsobení oknu, 1:1, celá obrazovka, přiblížení a posun; zapamatování zobrazení. Náhledy velkých JPEG, přednačítání sousedů a adaptivní cache. Konfigurovatelný renderer OpenGL nebo DX12. Galerie mění počet celých sloupců a drží stejné okraje; filmový pás zvýrazňuje aktivní fotografii září.','Fit to window, 1:1, full screen, zoom and pan, with remembered view. Scaled previews for large JPEGs, neighbour prefetch and adaptive cache. Configurable OpenGL or DX12 renderer. Gallery zoom uses whole columns with equal margins; the filmstrip highlights the current photo with a soft glow.']],
@@ -90,57 +90,85 @@ function renderGallery(){let categories=[...new Set(shots.map(x=>x.category).fil
 function renderPhotos(){let strip=$('#photoStrip');strip.replaceChildren();photos.forEach(x=>{let f=document.createElement('figure'),img=document.createElement('img'),cap=document.createElement('figcaption');img.src=x.thumbnail||x.src;img.alt=localized(x.alt)||localized(x.title);img.loading='lazy';cap.textContent=[localized(x.title),x.creator].filter(Boolean).join(' · ');if(x.licenseUrl){let l=document.createElement('a');l.href=x.licenseUrl;l.target='_blank';l.rel='noopener noreferrer';l.textContent=' · '+x.license;cap.append(l)}else if(x.license){cap.append(' · '+x.license)}if(x.sourcePage){let a=document.createElement('a');a.href=x.sourcePage;a.target='_blank';a.rel='noopener noreferrer';a.textContent=lang==='cs'?' Zdroj':' Source';cap.append(a)}f.append(img,cap);strip.append(f)});}
 const videos = Array.isArray(window.ATOM_VIDEOS) ? window.ATOM_VIDEOS.filter(video => video && video.src && video.poster) : [];
 const videoCards = [];
+let currentVideo = 0, videoOrigin = null;
 function initVideos() {
   const grid = $('#videoGrid');
+  const dialog = $('#videoLightbox');
+  const player = $('#videoPlayer');
   $('#videoEmpty').hidden = videos.length > 0;
-  const observer = 'IntersectionObserver' in window ? new IntersectionObserver(entries => {
-    entries.forEach(entry => { if (!entry.isIntersecting) entry.target.pause(); });
-  }, {threshold: 0.01}) : null;
-  videos.forEach(item => {
+  videos.forEach((item, index) => {
     const card = document.createElement('article');
     card.className = 'video-card';
-    const frame = document.createElement('div');
-    frame.className = 'video-frame';
-    const video = document.createElement('video');
-    video.controls = false;
-    video.muted = true;
-    video.playsInline = true;
-    video.preload = 'none';
-    video.poster = item.poster;
-    if (item.width && item.height) video.style.aspectRatio = `${item.width} / ${item.height}`;
-    const play = document.createElement('button');
-    play.type = 'button';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'video-frame';
+    const image = document.createElement('img');
+    image.src = item.poster;
+    image.alt = '';
+    image.loading = 'lazy';
+    if (item.width && item.height) image.style.aspectRatio = `${item.width} / ${item.height}`;
+    const play = document.createElement('span');
     play.className = 'video-play';
-    const icon = document.createElement('span');
-    icon.setAttribute('aria-hidden', 'true');
-    icon.textContent = '▶';
-    play.append(icon);
-    play.addEventListener('click', () => {
-      if (!video.getAttribute('src')) video.src = item.src;
-      video.controls = true;
-      play.hidden = true;
-      video.play().catch(() => { play.hidden = false; });
+    play.setAttribute('aria-hidden', 'true');
+    play.textContent = '▶';
+    button.append(image, play);
+    button.addEventListener('click', () => {
+      videoOrigin = button;
+      currentVideo = index;
+      dialog.showModal();
+      showVideo();
     });
-    video.addEventListener('play', () => {
-      play.hidden = true;
-      videoCards.forEach(other => { if (other.video !== video) other.video.pause(); });
-    });
-    frame.append(video, play);
     const title = document.createElement('h3');
     const description = document.createElement('p');
-    card.append(frame, title, description);
+    card.append(button, title, description);
     grid.append(card);
-    videoCards.push({item, video, play, title, description});
-    if (observer) observer.observe(video);
+    videoCards.push({item, button, title, description});
   });
+  function closeVideo() {
+    player.pause();
+    player.removeAttribute('src');
+    player.load();
+    dialog.close();
+    if (videoOrigin) videoOrigin.focus();
+  }
+  $('#closeVideoLightbox').addEventListener('click', closeVideo);
+  dialog.addEventListener('cancel', event => { event.preventDefault(); closeVideo(); });
+  $('#prevVideo').addEventListener('click', () => { currentVideo = (currentVideo - 1 + videos.length) % videos.length; showVideo(); });
+  $('#nextVideo').addEventListener('click', () => { currentVideo = (currentVideo + 1) % videos.length; showVideo(); });
+  dialog.addEventListener('keydown', event => {
+    if (event.defaultPrevented || document.activeElement === player || event.target === player) return;
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      $(event.key === 'ArrowLeft' ? '#prevVideo' : '#nextVideo').click();
+      event.preventDefault();
+    }
+  });
+  dialog.addEventListener('click', event => { if (event.target === dialog) closeVideo(); });
+}
+function showVideo() {
+  const player = $('#videoPlayer');
+  player.pause();
+  player.src = videos[currentVideo].src;
+  renderVideoCaption();
+  player.play().catch(() => {});
+}
+function renderVideoCaption() {
+  const item = videos[currentVideo];
+  if (!item) return;
+  $('#videoLightboxCount').textContent = String(currentVideo + 1).padStart(2, '0') + ' / ' + String(videos.length).padStart(2, '0');
+  $('#videoLightboxTitle').textContent = localized(item.title);
+  $('#videoLightboxDescription').textContent = localized(item.description);
+  $('#videoPlayer').setAttribute('aria-label', localized(item.title));
 }
 function renderVideos() {
-  videoCards.forEach(({item, video, play, title, description}) => {
+  videoCards.forEach(({item, button, title, description}) => {
     title.textContent = localized(item.title);
     description.textContent = localized(item.description);
-    video.setAttribute('aria-label', localized(item.title));
-    play.setAttribute('aria-label', tr('videoPlay') + ': ' + localized(item.title));
+    button.setAttribute('aria-label', tr('videoPlay') + ': ' + localized(item.title));
   });
+  $('#closeVideoLightbox').setAttribute('aria-label', tr('close'));
+  $('#prevVideo').setAttribute('aria-label', tr('videoPrev'));
+  $('#nextVideo').setAttribute('aria-label', tr('videoNext'));
+  if ($('#videoLightbox').open) renderVideoCaption();
 }
 function renderShowcase(){if(shots[0]){let img=document.createElement('img');img.src=shots[0].src;img.alt=localized(shots[0].alt)||localized(shots[0].title);$('#showcaseImage').replaceChildren(img)}}
 function render(){document.documentElement.lang=lang;document.querySelectorAll('[data-i18n]').forEach(el=>el.innerHTML=tr(el.dataset.i18n));$('#language').textContent=lang==='cs'?'EN':'CZ';$('#language').setAttribute('aria-label',lang==='cs'?'Switch to English':'Přepnout do češtiny');[['#closeLightbox','close'],['#prevImage','prev'],['#nextImage','next'],['#featureFilters','filterFeatures'],['#galleryFilters','filterGallery'],['#lightbox','lightbox']].forEach(([s,k])=>$(s).setAttribute('aria-label',tr(k)));document.querySelector('nav').setAttribute('aria-label',lang==='cs'?'Hlavní navigace':'Main navigation');applyTheme();renderFeatures();renderGallery();renderPhotos();renderShowcase();renderDetails();renderRelease();renderVideos();if($('#lightbox').open)updateImage()}

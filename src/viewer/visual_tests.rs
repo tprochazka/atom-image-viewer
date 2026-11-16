@@ -2153,7 +2153,9 @@ fn render_grid_names_search_offscreen() {
 #[test]
 #[ignore = "offscreen navigation notice readability at 1280 and 4K; no native window"]
 fn render_wrap_feedback_notice_offscreen() {
-    let out = PathBuf::from(".local/navigation-notice-visual");
+    let out = std::env::var_os("ATOMIMAGEVIEWER_NAVIGATION_NOTICE_VISUAL_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(".local/navigation-notice-visual"));
     std::fs::create_dir_all(&out).unwrap();
     let mut config = WgpuConfiguration::default();
     let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup else {
