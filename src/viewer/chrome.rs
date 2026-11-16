@@ -77,6 +77,7 @@ pub(super) enum Icon {
     Sort,
     Ascending,
     Descending,
+    More,
 }
 fn shortcut_hint(ctx: &egui::Context, text: &str, action: crate::shortcuts::Action) -> String {
     let base = text.split(" · ").next().unwrap_or(text);
@@ -150,7 +151,7 @@ pub(super) fn icon_button(
     icon_button_styled(ui, icon, label, help, selected, false)
 }
 
-fn icon_button_styled(
+pub(super) fn icon_button_styled(
     ui: &mut egui::Ui,
     icon: Icon,
     label: &str,
@@ -183,22 +184,37 @@ fn icon_button_styled(
             egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &help)
         }
     });
-    let visuals = ui.style().interact(&response);
-    ui.painter().rect_filled(
-        rect,
-        if source_segment { 10.0 } else { 8.0 },
-        if source_segment && selected {
-            ui.visuals().widgets.active.weak_bg_fill
-        } else if source_segment {
-            Color32::TRANSPARENT
-        } else if selected && matches!(icon, Icon::Star) {
-            Color32::from_rgb(54, 46, 24)
-        } else if selected {
-            crate::theme::accent(ui.ctx())
+    let pressed = response.is_pointer_button_down_on();
+    let hovered = response.hovered();
+    let base = if source_segment && selected {
+        ui.visuals().widgets.active.weak_bg_fill
+    } else if source_segment {
+        Color32::TRANSPARENT
+    } else if selected && matches!(icon, Icon::Star) {
+        Color32::from_rgb(54, 46, 24)
+    } else if selected {
+        crate::theme::accent(ui.ctx())
+    } else {
+        ui.visuals().widgets.inactive.weak_bg_fill
+    };
+    let fill = if selected && (hovered || pressed) && response.enabled() {
+        let tint = if source_segment {
+            ui.visuals().text_color()
+        } else if matches!(icon, Icon::Star) {
+            Color32::from_rgb(255, 208, 64)
         } else {
-            visuals.weak_bg_fill
-        },
-    );
+            crate::theme::on_accent(ui.ctx())
+        };
+        blend_fill(base, tint, if pressed { 0.24 } else { 0.12 })
+    } else if !selected && pressed && response.enabled() {
+        ui.visuals().widgets.active.weak_bg_fill
+    } else if !selected && hovered && response.enabled() {
+        ui.visuals().widgets.hovered.weak_bg_fill
+    } else {
+        base
+    };
+    ui.painter()
+        .rect_filled(rect, if source_segment { 10.0 } else { 8.0 }, fill);
     if response.has_focus() {
         ui.painter().rect_stroke(
             rect.shrink(1.0),
@@ -515,6 +531,11 @@ fn icon_button_styled(
                 p.circle_filled(c + egui::vec2(x, y), 2.6, color);
             }
         }
+        Icon::More => {
+            for x in [-5.0, 0.0, 5.0] {
+                p.circle_filled(c + egui::vec2(x, 0.0), 1.5, color);
+            }
+        }
     }
     if !label.is_empty() {
         p.galley(
@@ -524,6 +545,16 @@ fn icon_button_styled(
         );
     }
     response.on_hover_text(help)
+}
+
+fn blend_fill(base: Color32, tint: Color32, amount: f32) -> Color32 {
+    let mix = |a: u8, b: u8| (f32::from(a) * (1.0 - amount) + f32::from(b) * amount).round() as u8;
+    Color32::from_rgba_unmultiplied(
+        mix(base.r(), tint.r()),
+        mix(base.g(), tint.g()),
+        mix(base.b(), tint.b()),
+        base.a(),
+    )
 }
 
 fn app_icon(ui: &mut egui::Ui) {
@@ -1166,7 +1197,13 @@ impl Viewer {
                                         if settings_button.clicked() {
                                             self.dialog = Dialog::Settings;
                                         }
-                                        let overflow_response = ui.button("•••");
+                                        let overflow_response = icon_button(
+                                            ui,
+                                            Icon::More,
+                                            "",
+                                            "Další možnosti",
+                                            false,
+                                        );
                                         crate::menu_navigation::popup(
                                             &overflow_response,
                                             Some([

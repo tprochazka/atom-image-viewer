@@ -2097,7 +2097,12 @@ mod tests {
             .map(|r| std::fs::read(r.join(".lumenview.sqlite")).unwrap())
             .collect();
         let prepared = MixedSlideshow::prepare(specs.clone(), &policy).unwrap();
-        let preview = prepared.preview(0, 15, &policy).unwrap();
+        // Ordering and non-mutation must be deterministic under parallel test
+        // load; use the existing cancellable, step-bounded worker budget.
+        let generation = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1));
+        let preview = prepared
+            .preview_on_worker(0, 15, &policy, generation, 1)
+            .unwrap();
         assert_eq!(preview.photos.len(), 16);
         for (root, original) in roots.iter().zip(bytes) {
             assert_eq!(load_cursor(root), Some(1));

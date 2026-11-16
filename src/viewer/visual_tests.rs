@@ -5,6 +5,147 @@ use eframe::egui_wgpu::{
 use std::time::Duration;
 
 #[test]
+#[ignore = "offscreen toolbar states in both themes; no native window"]
+fn render_toolbar_states_offscreen() {
+    let out = PathBuf::from(".local/toolbar-states-visual");
+    std::fs::create_dir_all(&out).unwrap();
+    let config = WgpuConfiguration::default();
+    let WgpuSetup::CreateNew(setup) = config.wgpu_setup.clone() else {
+        unreachable!()
+    };
+    let instance = wgpu::Instance::new(setup.instance_descriptor);
+    let renderer = pollster::block_on(RenderState::create(
+        &config,
+        &instance,
+        None,
+        RendererOptions::default(),
+    ))
+    .unwrap();
+    for dark in [true, false] {
+        for segment in [true, false] {
+            for selected in [false, true] {
+                let mut samples = Vec::new();
+                for interaction in ["idle", "hover", "pressed", "focus"] {
+                    let ctx = egui::Context::default();
+                    let settings = Settings {
+                        theme_mode: if dark {
+                            crate::settings::ThemeMode::Dark
+                        } else {
+                            crate::settings::ThemeMode::Light
+                        },
+                        palette_source: crate::settings::PaletteSource::Original,
+                        ..Default::default()
+                    };
+                    crate::theme::ThemeState::default().update(&ctx, &settings, true);
+                    let mut button = egui::Rect::NOTHING;
+                    let draw = |ui: &mut egui::Ui| {
+                        ui.painter().rect_filled(
+                            ui.ctx().content_rect(),
+                            0.0,
+                            ui.visuals().panel_fill,
+                        );
+                        ui.scope_builder(
+                            egui::UiBuilder::new()
+                                .scope_id(egui::Id::unique("toolbar-state-sample"))
+                                .max_rect(egui::Rect::from_min_size(
+                                    egui::pos2(40.0, 40.0),
+                                    egui::vec2(240.0, 60.0),
+                                ))
+                                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                            |ui| {
+                                chrome::icon_button_styled(
+                                    ui,
+                                    if segment {
+                                        chrome::Icon::Folder
+                                    } else {
+                                        chrome::Icon::Grid
+                                    },
+                                    if segment {
+                                        "Aktivní složka"
+                                    } else {
+                                        "Galerie"
+                                    },
+                                    "State sample",
+                                    selected,
+                                    segment,
+                                )
+                            },
+                        )
+                        .inner
+                    };
+                    for frame in 0..3 {
+                        let point = if interaction == "hover" || interaction == "pressed" {
+                            egui::pos2(60.0, 70.0)
+                        } else {
+                            egui::pos2(310.0, 110.0)
+                        };
+                        let mut events = vec![egui::Event::PointerMoved(point)];
+                        if interaction == "pressed" && frame == 1 {
+                            events.push(egui::Event::PointerButton {
+                                pos: point,
+                                button: egui::PointerButton::Primary,
+                                pressed: true,
+                                modifiers: egui::Modifiers::NONE,
+                            });
+                        }
+                        let mut output = ctx.run_ui(
+                            egui::RawInput {
+                                screen_rect: Some(egui::Rect::from_min_size(
+                                    egui::Pos2::ZERO,
+                                    egui::vec2(340.0, 130.0),
+                                )),
+                                time: Some(frame as f64 * 0.1),
+                                events,
+                                ..Default::default()
+                            },
+                            |ui| {
+                                let response = draw(ui);
+                                button = response.rect;
+                                if interaction == "focus" {
+                                    response.request_focus();
+                                }
+                            },
+                        );
+                        for (id, deltas) in &output.textures_delta.set {
+                            for delta in deltas {
+                                renderer.renderer.write().update_texture(
+                                    &renderer.device,
+                                    &renderer.queue,
+                                    *id,
+                                    delta,
+                                );
+                            }
+                        }
+                        output.textures_delta.clear();
+                    }
+                    let path = out.join(format!(
+                        "{}-{}-{}-{interaction}.png",
+                        if dark { "dark" } else { "light" },
+                        if segment { "segment" } else { "gallery" },
+                        if selected { "selected" } else { "plain" }
+                    ));
+                    render_visual_frame(&ctx, &renderer, 340, 130, &path, |_, ui| {
+                        button = draw(ui).rect;
+                    });
+                    if interaction != "focus" {
+                        let pixels = image::open(path).unwrap().into_rgba8();
+                        samples.push(
+                            *pixels
+                                .get_pixel((button.right() - 4.0) as u32, button.center().y as u32),
+                        );
+                    }
+                }
+                assert_ne!(
+                    samples[0], samples[1],
+                    "hover must differ: dark={dark}, segment={segment}, selected={selected}"
+                );
+                assert_ne!(samples[1], samples[2], "press must differ from hover");
+            }
+        }
+    }
+}
+
+#[test]
 #[ignore = "offscreen controls onboarding and manual button renders"]
 fn render_controls_hint_offscreen() {
     let out = PathBuf::from(".local/control-hint-visual");

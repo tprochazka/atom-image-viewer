@@ -86,7 +86,7 @@ fn grid_paging_and_endpoints_use_viewport_rows_and_native_input() {
             assert_eq!(state.selection, Some(96));
             press(&mut state, egui::Key::F6, &map);
             assert_eq!(state.selection, Some(0));
-            state.item_focused = false;
+            state.relinquish_grid_focus();
             press(&mut state, egui::Key::End, &map);
             assert_eq!(
                 state.selection,

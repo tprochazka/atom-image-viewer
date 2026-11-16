@@ -1656,7 +1656,7 @@ impl Viewer {
         self.grid_continue = None;
         self.grid_click = None;
         self.grid_verifying = false;
-        self.gallery.invalidate();
+        self.gallery.invalidate_for_refresh(&self.ctx);
         self.gallery.context = context;
         match context {
             crate::gallery::Context::Playback => {
@@ -4019,6 +4019,9 @@ impl Viewer {
             {
                 return;
             }
+            if self.gallery.route_header_keys(ctx) {
+                return;
+            }
         }
         // The drawer handles only vertical navigation in its single-line fields.
         // Text entry still owns typing (including Backspace) before global actions.
@@ -4161,7 +4164,7 @@ impl Viewer {
                 || chrome::header_has_focus(ctx)
                 || panels::has_focus(ctx, self.dialog))
                 && ctx.egui_wants_keyboard_input()
-                && !(self.gallery.expanded && self.gallery.has_item_focus())
+                && !(self.gallery.expanded && self.gallery.owns_grid_input(ctx))
         {
             return;
         }
@@ -6077,7 +6080,12 @@ mod tests {
             frame(&mut app, None);
         }
         assert!(app.gallery.has_item_focus());
-        let card_x = ctx
+        frame(&mut app, Some(egui::Key::ArrowUp));
+        assert!(
+            app.gallery.has_header_focus(&ctx),
+            "grid Up enters its nearest header control"
+        );
+        let control_x = ctx
             .read_response(ctx.memory(|m| m.focused()).unwrap())
             .unwrap()
             .rect
@@ -6091,15 +6099,25 @@ mod tests {
             .into_iter()
             .filter_map(|id| ctx.read_response(id))
             .min_by(|a, b| {
-                (a.rect.center().x - card_x)
+                (a.rect.center().x - control_x)
                     .abs()
-                    .total_cmp(&(b.rect.center().x - card_x).abs())
+                    .total_cmp(&(b.rect.center().x - control_x).abs())
             })
             .unwrap()
             .id;
         frame(&mut app, Some(egui::Key::ArrowUp));
         assert_eq!(ctx.memory(|m| m.focused()), Some(nearest));
         frame(&mut app, Some(egui::Key::ArrowDown));
+        assert!(
+            app.gallery.has_header_focus(&ctx),
+            "toolbar Down enters nearest grid control"
+        );
+        for _ in 0..4 {
+            frame(&mut app, Some(egui::Key::ArrowDown));
+            if app.gallery.has_item_focus() {
+                break;
+            }
+        }
         frame(&mut app, None);
         assert!(app.gallery.has_item_focus());
         app.gallery.toggle_folder_tree(&ctx, &app.policy);

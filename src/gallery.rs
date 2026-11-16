@@ -1,5 +1,6 @@
 //! Bounded asynchronous gallery access. Filesystem, privacy and SQLite stay off UI.
 use crate::{catalog::Catalog, privacy::PrivacySnapshot};
+mod header_navigation;
 mod search;
 use eframe::egui;
 use std::{
@@ -565,6 +566,7 @@ struct GlowState {
     slots: Vec<GlowSlot>,
 }
 impl GlowState {
+    #[cfg(test)]
     fn advance(
         &mut self,
         candidate: Option<(GlowKey, egui::Rect)>,
@@ -573,18 +575,30 @@ impl GlowState {
         dt: f32,
         reduce_motion: bool,
     ) -> bool {
+        self.advance_when_settled(candidate, pointer, now, dt, reduce_motion, true)
+    }
+    fn advance_when_settled(
+        &mut self,
+        candidate: Option<(GlowKey, egui::Rect)>,
+        pointer: Option<egui::Pos2>,
+        now: f64,
+        dt: f32,
+        reduce_motion: bool,
+        frame_settled: bool,
+    ) -> bool {
         let key = candidate.as_ref().map(|c| c.0.clone());
         let moved = match (self.pointer, pointer) {
             (Some(a), Some(b)) => a.distance_sq(b) > 0.01,
             (None, None) => false,
             _ => true,
         };
-        if self.candidate != key || moved {
+        if self.candidate != key || self.keyboard && moved {
             self.candidate = key.clone();
             self.since = now;
         }
         self.pointer = pointer;
-        let ready = key.is_some() && now - self.since >= 0.12;
+        let delay = if self.keyboard { 0.12 } else { 0.02 };
+        let ready = key.is_some() && now - self.since >= delay && (!self.keyboard || frame_settled);
         if ready
             && let Some((key, rect)) = candidate.as_ref()
             && !self.slots.iter().any(|s| &s.key == key)
@@ -603,9 +617,9 @@ impl GlowState {
             slot.alpha = if reduce_motion {
                 if active { 1.0 } else { 0.0 }
             } else if active {
-                (slot.alpha + dt / 0.16).min(1.0)
+                (slot.alpha + dt / if self.keyboard { 0.16 } else { 0.08 }).min(1.0)
             } else {
-                (slot.alpha - dt / 0.18).max(0.0)
+                (slot.alpha - dt / if self.keyboard { 0.18 } else { 0.10 }).max(0.0)
             };
         }
         self.slots
@@ -620,6 +634,15 @@ fn glow_candidate(
     focus: Option<(GlowKey, egui::Rect)>,
 ) -> Option<(GlowKey, egui::Rect)> {
     if keyboard { focus } else { hover }
+}
+
+fn grid_focus_matches(
+    focused: Option<egui::Id>,
+    grid_id: Option<egui::Id>,
+    pending_origin: Option<Option<egui::Id>>,
+    pending: bool,
+) -> bool {
+    focused.is_none() || focused == grid_id || pending && pending_origin == Some(focused)
 }
 
 fn glow_ring_alpha(alpha: f32, distance: f32) -> u8 {
@@ -698,6 +721,7 @@ pub struct State {
     folder_root: Option<PathBuf>,
     folder_recursive: bool,
     show_names: bool,
+    header_navigation: header_navigation::HeaderNavigation,
     filename_font_size: f32,
     search_query: String,
     search_worker: Option<search::Worker>,
@@ -851,6 +875,7 @@ impl State {
             texture_sizes: sizes,
             selection: Some(0),
             focus_selection: true,
+            grid_focus_intent: true,
             policy_identity: identity,
             glow: GlowState {
                 keyboard: true,
@@ -922,6 +947,7 @@ impl State {
             textures,
             selection: Some(0),
             focus_selection: true,
+            grid_focus_intent: true,
             glow: GlowState {
                 keyboard: true,
                 ..Default::default()
@@ -949,6 +975,7 @@ impl Default for State {
             folder_root: None,
             folder_recursive: false,
             show_names: false,
+            header_navigation: Default::default(),
             filename_font_size: 14.0,
             search_query: String::new(),
             search_worker: None,
@@ -1104,6 +1131,13 @@ impl State {
     }
     pub fn invalidate(&mut self) {
         let _ = self.invalidate_release();
+    }
+    pub(crate) fn invalidate_for_refresh(&mut self, ctx: &egui::Context) {
+        let header_focused = self.header_navigation.has_focus(ctx);
+        self.invalidate();
+        if header_focused {
+            self.relinquish_grid_focus();
+        }
     }
     pub fn invalidate_release(&mut self) -> mpsc::Receiver<()> {
         if let Some(worker) = &self.search_worker {
@@ -1526,12 +1560,13 @@ impl State {
         let response = ui.add_sized(
             egui::vec2(width.max(40.0), height),
             egui::TextEdit::singleline(&mut self.search_query)
-                .id_salt("gallery-filename-query")
+                .id(egui::Id::unique("gallery-filename-query"))
                 .hint_text("Hledat podle názvu")
                 .font(egui::TextStyle::Body)
                 .align(egui::Align2::LEFT_CENTER)
                 .margin(egui::vec2(27.0, 5.0)),
         );
+        self.register_header_control(&response, header_navigation::Kind::Text);
         let color = ui.visuals().weak_text_color();
         let center = egui::pos2(response.rect.left() + 12.0, response.rect.center().y - 1.0);
         ui.painter()
@@ -1545,11 +1580,11 @@ impl State {
                 egui::pos2(response.rect.right() - 13.0, response.rect.center().y),
                 egui::vec2(23.0, height - 4.0),
             );
-            if ui
+            let clear = ui
                 .put(rect, egui::Button::new("×").frame(false))
-                .on_hover_text("Vymazat hledání")
-                .clicked()
-            {
+                .on_hover_text("Vymazat hledání");
+            self.register_header_control(&clear, header_navigation::Kind::Button);
+            if clear.clicked() {
                 self.search_query.clear();
                 response.request_focus();
             }
@@ -1596,6 +1631,7 @@ impl State {
             );
             let response = ui.scope_builder(
                 egui::UiBuilder::new()
+                    .scope_id(egui::Id::unique(("gallery-header-control", control)))
                     .max_rect(rect)
                     .layout(egui::Layout::left_to_right(egui::Align::Center)),
                 |ui| {
@@ -1627,7 +1663,7 @@ impl State {
                                 ui.disable();
                             }
                             let old = self.sort_options;
-                            crate::menu_navigation::combo(
+                            let sorting = crate::menu_navigation::combo(
                                 ui,
                                 "gallery-sort-navigation",
                                 egui::ComboBox::from_id_salt("gallery-sort")
@@ -1647,9 +1683,17 @@ impl State {
                                     }
                                 },
                             );
-                            if crate::widgets::sort_direction_button(ui, self.sort_options.1)
-                                .clicked()
-                            {
+                            self.register_header_control(
+                                &sorting.response,
+                                header_navigation::Kind::Button,
+                            );
+                            let direction =
+                                crate::widgets::sort_direction_button(ui, self.sort_options.1);
+                            self.register_header_control(
+                                &direction,
+                                header_navigation::Kind::Button,
+                            );
+                            if direction.clicked() {
                                 self.sort_options.1 = !self.sort_options.1;
                             }
                             if self.sort_options != old {
@@ -1665,6 +1709,10 @@ impl State {
                                 ui,
                                 &mut self.folder_recursive,
                                 "Včetně podsložek",
+                            );
+                            self.register_header_control(
+                                &response,
+                                header_navigation::Kind::Button,
                             );
                             #[cfg(test)]
                             ui.ctx().data_mut(|d| {
@@ -1682,6 +1730,10 @@ impl State {
                                 ui,
                                 &mut self.show_names,
                                 "Zobrazovat názvy",
+                            );
+                            self.register_header_control(
+                                &response,
+                                header_navigation::Kind::Button,
                             );
                             #[cfg(test)]
                             ui.ctx().data_mut(|d| {
@@ -1718,6 +1770,7 @@ impl State {
         cards_right: f32,
         folder: Option<&std::path::Path>,
     ) {
+        self.header_navigation.begin();
         let gutter = ui.spacing().scroll.allocated_width();
         let left = ui.max_rect().left() + GRID_PADDING + gutter;
         let width = (cards_right - left).max(1.0);
@@ -2389,6 +2442,87 @@ impl State {
     pub fn has_item_focus(&self) -> bool {
         self.item_focused
     }
+    pub(crate) fn has_header_focus(&self, ctx: &egui::Context) -> bool {
+        self.header_navigation.has_focus(ctx)
+    }
+    pub(crate) fn owns_grid_input(&self, ctx: &egui::Context) -> bool {
+        if !self.expanded || !(self.item_focused || self.grid_focus_intent) {
+            return false;
+        }
+        let focused = ctx.memory(|memory| memory.focused());
+        grid_focus_matches(
+            focused,
+            self.grid_focus_id,
+            self.pending_focus_origin,
+            self.focus_selection,
+        )
+    }
+    fn relinquish_grid_focus(&mut self) {
+        self.item_focused = false;
+        self.focus_selection = false;
+        self.grid_focus_intent = false;
+        self.pending_focus_origin = None;
+        self.selection_frame = None;
+        self.selection_velocity = [egui::Vec2::ZERO; 2];
+        self.selection_content_origin = None;
+    }
+    fn register_header_control(
+        &mut self,
+        response: &egui::Response,
+        kind: header_navigation::Kind,
+    ) {
+        self.header_navigation.register(response, kind);
+        if response.has_focus()
+            && response.ctx.input(|input| {
+                input.pointer.any_pressed()
+                    && input
+                        .pointer
+                        .interact_pos()
+                        .is_some_and(|point| response.rect.contains(point))
+            })
+        {
+            self.relinquish_grid_focus();
+        }
+    }
+    fn focus_grid_header(&mut self, ctx: &egui::Context, point: egui::Pos2) -> bool {
+        if self.header_navigation.focus_nearest(ctx, point) {
+            self.relinquish_grid_focus();
+            true
+        } else {
+            false
+        }
+    }
+    fn focus_grid_header_first(&mut self, ctx: &egui::Context) -> bool {
+        if self.header_navigation.focus_first(ctx) {
+            self.relinquish_grid_focus();
+            true
+        } else {
+            false
+        }
+    }
+    pub fn route_header_keys(&mut self, ctx: &egui::Context) -> bool {
+        if !self.expanded {
+            return false;
+        }
+        match self.header_navigation.route_arrows(ctx) {
+            Some(header_navigation::Move::Handled) => {
+                self.relinquish_grid_focus();
+                true
+            }
+            Some(header_navigation::Move::Exit { key, origin }) => {
+                self.relinquish_grid_focus();
+                if key == egui::Key::ArrowUp {
+                    if !Self::focus_header_at(ctx, origin.center().x) {
+                        self.toolbar_focus = true;
+                    }
+                } else {
+                    self.focus_below_grid_header(ctx, origin.center());
+                }
+                true
+            }
+            None => false,
+        }
+    }
     #[cfg(test)]
     pub(crate) fn test_grid_fade(&mut self, disabled: bool) {
         self.was_expanded = true;
@@ -2480,13 +2614,19 @@ impl State {
         self.request_grid_focus();
     }
     pub fn focus_below_header(&mut self, ctx: &egui::Context, point: egui::Pos2) {
+        if self.has_open_folder_tree() && self.grid_rect.is_some_and(|rect| point.x < rect.left()) {
+            self.focus_below_grid_header(ctx, point);
+        } else if !self.focus_grid_header(ctx, point) {
+            self.focus_grid_at(point);
+        }
+    }
+    fn focus_below_grid_header(&mut self, ctx: &egui::Context, point: egui::Pos2) {
         if self.has_open_folder_tree()
             && self.grid_rect.is_some_and(|r| point.x < r.left())
             && let Some(tree) = &mut self.folder_tree
             && tree.focus_at(ctx, point)
         {
-            self.item_focused = false;
-            self.focus_selection = false;
+            self.relinquish_grid_focus();
             return;
         }
         self.focus_grid_at(point);
@@ -2518,13 +2658,18 @@ impl State {
         self.request_grid_focus();
     }
     pub fn route_region_tab(&mut self, ctx: &egui::Context, toolbar_focused: bool) -> bool {
-        if !self.expanded || ctx.text_edit_focused() || egui::Popup::is_any_open(ctx) {
+        let header_focused = self.has_header_focus(ctx);
+        let tree_focused = self.has_tree_focus(ctx);
+        if !self.expanded
+            || egui::Popup::is_any_open(ctx)
+            || ctx.text_edit_focused() && !header_focused && !tree_focused
+        {
             return false;
         }
-        let tree_focused = self.has_tree_focus(ctx);
         if !tree_focused
             && !self.item_focused
             && !toolbar_focused
+            && !header_focused
             && !(self.focus_selection && self.grid_focus_intent)
         {
             return false;
@@ -2541,24 +2686,45 @@ impl State {
         if !ctx.input_mut(|input| input.consume_key(key_modifiers, egui::Key::Tab)) {
             return false;
         }
-        if tree_focused {
+        // Consuming the key is not enough: egui queues focus navigation at
+        // begin_pass, before our region router can inspect the input.
+        ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+        if header_focused {
+            if modifiers.shift {
+                if self.has_open_folder_tree() {
+                    self.request_tree_focus(ctx);
+                } else {
+                    self.request_grid_focus();
+                }
+            } else {
+                self.relinquish_grid_focus();
+                self.toolbar_focus = true;
+            }
+        } else if tree_focused {
             if modifiers.shift {
                 self.request_grid_focus();
             } else {
-                self.toolbar_focus = true;
+                if !self.focus_grid_header_first(ctx) {
+                    self.toolbar_focus = true;
+                }
             }
         } else if self.item_focused || self.focus_selection && self.grid_focus_intent {
             if !modifiers.shift && self.has_open_folder_tree() {
                 self.request_tree_focus(ctx);
             } else {
-                self.item_focused = false;
-                self.focus_selection = false;
-                self.grid_focus_intent = false;
-                self.pending_focus_origin = None;
-                self.toolbar_focus = true;
+                self.relinquish_grid_focus();
+                if modifiers.shift || !self.focus_grid_header_first(ctx) {
+                    self.toolbar_focus = true;
+                }
             }
-        } else if modifiers.shift && self.has_open_folder_tree() {
-            self.request_tree_focus(ctx);
+        } else if modifiers.shift {
+            if !self.focus_grid_header_first(ctx) {
+                if self.has_open_folder_tree() {
+                    self.request_tree_focus(ctx);
+                } else {
+                    self.request_grid_focus();
+                }
+            }
         } else {
             self.request_grid_focus();
         }
@@ -2570,7 +2736,7 @@ impl State {
         shortcuts: &crate::shortcuts::Overrides,
     ) -> Option<Item> {
         use crate::shortcuts::{Action, consume};
-        if !self.expanded || !self.item_focused || self.playback_pending {
+        if !self.owns_grid_input(ctx) || self.playback_pending {
             return None;
         }
         let Some(page) = &self.page else { return None };
@@ -2637,6 +2803,8 @@ impl State {
                 {
                     self.item_focused = false;
                     self.focus_selection = false;
+                    self.grid_focus_intent = false;
+                    self.pending_focus_origin = None;
                     return None;
                 }
             }
@@ -2650,13 +2818,16 @@ impl State {
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
             if index < self.columns {
                 if let Some(response) = self.grid_focus_id.and_then(|id| ctx.read_response(id)) {
-                    if !Self::focus_header_at(ctx, response.rect.center().x) {
+                    if !self.focus_grid_header(ctx, response.rect.center())
+                        && !Self::focus_header_at(ctx, response.rect.center().x)
+                    {
                         self.toolbar_focus = true;
                     }
                 } else {
                     self.toolbar_focus = true;
                 }
                 self.item_focused = false;
+                self.relinquish_grid_focus();
                 return None;
             }
             index = index.saturating_sub(self.columns);
@@ -2671,6 +2842,8 @@ impl State {
             self.glow.keyboard = true;
             self.selection = Some(index);
             self.focus_selection = true;
+            self.grid_focus_intent = true;
+            self.pending_focus_origin = None;
         }
         if consume(ctx, shortcuts, Action::Activate, false) {
             return page.items.iter().find(|item| item.index == index).cloned();
@@ -3131,6 +3304,11 @@ impl State {
                 } else {
                     self.pending_focus_origin = Some(focused);
                 }
+            } else if focused.is_none() && self.grid_focus_id.is_some() {
+                // Virtualized cards disappear during scroll/page replacement.
+                // Retain ownership and reacquire the chosen card when it mounts.
+                self.focus_selection = true;
+                self.pending_focus_origin = Some(None);
             } else if self.grid_focus_id.is_some()
                 && focused.is_some()
                 && focused != self.grid_focus_id
@@ -3299,7 +3477,7 @@ impl State {
                     ui.interact(
                         egui::Rect::from_min_size(ui.min_rect().min, egui::vec2(width, height)),
                         egui::Id::unique("gallery-background"),
-                        egui::Sense::click(),
+                        egui::Sense::CLICK,
                     );
                     if full {
                         let cards_right = grid_cards_right(
@@ -3663,7 +3841,18 @@ impl State {
                                         )
                                     });
                                 }
-                                let response = ui.put(
+                                let mut card_ui = ui.new_child(
+                                    egui::UiBuilder::new()
+                                        .scope_id(egui::Id::unique((
+                                            "gallery-card",
+                                            self.generation,
+                                            full,
+                                            item.index,
+                                            &item.path,
+                                        )))
+                                        .max_rect(rect),
+                                );
+                                let response = card_ui.put(
                                     rect,
                                     egui::Button::new(format!(
                                         "Fotografie {}",
@@ -3686,6 +3875,13 @@ impl State {
                                     && !self.recenter_current
                                     && response.enabled()
                                     && self.selection == Some(item.index)
+                                    && (self.item_focused || self.grid_focus_intent)
+                                    && grid_focus_matches(
+                                        ctx.memory(|memory| memory.focused()),
+                                        self.grid_focus_id,
+                                        self.pending_focus_origin,
+                                        self.focus_selection,
+                                    )
                                 {
                                     response.request_focus();
                                     ctx.memory_mut(|memory| {
@@ -3911,13 +4107,38 @@ impl State {
                             };
                             let now = ctx.input(|i| i.time);
                             let dt = ctx.input(|i| i.stable_dt).clamp(0.0, 0.05);
-                            if self
-                                .glow
-                                .advance(candidate, moving_pointer, now, dt, reduce_motion)
-                            {
+                            let frame_settled = selected_rect.is_some_and(|target| {
+                                self.selection_frame.is_none_or(|frame| {
+                                    let frame = self
+                                        .selection_content_origin
+                                        .filter(|(was_full, _)| *was_full == full)
+                                        .map_or(frame, |(_, origin)| {
+                                            frame_in_content_position(frame, origin, all.min)
+                                        });
+                                    frame.min.distance_sq(target.min) < 0.25
+                                        && frame.max.distance_sq(target.max) < 0.25
+                                })
+                            });
+                            if self.glow.advance_when_settled(
+                                candidate,
+                                moving_pointer,
+                                now,
+                                dt,
+                                reduce_motion,
+                                frame_settled,
+                            ) {
                                 ctx.request_repaint_after(std::time::Duration::from_millis(16));
                             }
-                            if let Some(target) = selected_rect {
+                            if let Some(target) = selected_rect
+                                && (!full
+                                    || (self.item_focused || self.grid_focus_intent)
+                                        && grid_focus_matches(
+                                            ctx.memory(|memory| memory.focused()),
+                                            self.grid_focus_id,
+                                            self.pending_focus_origin,
+                                            self.focus_selection,
+                                        ))
+                            {
                                 let dt = ctx.input(|i| i.stable_dt).clamp(0.0, 0.05);
                                 let old =
                                     match (self.selection_frame, self.selection_content_origin) {
@@ -4733,7 +4954,7 @@ mod tests {
     }
 
     #[test]
-    fn up_reaches_first_row_before_leaving_for_toolbar() {
+    fn up_reaches_first_row_before_leaving_for_grid_header() {
         let ctx = egui::Context::default();
         let paths: Arc<Vec<PathBuf>> =
             Arc::new((0..50).map(|n| PathBuf::from(format!("{n}.jpg"))).collect());
@@ -4744,6 +4965,7 @@ mod tests {
             source: Some(Source::Paths(paths.clone())),
             selection: Some(1),
             focus_selection: true,
+            grid_focus_intent: true,
             worker: Some(Worker { tx, rx }),
             page: Some(Page {
                 generation: 0,
@@ -4824,7 +5046,10 @@ mod tests {
         assert!(state.item_focused, "first Up must retain thumbnail focus");
         frame(&mut state, Some(egui::Key::ArrowUp));
         frame(&mut state, None);
-        assert_eq!(ctx.memory(|m| m.focused()), Some(header_id));
+        assert!(state.header_navigation.has_focus(&ctx));
+        assert!(!state.item_focused);
+        assert!(state.selection_frame.is_none());
+        assert_ne!(ctx.memory(|m| m.focused()), Some(header_id));
     }
 
     #[test]
@@ -5533,6 +5758,7 @@ mod tests {
             source: Some(Source::Paths(paths.clone())),
             selection: Some(0),
             focus_selection: true,
+            grid_focus_intent: true,
             worker: Some(Worker { tx, rx }),
             page: Some(Page {
                 generation: 0,
@@ -5645,6 +5871,7 @@ mod tests {
                 source: Some(Source::Paths(paths.clone())),
                 selection: Some(0),
                 focus_selection: true,
+                grid_focus_intent: true,
                 grid_scale: scale,
                 worker: Some(Worker { tx, rx }),
                 page: Some(Page {
@@ -5773,7 +6000,7 @@ mod tests {
         }
     }
     #[test]
-    fn glow_waits_for_stillness_and_fades_at_each_original_card() {
+    fn glow_mouse_is_fast_and_does_not_restart_within_the_same_card() {
         let mut glow = GlowState::default();
         let a = GlowKey {
             path: "a".into(),
@@ -5803,7 +6030,10 @@ mod tests {
             0.05,
             false,
         );
-        assert!(glow.slots.is_empty());
+        assert!(
+            !glow.slots.is_empty(),
+            "mouse movement within a card must not restart the delay"
+        );
         glow.advance(
             Some((a.clone(), ra)),
             Some(egui::pos2(21.0, 20.0)),
@@ -5968,6 +6198,7 @@ mod tests {
             source: Some(Source::Paths(paths.clone())),
             selection: Some(20),
             focus_selection: true,
+            grid_focus_intent: true,
             worker: Some(Worker { tx, rx }),
             page: Some(Page {
                 generation: 0,
@@ -6308,12 +6539,21 @@ mod tests {
         }
         assert!(state.has_item_focus());
         frame(&mut state, Some(false));
+        assert!(
+            state.header_navigation.has_focus(&ctx),
+            "grid Tab enters grid controls"
+        );
+        assert!(state.selection_frame.is_none());
+        frame(&mut state, Some(false));
         assert!(ctx.memory(|memory| memory.has_focus(header_id.get().unwrap())));
-        assert_eq!(state.selection, Some(2));
         frame(&mut state, Some(false));
         assert!(state.has_item_focus());
         frame(&mut state, Some(true));
         assert!(ctx.memory(|memory| memory.has_focus(header_id.get().unwrap())));
+        frame(&mut state, Some(true));
+        assert!(state.header_navigation.has_focus(&ctx));
+        frame(&mut state, Some(true));
+        assert!(state.has_item_focus());
         assert_eq!(state.selection, Some(2));
         state.toggle_folder_tree(&ctx, &policy);
         state.request_grid_focus();
@@ -6325,9 +6565,13 @@ mod tests {
         assert!(state.has_tree_focus(&ctx), "grid Tab enters sidebar");
         frame(&mut state, Some(false));
         assert!(
-            ctx.memory(|memory| memory.has_focus(header_id.get().unwrap())),
-            "sidebar Tab enters toolbar"
+            state.header_navigation.has_focus(&ctx),
+            "sidebar Tab enters grid controls"
         );
+        frame(&mut state, Some(false));
+        assert!(ctx.memory(|memory| memory.has_focus(header_id.get().unwrap())));
+        frame(&mut state, Some(true));
+        assert!(state.header_navigation.has_focus(&ctx));
         frame(&mut state, Some(true));
         assert!(state.has_tree_focus(&ctx), "Shift+Tab returns to sidebar");
         frame(&mut state, Some(true));
@@ -7826,3 +8070,5 @@ mod tests {
 
 #[cfg(test)]
 mod feature_tests;
+#[cfg(test)]
+mod focus_tests;
