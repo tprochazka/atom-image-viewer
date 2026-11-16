@@ -45,6 +45,8 @@ def validate_rows(rows):
         raise ValueError('video manifest must contain each expected scene exactly once')
     allowed_photos = {p['demoPath'].replace('\\', '/') for p in photo_identities()}
     for row in rows:
+        if row.get('captureMode') != 'full':
+            raise ValueError('only full captures may be published; pilot output is incomplete')
         if row.get('directory') != row['id']:
             raise ValueError('scene directory must equal its ID')
         for key, low, high in [('width', 320, 3840), ('height', 180, 2160), ('fps', 24, 60), ('frameCount', 24, 1800)]:

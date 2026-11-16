@@ -14,6 +14,7 @@ def valid_rows():
         {
             'id': scene,
             'directory': scene,
+            'captureMode': 'full',
             'width': 640,
             'height': 360,
             'fps': 60,
@@ -40,6 +41,12 @@ class ProductVideoTests(unittest.TestCase):
     def test_validate_rows_accepts_complete_approved_scenes(self):
         rows = valid_rows()
         self.assertEqual(videos.validate_rows(rows), rows)
+
+    def test_pilot_output_cannot_be_published_even_if_old_frames_exist(self):
+        rows = valid_rows()
+        rows[0]['captureMode'] = 'pilot'
+        with self.assertRaisesRegex(ValueError, 'only full captures'):
+            videos.validate_rows(rows)
 
     def test_validate_rows_rejects_unsafe_scene_directory(self):
         rows = valid_rows()

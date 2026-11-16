@@ -18,7 +18,11 @@ fn render_product_web_videos() {
         .canonicalize()
         .expect("demo root");
     let photos = demo_images(&root);
-    let pilot = std::env::var_os("ATOMIMAGEVIEWER_VIDEO_PILOT").is_some();
+    let pilot = std::env::var("ATOMIMAGEVIEWER_VIDEO_PILOT").is_ok_and(|value| value == "1");
+    eprintln!(
+        "Product video capture mode: {}",
+        if pilot { "pilot" } else { "full" }
+    );
     let landscape = photos
         .iter()
         .find(|p| image::image_dimensions(p).is_ok_and(|(w, h)| w > h))
@@ -252,7 +256,7 @@ fn render_product_web_videos() {
                 scene_photos.push(name);
             }
         }
-        manifest.push(serde_json::json!({"id":scene,"directory":scene,"frameCount":FRAMES,"fps":FPS,"width":WIDTH,"height":HEIGHT,"posterFrame":if scene == "gallery-detail" { 60 } else { 30 },"renderer":{"backend":format!("{:?}",adapter.backend),"adapter":adapter.name},"photos":scene_photos,"actions":match scene { "transitions"=>vec!["crossfade", "fade zoom", "slide"], "gallery-detail"=>vec!["gallery selection", "shared element reveal", "filmstrip"], _=>vec!["favorite", "play", "pause"] },"capture":"silent six-second offscreen scripted production Viewer, fixed 60 fps animation state; not native input or a performance benchmark"}));
+        manifest.push(serde_json::json!({"id":scene,"directory":scene,"captureMode":if pilot { "pilot" } else { "full" },"frameCount":FRAMES,"fps":FPS,"width":WIDTH,"height":HEIGHT,"posterFrame":if scene == "gallery-detail" { 60 } else { 30 },"renderer":{"backend":format!("{:?}",adapter.backend),"adapter":adapter.name},"photos":scene_photos,"actions":match scene { "transitions"=>vec!["crossfade", "fade zoom", "slide"], "gallery-detail"=>vec!["gallery selection", "shared element reveal", "filmstrip"], _=>vec!["favorite", "play", "pause"] },"capture":"silent six-second offscreen scripted production Viewer, fixed 60 fps animation state; not native input or a performance benchmark"}));
     }
     std::fs::write(
         out.join("manifest.json"),
