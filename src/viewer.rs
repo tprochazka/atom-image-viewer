@@ -1178,17 +1178,17 @@ impl Viewer {
         let Some(effect) = &self.wrap_feedback else {
             return;
         };
-        let kind = motion::FeedbackKind::PlaybackStarted;
-        let sample = motion::feedback_sample(
-            kind,
-            motion::elapsed_progress(effect.started.elapsed(), motion::feedback_duration_ms(kind)),
-            self.config.reduce_motion,
-        );
+        let elapsed = effect.started.elapsed();
+        let sample = motion::navigation_notice_sample(elapsed, self.config.reduce_motion);
         if sample.finished {
             self.wrap_feedback = None;
             return;
         }
-        self.ctx.request_repaint_after(Duration::from_millis(16));
+        self.ctx
+            .request_repaint_after(motion::navigation_notice_repaint_after(
+                elapsed,
+                self.config.reduce_motion,
+            ));
         if self.gallery.expanded || self.crop_session.is_some() {
             return;
         }
@@ -1201,49 +1201,72 @@ impl Viewer {
             (sample.alpha * 255.0) as u8,
         );
         let scale = sample.scale;
-        if effect.boundary {
-            let text = if effect.direction > 0 {
+        let font = egui::FontId::proportional(crate::theme::font_size(ui.ctx(), 27.0) * scale);
+        let text = if effect.boundary {
+            if effect.direction > 0 {
                 "Konec prohlížení"
             } else {
                 "Začátek prohlížení"
-            };
-            painter.text(
-                center,
-                egui::Align2::CENTER_CENTER,
-                text,
-                egui::FontId::proportional(20.0 * scale),
-                color,
-            );
-            return;
-        }
-        let stroke = egui::Stroke::new(3.0 * scale, color);
-        let d = if effect.direction > 0 { 1.0 } else { -1.0 };
-        for y in [-9.0, 9.0] {
-            let a = center + Vec2::new(-d * 19.0 * scale, y * scale);
-            let b = center + Vec2::new(d * 19.0 * scale, y * scale);
-            painter.line_segment([a, b], stroke);
-        }
-        for (x, y, dir) in [(19.0 * d, -9.0, d), (-19.0 * d, 9.0, -d)] {
-            let tip = center + Vec2::new(x * scale, y * scale);
-            painter.line_segment(
-                [tip, tip + Vec2::new(-dir * 6.0 * scale, -5.0 * scale)],
-                stroke,
-            );
-            painter.line_segment(
-                [tip, tip + Vec2::new(-dir * 6.0 * scale, 5.0 * scale)],
-                stroke,
-            );
-        }
-        let text = if effect.direction > 0 {
+            }
+        } else if effect.direction > 0 {
             "Znovu od začátku"
         } else {
             "Zpět na konec"
         };
+        let text_size = painter
+            .layout_no_wrap(text.to_owned(), font.clone(), color)
+            .size();
+        let badge_size = if effect.boundary {
+            text_size + Vec2::new(36.0, 24.0)
+        } else {
+            Vec2::new(
+                (text_size.x + 36.0).max(120.0 * scale),
+                text_size.y + 90.0 * scale,
+            )
+        };
+        let background = if effect.color.r() < 128 {
+            Color32::WHITE
+        } else {
+            Color32::BLACK
+        };
+        painter.rect_filled(
+            egui::Rect::from_center_size(center, badge_size),
+            12.0,
+            Color32::from_rgba_unmultiplied(
+                background.r(),
+                background.g(),
+                background.b(),
+                (sample.alpha * 200.0) as u8,
+            ),
+        );
+        if effect.boundary {
+            painter.text(center, egui::Align2::CENTER_CENTER, text, font, color);
+            return;
+        }
+        let icon_center = center - Vec2::new(0.0, text_size.y * 0.5 + 8.0 * scale);
+        let stroke = egui::Stroke::new(5.0 * scale, color);
+        let d = if effect.direction > 0 { 1.0 } else { -1.0 };
+        for y in [-18.0, 18.0] {
+            let a = icon_center + Vec2::new(-d * 48.0 * scale, y * scale);
+            let b = icon_center + Vec2::new(d * 48.0 * scale, y * scale);
+            painter.line_segment([a, b], stroke);
+        }
+        for (x, y, dir) in [(48.0 * d, -18.0, d), (-48.0 * d, 18.0, -d)] {
+            let tip = icon_center + Vec2::new(x * scale, y * scale);
+            painter.line_segment(
+                [tip, tip + Vec2::new(-dir * 12.0 * scale, -10.0 * scale)],
+                stroke,
+            );
+            painter.line_segment(
+                [tip, tip + Vec2::new(-dir * 12.0 * scale, 10.0 * scale)],
+                stroke,
+            );
+        }
         painter.text(
-            center + Vec2::new(0.0, 30.0 * scale),
+            center + Vec2::new(0.0, 18.0 * scale),
             egui::Align2::CENTER_TOP,
             text,
-            egui::FontId::proportional(18.0 * scale),
+            font,
             color,
         );
     }
@@ -3834,13 +3857,7 @@ impl Viewer {
                     if let Some((path, direction)) = self.ready_wrap.take()
                         && path == r.path
                     {
-                        self.wrap_feedback = Some(WrapFeedback {
-                            started: Instant::now(),
-                            direction,
-                            color: self.playback_feedback_color(),
-                            boundary: false,
-                        });
-                        self.ctx.request_repaint();
+                        self.show_navigation_notice(direction, false);
                     }
                     if self
                         .restore_feedback_path
@@ -3924,6 +3941,32 @@ impl Viewer {
             view.position > 0
         }
     }
+    fn show_navigation_notice(&mut self, direction: i64, boundary: bool) {
+        let now = Instant::now();
+        let color = self.playback_feedback_color();
+        let started = self
+            .wrap_feedback
+            .as_ref()
+            .filter(|effect| effect.direction == direction && effect.boundary == boundary)
+            .and_then(|effect| {
+                let age = now.saturating_duration_since(effect.started);
+                (age < motion::NAVIGATION_NOTICE_DURATION).then(|| {
+                    if age < Duration::from_millis(180) {
+                        effect.started
+                    } else {
+                        now - Duration::from_millis(180)
+                    }
+                })
+            })
+            .unwrap_or(now);
+        self.wrap_feedback = Some(WrapFeedback {
+            started,
+            direction,
+            color,
+            boundary,
+        });
+        self.ctx.request_repaint();
+    }
     fn navigate(&mut self, d: i64) {
         self.ready_wrap = None;
         self.restore_feedback_path = None;
@@ -3933,13 +3976,7 @@ impl Viewer {
             if d > 0 {
                 self.playing = false;
             }
-            self.wrap_feedback = Some(WrapFeedback {
-                started: Instant::now(),
-                direction: d,
-                color: self.playback_feedback_color(),
-                boundary: true,
-            });
-            self.ctx.request_repaint();
+            self.show_navigation_notice(d, true);
             return;
         }
         let wrap = self.view.as_ref().and_then(|v| {
@@ -5565,6 +5602,20 @@ pub(crate) mod visual_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn repeated_boundary_notice_keeps_entrance_and_renews_visible_hold() {
+        let (_temp, mut viewer, _commands, _ready) = quality_fixture();
+        viewer.show_navigation_notice(1, true);
+        let initial = Instant::now() - Duration::from_millis(50);
+        viewer.wrap_feedback.as_mut().unwrap().started = initial;
+        viewer.show_navigation_notice(1, true);
+        assert_eq!(viewer.wrap_feedback.as_ref().unwrap().started, initial);
+        viewer.wrap_feedback.as_mut().unwrap().started = Instant::now() - Duration::from_secs(1);
+        viewer.show_navigation_notice(1, true);
+        let age = viewer.wrap_feedback.as_ref().unwrap().started.elapsed();
+        assert!(age >= Duration::from_millis(180) && age < Duration::from_millis(500));
+        assert_eq!(motion::navigation_notice_sample(age, false).alpha, 1.0);
+    }
     #[test]
     fn wrap_feedback_requires_a_real_multi_photo_boundary() {
         use super::boundary_wrap_target;

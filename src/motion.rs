@@ -108,6 +108,53 @@ pub struct FeedbackSample {
     pub finished: bool,
 }
 
+pub const NAVIGATION_NOTICE_DURATION: Duration = Duration::from_millis(2600);
+
+/// A navigation notice remains readable independently of reduced animation.
+pub fn navigation_notice_sample(elapsed: Duration, reduce_motion: bool) -> FeedbackSample {
+    let finished = elapsed >= NAVIGATION_NOTICE_DURATION;
+    if finished {
+        return FeedbackSample {
+            alpha: 0.0,
+            scale: 1.0,
+            offset_y: 0.0,
+            finished: true,
+        };
+    }
+    if reduce_motion {
+        return FeedbackSample {
+            alpha: 1.0,
+            scale: 1.0,
+            offset_y: 0.0,
+            finished: false,
+        };
+    }
+    let smooth = |value: f32| {
+        let value = value.clamp(0.0, 1.0);
+        value * value * (3.0 - 2.0 * value)
+    };
+    let ms = elapsed.as_secs_f32() * 1000.0;
+    let entrance = smooth(ms / 180.0);
+    let exit = 1.0 - smooth((ms - 2200.0) / 400.0);
+    FeedbackSample {
+        alpha: entrance * exit,
+        scale: 0.92 + 0.08 * entrance,
+        offset_y: 0.0,
+        finished: false,
+    }
+}
+
+/// Avoid continuous repaints while the notice is fully visible.
+pub fn navigation_notice_repaint_after(elapsed: Duration, reduce_motion: bool) -> Duration {
+    if reduce_motion {
+        NAVIGATION_NOTICE_DURATION.saturating_sub(elapsed)
+    } else if elapsed >= Duration::from_millis(180) && elapsed < Duration::from_millis(2200) {
+        Duration::from_millis(2200).saturating_sub(elapsed)
+    } else {
+        Duration::from_millis(16)
+    }
+}
+
 /// Shared gentle appearance/disappearance for transient UI, independent of Undo TTL.
 pub fn popup_sample(progress: f32, from: f32, hiding: bool, reduce_motion: bool) -> FeedbackSample {
     let finished = reduce_motion || !progress.is_finite() || progress >= 1.0;
@@ -261,6 +308,32 @@ pub fn sample(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn navigation_notice_holds_and_finishes_with_or_without_motion() {
+        use super::*;
+        for reduced in [false, true] {
+            for ms in [1000, 2000] {
+                let sample = navigation_notice_sample(Duration::from_millis(ms), reduced);
+                assert_eq!(sample.alpha, 1.0);
+                assert_eq!(sample.scale, 1.0);
+                assert!(!sample.finished);
+            }
+            assert!(!navigation_notice_sample(Duration::from_millis(2599), reduced).finished);
+            assert!(navigation_notice_sample(Duration::from_millis(2600), reduced).finished);
+        }
+        assert_eq!(navigation_notice_sample(Duration::ZERO, true).alpha, 1.0);
+        assert_eq!(navigation_notice_sample(Duration::ZERO, false).alpha, 0.0);
+        assert!(
+            navigation_notice_repaint_after(Duration::from_millis(1000), false)
+                >= Duration::from_millis(1000)
+        );
+        assert_eq!(
+            navigation_notice_repaint_after(Duration::from_millis(1000), true),
+            Duration::from_millis(1600)
+        );
+        assert_eq!(feedback_duration_ms(FeedbackKind::PlaybackStarted), 680);
+        assert_eq!(feedback_duration_ms(FeedbackKind::FavoriteAdded), 680);
+    }
     #[test]
     fn popup_fades_scales_and_reverses_without_a_visibility_jump() {
         let mut previous = popup_sample(0.0, 0.0, false, false);

@@ -2149,3 +2149,103 @@ fn render_grid_names_search_offscreen() {
         }
     }
 }
+
+#[test]
+#[ignore = "offscreen navigation notice readability at 1280 and 4K; no native window"]
+fn render_wrap_feedback_notice_offscreen() {
+    let out = PathBuf::from(".local/navigation-notice-visual");
+    std::fs::create_dir_all(&out).unwrap();
+    let mut config = WgpuConfiguration::default();
+    let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup else {
+        unreachable!()
+    };
+    setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    let WgpuSetup::CreateNew(copy) = config.wgpu_setup.clone() else {
+        unreachable!()
+    };
+    let instance = wgpu::Instance::new(copy.instance_descriptor);
+    let renderer = pollster::block_on(RenderState::create(
+        &config,
+        &instance,
+        None,
+        RendererOptions::default(),
+    ))
+    .unwrap();
+
+    for (width, height, zoom) in [(1280, 720, 1.0), (3840, 2160, 2.0)] {
+        for (direction, boundary, dark_background) in [
+            (1, true, false),
+            (-1, true, true),
+            (1, false, true),
+            (-1, false, false),
+        ] {
+            let ctx = egui::Context::default();
+            let settings = Settings {
+                reduce_motion: false,
+                theme_mode: if dark_background {
+                    crate::settings::ThemeMode::Dark
+                } else {
+                    crate::settings::ThemeMode::Light
+                },
+                ..Default::default()
+            };
+            let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
+            let media = media::Worker::start(policy.clone());
+            let temp = tempfile::tempdir().unwrap();
+            let mut app = Viewer::new_in_context(
+                ctx.clone(),
+                0,
+                String::new(),
+                None,
+                false,
+                settings,
+                policy,
+                media,
+                temp.path().join("settings.json"),
+            );
+            // `render_visual_frame` accepts physical pixels and divides its
+            // logical screen by this factor, just as a 200% display does.
+            ctx.set_zoom_factor(zoom);
+            let color = if dark_background {
+                Color32::WHITE
+            } else {
+                Color32::BLACK
+            };
+            let canvas = if dark_background {
+                Color32::from_rgb(16, 26, 25)
+            } else {
+                Color32::from_rgb(244, 242, 235)
+            };
+            let name = match (direction, boundary) {
+                (1, true) => "end-forward",
+                (-1, true) => "end-backward",
+                (1, false) => "wrap-forward",
+                _ => "wrap-backward",
+            };
+            let path = out.join(format!(
+                "notice-{width}-{name}-{}.png",
+                if dark_background { "dark" } else { "bright" }
+            ));
+            app.wrap_feedback = Some(WrapFeedback {
+                started: Instant::now() - Duration::from_secs(1),
+                direction,
+                color,
+                boundary,
+            });
+            render_visual_frame(&ctx, &renderer, width, height, &path, |ctx, ui| {
+                ui.painter().rect_filled(ctx.content_rect(), 0.0, canvas);
+                app.wrap_feedback.as_mut().unwrap().started =
+                    Instant::now() - Duration::from_secs(1);
+                app.paint_wrap_feedback(ui, ctx.content_rect());
+            });
+            let pixels = image::open(path).unwrap().into_rgba8();
+            let x = width / 2;
+            let y = height / 2;
+            assert_ne!(
+                pixels.get_pixel(x, y).0,
+                [canvas.r(), canvas.g(), canvas.b(), 255],
+                "notice text should be visible at center: {width}x{height} {name}"
+            );
+        }
+    }
+}
