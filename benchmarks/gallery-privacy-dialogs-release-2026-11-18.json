@@ -1,0 +1,54 @@
+{
+  "recorded_at": "2026-11-18T00:49:45.441820+01:00",
+  "source_commit": "1f09560fbbd1b59831a46c42861a379811afa9e7",
+  "deployment": {
+    "status": "installed_verified",
+    "exe_bytes": 18979840,
+    "exe_sha256": "bf2c71ebfda8ac7d69c3eab6ba910ce715bc243f1a2bba839a2a6e1bb5d93ed4",
+    "matched_artifacts": [
+      "target/release EXE",
+      "dist package EXE",
+      "ZIP EXE entry",
+      "LOCALAPPDATA installed EXE"
+    ],
+    "start_shortcut": "verified installed target",
+    "command": "Build-Release.ps1 -StopRunning -NoStart -Jobs 1",
+    "viewer_started_after_install": false
+  },
+  "automated_checks": {
+    "pipeline": "scripts/Test.ps1 -Jobs 1",
+    "rust_passed": 625,
+    "rust_ignored": 43,
+    "python_passed": 39,
+    "rustfmt": "passed",
+    "strict_clippy": "passed",
+    "offline_powershell": "passed",
+    "static_crt_import_verification": "passed"
+  },
+  "additional_checks": {
+    "pointer_tests": [
+      "floating title moves, stays put, clamps on window resize and resets after reopening",
+      "actual Modal title drag does not click close or content; dark/light and DPI 1/2"
+    ],
+    "rename_tests": [
+      "existing destination remains unchanged; error inline and retry succeeds",
+      "Escape closes dialog before late failure and does not reopen it"
+    ],
+    "offscreen_visual_review": "shared dialogs in both themes at normal, small and enlarged UI sizes; collision at 360x320/24pt; settings audit",
+    "visual_source_commit": "b425aa96291e22c72e1c2cc934902eea061b97d0",
+    "visual_archive": ".local/dialogs-20261118",
+    "user_privacy_configuration_modified_by_tests": false
+  },
+  "native_gui_observation": "not performed for this release",
+  "performance": "unmeasured",
+  "earlier_deployments": [
+    {
+      "source_commit": "ce55e14",
+      "exe_sha256": "5e3e9c8bbdd7b2fd9a931b10e9eafe21de34efca558776b7602cc79abb8d6641"
+    },
+    {
+      "source_commit": "b425aa9",
+      "exe_sha256": "93ced5a6ff3ae3ebfd2308e1db48ac8986492eade288380cf1e61f044499c52c"
+    }
+  ]
+}
