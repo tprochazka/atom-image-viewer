@@ -1596,6 +1596,13 @@ impl Viewer {
         }
     }
 
+    fn set_pinned_controls(&mut self, visible: bool) {
+        if self.overlay != visible && self.fit && self.fit_between_visible_panels {
+            self.begin_scale_animation();
+        }
+        self.overlay = visible;
+    }
+
     fn cycle_image_scale(&mut self) {
         self.begin_scale_animation();
         self.keyboard_pan = None;
@@ -5543,10 +5550,7 @@ impl Viewer {
             self.hide_cursor_for_detail();
         }
         if key!(Overlay) {
-            if self.fit && self.fit_between_visible_panels {
-                self.begin_scale_animation();
-            }
-            self.overlay = !self.overlay;
+            self.set_pinned_controls(!self.overlay);
             if self.overlay {
                 self.acknowledge_controls_hint();
             }

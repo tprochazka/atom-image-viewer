@@ -510,20 +510,22 @@ impl Viewer {
                             .filter(|path| self.allowed(path))
                             .count();
                         let max_count = favorite_count.max(recent_count);
-                        let fixed_minimum = header_height + row_height + 68.0
+                        let fixed_minimum = header_height
+                            + row_height
+                            + 68.0
                             + ui.text_style_height(&egui::TextStyle::Body)
-                            + row_height * 2.0 + ui.spacing().item_spacing.y * 6.0 + 32.0;
-                        let panel_budget = (bounds.height() * 0.75).max(fixed_minimum).min((bounds.height() - 16.0).max(1.0));
+                            + row_height * 2.0
+                            + ui.spacing().item_spacing.y * 6.0
+                            + 32.0;
+                        let panel_budget = (bounds.height() * 0.75)
+                            .max(fixed_minimum)
+                            .min((bounds.height() - 16.0).max(1.0));
                         let compact = panel_budget > bounds.height() * 0.75;
                         let list_height = ((max_count as f32
                             * (row_height + ui.spacing().item_spacing.y))
                             .max(160.0))
-                        .min(
-                            (panel_budget - header_height - row_height * 3.0 - 100.0)
-                                .max(32.0),
-                        );
-                        let body_cap =
-                            (panel_budget - header_height - row_height - 68.0).max(40.0);
+                        .min((panel_budget - header_height - row_height * 3.0 - 100.0).max(32.0));
+                        let body_cap = (panel_budget - header_height - row_height - 68.0).max(40.0);
                         let body_height = (list_height + row_height * 3.0 + 80.0).min(body_cap);
                         egui::ScrollArea::vertical()
                             .id_salt("move-panel-body")
@@ -610,7 +612,12 @@ impl Viewer {
                                     .as_ref()
                                     .is_some_and(|session| session.show_favorites);
                                 #[cfg(test)]
-                                ui.ctx().data_mut(|data| data.insert_temp(egui::Id::unique("test-move-body-clip"), ui.clip_rect()));
+                                ui.ctx().data_mut(|data| {
+                                    data.insert_temp(
+                                        egui::Id::unique("test-move-body-clip"),
+                                        ui.clip_rect(),
+                                    )
+                                });
                                 let tabs = ui.horizontal(|ui| {
                                     if move_tab(ui, !favorites, "Nedávné").clicked()
                                         && let Some(session) = &mut self.move_session
@@ -624,7 +631,12 @@ impl Viewer {
                                     }
                                 });
                                 #[cfg(test)]
-                                ui.ctx().data_mut(|data| data.insert_temp(egui::Id::unique("test-move-tabs-rect"), tabs.response.rect));
+                                ui.ctx().data_mut(|data| {
+                                    data.insert_temp(
+                                        egui::Id::unique("test-move-tabs-rect"),
+                                        tabs.response.rect,
+                                    )
+                                });
                                 #[cfg(not(test))]
                                 let _ = tabs;
                                 let favorites = self

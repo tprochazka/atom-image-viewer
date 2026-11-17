@@ -1031,7 +1031,7 @@ impl Viewer {
                 };
                 let response = ui.add(egui::Button::new(label).wrap());
                 if response.clicked() {
-                    self.overlay = true;
+                    self.set_pinned_controls(true);
                     self.acknowledge_controls_hint();
                 }
                 if !self.config.auto_reveal_panels {
@@ -1578,7 +1578,7 @@ impl Viewer {
                                                     ui.close();
                                                 }
                                                 if menu.item(header_menu_item(ui, "Skrýt ovládání", crate::shortcuts::Action::Overlay)).clicked() {
-                                                    self.overlay = false; ui.close();
+                                                    self.set_pinned_controls(false); ui.close();
                                                 }
                                             },
                                         );

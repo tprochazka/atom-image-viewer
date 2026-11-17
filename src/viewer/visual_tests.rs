@@ -1851,11 +1851,18 @@ fn render_move_panel_with_filmstrip_offscreen() {
             app.gallery.visual_geometry().0.is_some(),
             "filmstrip must remain painted"
         );
-        let (tabs, clip) = ctx.data(|data| (
-            data.get_temp::<egui::Rect>(egui::Id::unique("test-move-tabs-rect")).unwrap(),
-            data.get_temp::<egui::Rect>(egui::Id::unique("test-move-body-clip")).unwrap(),
-        ));
-        assert!(clip.contains_rect(tabs), "category tabs must remain visible within body: {tabs:?} / {clip:?}");
+        let (tabs, clip) = ctx.data(|data| {
+            (
+                data.get_temp::<egui::Rect>(egui::Id::unique("test-move-tabs-rect"))
+                    .unwrap(),
+                data.get_temp::<egui::Rect>(egui::Id::unique("test-move-body-clip"))
+                    .unwrap(),
+            )
+        });
+        assert!(
+            clip.contains_rect(tabs),
+            "category tabs must remain visible within body: {tabs:?} / {clip:?}"
+        );
         let recent_rect = ctx
             .data(|data| data.get_temp::<egui::Rect>(egui::Id::unique("test-move-panel-rect")))
             .unwrap();
