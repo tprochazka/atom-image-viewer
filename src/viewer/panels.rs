@@ -1047,16 +1047,15 @@ impl Viewer {
                                                     panel_focus_region(ctx, 0);
                                                     ui.set_max_width((nav_width - 16.0).max(1.0));
                                                     ui.set_width((nav_width - 16.0).max(1.0));
-                                                    for (index, title) in [
-                                                        "Vzhled a ovládání",
-                                                        "Animace",
-                                                        "Soubory",
-                                                        "Soukromí",
-                                                        "Zkratky",
-                                                    ]
-                                                    .iter()
-                                                    .enumerate()
-                                                    {
+                                                    for &(index, title) in &[
+                                                        (0, "Vzhled"),
+                                                        (5, "Prohlížení"),
+                                                        (1, "Animace"),
+                                                        (6, "Výkon"),
+                                                        (2, "Soubory"),
+                                                        (3, "Soukromí"),
+                                                        (4, "Zkratky"),
+                                                    ] {
                                                         if navigation_button(
                                                             ui,
                                                             category == index,
@@ -1217,20 +1216,7 @@ impl Viewer {
     fn settings_panel_body(&mut self, ui: &mut egui::Ui, category: usize) {
         if category == 0 {
             Self::settings_card(ui, |ui| {
-                ui.heading("Prohlížení");
-                if settings_checkbox(
-                    ui,
-                    &mut self.config.folder_repeat,
-                    "Opakovat prohlížení složky",
-                )
-                .changed()
-                {
-                    self.update_repeat_policy();
-                }
-                settings_checkbox_description(ui, "Platí také pro oblíbené fotografie.");
-            });
-            Self::settings_card(ui, |ui| {
-                ui.heading("Vzhled");
+                ui.heading("Barvy rozhraní");
                 ui.label("Režim vzhledu");
                 let mut changed = settings_segments(
                     ui,
@@ -1301,7 +1287,7 @@ impl Viewer {
                 }
             });
             Self::settings_card(ui, |ui| {
-                ui.heading("Písmo a měřítko");
+                ui.heading("Text a měřítko");
                 let mut font = self.config.font_size as f64;
                 if settings_slider(ui, "Velikost písma", &mut font, 11.0..=24.0, "px", 0) {
                     self.config.font_size = font as f32;
@@ -1312,7 +1298,7 @@ impl Viewer {
                 let mut filename_font = self.config.grid_filename_font_size as f64;
                 if settings_slider(
                     ui,
-                    "Písmo názvů fotografií v gridu",
+                    "Velikost názvů pod náhledy",
                     &mut filename_font,
                     11.0..=24.0,
                     "px",
@@ -1326,14 +1312,39 @@ impl Viewer {
                 ui.label("Samostatná velikost názvů pod náhledy; ostatní texty nemění.");
                 ui.add_space(8.0);
                 let mut zoom = self.config.ui_zoom as f64 * 100.0;
-                if settings_slider(ui, "Zoom celého rozhraní", &mut zoom, 65.0..=250.0, "%", 0) {
+                if settings_slider(
+                    ui,
+                    "Měřítko celého rozhraní",
+                    &mut zoom,
+                    65.0..=250.0,
+                    "%",
+                    0,
+                ) {
                     self.config.ui_zoom = (zoom / 100.0) as f32;
                     self.save();
                 }
                 ui.label("Mění velikost celého rozhraní a doplňuje systémové DPI Windows.");
             });
+        }
+        if category == 5 {
             Self::settings_card(ui, |ui| {
-                ui.heading("Panely");
+                ui.heading("Opakování prohlížení");
+                if settings_checkbox(
+                    ui,
+                    &mut self.config.folder_repeat,
+                    "Po poslední fotografii pokračovat od začátku",
+                )
+                .changed()
+                {
+                    self.update_repeat_policy();
+                }
+                settings_checkbox_description(
+                    ui,
+                    "Po dosažení konce se prohlížení vrátí na začátek. Platí také pro oblíbené fotografie.",
+                );
+            });
+            Self::settings_card(ui, |ui| {
+                ui.heading("Fotografie a panely");
                 ui.label("Výchozí zobrazení po spuštění");
                 let mut initial = self.config.initial_scale_mode();
                 if settings_segments(
@@ -1405,9 +1416,27 @@ impl Viewer {
                 }
             });
             Self::settings_card(ui, |ui| {
-                ui.heading("Vykreslování");
+                ui.heading("Náhledy");
+                if settings_checkbox(
+                    ui,
+                    &mut self.config.thumbnail_fill,
+                    "Vyplnit náhledy ořezem",
+                )
+                .changed()
+                {
+                    self.save();
+                }
+                settings_checkbox_description(
+                    ui,
+                    "Platí pro mřížku i pás náhledů. Ořez mění pouze zobrazení, původní fotografie zůstávají beze změny.",
+                );
+            });
+        }
+        if category == 6 {
+            Self::settings_card(ui, |ui| {
+                ui.heading("Grafické vykreslování");
                 let old_renderer = self.config.renderer;
-                ui.label("Renderer");
+                ui.label("Grafické rozhraní");
                 let renderer = crate::menu_navigation::combo(
                     ui,
                     "renderer-preference",
@@ -1433,26 +1462,10 @@ impl Viewer {
                     self.save();
                 }
                 ui.label("Změna se projeví po restartování aplikace.");
-                ui.label(format!("Aktuální adaptér: {}", self.renderer_info));
+                ui.label(format!("Aktivní vykreslování: {}", self.renderer_info));
             });
             Self::settings_card(ui, |ui| {
-                ui.heading("Náhledy");
-                if settings_checkbox(
-                    ui,
-                    &mut self.config.thumbnail_fill,
-                    "Vyplnit náhledy ořezem",
-                )
-                .changed()
-                {
-                    self.save();
-                }
-                settings_checkbox_description(
-                    ui,
-                    "Platí pro mřížku i pás náhledů. Ořez mění pouze zobrazení, původní fotografie zůstávají beze změny.",
-                );
-            });
-            Self::settings_card(ui, |ui| {
-                ui.heading("Paměť náhledů");
+                ui.heading("Náhledy v paměti");
                 let mut changed = settings_segments(
                     ui,
                     &mut self.config.thumbnail_cache_auto,
@@ -1468,7 +1481,7 @@ impl Viewer {
                 if changed {
                     self.save();
                 }
-                ui.label("Automaticky obvykle 96–512 MiB podle dostupné RAM a grafické paměti. Vlastní limit je strop; při nedostatku paměti se může snížit. Cache se plní až při prohlížení.");
+                ui.label("Automaticky obvykle 96–512 MiB podle dostupné RAM a grafické paměti. Vlastní limit je strop; při nedostatku paměti se může snížit. Paměť se plní až při prohlížení.");
                 let (count, used, limit, snapshot) = self.gallery.cache_stats();
                 ui.label(format!(
                     "Použito {:.1} / {:.0} MiB · {}",
@@ -1502,7 +1515,7 @@ impl Viewer {
                 let mut photo_settings_changed = settings_checkbox(
                     ui,
                     &mut self.config.animate_opening,
-                    "Úvodní zobrazení z černé s jemným přiblížením",
+                    "Při otevření zesvětlit a jemně přiblížit fotografii",
                 )
                 .changed();
                 let mut ui_animations = !self.config.reduce_motion;
@@ -1514,7 +1527,7 @@ impl Viewer {
                     self.delete_capture = None;
                     self.restore_feedback_path = None;
                 }
-                ui.label("Při přepínání fotografií:");
+                ui.label("Přechod mezi fotografiemi");
                 let old = self.config.transition_style;
                 let transition = crate::menu_navigation::combo(
                     ui,
@@ -1562,7 +1575,7 @@ impl Viewer {
         }
         if category == 2 {
             Self::settings_card(ui, |ui| {
-                ui.heading("Soubory a mazání");
+                ui.heading("Mazání fotografií");
                 if settings_checkbox(
                     ui,
                     &mut self.config.delete_permanently,
@@ -1573,8 +1586,9 @@ impl Viewer {
                     self.save();
                 }
                 ui.add(egui::Label::new("Smazání odstraní fotku bez dotazu. Po dobu 10 sekund ji lze vrátit tlačítkem Zpět; pak se přesune do koše, nebo smaže trvale podle této volby. Pokud koš není dostupný, trvalé smazání čeká 30 sekund.").wrap());
-                ui.add_space(8.0);
-                ui.label(RichText::new("Windows a výchozí aplikace").strong());
+            });
+            Self::settings_card(ui, |ui| {
+                ui.heading("Výchozí aplikace ve Windows");
                 ui.label("Zaregistrujte podporované formáty; výchozí aplikaci vyberete v nastavení Windows.");
                 let defaults = ui.button("Nastavit jako výchozí prohlížeč obrázků…");
                 panel_focus_item(ui, &defaults, false);
@@ -1593,7 +1607,7 @@ impl Viewer {
         }
         if category == 3 {
             Self::settings_card(ui, |ui| {
-                ui.heading("Soukromí");
+                ui.heading("Soukromý režim");
                 if self.config.privacy.pin_hash.is_none() {
                     ui.label("Nejprve nastavte záložní PIN (alespoň 6 číslic).");
                     ui.label("Nový PIN");
@@ -2422,10 +2436,15 @@ impl Viewer {
 }
 
 fn navigation_button(ui: &mut egui::Ui, selected: bool, title: &str) -> egui::Response {
+    let text_color = if selected {
+        crate::theme::on_accent(ui.ctx())
+    } else {
+        ui.visuals().text_color()
+    };
     let galley = ui.painter().layout(
         title.to_owned(),
         egui::TextStyle::Button.resolve(ui.style()),
-        ui.visuals().text_color(),
+        text_color,
         (ui.available_width() - 24.0).max(1.0),
     );
     let response = ui.add_sized(
@@ -2439,7 +2458,7 @@ fn navigation_button(ui: &mut egui::Ui, selected: bool, title: &str) -> egui::Re
             response.rect.center().y - galley.size().y / 2.0,
         ),
         galley,
-        ui.visuals().text_color(),
+        text_color,
     );
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, title)
@@ -2915,14 +2934,14 @@ mod panel_geometry_tests {
                 );
                 assert!(run(Some(key(egui::Key::ArrowDown, false))));
                 assert_ne!(ctx.memory(|memory| memory.focused()), Some(slider));
-                ctx.memory_mut(|memory| memory.request_focus(groups[0][1].id));
+                ctx.memory_mut(|memory| memory.request_focus(groups[0][2].id));
                 run(None);
                 run(Some(key(egui::Key::Enter, false)));
                 assert_eq!(
                     ctx.data(|data| data.get_temp::<usize>(egui::Id::unique("settings-category"))),
                     Some(1)
                 );
-                ctx.memory_mut(|memory| memory.request_focus(groups[0][2].id));
+                ctx.memory_mut(|memory| memory.request_focus(groups[0][4].id));
                 run(None);
                 run(Some(key(egui::Key::Space, false)));
                 assert_eq!(
@@ -3030,7 +3049,7 @@ mod panel_geometry_tests {
         };
         app.dialog = Dialog::Settings;
         let expected = frame(&mut app);
-        for category in 0..5 {
+        for category in 0..7 {
             ctx.data_mut(|d| d.insert_temp(egui::Id::unique("settings-category"), category));
             assert_eq!(frame(&mut app), expected, "category {category}");
         }

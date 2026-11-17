@@ -2788,3 +2788,151 @@ fn render_wrap_feedback_notice_offscreen() {
         "interval notice should render above the foreground Info panel"
     );
 }
+
+#[test]
+#[ignore = "complete Settings UX audit: actual Rust egui/wgpu offscreen UI, no native window"]
+fn render_settings_ux_audit_offscreen() {
+    let out = std::env::var_os("ATOMIMAGEVIEWER_SETTINGS_AUDIT_DIR")
+        .map(PathBuf::from)
+        .expect("set ATOMIMAGEVIEWER_SETTINGS_AUDIT_DIR");
+    std::fs::create_dir_all(&out).unwrap();
+    let count: usize = std::env::var("ATOMIMAGEVIEWER_SETTINGS_AUDIT_COUNT")
+        .unwrap_or_else(|_| "5".into())
+        .parse()
+        .unwrap();
+    let mut config = WgpuConfiguration::default();
+    let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup else {
+        unreachable!()
+    };
+    setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    let WgpuSetup::CreateNew(copy) = config.wgpu_setup.clone() else {
+        unreachable!()
+    };
+    let instance = wgpu::Instance::new(copy.instance_descriptor);
+    let renderer = pollster::block_on(RenderState::create(
+        &config,
+        &instance,
+        None,
+        RendererOptions::default(),
+    ))
+    .unwrap();
+    let mut report = Vec::new();
+    for (variant, width, mut height, zoom, dark) in [
+        ("complete-dark", 1000, 4400, 1.0, true),
+        ("complete-light", 1000, 4400, 1.0, false),
+        ("complete-options", 1000, 4400, 1.0, true),
+        ("privacy-locked", 1000, 1000, 1.0, true),
+        ("desktop", 1280, 800, 1.0, true),
+        ("narrow", 680, 800, 1.0, true),
+        ("zoom", 1280, 1000, 1.5, false),
+    ] {
+        for category in 0..count {
+            if variant == "privacy-locked" && category != 3 {
+                continue;
+            }
+            let ctx = egui::Context::default();
+            let temp = tempfile::tempdir().unwrap();
+            let mut settings = Settings {
+                font_size: 14.0,
+                glass_panels: false,
+                theme_mode: if dark {
+                    crate::settings::ThemeMode::Dark
+                } else {
+                    crate::settings::ThemeMode::Light
+                },
+                palette_source: crate::settings::PaletteSource::Original,
+                ..Default::default()
+            };
+            if variant == "complete-options" {
+                settings.palette_source = crate::settings::PaletteSource::Custom;
+                settings.thumbnail_cache_auto = false;
+                settings.auto_reveal_panels = false;
+                settings.privacy.pin_hash = Some("synthetic-fixture-not-a-real-hash".into());
+                settings.privacy.protected_folders =
+                    vec![PathBuf::from("C:/Demo/Chráněné fotografie")];
+            } else if variant == "privacy-locked" {
+                settings.privacy.pin_hash = Some("synthetic-fixture-not-a-real-hash".into());
+            }
+            let policy = Arc::new(RwLock::new(privacy::snapshot(
+                &settings.privacy,
+                variant == "complete-options",
+            )));
+            let media = media::Worker::start(policy.clone());
+            let mut app = Viewer::new_in_context(
+                ctx.clone(),
+                0,
+                "Offscreen DX12 · UX fixture".into(),
+                None,
+                false,
+                settings,
+                policy,
+                media,
+                temp.path().join("settings.json"),
+            );
+            crate::theme::ThemeState::default().update(&ctx, &app.config, true);
+            ctx.set_zoom_factor(zoom);
+            app.dialog = Dialog::Settings;
+            app.unlocked = variant == "complete-options";
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("settings-category"), category));
+            let name = format!("{variant}-{category}.png");
+            render_visual_frame(
+                &ctx,
+                &renderer,
+                width,
+                height,
+                &out.join(&name),
+                |ctx, ui| {
+                    ui.painter().rect_filled(
+                        ctx.content_rect(),
+                        0.0,
+                        if dark {
+                            Color32::from_rgb(16, 20, 24)
+                        } else {
+                            Color32::from_rgb(232, 236, 240)
+                        },
+                    );
+                    app.side_panel(ctx);
+                },
+            );
+            let (body, required) = ctx
+                .data(|d| d.get_temp::<(egui::Rect, f32)>(egui::Id::unique("test-side-panel-body")))
+                .unwrap();
+            // Measure the real content first, then render a fitted offscreen
+            // canvas so the evidence contains all controls without blank pages.
+            if variant.starts_with("complete") {
+                height = ((height as f32 - body.height() + required + 12.0).ceil() as u32).max(640);
+                render_visual_frame(
+                    &ctx,
+                    &renderer,
+                    width,
+                    height,
+                    &out.join(&name),
+                    |ctx, ui| {
+                        ui.painter().rect_filled(
+                            ctx.content_rect(),
+                            0.0,
+                            if dark {
+                                Color32::from_rgb(16, 20, 24)
+                            } else {
+                                Color32::from_rgb(232, 236, 240)
+                            },
+                        );
+                        app.side_panel(ctx);
+                    },
+                );
+            }
+            let (body, required) = ctx
+                .data(|d| d.get_temp::<(egui::Rect, f32)>(egui::Id::unique("test-side-panel-body")))
+                .unwrap();
+            if variant.starts_with("complete") {
+                assert!(
+                    required <= body.height() + 1.0,
+                    "complete screenshot clips category {category}: {required} / {}",
+                    body.height()
+                );
+            }
+            report.push(serde_json::json!({"file": name,"category": category,"variant":variant,"width":width,"height":height,"zoom":zoom,"dark":dark,"required_content_height":required,"visible_content_height":body.height(),"fully_visible":required <= body.height()+1.0}));
+        }
+    }
+    std::fs::write(out.join("manifest.json"), serde_json::to_vec_pretty(&serde_json::json!({"renderer":format!("{:?}",renderer.adapter.get_info()),"provenance":"Actual Viewer::side_panel and settings_panel_body Rust code rendered by egui/wgpu offscreen DX12. Isolated temporary settings; no desktop/native-window capture. Tall complete views show all controls, desktop/narrow/zoom views retain real scrolling. No performance measurement.","captures":report})).unwrap()).unwrap();
+}
