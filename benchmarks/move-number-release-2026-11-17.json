@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-17T14:41:38.751881+00:00",
+  "status": "deployed",
+  "sha256": "dac9223147e0d0d5b1014b361dc4fcf76dd1b8bd4703a5781001925618183dd3",
+  "exe_bytes": 18492416,
+  "deployment": {
+    "build_package_installed_match": true,
+    "start_menu_verified": true,
+    "icon_groups": 2,
+    "source_metadata": {
+      "version": "0.1.0",
+      "commit": "77d20d96b2d2632ae5c4499e365d35c603f7c060",
+      "source_sha256": "dac9223147e0d0d5b1014b361dc4fcf76dd1b8bd4703a5781001925618183dd3",
+      "app_id": "ATomSoft.ATomImageViewer",
+      "prog_id": "ATomSoft.ATomImageViewer.Image",
+      "executable_name": "ATomImageViewer.exe",
+      "performance_status": "unmeasured"
+    },
+    "settings": "Preserved. Only the exact viewer may be closed normally, never force terminated."
+  },
+  "changes": {
+    "button_content": "Number gutter is inside the destination button before the folder glyph and path. One shared background, hover, focus and click target; all rows align even after the ninth shortcut.",
+    "interaction": "Mouse click on number prefills target like the remainder of the row; explicit confirmation remains required for mouse selection. Keyboard digits preserve immediate quick move.",
+    "shared_component": "Small icon enum preserves existing folder-picker and primary Move button appearance without copying the button renderer."
+  },
+  "automated_pipeline": {
+    "runner": "Luna medium",
+    "status": "pass",
+    "rust_passed": 571,
+    "rust_ignored": 35,
+    "python_passed": 36,
+    "checks": [
+      "rustfmt",
+      "strict Clippy",
+      "Rust all targets",
+      "offline PowerShell/Python tools"
+    ]
+  },
+  "visual_checks": {
+    "method": "Production UI offscreen GPU rendering with synthetic fixtures, Luna medium execution and representative root image review. Separate from native installed GUI observations.",
+    "captures": {
+      "move_panel": [
+        ".local/move-number-visual/move-1100x700-14-dark-populated-favorites.png",
+        ".local/move-number-visual/move-1100x700-14-dark-populated.png",
+        ".local/move-number-visual/move-1100x700-14-light-empty-favorites.png",
+        ".local/move-number-visual/move-1100x700-14-light-empty.png",
+        ".local/move-number-visual/move-1100x700-24-dark-populated-favorites.png",
+        ".local/move-number-visual/move-1100x700-24-dark-populated.png",
+        ".local/move-number-visual/move-1100x700-24-light-empty-favorites.png",
+        ".local/move-number-visual/move-1100x700-24-light-empty.png",
+        ".local/move-number-visual/move-360x320-24-dark-populated-favorites.png",
+        ".local/move-number-visual/move-360x320-24-dark-populated.png"
+      ]
+    }
+  },
+  "limitations": [
+    "Offscreen rendering and automated input were used; native desktop observations were not performed.",
+    "No new controlled paired performance benchmark.",
+    "Existing website media retain their dated provenance."
+  ],
+  "performance": {
+    "status": "unmeasured",
+    "previous_installed_snapshot": ".local/performance-reference/2026-11-17-move-number-inside",
+    "snapshot_stage": "Unchanged stable installation retained before move-number placement edits.",
+    "note": "UI layout change; no new paired benchmark. Previous deployed artifact evidence is in effective-scale-release-2026-11-17.json."
+  }
+}
