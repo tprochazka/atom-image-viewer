@@ -35,7 +35,7 @@
     "single_executable_portable_smoke": "Static executable launched from a test directory without a runtime DLL; process path and nonzero main-window handle verified",
     "television": "Philips UHDTV present; DISPLAY3 physical bounds 3840x2160",
     "visual_acceptance": "not completed",
-    "reason": "Computer-use launch/window-binding failures, then physical Escape stop. User-authorized retry immediately returned the same stopped status before window selection",
+    "reason": "Computer-use launch/window-binding failures followed by a persistent tool-reported Escape stop. The user explicitly confirmed no Escape was pressed. Both user-authorized retries, including another computer-use interface, returned the stopped status before window selection; no current physical keypress was independently observed",
     "uac_all_users_install": "not exercised",
     "clean_windows_vm": "not exercised"
   },
