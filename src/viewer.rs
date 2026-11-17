@@ -5537,6 +5537,14 @@ impl Viewer {
                 return;
             }
         }
+        // Escape cancels cropping even if a crop control has text focus.
+        if self.dialog == Dialog::None
+            && self.crop_session.is_some()
+            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.cancel_crop(true);
+            return;
+        }
         // The drawer handles only vertical navigation in its single-line fields.
         // Text entry still owns typing (including Backspace) before global actions.
         if ctx.text_edit_focused() {
@@ -5579,6 +5587,8 @@ impl Viewer {
             ) {
                 self.dialog = Dialog::None;
                 self.move_session = None;
+            } else if self.crop_session.is_some() {
+                self.cancel_crop(true);
             } else {
                 self.save();
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -9317,6 +9327,85 @@ mod tests {
                     egui::RawInput {
                         events: vec![egui::Event::Key {
                             key: egui::Key::Escape,
+                            physical_key: None,
+                            pressed: false,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        }],
+                        ..Default::default()
+                    },
+                    |_| {},
+                );
+                released.textures_delta.clear();
+            }
+        }
+    }
+
+    #[test]
+    fn crop_escape_and_mapped_close_cancel_before_closing_viewer() {
+        use crate::shortcuts::{Action, Binding};
+        for (key, text_focused) in [
+            (egui::Key::Escape, false),
+            (egui::Key::Escape, true),
+            (egui::Key::Q, false),
+        ] {
+            let (temp, mut app, _, _) = quality_fixture();
+            let source = temp.path().join("photo.png");
+            let original = b"original image bytes";
+            std::fs::write(&source, original).unwrap();
+            set_fixture_photo(&mut app, source.clone());
+            if key == egui::Key::Q {
+                app.config.shortcuts.insert(
+                    Action::Close,
+                    vec![Binding {
+                        key: "Q".into(),
+                        ..Default::default()
+                    }],
+                );
+            }
+            app.begin_crop();
+            assert!(app.crop_session.is_some());
+            let ctx = app.ctx.clone();
+            let mut text = String::new();
+            for closes_app in [false, true] {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        events: vec![egui::Event::Key {
+                            key,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        }],
+                        ..Default::default()
+                    },
+                    |ui| {
+                        if text_focused && !closes_app {
+                            ui.text_edit_singleline(&mut text).request_focus();
+                            assert!(ui.ctx().text_edit_focused());
+                        }
+                        app.keyboard(ui.ctx());
+                    },
+                );
+                let closed = output.viewport_output.values().any(|viewport| {
+                    viewport
+                        .commands
+                        .iter()
+                        .any(|command| matches!(command, egui::ViewportCommand::Close))
+                });
+                assert_eq!(closed, closes_app);
+                assert!(app.crop_session.is_none());
+                assert_eq!(std::fs::read(&source).unwrap(), original);
+                output.textures_delta.clear();
+                ctx.memory_mut(|memory| {
+                    if let Some(id) = memory.focused() {
+                        memory.surrender_focus(id);
+                    }
+                });
+                let mut released = ctx.run_ui(
+                    egui::RawInput {
+                        events: vec![egui::Event::Key {
+                            key,
                             physical_key: None,
                             pressed: false,
                             repeat: false,
