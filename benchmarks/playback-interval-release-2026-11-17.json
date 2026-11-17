@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-17T13:05:11.790995+00:00",
+  "status": "deployed",
+  "sha256": "63c408153d4959c7911fc818e2e8afbf91b046e7bb73459c90fb615d3bb8e24d",
+  "exe_bytes": 18492416,
+  "deployment": {
+    "build_package_installed_match": true,
+    "start_menu_verified": true,
+    "icon_groups": 2,
+    "source_metadata": {
+      "version": "0.1.0",
+      "commit": "230930e25f98593121ad41c78cc530327991a2e3",
+      "source_sha256": "63c408153d4959c7911fc818e2e8afbf91b046e7bb73459c90fb615d3bb8e24d",
+      "app_id": "ATomSoft.ATomImageViewer",
+      "prog_id": "ATomSoft.ATomImageViewer.Image",
+      "executable_name": "ATomImageViewer.exe",
+      "performance_status": "unmeasured"
+    },
+    "settings": "Preserved. Only the exact viewer may be closed normally, never force terminated."
+  },
+  "changes": {
+    "interval_shortcuts": "Configurable PlaybackFaster Ctrl+Plus and PlaybackSlower Ctrl+Minus change shared folder/mixed playback interval by0.5s within0.5..60s. Actual changes restart current interval and persist; paused/manual playback never starts automatically. Text input, crop and gallery contexts are respected.",
+    "shared_bubble": "Same existing boundary-navigation notice renderer, lifetime, contrast, reduced-motion behavior and repeat refresh, with clock glyph and current duration text, on a noninteractive tooltip layer above foreground panels. Localized decimal text prepared at action time, not in rendering frames.",
+    "editor_and_help": "Both actions registered in central action set, editor groups and dynamic help. Existing explicit assignments retain priority; remapping and conflict checks apply.",
+    "compatibility": "Plus/minus reuse existing chord normalization for Shift and supported ordinary/numeric keyboard events."
+  },
+  "automated_pipeline": {
+    "runner": "Luna medium",
+    "status": "pass",
+    "rust_passed": 570,
+    "rust_ignored": 35,
+    "python_passed": 36,
+    "checks": [
+      "rustfmt",
+      "strict Clippy",
+      "Rust all targets",
+      "offline PowerShell/Python tools"
+    ]
+  },
+  "visual_checks": {
+    "method": "Production UI offscreen GPU rendering with synthetic fixtures, Luna medium execution and representative root image review. Separate from native installed GUI observations.",
+    "captures": {
+      "feedback": [
+        ".local/playback-interval-visual/interval-3.5-bright-motion.png",
+        ".local/playback-interval-visual/interval-3.5-dark-motion.png",
+        ".local/playback-interval-visual/interval-3.5-dark-photo-info-overlay.png",
+        ".local/playback-interval-visual/interval-4-bright-reduced-motion.png",
+        ".local/playback-interval-visual/interval-4-dark-reduced-motion.png",
+        ".local/playback-interval-visual/notice-1280-end-backward-dark.png",
+        ".local/playback-interval-visual/notice-1280-end-forward-bright.png",
+        ".local/playback-interval-visual/notice-1280-wrap-backward-bright.png",
+        ".local/playback-interval-visual/notice-1280-wrap-forward-dark.png",
+        ".local/playback-interval-visual/notice-3840-end-backward-dark.png",
+        ".local/playback-interval-visual/notice-3840-end-forward-bright.png",
+        ".local/playback-interval-visual/notice-3840-wrap-backward-bright.png",
+        ".local/playback-interval-visual/notice-3840-wrap-forward-dark.png"
+      ]
+    }
+  },
+  "limitations": [
+    "Offscreen rendering and automated input were used; native desktop observations were not performed.",
+    "No new controlled paired performance benchmark.",
+    "Existing website media retain their dated provenance."
+  ],
+  "performance": {
+    "status": "unmeasured",
+    "previous_installed_snapshot": ".local/performance-reference/2026-11-17-playback-interval",
+    "snapshot_stage": "Original stable installation retained before code edits; executable and dependencies unchanged.",
+    "note": "No new controlled paired benchmark. Previous deployed artifact evidence is in exif-format-release-2026-11-17.json."
+  }
+}
