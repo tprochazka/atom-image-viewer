@@ -5,9 +5,13 @@ use std::{
     sync::mpsc,
 };
 
+pub struct ExifSection {
+    pub ifd: u16,
+    pub fields: Vec<(String, String)>,
+}
 pub struct Info {
     pub basic: Vec<(String, String)>,
-    pub exif: Result<Vec<(String, String)>, String>,
+    pub exif: Result<Vec<ExifSection>, String>,
 }
 type Policy = std::sync::Arc<std::sync::RwLock<crate::privacy::PrivacySnapshot>>;
 type PolicyIdentity = (u64, bool, Vec<PathBuf>);
@@ -208,9 +212,7 @@ fn read(path: &Path) -> Result<Info, String> {
     let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
     let time = |v: std::io::Result<std::time::SystemTime>| {
         v.map(|v| {
-            chrono::DateTime::<chrono::Local>::from(v)
-                .format("%d.%m.%Y %H:%M:%S")
-                .to_string()
+            crate::date_format::wall_clock(chrono::DateTime::<chrono::Local>::from(v).naive_local())
         })
         .unwrap_or_else(|_| "Nedostupné".into())
     };
@@ -258,20 +260,87 @@ fn read(path: &Path) -> Result<Info, String> {
         .map_err(|e| e.to_string())
         .and_then(|file| {
             match exif::Reader::new().read_from_container(&mut BufReader::new(file)) {
-                Ok(data) => Ok(data
-                    .fields()
-                    .map(|field| {
-                        (
-                            format!("{} ({:?})", field.tag, field.ifd_num),
-                            field.display_value().with_unit(&data).to_string(),
-                        )
-                    })
-                    .collect()),
+                Ok(data) => Ok(exif_sections(&data)),
                 Err(exif::Error::NotFound(_)) => Ok(Vec::new()),
                 Err(e) => Err(e.to_string()),
             }
         });
     Ok(Info { basic, exif })
+}
+
+fn exif_label(tag: exif::Tag) -> String {
+    use exif::Tag;
+    let label = match tag {
+        Tag::ImageWidth => "Šířka obrázku",
+        Tag::ImageLength => "Výška obrázku",
+        Tag::BitsPerSample => "Počet bitů na složku",
+        Tag::PhotometricInterpretation => "Barevný model",
+        Tag::SamplesPerPixel => "Počet složek na pixel",
+        Tag::PixelXDimension => "Šířka fotografie",
+        Tag::PixelYDimension => "Výška fotografie",
+        Tag::Make => "Výrobce fotoaparátu",
+        Tag::Model => "Model fotoaparátu",
+        Tag::DateTime => "Datum změny",
+        Tag::DateTimeOriginal => "Datum pořízení",
+        Tag::DateTimeDigitized => "Datum digitalizace",
+        Tag::ExposureTime => "Expoziční čas",
+        Tag::FNumber => "Clona",
+        Tag::PhotographicSensitivity => "Citlivost ISO",
+        Tag::FocalLength => "Ohnisková vzdálenost",
+        Tag::Orientation => "Orientace",
+        Tag::Software => "Software",
+        Tag::Artist => "Autor",
+        Tag::Copyright => "Autorská práva",
+        _ => return tag.to_string(),
+    };
+    label.to_owned()
+}
+
+fn exif_sections(data: &exif::Exif) -> Vec<ExifSection> {
+    let mut sections: Vec<ExifSection> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for field in data.fields() {
+        let value = match &field.value {
+            exif::Value::Ascii(parts) => parts
+                .iter()
+                .map(|part| {
+                    String::from_utf8_lossy(
+                        &part[..part
+                            .iter()
+                            .rposition(|byte| *byte != 0)
+                            .map_or(0, |index| index + 1)],
+                    )
+                    .into_owned()
+                })
+                .collect::<Vec<_>>()
+                .join(", "),
+            _ => field.display_value().with_unit(data).to_string(),
+        };
+        let ifd = field.ifd_num.0;
+        if !seen.insert((ifd, field.tag, value.clone())) {
+            continue;
+        }
+        let value = if matches!(
+            field.tag,
+            exif::Tag::DateTime | exif::Tag::DateTimeOriginal | exif::Tag::DateTimeDigitized
+        ) {
+            crate::date_format::exif_datetime(&value)
+        } else {
+            value
+        };
+        let index = sections
+            .iter()
+            .position(|section| section.ifd == ifd)
+            .unwrap_or_else(|| {
+                sections.push(ExifSection {
+                    ifd,
+                    fields: Vec::new(),
+                });
+                sections.len() - 1
+            });
+        sections[index].fields.push((exif_label(field.tag), value));
+    }
+    sections
 }
 
 #[cfg(test)]
@@ -297,7 +366,8 @@ mod tests {
             info.exif
                 .unwrap()
                 .iter()
-                .any(|(name, _)| name.contains("Orientation"))
+                .flat_map(|section| &section.fields)
+                .any(|(name, _)| name == "Orientace")
         );
     }
     #[test]
@@ -316,6 +386,81 @@ mod tests {
         assert!(!loader.loading_visible_at(next));
         loader.select(None, &ctx);
         assert!(!loader.loading_visible_at(next + std::time::Duration::from_secs(1)));
+    }
+    #[test]
+    fn real_exif_ascii_and_thumbnail_ifds_keep_distinct_values() {
+        fn entry(bytes: &mut Vec<u8>, tag: u16, kind: u16, count: u32, value: u32) {
+            bytes.extend(tag.to_le_bytes());
+            bytes.extend(kind.to_le_bytes());
+            bytes.extend(count.to_le_bytes());
+            bytes.extend(value.to_le_bytes());
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("metadata.jpg");
+        image::RgbImage::new(4, 8).save(&path).unwrap();
+        let jpeg = std::fs::read(&path).unwrap();
+        let mut tiff = b"II\x2a\x00\x08\x00\x00\x00".to_vec();
+        tiff.extend(4u16.to_le_bytes());
+        entry(&mut tiff, 0x0100, 4, 1, 4000);
+        entry(&mut tiff, 0x0100, 4, 1, 4000);
+        entry(&mut tiff, 0x0100, 4, 1, 4001);
+        entry(&mut tiff, 0x010f, 2, 7, 92);
+        tiff.extend(62u32.to_le_bytes());
+        tiff.extend(2u16.to_le_bytes());
+        entry(&mut tiff, 0x0100, 4, 1, 400);
+        entry(&mut tiff, 0x010f, 2, 6, 99);
+        tiff.extend(0u32.to_le_bytes());
+        tiff.extend(b"C\"anon\0Nikon\0");
+        let mut exif = b"Exif\0\0".to_vec();
+        exif.extend(tiff);
+        let mut result = jpeg[..2].to_vec();
+        result.extend([0xff, 0xe1]);
+        result.extend(((exif.len() + 2) as u16).to_be_bytes());
+        result.extend(exif);
+        result.extend(&jpeg[2..]);
+        std::fs::write(&path, result).unwrap();
+        let sections = read(&path).unwrap().exif.unwrap();
+        let primary = sections.iter().find(|section| section.ifd == 0).unwrap();
+        let thumbnail = sections.iter().find(|section| section.ifd == 1).unwrap();
+        assert!(
+            primary
+                .fields
+                .contains(&("Výrobce fotoaparátu".into(), "C\"anon".into()))
+        );
+        assert!(
+            thumbnail
+                .fields
+                .contains(&("Výrobce fotoaparátu".into(), "Nikon".into()))
+        );
+        assert!(
+            primary
+                .fields
+                .contains(&("Šířka obrázku".into(), "4000 pixels".into()))
+        );
+        assert!(
+            thumbnail
+                .fields
+                .contains(&("Šířka obrázku".into(), "400 pixels".into()))
+        );
+        assert_eq!(
+            primary
+                .fields
+                .iter()
+                .filter(|(key, value)| key == "Šířka obrázku" && value == "4000 pixels")
+                .count(),
+            1
+        );
+        assert!(
+            primary
+                .fields
+                .contains(&("Šířka obrázku".into(), "4001 pixels".into()))
+        );
+        assert!(
+            sections
+                .iter()
+                .flat_map(|s| &s.fields)
+                .all(|(label, _)| !label.contains("In("))
+        );
     }
     #[test]
     fn selection_change_clears_result_immediately() {

@@ -11,6 +11,8 @@ pub mod crop_edits;
 #[cfg(feature = "gui")]
 pub mod crop_ui;
 #[cfg(feature = "gui")]
+mod date_format;
+#[cfg(feature = "gui")]
 pub mod deletion;
 #[cfg(all(feature = "gui", windows))]
 mod deletion_windows;

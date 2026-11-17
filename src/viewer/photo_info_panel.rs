@@ -38,8 +38,19 @@ impl Viewer {
                     Ok(fields) if fields.is_empty() => {
                         ui.label("Fotografie neobsahuje EXIF metadata.");
                     }
-                    Ok(fields) => {
-                        info_rows(ui, "photo-info-exif", fields);
+                    Ok(sections) => {
+                        for section in sections {
+                            let heading = match section.ifd {
+                                0 => "Fotografie".to_owned(),
+                                1 => "Vložený náhled".to_owned(),
+                                number => format!("Ostatní obrazová data {number}"),
+                            };
+                            ui.add_space(8.0);
+                            ui.label(egui::RichText::new(heading).strong());
+                            ui.push_id(section.ifd, |ui| {
+                                info_rows(ui, "photo-info-exif", &section.fields)
+                            });
+                        }
                     }
                     Err(error) => {
                         ui.label(format!("EXIF nelze načíst: {error}"));

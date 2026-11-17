@@ -619,10 +619,13 @@ mod tests {
                         ("Název".into(), "Ukázková fotografie.jpg".into()),
                         ("Rozlišení".into(), "6 000 × 4 000 px".into()),
                     ],
-                    exif: Ok(vec![
-                        ("Make (IFD 0)".into(), "Ukázkový fotoaparát".into()),
-                        ("ExposureTime (IFD 0)".into(), "1/250 s".into()),
-                    ]),
+                    exif: Ok(vec![crate::photo_info::ExifSection {
+                        ifd: 0,
+                        fields: vec![
+                            ("Výrobce fotoaparátu".into(), "Ukázkový fotoaparát".into()),
+                            ("Expoziční čas".into(), "1/250 s".into()),
+                        ],
+                    }]),
                 }));
                 h.app.photo_info = Some(loader);
                 super::super::visual_tests::render_visual_frame(
