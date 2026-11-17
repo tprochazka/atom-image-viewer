@@ -34,6 +34,59 @@ pub(crate) struct PhotoAction {
     pub origin: Origin,
 }
 
+/// One persistent toggle state for both hover and keyboard-selected cards.
+/// Hover controls visibility only; it must never invert the favorite color.
+pub(super) fn paint_favorite(
+    ui: &egui::Ui,
+    id: egui::Id,
+    rect: egui::Rect,
+    favorite: bool,
+    hovered: bool,
+    reduced_motion: bool,
+) {
+    let duration = if reduced_motion { 0.0 } else { 0.16 };
+    let alpha = ui
+        .ctx()
+        .animate_bool_with_time(id.with("visible"), favorite || hovered, duration);
+    let selected = ui
+        .ctx()
+        .animate_bool_with_time(id.with("selected"), favorite, duration);
+    if alpha <= 0.0 {
+        return;
+    }
+    let center = rect.center();
+    let points: Vec<_> = (0..10)
+        .map(|i| {
+            let angle = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
+            let radius = if i % 2 == 0 { 10.0 } else { 4.5 };
+            center + egui::vec2(angle.cos() * radius, angle.sin() * radius)
+        })
+        .collect();
+    let color = egui::Color32::from_rgba_unmultiplied(
+        255,
+        egui::lerp(255.0..=211.0, selected).round() as u8,
+        egui::lerp(255.0..=45.0, selected).round() as u8,
+        (egui::lerp(165.0..=255.0, selected) * alpha).round() as u8,
+    );
+    // One mesh avoids antialiased internal seams in the translucent fill.
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(center, color);
+    for point in &points {
+        mesh.colored_vertex(*point, color);
+    }
+    for i in 0..10u32 {
+        mesh.add_triangle(0, i + 1, (i + 1) % 10 + 1);
+    }
+    ui.painter().add(egui::Shape::mesh(mesh));
+    ui.painter().add(egui::Shape::closed_line(
+        points,
+        egui::Stroke::new(
+            1.6,
+            egui::Color32::from_black_alpha((245.0 * alpha).round() as u8),
+        ),
+    ));
+}
+
 pub(crate) const KEY_ACTIONS: [(Action, ActionKind); 9] = [
     (Action::PhotoInfo, ActionKind::Info),
     (Action::Favorite, ActionKind::Favorite),
@@ -142,6 +195,94 @@ pub(super) fn context_menu(
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn favorite_paint_fades_and_changes_color_without_visibility_flicker() {
+        let ctx = egui::Context::default();
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(120.0, 100.0));
+        let rect = egui::Rect::from_center_size(egui::pos2(60.0, 50.0), egui::vec2(24.0, 24.0));
+        let id = egui::Id::unique("favorite-animation-test");
+        let unpremultiplied = |color: egui::Color32| {
+            let alpha = color.a().max(1) as f32;
+            (
+                (color.r() as f32 * 255.0 / alpha).round() as u8,
+                (color.g() as f32 * 255.0 / alpha).round() as u8,
+                (color.b() as f32 * 255.0 / alpha).round() as u8,
+            )
+        };
+        let paint_at = |time: f64, favorite: bool, hovered: bool| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(time),
+                    screen_rect: Some(bounds),
+                    ..Default::default()
+                },
+                |ui| paint_favorite(ui, id, rect, favorite, hovered, false),
+            );
+            let mesh_color = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Mesh(mesh) => mesh.vertices.first().map(|vertex| vertex.color),
+                _ => None,
+            });
+            output.textures_delta.clear();
+            mesh_color
+        };
+
+        assert!(paint_at(0.00, false, false).is_none());
+        let fade_in = paint_at(0.08, false, true).expect("visible star should begin fading in");
+        assert!(
+            fade_in.a() > 0 && fade_in.a() < 165,
+            "fade-in alpha: {fade_in:?}"
+        );
+        let hovered = paint_at(0.17, false, true).expect("hovered star remains visible");
+        assert_eq!(unpremultiplied(hovered), (255, 255, 255));
+
+        let color_mid =
+            paint_at(0.25, true, true).expect("favorite remains visible while turning yellow");
+        let mid_rgb = unpremultiplied(color_mid);
+        assert!(
+            mid_rgb.1 < 255 && mid_rgb.1 > 211,
+            "mid-transition green: {color_mid:?}"
+        );
+        assert!(
+            mid_rgb.2 < 255 && mid_rgb.2 > 45,
+            "mid-transition blue: {color_mid:?}"
+        );
+        assert!(
+            color_mid.a() >= hovered.a(),
+            "color transition must not dim the hovered star"
+        );
+        let favorite = paint_at(0.34, true, true).expect("favorite star remains painted");
+        assert_eq!(unpremultiplied(favorite), (255, 211, 45));
+        assert_eq!(favorite.a(), 255);
+
+        let hovered_favorite =
+            paint_at(0.42, true, false).expect("favorite remains visible off-hover");
+        assert_eq!(
+            hovered_favorite, favorite,
+            "hover exit must not alter favorite color or opacity"
+        );
+        let unstar_mid =
+            paint_at(0.50, false, true).expect("hover keeps the unstarred star visible");
+        let unstar_rgb = unpremultiplied(unstar_mid);
+        assert!(
+            unstar_rgb.1 < 255 && unstar_rgb.1 > 211,
+            "unfavorite green: {unstar_mid:?}"
+        );
+        assert!(
+            unstar_mid.a() >= 165,
+            "unfavorite color change must not fade visibility"
+        );
+        let fade_out =
+            paint_at(0.58, false, false).expect("fade-out retains a visible intermediate frame");
+        assert!(
+            fade_out.a() > 0 && fade_out.a() < 165,
+            "fade-out alpha: {fade_out:?}"
+        );
+        assert!(
+            paint_at(0.75, false, false).is_none(),
+            "unhovered nonfavorite eventually hides"
+        );
+    }
 
     #[test]
     fn real_context_menu_navigates_and_dispatches_clicked_card() {

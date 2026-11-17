@@ -5013,24 +5013,10 @@ impl State {
                                 #[cfg(test)]
                                 ctx.data_mut(|data| data.insert_temp(egui::Id::unique(("gallery-star-test-rect", item.index, full)), star_rect));
                                 let star_hover = pointer_inside && pointer.is_some_and(|p| image_card.contains(p));
-                                if favorite || star_hover {
-                                    ui.painter().circle_filled(star_rect.center(), 13.0, egui::Color32::BLACK);
-                                    ui.painter().circle_stroke(star_rect.center(), 13.0, egui::Stroke::new(1.0, egui::Color32::WHITE));
-                                    let center = star_rect.center();
-                                    let points: Vec<_> = (0..10).map(|i| {
-                                        let angle = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
-                                        let radius = if i % 2 == 0 { 8.0 } else { 3.5 };
-                                        center + egui::vec2(angle.cos() * radius, angle.sin() * radius)
-                                    }).collect();
-                                    let color = if favorite && !star_hover { egui::Color32::from_rgb(255, 211, 45) } else { egui::Color32::WHITE };
-                                    if favorite && !star_hover {
-                                        for i in 0..points.len() {
-                                            ui.painter().add(egui::Shape::convex_polygon(
-                                                vec![center, points[i], points[(i + 1) % points.len()]], color, egui::Stroke::NONE));
-                                        }
-                                    }
-                                    ui.painter().add(egui::Shape::closed_line(points, egui::Stroke::new(1.5, color)));
-                                }
+                                photo_actions::paint_favorite(
+                                    ui, response.id.with("favorite-visual"), star_rect,
+                                    favorite, star_hover, reduce_motion,
+                                );
                                 let star_response = card_ui.interact(star_rect, response.id.with("favorite"), egui::Sense::CLICK);
                                 if star_response.hovered() {
                                     let label = if favorite { "Odebrat z oblíbených" } else { "Přidat do oblíbených" };
@@ -6012,6 +5998,7 @@ mod tests {
         };
         let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0));
         let opaque_disk = std::cell::Cell::new(false);
+        let yellow_star = std::cell::Cell::new(false);
         let frame = |state: &mut State, events| {
             let mut chosen = None;
             let mut output = ctx.run_ui(
@@ -6028,6 +6015,8 @@ mod tests {
             );
             opaque_disk.set(output.shapes.iter().any(|shape| matches!(&shape.shape,
                 egui::Shape::Circle(circle) if circle.radius == 13.0 && circle.fill == egui::Color32::BLACK)));
+            yellow_star.set(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Mesh(mesh) if mesh.vertices.iter().any(|v| v.color == egui::Color32::from_rgb(255, 211, 45)))));
             output.textures_delta.clear();
             chosen
         };
@@ -6046,8 +6035,8 @@ mod tests {
         let pos = star.center();
         frame(&mut state, vec![egui::Event::PointerMoved(pos)]);
         assert!(
-            opaque_disk.get(),
-            "hover star must have an opaque black background on every photo"
+            !opaque_disk.get(),
+            "favorite uses an outlined star, never a surrounding disk"
         );
         let event = |pressed| egui::Event::PointerButton {
             pos,
@@ -6064,6 +6053,20 @@ mod tests {
         assert_eq!(action.kind, photo_actions::ActionKind::Favorite);
         assert_eq!(ctx.memory(|memory| memory.focused()), Some(original_focus));
         assert!(state.owns_grid_input(&ctx));
+        // Keep the pointer exactly where it was while applying both toggle states.
+        state.set_favorites(Arc::new([PathBuf::from("1.jpg")].into_iter().collect()));
+        frame(&mut state, vec![]);
+        assert!(
+            yellow_star.get(),
+            "favorite must turn yellow without moving the pointer"
+        );
+        state.set_favorites(Arc::new(Default::default()));
+        frame(&mut state, vec![]);
+        assert!(
+            !yellow_star.get(),
+            "unfavorite must turn white while still hovered"
+        );
+
         let press_key = |state: &mut State, key| {
             let events = [true, false]
                 .into_iter()
