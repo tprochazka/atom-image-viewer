@@ -2645,6 +2645,7 @@ fn render_wrap_feedback_notice_offscreen() {
                 direction,
                 color,
                 boundary,
+                interval_text: None,
             });
             render_visual_frame(&ctx, &renderer, width, height, &path, |ctx, ui| {
                 ui.painter().rect_filled(ctx.content_rect(), 0.0, canvas);
@@ -2662,4 +2663,128 @@ fn render_wrap_feedback_notice_offscreen() {
             );
         }
     }
+
+    // Playback interval feedback reuses the boundary notice surface. Capture
+    // both displayed intervals against both contrast backgrounds; reduced
+    // motion changes only the entrance curve, not the message itself.
+    for (interval, reduce_motion) in [(3.5, false), (4.0, true)] {
+        for dark_background in [false, true] {
+            let ctx = egui::Context::default();
+            let settings = Settings {
+                reduce_motion,
+                theme_mode: if dark_background {
+                    crate::settings::ThemeMode::Dark
+                } else {
+                    crate::settings::ThemeMode::Light
+                },
+                ..Default::default()
+            };
+            let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
+            let media = media::Worker::start(policy.clone());
+            let temp = tempfile::tempdir().unwrap();
+            let mut app = Viewer::new_in_context(
+                ctx.clone(),
+                0,
+                String::new(),
+                None,
+                false,
+                settings,
+                policy,
+                media,
+                temp.path().join("settings.json"),
+            );
+            let width = 1280;
+            let height = 720;
+            let canvas = if dark_background {
+                Color32::from_rgb(16, 26, 25)
+            } else {
+                Color32::from_rgb(244, 242, 235)
+            };
+            let color = if dark_background {
+                Color32::WHITE
+            } else {
+                Color32::BLACK
+            };
+            let path = out.join(format!(
+                "interval-{interval}-{}-{}.png",
+                if dark_background { "dark" } else { "bright" },
+                if reduce_motion {
+                    "reduced-motion"
+                } else {
+                    "motion"
+                }
+            ));
+            app.wrap_feedback = Some(WrapFeedback {
+                started: Instant::now() - Duration::from_secs(1),
+                direction: 0,
+                color,
+                boundary: false,
+                interval_text: Some(format!(
+                    "{} s na snímek",
+                    crate::number_format::one_decimal(interval)
+                )),
+            });
+            render_visual_frame(&ctx, &renderer, width, height, &path, |ctx, ui| {
+                ui.painter().rect_filled(ctx.content_rect(), 0.0, canvas);
+                app.wrap_feedback.as_mut().unwrap().started =
+                    Instant::now() - Duration::from_secs(1);
+                app.paint_wrap_feedback(ui, ctx.content_rect());
+            });
+            let pixels = image::open(path).unwrap().into_rgba8();
+            assert_ne!(
+                pixels.get_pixel(width / 2, height / 2).0,
+                [canvas.r(), canvas.g(), canvas.b(), 255],
+                "interval feedback should be visible: {interval}s dark={dark_background} reduced={reduce_motion}"
+            );
+        }
+    }
+
+    let ctx = egui::Context::default();
+    let settings = Settings {
+        theme_mode: crate::settings::ThemeMode::Dark,
+        ..Default::default()
+    };
+    let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
+    let media = media::Worker::start(policy.clone());
+    let temp = tempfile::tempdir().unwrap();
+    let mut app = Viewer::new_in_context(
+        ctx.clone(),
+        0,
+        String::new(),
+        None,
+        false,
+        settings,
+        policy,
+        media,
+        temp.path().join("settings.json"),
+    );
+    app.dialog = Dialog::PhotoInfo;
+    app.wrap_feedback = Some(WrapFeedback {
+        started: Instant::now() - Duration::from_secs(1),
+        direction: 0,
+        color: Color32::WHITE,
+        boundary: false,
+        interval_text: Some("3.5 s na snímek".to_owned()),
+    });
+    let width = 1280;
+    let height = 720;
+    let foreground = Color32::from_rgb(210, 20, 120);
+    let path = out.join("interval-3.5-dark-photo-info-overlay.png");
+    render_visual_frame(&ctx, &renderer, width, height, &path, |ctx, ui| {
+        app.wrap_feedback.as_mut().unwrap().started = Instant::now() - Duration::from_secs(1);
+        app.paint_wrap_feedback(ui, ctx.content_rect());
+        // Approximate the foreground information sheet at the same location.
+        // Layer ordering must leave the passive interval notice visible above it.
+        ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::unique("test-photo-info-foreground"),
+        ))
+        .rect_filled(ctx.content_rect(), 0.0, foreground);
+    });
+    let pixels = image::open(path).unwrap().into_rgba8();
+    assert_ne!(
+        pixels.get_pixel(width / 2, height / 2).0,
+        [foreground.r(), foreground.g(), foreground.b(), 255],
+        "interval notice should render above the foreground Info panel"
+    );
 }

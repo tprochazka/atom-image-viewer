@@ -17,6 +17,8 @@ pub enum Action {
     SlideshowSettings,
     PhotoInfo,
     TogglePlayback,
+    PlaybackFaster,
+    PlaybackSlower,
     Previous,
     Next,
     First,
@@ -55,7 +57,7 @@ pub struct Binding {
 }
 pub type Overrides = BTreeMap<Action, Vec<Binding>>;
 impl Action {
-    pub const ALL: [Action; 40] = [
+    pub const ALL: [Action; 42] = [
         Action::Close,
         Action::Fullscreen,
         Action::OpenImage,
@@ -69,6 +71,8 @@ impl Action {
         Action::SlideshowSettings,
         Action::PhotoInfo,
         Action::TogglePlayback,
+        Action::PlaybackFaster,
+        Action::PlaybackSlower,
         Action::Previous,
         Action::Next,
         Action::First,
@@ -112,6 +116,8 @@ impl Action {
             Self::SlideshowSettings => "Nastavení prezentace",
             Self::PhotoInfo => "Informace o fotografii",
             Self::TogglePlayback => "Spustit / pozastavit prezentaci",
+            Self::PlaybackFaster => "Zrychlit přehrávání",
+            Self::PlaybackSlower => "Zpomalit přehrávání",
             Self::Previous => "Předchozí",
             Self::Next => "Další",
             Self::First => "První",
@@ -228,6 +234,16 @@ impl Action {
                 ctrl: false,
                 shift: false,
                 alt: false,
+            }],
+            Self::PlaybackFaster | Self::PlaybackSlower => vec![Binding {
+                key: if self == Self::PlaybackFaster {
+                    "Plus"
+                } else {
+                    "Minus"
+                }
+                .into(),
+                ctrl: true,
+                ..Binding::default()
             }],
             Self::Previous => vec![
                 Binding {
@@ -422,6 +438,8 @@ pub fn bindings(map: &Overrides, action: &Action) -> Vec<Binding> {
             | Action::PanUp
             | Action::PanDown
             | Action::CycleImageScale
+            | Action::PlaybackFaster
+            | Action::PlaybackSlower
     ) {
         defaults.retain(|candidate| {
             let candidate = normalized(candidate);
@@ -763,6 +781,24 @@ mod tests {
         assert!(!bindings(&map, &Action::PanLeft).contains(&ctrl_left));
         assert_eq!(bindings(&map, &Action::PanLeft).len(), 1);
         assert_eq!(bindings(&map, &Action::Favorite), vec![ctrl_left]);
+    }
+
+    #[test]
+    fn playback_speed_defaults_yield_to_legacy_custom_bindings() {
+        let mut map = Overrides::new();
+        let binding = Binding {
+            key: "Plus".into(),
+            ctrl: true,
+            ..Binding::default()
+        };
+        assert_eq!(
+            bindings(&map, &Action::PlaybackFaster),
+            vec![binding.clone()]
+        );
+        map.insert(Action::Favorite, vec![binding.clone()]);
+        assert!(bindings(&map, &Action::PlaybackFaster).is_empty());
+        map.insert(Action::PlaybackFaster, vec![binding.clone()]);
+        assert_eq!(bindings(&map, &Action::PlaybackFaster), vec![binding]);
     }
 
     #[test]

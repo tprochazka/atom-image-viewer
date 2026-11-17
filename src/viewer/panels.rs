@@ -329,6 +329,8 @@ const SHORTCUT_GROUPS: &[(&str, &[Action])] = &[
             Action::SlideshowSettings,
             Action::PhotoInfo,
             Action::TogglePlayback,
+            Action::PlaybackFaster,
+            Action::PlaybackSlower,
             Action::Previous,
             Action::Next,
             Action::First,

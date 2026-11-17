@@ -85,6 +85,28 @@ fn locale_grouping() -> Grouping {
     Grouping::parse("3;0", " ".into()).unwrap()
 }
 
+/// Formats one decimal using the user's configured decimal separator.
+#[cfg(feature = "gui")]
+pub fn one_decimal(value: f32) -> String {
+    #[cfg(windows)]
+    let separator = {
+        use windows::{
+            Win32::Globalization::{GetLocaleInfoEx, LOCALE_SDECIMAL},
+            core::PCWSTR,
+        };
+        let mut buffer = [0u16; 32];
+        let len = unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_SDECIMAL, Some(&mut buffer)) };
+        if len > 0 {
+            String::from_utf16_lossy(&buffer[..len as usize - 1])
+        } else {
+            ".".into()
+        }
+    };
+    #[cfg(not(windows))]
+    let separator = ".".to_owned();
+    format!("{value:.1}").replace('.', &separator)
+}
+
 /// Formats an integer using the user's Windows grouping preferences, cached once.
 pub fn integer(value: u64) -> String {
     static GROUPING: OnceLock<Grouping> = OnceLock::new();

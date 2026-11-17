@@ -235,6 +235,10 @@ struct WrapFeedback {
     direction: i64,
     color: Color32,
     boundary: bool,
+    interval_text: Option<String>,
+}
+fn navigation_notice_layer() -> egui::LayerId {
+    egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("navigation-notice"))
 }
 fn boundary_wrap_target(position: u64, total: u64, direction: i64) -> Option<u64> {
     if total <= 1 {
@@ -1393,7 +1397,11 @@ impl Viewer {
         if self.gallery.expanded || self.crop_session.is_some() {
             return;
         }
-        let painter = ui.painter().with_clip_rect(viewport);
+        // A passive overlay above the foreground side panels; it creates no input area.
+        let painter = ui
+            .ctx()
+            .layer_painter(navigation_notice_layer())
+            .with_clip_rect(viewport);
         let center = viewport.center() - Vec2::new(0.0, 12.0);
         let color = Color32::from_rgba_unmultiplied(
             effect.color.r(),
@@ -1403,19 +1411,21 @@ impl Viewer {
         );
         let scale = sample.scale;
         let font = egui::FontId::proportional(crate::theme::font_size(ui.ctx(), 27.0) * scale);
-        let text = if effect.boundary {
+        let text = if let Some(text) = &effect.interval_text {
+            text.clone()
+        } else if effect.boundary {
             if effect.direction > 0 {
-                "Konec prohlížení"
+                "Konec prohlížení".to_owned()
             } else {
-                "Začátek prohlížení"
+                "Začátek prohlížení".to_owned()
             }
         } else if effect.direction > 0 {
-            "Znovu od začátku"
+            "Znovu od začátku".to_owned()
         } else {
-            "Zpět na konec"
+            "Zpět na konec".to_owned()
         };
         let text_size = painter
-            .layout_no_wrap(text.to_owned(), font.clone(), color)
+            .layout_no_wrap(text.clone(), font.clone(), color)
             .size();
         let badge_size = Vec2::new(
             (text_size.x + 36.0).max(120.0 * scale),
@@ -1437,24 +1447,41 @@ impl Viewer {
             ),
         );
         let icon_center = center - Vec2::new(0.0, text_size.y * 0.5 + 8.0 * scale);
-        // Adapted from Google Material Symbols first_page / last_page (Apache-2.0);
-        // see docs/licenses/material-symbols. Mirroring selects the other boundary.
-        let first = (effect.direction > 0) != effect.boundary;
-        let mirror = if first { 1.0 } else { -1.0 };
-        let unit = 6.0 * scale;
-        painter.rect_filled(
-            egui::Rect::from_center_size(
-                icon_center + Vec2::new(-5.0 * mirror * unit, 0.0),
-                Vec2::new(2.0 * unit, 12.0 * unit),
-            ),
-            0.0,
-            color,
-        );
-        let point = |x: f32, y: f32| icon_center + Vec2::new(x * mirror * unit, y * unit);
-        painter.add(egui::Shape::line(
-            vec![point(5.7, -5.3), point(0.4, 0.0), point(5.7, 5.3)],
-            egui::Stroke::new(2.0 * unit, color),
-        ));
+        if effect.interval_text.is_some() {
+            let radius = 25.0 * scale;
+            let stroke = egui::Stroke::new(4.0 * scale, color);
+            painter.circle_stroke(icon_center, radius, stroke);
+            painter.line_segment(
+                [icon_center + Vec2::new(0.0, -radius * 0.63), icon_center],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    icon_center,
+                    icon_center + Vec2::new(radius * 0.48, radius * 0.27),
+                ],
+                stroke,
+            );
+        } else {
+            // Adapted from Google Material Symbols first_page / last_page (Apache-2.0);
+            // see docs/licenses/material-symbols. Mirroring selects the other boundary.
+            let first = (effect.direction > 0) != effect.boundary;
+            let mirror = if first { 1.0 } else { -1.0 };
+            let unit = 6.0 * scale;
+            painter.rect_filled(
+                egui::Rect::from_center_size(
+                    icon_center + Vec2::new(-5.0 * mirror * unit, 0.0),
+                    Vec2::new(2.0 * unit, 12.0 * unit),
+                ),
+                0.0,
+                color,
+            );
+            let point = |x: f32, y: f32| icon_center + Vec2::new(x * mirror * unit, y * unit);
+            painter.add(egui::Shape::line(
+                vec![point(5.7, -5.3), point(0.4, 0.0), point(5.7, 5.3)],
+                egui::Stroke::new(2.0 * unit, color),
+            ));
+        }
         painter.text(
             center + Vec2::new(0.0, 28.0 * scale),
             egui::Align2::CENTER_TOP,
@@ -4609,7 +4636,11 @@ impl Viewer {
         let started = self
             .wrap_feedback
             .as_ref()
-            .filter(|effect| effect.direction == direction && effect.boundary == boundary)
+            .filter(|effect| {
+                effect.interval_text.is_none()
+                    && effect.direction == direction
+                    && effect.boundary == boundary
+            })
             .and_then(|effect| {
                 let age = now.saturating_duration_since(effect.started);
                 (age < motion::NAVIGATION_NOTICE_DURATION).then(|| {
@@ -4626,6 +4657,49 @@ impl Viewer {
             direction,
             color,
             boundary,
+            interval_text: None,
+        });
+        self.ctx.request_repaint();
+    }
+    fn adjust_playback_interval(&mut self, delta: f32) {
+        let old = self.config.slideshow_seconds;
+        let current = if old.is_finite() {
+            old.clamp(0.5, 60.0)
+        } else {
+            4.0
+        };
+        let next = (current + delta).clamp(0.5, 60.0);
+        if old == next {
+            return;
+        }
+        self.config.slideshow_seconds = next;
+        self.slideshow_at = Instant::now();
+        self.save();
+        let now = Instant::now();
+        let started = self
+            .wrap_feedback
+            .as_ref()
+            .filter(|effect| effect.interval_text.is_some())
+            .and_then(|effect| {
+                let age = now.saturating_duration_since(effect.started);
+                (age < motion::NAVIGATION_NOTICE_DURATION).then(|| {
+                    if age < Duration::from_millis(180) {
+                        effect.started
+                    } else {
+                        now - Duration::from_millis(180)
+                    }
+                })
+            })
+            .unwrap_or(now);
+        self.wrap_feedback = Some(WrapFeedback {
+            started,
+            direction: 0,
+            boundary: false,
+            color: self.playback_feedback_color(),
+            interval_text: Some(format!(
+                "{} s na snímek",
+                crate::number_format::one_decimal(next)
+            )),
         });
         self.ctx.request_repaint();
     }
@@ -5352,6 +5426,19 @@ impl Viewer {
             ($action:ident) => {
                 shortcuts::consume(ctx, &self.config.shortcuts, Action::$action, true)
             };
+        }
+        if matches!(
+            self.dialog,
+            Dialog::None | Dialog::Slideshow | Dialog::PhotoInfo
+        ) && !self.gallery.expanded
+            && self.crop_session.is_none()
+        {
+            while repeated!(PlaybackFaster) {
+                self.adjust_playback_interval(-0.5);
+            }
+            while repeated!(PlaybackSlower) {
+                self.adjust_playback_interval(0.5);
+            }
         }
         if key!(Lock) {
             self.lock();
@@ -6680,6 +6767,172 @@ mod tests {
         assert!(age >= Duration::from_millis(180) && age < Duration::from_millis(500));
         assert_eq!(motion::navigation_notice_sample(age, false).alpha, 1.0);
     }
+    #[test]
+    fn navigation_notice_layer_is_above_foreground_panels() {
+        assert!(navigation_notice_layer().order > egui::Order::Foreground);
+    }
+
+    #[test]
+    fn playback_interval_shortcuts_preserve_playback_and_zoom() {
+        let (_temp, mut viewer, _, _) = quality_fixture();
+        let ctx = viewer.ctx.clone();
+        ctx.set_zoom_factor(1.25);
+        let mut settle_zoom = ctx.run_ui(egui::RawInput::default(), |_| {});
+        settle_zoom.textures_delta.clear();
+        let original_ctx_zoom = ctx.zoom_factor();
+        assert_eq!(original_ctx_zoom, 1.25);
+        let press = |viewer: &mut Viewer, key, modifiers, repeat| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events: vec![egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat,
+                        modifiers,
+                    }],
+                    ..Default::default()
+                },
+                |ui| viewer.keyboard(ui.ctx()),
+            );
+            output.textures_delta.clear();
+        };
+        let ctrl = egui::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+        let ctrl_shift = egui::Modifiers {
+            ctrl: true,
+            shift: true,
+            ..Default::default()
+        };
+        let original_zoom = viewer.zoom;
+        viewer.playing = false;
+        viewer.config.slideshow_seconds = 4.0;
+        viewer.slideshow_at = Instant::now() - Duration::from_secs(10);
+        press(&mut viewer, egui::Key::Plus, ctrl_shift, false);
+        assert_eq!(viewer.config.slideshow_seconds, 3.5);
+        assert_eq!(ctx.zoom_factor(), original_ctx_zoom);
+        assert!(!viewer.playing && viewer.zoom == original_zoom);
+        assert!(viewer.slideshow_at.elapsed() < Duration::from_secs(1));
+        assert_eq!(
+            viewer
+                .wrap_feedback
+                .as_ref()
+                .unwrap()
+                .interval_text
+                .as_deref(),
+            Some(format!("{} s na snímek", crate::number_format::one_decimal(3.5)).as_str())
+        );
+        press(&mut viewer, egui::Key::Minus, ctrl, true);
+        assert_eq!(viewer.config.slideshow_seconds, 4.0);
+        assert_eq!(ctx.zoom_factor(), original_ctx_zoom);
+        viewer.dialog = Dialog::Slideshow;
+        press(&mut viewer, egui::Key::Plus, ctrl, false);
+        assert_eq!(viewer.config.slideshow_seconds, 3.5);
+        assert_eq!(ctx.zoom_factor(), original_ctx_zoom);
+        viewer.dialog = Dialog::None;
+        viewer.config.slideshow_seconds = 4.0;
+        viewer.playing = true;
+        viewer.collection_active = true;
+        viewer.view = Some(crate::library::View {
+            playback_warning: None,
+            source_progress: vec![],
+            path: None,
+            next: vec![],
+            total: 2,
+            collection_total: None,
+            position: 0,
+            root: PathBuf::new(),
+            catalog: false,
+            mixed: true,
+            forward_end: false,
+            backward_end: false,
+        });
+        press(&mut viewer, egui::Key::Plus, ctrl, true);
+        assert_eq!(viewer.config.slideshow_seconds, 3.5);
+        assert!(viewer.playing && viewer.collection_active && viewer.view.as_ref().unwrap().mixed);
+        viewer.config.slideshow_seconds = 0.5;
+        press(&mut viewer, egui::Key::Plus, ctrl, false);
+        assert_eq!(viewer.config.slideshow_seconds, 0.5);
+        viewer.config.slideshow_seconds = 60.0;
+        press(&mut viewer, egui::Key::Minus, ctrl, false);
+        assert_eq!(viewer.config.slideshow_seconds, 60.0);
+        viewer.gallery.expanded = true;
+        press(&mut viewer, egui::Key::Plus, ctrl, false);
+        assert_eq!(viewer.config.slideshow_seconds, 60.0);
+        viewer.gallery.expanded = false;
+        viewer.dialog = Dialog::Settings;
+        press(&mut viewer, egui::Key::Plus, ctrl, false);
+        assert_eq!(viewer.config.slideshow_seconds, 60.0);
+        assert_eq!(ctx.zoom_factor(), original_ctx_zoom);
+        viewer.dialog = Dialog::PhotoInfo;
+        viewer.config.slideshow_seconds = 4.0;
+        press(&mut viewer, egui::Key::Plus, ctrl, false);
+        assert_eq!(viewer.config.slideshow_seconds, 3.5);
+        assert_eq!(ctx.zoom_factor(), original_ctx_zoom);
+        viewer.lock();
+        assert!(viewer.wrap_feedback.is_none());
+    }
+
+    #[test]
+    fn playback_interval_custom_binding_and_text_focus() {
+        use crate::shortcuts::{Action, Binding};
+        let (_temp, mut viewer, _, _) = quality_fixture();
+        viewer.config.shortcuts.insert(
+            Action::PlaybackFaster,
+            vec![Binding {
+                key: "K".into(),
+                ..Binding::default()
+            }],
+        );
+        viewer.dialog = Dialog::Slideshow;
+        let ctx = viewer.ctx.clone();
+        let key = |viewer: &mut Viewer, key| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events: vec![egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                    ..Default::default()
+                },
+                |ui| viewer.keyboard(ui.ctx()),
+            );
+            output.textures_delta.clear();
+        };
+        key(&mut viewer, egui::Key::K);
+        assert_eq!(viewer.config.slideshow_seconds, 3.5);
+        let id = egui::Id::unique("interval-test-text");
+        ctx.memory_mut(|memory| memory.request_focus(id));
+        let mut text = String::new();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: vec![
+                    egui::Event::Key {
+                        key: egui::Key::K,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                    egui::Event::Text("k".into()),
+                ],
+                ..Default::default()
+            },
+            |ui| {
+                ui.add(egui::TextEdit::singleline(&mut text).id(id));
+                viewer.keyboard(ui.ctx());
+            },
+        );
+        output.textures_delta.clear();
+        assert_eq!(text, "k");
+        assert_eq!(viewer.config.slideshow_seconds, 3.5);
+    }
+
     #[test]
     fn wrap_feedback_requires_a_real_multi_photo_boundary() {
         use super::boundary_wrap_target;
