@@ -1630,12 +1630,16 @@ impl Viewer {
         self.overlay = visible;
     }
 
+    fn effective_fit_between_panels(&self) -> bool {
+        self.overlay && self.fit_between_visible_panels
+    }
+
     fn cycle_image_scale(&mut self) {
         self.begin_scale_animation();
         self.keyboard_pan = None;
         self.finish_transition();
         if self.fit {
-            if self.fit_between_visible_panels {
+            if !self.overlay || self.fit_between_visible_panels {
                 self.fit = false;
             } else {
                 self.fit_between_visible_panels = true;
@@ -11175,6 +11179,7 @@ mod tests {
     #[test]
     fn scale_cycle_is_session_only_and_skips_custom_zoom_to_actual() {
         let (_temp, mut viewer, _, _) = quality_fixture();
+        viewer.overlay = true;
         viewer.fit = false;
         viewer.zoom = 1.0;
         let original_default = viewer.config.initial_scale_mode;
@@ -11191,8 +11196,43 @@ mod tests {
     }
 
     #[test]
+    fn hidden_controls_cycle_only_effective_canvas_and_actual_size() {
+        let (_temp, mut viewer, _, _) = quality_fixture();
+        viewer.overlay = false;
+        viewer.fit = true;
+        viewer.fit_between_visible_panels = true;
+        assert!(
+            !viewer.effective_fit_between_panels(),
+            "hidden controls present the canvas mode"
+        );
+        viewer.cycle_image_scale();
+        assert!(
+            !viewer.fit && viewer.zoom == 1.0,
+            "latent between mode must not produce a no-op"
+        );
+        viewer.cycle_image_scale();
+        assert!(viewer.fit && !viewer.fit_between_visible_panels);
+        viewer.cycle_image_scale();
+        assert!(!viewer.fit && viewer.zoom == 1.0);
+        viewer.fit = true;
+        viewer.fit_between_visible_panels = true;
+        viewer.set_pinned_controls(true);
+        assert!(
+            viewer.effective_fit_between_panels(),
+            "pinning restores latent preference"
+        );
+        viewer.set_pinned_controls(false);
+        assert!(!viewer.effective_fit_between_panels());
+        assert!(
+            viewer.fit_between_visible_panels,
+            "hiding alone preserves latent preference"
+        );
+    }
+
+    #[test]
     fn v_cycles_three_scale_modes_through_keyboard_input() {
         let (temp, mut viewer, _commands, _ready) = quality_fixture();
+        viewer.overlay = true;
         set_fixture_photo(&mut viewer, temp.path().join("photo.jpg"));
         viewer.fit = false;
         viewer.zoom = 1.0;

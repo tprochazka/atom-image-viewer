@@ -1855,7 +1855,7 @@ impl Viewer {
                                     if icon_button(
                                         ui,
                                         if self.fit {
-                                            if self.fit_between_visible_panels {
+                                            if self.effective_fit_between_panels() {
                                                 Icon::FitBetween
                                             } else {
                                                 Icon::Fit
@@ -1867,7 +1867,7 @@ impl Viewer {
                                         },
                                         if labels { "Zobrazení" } else { "" },
                                         if self.fit {
-                                            if self.fit_between_visible_panels {
+                                            if self.effective_fit_between_panels() {
                                                 "Zobrazení: mezi panely"
                                             } else {
                                                 "Zobrazení: celé plátno"
