@@ -124,7 +124,11 @@ fn destination_button(
         );
     }
     let center = egui::pos2(
-        response.rect.left() + number_width + 16.0,
+        if label.is_empty() {
+            response.rect.center().x
+        } else {
+            response.rect.left() + number_width + 16.0
+        },
         response.rect.center().y,
     );
     let stroke = egui::Stroke::new(
@@ -203,6 +207,13 @@ fn destination_button(
     } else {
         response
     }
+}
+
+pub(super) fn folder_picker_button(ui: &mut egui::Ui, enabled: bool) -> egui::Response {
+    let response = destination_button(ui, "", enabled, false, 40.0, DestinationIcon::Folder, false);
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, "Vybrat složku"));
+    response.on_hover_text("Vybrat složku")
 }
 
 fn move_tab(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Response {
@@ -1184,71 +1195,27 @@ impl Viewer {
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 ui.label("Cílová složka");
-                                let icon_only = ui.available_width() < 380.0;
-                                let button_width = if icon_only {
-                                    40.0
-                                } else {
-                                    destination_button_width(ui, "Vybrat…")
-                                };
-                                if ui.available_width()
-                                    >= button_width + 120.0 + ui.spacing().item_spacing.x
-                                {
-                                    ui.horizontal(|ui| {
-                                        let text_width = (ui.available_width()
-                                            - button_width
-                                            - ui.spacing().item_spacing.x)
+                                ui.horizontal(|ui| {
+                                    let text_width =
+                                        (ui.available_width() - 40.0 - ui.spacing().item_spacing.x)
                                             .max(1.0);
-                                        text_focused = ui
-                                            .add_sized(
-                                                [text_width, row_height],
-                                                egui::TextEdit::singleline(&mut self.move_target)
-                                                    .id(egui::Id::unique("move-target-input"))
-                                                    .hint_text("Cesta ke složce"),
-                                            )
-                                            .has_focus();
-                                        let button = destination_button(
-                                            ui,
-                                            if icon_only { "" } else { "Vybrat…" },
-                                            picker_available,
-                                            false,
-                                            button_width,
-                                            DestinationIcon::Folder,
-                                            false,
+                                    let response = ui.add_sized(
+                                        [text_width, row_height],
+                                        egui::TextEdit::singleline(&mut self.move_target)
+                                            .id(egui::Id::unique("move-target-input"))
+                                            .hint_text("Cesta ke složce"),
+                                    );
+                                    text_focused = response.has_focus();
+                                    let button = folder_picker_button(ui, picker_available);
+                                    #[cfg(test)]
+                                    ui.ctx().data_mut(|d| {
+                                        d.insert_temp(
+                                            egui::Id::unique("test-move-picker-row"),
+                                            (response.rect, button.rect),
                                         );
-                                        if icon_only {
-                                            button.widget_info(|| {
-                                                egui::WidgetInfo::labeled(
-                                                    egui::Role::Button,
-                                                    picker_available,
-                                                    "Vybrat složku",
-                                                )
-                                            });
-                                            pick = button.on_hover_text("Vybrat složku").clicked();
-                                        } else {
-                                            pick = button.clicked();
-                                        }
                                     });
-                                } else {
-                                    text_focused = ui
-                                        .add(
-                                            egui::TextEdit::singleline(&mut self.move_target)
-                                                .id(egui::Id::unique("move-target-input"))
-                                                .desired_width(f32::INFINITY)
-                                                .hint_text("Cesta ke složce"),
-                                        )
-                                        .has_focus();
-                                    let available = ui.available_width();
-                                    pick = destination_button(
-                                        ui,
-                                        "Vybrat…",
-                                        picker_available,
-                                        false,
-                                        button_width.min(available),
-                                        DestinationIcon::Folder,
-                                        false,
-                                    )
-                                    .clicked();
-                                }
+                                    pick = button.clicked();
+                                });
                                 if let Some(notice) = self
                                     .move_session
                                     .as_ref()

@@ -27,6 +27,19 @@ fn panel_focus_region(ctx: &egui::Context, region: usize) {
             .current = region;
     });
 }
+fn privacy_field_error(ui: &mut egui::Ui, response: &egui::Response, error: &Option<String>) {
+    if let Some(error) = error {
+        let color = ui.visuals().error_fg_color;
+        ui.painter().rect_stroke(
+            response.rect,
+            4.0,
+            egui::Stroke::new(1.5, color),
+            egui::StrokeKind::Inside,
+        );
+        ui.colored_label(color, error);
+    }
+}
+
 fn panel_focus_item(ui: &egui::Ui, response: &egui::Response, edits_arrows: bool) {
     if !response.enabled() || !response.sense.is_focusable() {
         return;
@@ -886,8 +899,7 @@ impl Viewer {
         if !open {
             self.dialog = Dialog::None;
             self.browse_clear();
-            self.pin.clear();
-            self.pin_confirm.clear();
+            self.reset_privacy_form();
             self.save();
         }
     }
@@ -1030,15 +1042,19 @@ impl Viewer {
                     let category_id = egui::Id::unique("settings-category");
                     let mut category = ctx.data(|d| d.get_temp::<usize>(category_id).unwrap_or(0));
                     let nav_width = 180.0_f32.min((body_rect.width() * 0.35).max(1.0));
-                    let body_width = (body_rect.width() - nav_width - 20.0).max(1.0);
+                    let gap = 24.0;
+                    let body_width = (body_rect.width() - nav_width - gap).max(1.0);
+                    let horizontal_spacing = body.spacing().item_spacing.x;
                     body.allocate_ui_with_layout(
                         body_rect.size(),
                         egui::Layout::left_to_right(egui::Align::Min),
                         |ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
                             ui.allocate_ui_with_layout(
                                 egui::vec2(nav_width, body_height),
                                 egui::Layout::top_down(egui::Align::Min),
                                 |ui| {
+                                    ui.spacing_mut().item_spacing.x = horizontal_spacing;
                                     ui.set_width(nav_width);
                                     let _navigation = egui::ScrollArea::vertical()
                                         .id_salt("settings-navigation")
@@ -1068,6 +1084,9 @@ impl Viewer {
                                                         .clicked()
                                                         {
                                                             if category != index {
+                                                                if category == 3 {
+                                                                    self.reset_privacy_form();
+                                                                }
                                                                 ctx.data_mut(|d| {
                                                                     d.remove::<ShortcutCapture>(
                                                                         shortcut_capture_id(),
@@ -1086,11 +1105,20 @@ impl Viewer {
                                     }
                                 },
                             );
-                            ui.separator();
+                            let divider_x = body_rect.left() + nav_width + (gap + 10.0 - 8.0) * 0.5;
+                            ui.painter().line_segment(
+                                [
+                                    egui::pos2(divider_x, body_rect.top()),
+                                    egui::pos2(divider_x, body_rect.bottom()),
+                                ],
+                                ui.visuals().widgets.noninteractive.bg_stroke,
+                            );
+                            ui.add_space(gap);
                             ui.allocate_ui_with_layout(
                                 egui::vec2(body_width, body_height),
                                 egui::Layout::top_down(egui::Align::Min),
                                 |ui| {
+                                    ui.spacing_mut().item_spacing.x = horizontal_spacing;
                                     ui.set_width(body_width);
                                     ui.set_max_width(body_width);
                                     let _contents = egui::ScrollArea::vertical()
@@ -1099,10 +1127,14 @@ impl Viewer {
                                         .auto_shrink([false, false])
                                         .show(ui, |ui| {
                                             panel_focus_region(ctx, 1);
-                                            let width = (ui.available_width() - 20.0).max(1.0);
-                                            ui.set_width(width);
-                                            ui.set_max_width(width);
-                                            self.settings_panel_body(ui, category);
+                                            egui::Frame::new()
+                                                .inner_margin(egui::Margin::symmetric(10, 0))
+                                                .show(ui, |ui| {
+                                                    let width = ui.available_width().max(1.0);
+                                                    ui.set_width(width);
+                                                    ui.set_max_width(width);
+                                                    self.settings_panel_body(ui, category);
+                                                });
                                         });
                                     #[cfg(test)]
                                     {
@@ -1172,8 +1204,7 @@ impl Viewer {
             } else {
                 self.dialog = Dialog::None;
             }
-            self.pin.clear();
-            self.pin_confirm.clear();
+            self.reset_privacy_form();
             ctx.data_mut(|d| d.remove::<ShortcutCapture>(shortcut_capture_id()));
             self.save();
         }
@@ -1217,10 +1248,15 @@ impl Viewer {
         ui.add_space((20.0 - ui.spacing().item_spacing.y).max(0.0));
     }
 
+    fn settings_card_heading(ui: &mut egui::Ui, text: &str) {
+        ui.heading(text);
+        ui.add_space(8.0);
+    }
+
     fn settings_panel_body(&mut self, ui: &mut egui::Ui, category: usize) {
         if category == 0 {
             Self::settings_card(ui, |ui| {
-                ui.heading("Barvy rozhraní");
+                Self::settings_card_heading(ui, "Barvy rozhraní");
                 ui.label("Režim vzhledu");
                 let mut changed = settings_segments(
                     ui,
@@ -1291,7 +1327,7 @@ impl Viewer {
                 }
             });
             Self::settings_card(ui, |ui| {
-                ui.heading("Text a měřítko");
+                Self::settings_card_heading(ui, "Text a měřítko");
                 let mut font = self.config.font_size as f64;
                 if settings_slider(ui, "Velikost písma", &mut font, 11.0..=24.0, "px", 0) {
                     self.config.font_size = font as f32;
@@ -1332,7 +1368,7 @@ impl Viewer {
         }
         if category == 5 {
             Self::settings_card(ui, |ui| {
-                ui.heading("Opakování prohlížení");
+                Self::settings_card_heading(ui, "Opakování prohlížení");
                 if settings_checkbox(
                     ui,
                     &mut self.config.folder_repeat,
@@ -1348,7 +1384,7 @@ impl Viewer {
                 );
             });
             Self::settings_card(ui, |ui| {
-                ui.heading("Fotografie a panely");
+                Self::settings_card_heading(ui, "Fotografie a panely");
                 ui.label("Výchozí zobrazení po spuštění");
                 let mut initial = self.config.initial_scale_mode();
                 if settings_segments(
@@ -1420,7 +1456,7 @@ impl Viewer {
                 }
             });
             Self::settings_card(ui, |ui| {
-                ui.heading("Náhledy");
+                Self::settings_card_heading(ui, "Náhledy");
                 if settings_checkbox(
                     ui,
                     &mut self.config.thumbnail_fill,
@@ -1438,7 +1474,7 @@ impl Viewer {
         }
         if category == 6 {
             Self::settings_card(ui, |ui| {
-                ui.heading("Grafické vykreslování");
+                Self::settings_card_heading(ui, "Grafické vykreslování");
                 let old_renderer = self.config.renderer;
                 ui.label("Grafické rozhraní");
                 let renderer = crate::menu_navigation::combo(
@@ -1469,7 +1505,7 @@ impl Viewer {
                 ui.label(format!("Aktivní vykreslování: {}", self.renderer_info));
             });
             Self::settings_card(ui, |ui| {
-                ui.heading("Náhledy v paměti");
+                Self::settings_card_heading(ui, "Náhledy v paměti");
                 let mut changed = settings_segments(
                     ui,
                     &mut self.config.thumbnail_cache_auto,
@@ -1515,7 +1551,7 @@ impl Viewer {
         }
         if category == 1 {
             Self::settings_card(ui, |ui| {
-                ui.heading("Animace");
+                Self::settings_card_heading(ui, "Animace");
                 let mut photo_settings_changed = settings_checkbox(
                     ui,
                     &mut self.config.animate_opening,
@@ -1579,7 +1615,7 @@ impl Viewer {
         }
         if category == 2 {
             Self::settings_card(ui, |ui| {
-                ui.heading("Výchozí aplikace ve Windows");
+                Self::settings_card_heading(ui, "Výchozí aplikace ve Windows");
                 ui.label("Zaregistrujte podporované formáty; výchozí aplikaci vyberete v nastavení Windows.");
                 let defaults = ui.button("Nastavit jako výchozí prohlížeč obrázků…");
                 panel_focus_item(ui, &defaults, false);
@@ -1594,7 +1630,7 @@ impl Viewer {
                 }
             });
             Self::settings_card(ui, |ui| {
-                ui.heading("Mazání fotografií");
+                Self::settings_card_heading(ui, "Mazání fotografií");
                 let delete_checkbox = settings_checkbox(
                     ui,
                     &mut self.config.delete_permanently,
@@ -1618,9 +1654,14 @@ impl Viewer {
         }
         if category == 3 {
             Self::settings_card(ui, |ui| {
-                ui.heading("Soukromý režim");
-                if self.config.privacy.pin_hash.is_none() {
-                    ui.label("Nejprve nastavte záložní PIN (alespoň 6 číslic).");
+                Self::settings_card_heading(ui, "Soukromý režim");
+                if self.config.privacy.pin_hash.is_none() || self.change_pin && self.unlocked {
+                    let changing = self.config.privacy.pin_hash.is_some();
+                    ui.label(if changing {
+                        "Zadejte nový PIN (alespoň 4 číslice)."
+                    } else {
+                        "Nejprve nastavte záložní PIN (alespoň 4 číslice)."
+                    });
                     ui.label("Nový PIN");
                     let pin = ui.add(
                         egui::TextEdit::singleline(&mut self.pin)
@@ -1629,6 +1670,11 @@ impl Viewer {
                             .hint_text("Nový PIN"),
                     );
                     panel_focus_item(ui, &pin, true);
+                    if pin.changed() {
+                        self.pin_error = None;
+                        self.pin_confirm_error = None;
+                    }
+                    privacy_field_error(ui, &pin, &self.pin_error);
                     ui.label("PIN znovu");
                     let confirmation = ui.add(
                         egui::TextEdit::singleline(&mut self.pin_confirm)
@@ -1637,26 +1683,51 @@ impl Viewer {
                             .hint_text("PIN znovu"),
                     );
                     panel_focus_item(ui, &confirmation, true);
-                    let set_pin = ui.button("Nastavit PIN");
-                    panel_focus_item(ui, &set_pin, false);
-                    if set_pin.clicked() {
-                        if self.pin == self.pin_confirm {
-                            match privacy::set_pin(&mut self.config.privacy, &self.pin) {
-                                Ok(()) => {
-                                    self.unlocked = true;
-                                    self.pin.clear();
-                                    self.pin_confirm.clear();
-                                    *self.policy.write().unwrap() =
-                                        privacy::snapshot(&self.config.privacy, true);
-                                    self.save();
-                                }
-                                Err(e) => self.status = e.to_string(),
-                            }
-                        } else {
-                            self.status = "PINy se neshodují".into();
-                        }
+                    if confirmation.changed() {
+                        self.pin_confirm_error = None;
                     }
+                    privacy_field_error(ui, &confirmation, &self.pin_confirm_error);
+                    ui.horizontal(|ui| {
+                        let submit = ui.button(if changing {
+                            "Uložit nový PIN"
+                        } else {
+                            "Nastavit PIN"
+                        });
+                        panel_focus_item(ui, &submit, false);
+                        #[cfg(test)]
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(egui::Id::unique("privacy-pin-submit-rect"), submit.rect)
+                        });
+                        if submit.clicked() {
+                            self.submit_privacy_pin();
+                        }
+                        if changing {
+                            let cancel = ui.button("Zrušit");
+                            panel_focus_item(ui, &cancel, false);
+                            #[cfg(test)]
+                            ui.ctx().data_mut(|d| {
+                                d.insert_temp(
+                                    egui::Id::unique("privacy-pin-cancel-rect"),
+                                    cancel.rect,
+                                )
+                            });
+                            if cancel.clicked() {
+                                self.change_pin = false;
+                                self.pin.clear();
+                                self.pin_confirm.clear();
+                                self.pin_error = None;
+                                self.pin_confirm_error = None;
+                            }
+                        }
+                    });
                 } else if self.unlocked {
+                    let change = ui.button("Změnit PIN…");
+                    panel_focus_item(ui, &change, false);
+                    if change.clicked() {
+                        self.change_pin = true;
+                        self.pin.clear();
+                        self.pin_confirm.clear();
+                    }
                     if settings_checkbox(
                         ui,
                         &mut self.config.privacy.use_windows_hello,
@@ -1666,44 +1737,6 @@ impl Viewer {
                     {
                         self.save();
                     }
-                    ui.label("Chráněné složky včetně všech podsložek:");
-                    let mut remove = None;
-                    for (i, p) in self.config.privacy.protected_folders.iter().enumerate() {
-                        ui.horizontal(|ui| {
-                            ui.label(display_path(p));
-                            let response = ui.small_button("Odebrat");
-                            panel_focus_item(ui, &response, false);
-                            if response.clicked() {
-                                remove = Some(i);
-                            }
-                        });
-                    }
-                    if let Some(i) = remove {
-                        self.config.privacy.protected_folders.remove(i);
-                        self.save();
-                    }
-                    ui.label("Úplná cesta ke složce");
-                    let private_path = ui.add(
-                        egui::TextEdit::singleline(&mut self.new_private)
-                            .desired_width(ui.available_width())
-                            .hint_text("Úplná cesta ke složce"),
-                    );
-                    panel_focus_item(ui, &private_path, true);
-                    let lane = crate::thumbnails::path_lane(Path::new(self.new_private.trim()));
-                    let pending = self.private_validation_lanes.contains(&lane);
-                    let add_private = ui.add_enabled(
-                        !pending && !self.new_private.trim().is_empty(),
-                        egui::Button::new("Přidat chráněnou složku"),
-                    );
-                    panel_focus_item(ui, &add_private, false);
-                    if add_private.clicked() {
-                        self.validate_private_directory();
-                    }
-                    if pending {
-                        ui.spinner();
-                        ui.label("Ověřování složky…");
-                    }
-                    self.sync_unlocked_privacy_policy();
                     let keys = shortcuts::bindings(&self.config.shortcuts, &Action::Lock)
                         .iter()
                         .map(Binding::display)
@@ -1720,6 +1753,83 @@ impl Viewer {
                         self.lock();
                     }
                 } else {
+                    ui.label("Soukromý režim je zamčený.");
+                }
+                ui.label("Ochrana platí uvnitř ATomImageViewer. Nešifruje soubory ani nenahrazuje oprávnění Windows.");
+            });
+            Self::settings_card(ui, |ui| {
+                Self::settings_card_heading(ui, "Chráněné složky");
+                if self.config.privacy.pin_hash.is_none() {
+                    ui.label("Pro přidání chráněných složek nejprve nastavte PIN.");
+                } else if self.unlocked {
+                    ui.label("Chráněné složky včetně všech podsložek:");
+                    let mut remove = None;
+                    for (i, p) in self.config.privacy.protected_folders.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.label(display_path(p));
+                            let response = ui.small_button("Odebrat");
+                            panel_focus_item(ui, &response, false);
+                            if response.clicked() {
+                                remove = Some(i);
+                            }
+                        });
+                    }
+                    if let Some(i) = remove {
+                        self.config.privacy.protected_folders.remove(i);
+                        self.save();
+                    }
+                    ui.add_space(8.0);
+                    ui.label("Úplná cesta ke složce");
+                    let private_path = ui
+                        .horizontal(|ui| {
+                            let width = (ui.available_width() - 40.0 - ui.spacing().item_spacing.x)
+                                .max(1.0);
+                            let height =
+                                (egui::TextStyle::Button.resolve(ui.style()).size + 10.0).max(32.0);
+                            let path = ui.add_sized(
+                                [width, height],
+                                egui::TextEdit::singleline(&mut self.new_private)
+                                    .hint_text("Úplná cesta ke složce"),
+                            );
+                            panel_focus_item(ui, &path, true);
+                            let browse = super::move_panel::folder_picker_button(
+                                ui,
+                                !self.private_picker_busy,
+                            );
+                            panel_focus_item(ui, &browse, false);
+                            #[cfg(test)]
+                            ui.ctx().data_mut(|d| {
+                                d.insert_temp(
+                                    egui::Id::unique("test-private-picker-row"),
+                                    (path.rect, browse.rect),
+                                )
+                            });
+                            if browse.clicked() {
+                                self.pick_private_folder();
+                            }
+                            path
+                        })
+                        .inner;
+                    if private_path.changed() {
+                        self.private_error = None;
+                    }
+                    privacy_field_error(ui, &private_path, &self.private_error);
+                    let lane = crate::thumbnails::path_lane(Path::new(self.new_private.trim()));
+                    let pending = self.private_validation_lanes.contains(&lane);
+                    let add_private = ui.add_enabled(
+                        !pending && !self.new_private.trim().is_empty(),
+                        egui::Button::new("Přidat chráněnou složku"),
+                    );
+                    panel_focus_item(ui, &add_private, false);
+                    if add_private.clicked() {
+                        self.validate_private_directory();
+                    }
+                    if pending {
+                        ui.spinner();
+                        ui.label("Ověřování složky…");
+                    }
+                    self.sync_unlocked_privacy_policy();
+                } else {
                     ui.label("Seznam chráněných složek je skrytý.");
                     let unlock = ui.button("Odemknout pro úpravy");
                     panel_focus_item(ui, &unlock, false);
@@ -1727,7 +1837,6 @@ impl Viewer {
                         self.dialog = Dialog::Unlock;
                     }
                 }
-                ui.label("Ochrana platí uvnitř ATomImageViewer. Nešifruje soubory ani nenahrazuje oprávnění Windows.");
             });
         }
     }
@@ -1749,7 +1858,7 @@ impl Viewer {
         let mut query = ui
             .ctx()
             .data(|d| d.get_temp::<String>(search_id).unwrap_or_default());
-        ui.heading("Klávesové zkratky");
+        Self::settings_card_heading(ui, "Klávesové zkratky");
         ui.horizontal(|ui| {
             let search_width = (ui.available_width() - 42.0).max(20.0);
             let search = ui.add_sized(
@@ -2667,6 +2776,84 @@ fn source_direction_button(ui: &mut egui::Ui, descending: bool) -> egui::Respons
 #[cfg(test)]
 mod panel_geometry_tests {
     use super::*;
+
+    fn assert_horizontal_button_gaps(rects: &[egui::Rect], minimum: f32) {
+        for pair in rects.windows(2) {
+            let gap = pair[1].left() - pair[0].right();
+            assert!(
+                gap >= minimum - 0.1,
+                "button gap {gap}, rectangles {pair:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn settings_privacy_action_buttons_keep_normal_spacing() {
+        for dpi in [1.0, 2.0] {
+            for font in [14.0, 24.0] {
+                let temp = tempfile::tempdir().unwrap();
+                let ctx = egui::Context::default();
+                ctx.set_pixels_per_point(dpi);
+                ctx.global_style_mut(|style| {
+                    style
+                        .text_styles
+                        .insert(egui::TextStyle::Body, egui::FontId::proportional(font));
+                });
+                let config = Settings::default();
+                let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, true)));
+                let media = media::Worker::start(policy.clone());
+                let mut app = Viewer::new_in_context(
+                    ctx.clone(),
+                    0,
+                    String::new(),
+                    None,
+                    false,
+                    config,
+                    policy,
+                    media,
+                    temp.path().join("settings.json"),
+                );
+                app.config.privacy.pin_hash = Some("fixture".into());
+                app.unlocked = true;
+                app.change_pin = true;
+                app.dialog = Dialog::Settings;
+                ctx.data_mut(|d| d.insert_temp(egui::Id::unique("settings-category"), 3usize));
+                let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 900.0));
+                for _ in 0..2 {
+                    let mut out = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(bounds),
+                            ..Default::default()
+                        },
+                        |ui| {
+                            app.side_panel(ui.ctx());
+                        },
+                    );
+                    out.textures_delta.clear();
+                }
+                let rects = ctx.data(|d| {
+                    [
+                        d.get_temp::<egui::Rect>(egui::Id::unique("privacy-pin-submit-rect"))
+                            .unwrap(),
+                        d.get_temp::<egui::Rect>(egui::Id::unique("privacy-pin-cancel-rect"))
+                            .unwrap(),
+                    ]
+                });
+                assert_horizontal_button_gaps(&rects, 8.0);
+                let (path, picker) = ctx.data(|d| {
+                    d.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::unique(
+                        "test-private-picker-row",
+                    ))
+                    .unwrap()
+                });
+                assert!(
+                    (path.center().y - picker.center().y).abs() <= 1.0,
+                    "path={path:?} picker={picker:?}"
+                );
+                assert_horizontal_button_gaps(&[path, picker], 8.0);
+            }
+        }
+    }
 
     #[test]
     fn photo_transition_controls_remain_enabled_when_ui_animations_are_off() {

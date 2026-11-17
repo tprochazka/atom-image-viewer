@@ -27,13 +27,15 @@ pub(crate) struct RevealSnapshot {
     pub _textures: Vec<egui::TextureHandle>,
 }
 const GRID_PADDING: f32 = 10.0;
+const GRID_HORIZONTAL_PADDING: f32 = 12.0;
 const GRID_HEADER_HEIGHT: f32 = 32.0;
 const MAX_VISIBLE_THUMBNAILS: usize = 512;
 const TEXTURE_BUDGET: usize = 96 * 1024 * 1024;
 const CACHE_ADAPTER_ID: &str = "thumbnail-cache-adapter";
 
 fn grid_columns(width: f32, scale: f32, scrollbar: f32) -> u64 {
-    (((((width - 2.0 * (GRID_PADDING + scrollbar)).max(0.0) + 10.0) / (155.0 * scale + 10.0))
+    (((((width - 2.0 * (GRID_HORIZONTAL_PADDING + scrollbar)).max(0.0) + 10.0)
+        / (155.0 * scale + 10.0))
         + 0.0001)
         .floor() as u64)
         .clamp(1, 128)
@@ -49,7 +51,7 @@ fn grid_geometry_with_columns(
     columns: u64,
     scrollbar: f32,
 ) -> (u64, egui::Vec2, egui::Vec2) {
-    let usable = (width - 2.0 * (GRID_PADDING + scrollbar)).max(0.0);
+    let usable = (width - 2.0 * (GRID_HORIZONTAL_PADDING + scrollbar)).max(0.0);
     // An unusually wide drawer may leave too little room even for the gaps.
     // Keep all columns inside the viewport rather than overflowing or reflowing.
     let gap = 10.0_f32.min(usable / (2 * columns - 1) as f32);
@@ -60,7 +62,7 @@ fn grid_geometry_with_columns(
 
 fn grid_cards_right(left: f32, width: f32, scale: f32, scrollbar: f32) -> f32 {
     let (columns, cell, step) = grid_geometry(width, scale, scrollbar);
-    left + GRID_PADDING + scrollbar + (columns - 1) as f32 * step.x + cell.x
+    left + GRID_HORIZONTAL_PADDING + scrollbar + (columns - 1) as f32 * step.x + cell.x
 }
 
 fn file_count(count: u64) -> String {
@@ -1844,10 +1846,8 @@ impl State {
         width: f32,
         register: bool,
     ) -> egui::Response {
-        let height = ui
-            .spacing()
-            .interact_size
-            .y
+        let height = (ui.text_style_height(&egui::TextStyle::Body) + 12.0)
+            .max(ui.spacing().interact_size.y)
             .max(GRID_HEADER_HEIGHT.max(32.0));
         let response = ui.add_sized(
             egui::vec2(width.max(40.0), height),
@@ -1950,6 +1950,7 @@ impl State {
                     .max_rect(rect)
                     .layout(egui::Layout::left_to_right(egui::Align::Center)),
                 |ui| {
+                    ui.set_min_height(row_height);
                     ui.set_clip_rect(ui.clip_rect().intersect(rect.expand(4.0)));
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                     match control {
@@ -1957,6 +1958,7 @@ impl State {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
+                                    ui.set_min_height(row_height);
                                     let response = ui.add(
                                         egui::Label::new(file_count(
                                             self.page.as_ref().map_or(0, |page| page.total),
@@ -2168,7 +2170,8 @@ impl State {
         folder: Option<&std::path::Path>,
     ) {
         self.header_navigation.begin();
-        let left = ui.max_rect().left() + GRID_PADDING + ui.spacing().scroll.allocated_width();
+        let left =
+            ui.max_rect().left() + GRID_HORIZONTAL_PADDING + ui.spacing().scroll.allocated_width();
         let width = (cards_right - left).max(1.0);
         let top = ui.cursor().top();
         let height =
@@ -2290,6 +2293,7 @@ impl State {
                     .max_rect(path_rect)
                     .layout(egui::Layout::left_to_right(egui::Align::Center)),
                 |ui| {
+                    ui.set_min_height(height);
                     ui.set_clip_rect(ui.clip_rect().intersect(path_rect));
                     ui.set_max_width(path_rect.width());
                     #[cfg(test)]
@@ -2303,6 +2307,10 @@ impl State {
                         .truncate()
                         .selectable(false),
                     );
+                    #[cfg(test)]
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(egui::Id::unique("gallery-path-label-test-rect"), label.rect)
+                    });
                     label.on_hover_text(path.clone());
                 },
             );
@@ -2316,6 +2324,7 @@ impl State {
                     .max_rect(search_rect)
                     .layout(egui::Layout::left_to_right(egui::Align::Center)),
                 |ui| {
+                    ui.set_min_height(height);
                     if compact_search {
                         let mut button = egui::Button::new("");
                         if !self.search_query.is_empty() {
@@ -2865,7 +2874,8 @@ impl State {
             rect.width() + self.grid_gutter
         };
         let count = grid_columns(reference_width, self.grid_scale, self.grid_gutter);
-        let usable = (reference_width - 2.0 * (GRID_PADDING + self.grid_gutter)).max(0.0);
+        let usable =
+            (reference_width - 2.0 * (GRID_HORIZONTAL_PADDING + self.grid_gutter)).max(0.0);
         // Keep thumbnail sizes within the former zoom range, apart from the
         // unavoidable single-column case in a very narrow viewport.
         let maximum = (((usable + 10.0) / (155.0 * 0.9 + 10.0)).floor() as u64)
@@ -2987,7 +2997,8 @@ impl State {
             self.grid_wheel_remainder -= steps as f32 * 0.18;
             if let Some(pointer) = ctx.input(|i| i.pointer.hover_pos()) {
                 let step = self.grid_step;
-                let col = ((pointer.x - rect.left() - GRID_PADDING - self.grid_gutter).max(0.0)
+                let col = ((pointer.x - rect.left() - GRID_HORIZONTAL_PADDING - self.grid_gutter)
+                    .max(0.0)
                     / step.x)
                     .floor() as u64;
                 let index = self.grid_index_at(
@@ -3223,7 +3234,8 @@ impl State {
         if page.total == 0 || self.columns == 0 {
             return;
         }
-        let col = ((point.x - rect.left() - GRID_PADDING - self.grid_gutter) / self.grid_step.x)
+        let col = ((point.x - rect.left() - GRID_HORIZONTAL_PADDING - self.grid_gutter)
+            / self.grid_step.x)
             .round()
             .max(0.0) as u64;
         self.selection = Some(self.grid_index_at(
@@ -3252,7 +3264,7 @@ impl State {
         let center = |index: u64| {
             egui::pos2(
                 rect.left()
-                    + GRID_PADDING
+                    + GRID_HORIZONTAL_PADDING
                     + self.grid_gutter
                     + self.grid_position(index).0 as f32 * self.grid_step.x
                     + (self.grid_step.x - 10.0).max(0.0) * 0.5,
@@ -3277,7 +3289,7 @@ impl State {
             return Some(item.index);
         }
         // A delayed page must not send keyboard navigation back to old data.
-        let column = ((point.x - rect.left() - GRID_PADDING - self.grid_gutter).max(0.0)
+        let column = ((point.x - rect.left() - GRID_HORIZONTAL_PADDING - self.grid_gutter).max(0.0)
             / self.grid_step.x.max(1.0))
         .floor() as u64;
         Some(self.grid_index_at(
@@ -4393,7 +4405,7 @@ impl State {
                     } else {
                         0.0
                     };
-                    let padding_x = padding + gutter + strip_center;
+                    let padding_x = if full { GRID_HORIZONTAL_PADDING } else { padding } + gutter + strip_center;
                     if full {
                         let header_height = ui.text_style_height(&egui::TextStyle::Body) + 14.0;
                         if self.grid_anchor.is_none()
@@ -4735,7 +4747,7 @@ impl State {
                                         let rect = egui::Rect::from_min_size(
                                             egui::pos2(all.left() + padding_x, y),
                                             egui::vec2(
-                                                (all.width() - padding_x - padding).max(0.0),
+                                                (all.width() - padding_x - GRID_HORIZONTAL_PADDING - gutter).max(0.0),
                                                 header_height,
                                             ),
                                         );
@@ -6891,8 +6903,9 @@ mod tests {
                 let width = physical_width / dpi;
                 let gutter = 15.0;
                 let (columns, cell, step) = grid_geometry(width, 1.0, gutter);
-                let left = GRID_PADDING + gutter;
+                let left = GRID_HORIZONTAL_PADDING + gutter;
                 let right = left + (columns - 1) as f32 * step.x + cell.x;
+                assert!((left - (12.0 + gutter)).abs() < 0.01);
                 assert!((left - (width - right)).abs() < 0.01);
                 assert!((cell.y / cell.x - 140.0 / 155.0).abs() < 0.0001);
                 let mut state = State {
@@ -6945,13 +6958,14 @@ mod tests {
         let viewport = state.grid_rect.unwrap();
         let pointer = viewport.min
             + egui::vec2(
-                state.grid_gutter + GRID_PADDING + state.grid_step.x * 1.2,
+                state.grid_gutter + GRID_HORIZONTAL_PADDING + state.grid_step.x * 1.2,
                 80.0,
             );
         let row = ((pointer.y - viewport.top() + state.grid_offset - GRID_PADDING).max(0.0)
             / state.grid_step.y)
             .floor() as u64;
-        let col = ((pointer.x - viewport.left() - GRID_PADDING - state.grid_gutter).max(0.0)
+        let col = ((pointer.x - viewport.left() - GRID_HORIZONTAL_PADDING - state.grid_gutter)
+            .max(0.0)
             / state.grid_step.x)
             .floor() as u64;
         let index = row * state.columns + col;
@@ -7430,6 +7444,52 @@ mod tests {
                 assert!(
                     path.width() >= measured_path,
                     "path should remain visible: {path:?}, measured {measured_path}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn header_widget_centers_match_the_content_row() {
+        for font_size in [14.0, 24.0] {
+            let ctx = egui::Context::default();
+            ctx.set_pixels_per_point(2.0);
+            ctx.global_style_mut(|style| {
+                style
+                    .text_styles
+                    .insert(egui::TextStyle::Body, egui::FontId::proportional(font_size));
+            });
+            let mut state = State {
+                context: Context::Folder,
+                ..Default::default()
+            };
+            let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 400.0));
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    ..Default::default()
+                },
+                |ui| {
+                    state.grid_header(ui, 1900.0, Some(std::path::Path::new(r"C:\Photos")));
+                },
+            );
+            output.textures_delta.clear();
+            let get = |name| {
+                ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::unique(name)).unwrap())
+            };
+            let header = get("gallery-header-test-rect");
+            for name in [
+                "gallery-path-label-test-rect",
+                "gallery-search-test-rect",
+                "gallery-checkbox-test-rect",
+                "gallery-names-test-rect",
+                "gallery-sort-response-rect",
+                "gallery-count-test-rect",
+            ] {
+                let rect = get(name);
+                assert!(
+                    (rect.center().y - header.center().y).abs() <= 1.0,
+                    "font={font_size}, {name}={rect:?}, row={header:?}"
                 );
             }
         }

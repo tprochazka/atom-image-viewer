@@ -39,6 +39,7 @@ Podrobná zadání a změny rozhodnutí jsou ve `specification.html`, návrhy v 
 - Stejné prvky mají stejné rozměry, padding a mezery. Obsah řádku vertikálně centrujte podle skutečných obdélníků textu a ovládání. Pravé i levé okraje karet, polí a oddělovačů zarovnejte. Pozadí nesmí zbytečně přesahovat obsah ani obsah přetékat přes pozadí.
 - Vysvětlení checkboxu odsaďte na začátek jeho textového popisku, ne na začátek checkboxu. Checkboxy mají všude jednotnou velikost, tmavší/odlišenou plochu a tlumený okraj; fajfka používá akcent tématu a nedotýká se okraje.
 - Příbuzné akce seskupujte; oddělené skupiny mají skutečnou mezeru kolem oddělovače. Akce neduplikujte v několika současně viditelných panelech.
+- Samostatná sousední tlačítka mají nejméně 8 logických bodů vodorovné mezery. Nulová mezera patří pouze dovnitř záměrně spojeného segmentového přepínače. Vnější rozdělení sloupců nesmí tuto nulovou mezeru zdědit do formulářů; skutečné response obdélníky ověřujte regresním UI testem při běžném i větším písmu a DPI.
 - Vícesegmentové přepínače vypadají jako jeden celek s více stavy, nikoli několik nesouvisejících tlačítek. Taby mají zaoblené horní rohy, rovnou spodní hranu a akcentní podtržení/linku navazující na šířku panelu.
 
 ### Dialogy a dílčí panely
@@ -52,6 +53,8 @@ Podrobná zadání a změny rozhodnutí jsou ve `specification.html`, návrhy v 
 - Vstupy mají stabilní šířku, vertikálně centrovaný text, viditelný focus a správný kurzor; nad ikonou vymazání je ukazatel, ne textový kurzor. Nabídnutý název se zaměří a Enter potvrdí. Dlouhé cesty zkracujte uprostřed podle skutečně naměřené šířky a zpřístupněte celé v tooltipu. Nikdy uživateli nezobrazujte technické prefixy `\\?\`/`\\?\UNC\`.
 
 - Výjimka pro kompaktní kontextovou nápovědu ořezu: křížek je vlevo nahoře bez samostatného řádku. Šířku určuje nejdelší aktuální obsah, nikoli pevný rozměr. První řádek ponechá prostor křížku, další využijí celou šířku; texty i klávesové bubliny zůstávají zarovnané doprava.
+
+- Validace formulářů patří přímo k odpovídajícímu poli nebo skupině polí: čitelný konkrétní text chyby a červený obrys neplatného vstupu. Globální stavový řádek není jediným místem chyby formuláře. Při úpravě hodnoty zastaralou chybu zrušte; změny existujících údajů se provedou až výslovným platným potvrzením.
 
 ### Myš, klávesnice a nabídky
 

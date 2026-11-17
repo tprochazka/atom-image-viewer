@@ -462,6 +462,7 @@ enum CropCompletion {
 enum Event {
     DroppedPaths(u64, u64, u64, u64, u64, Option<(PathBuf, bool)>),
     PrivateFolderValidated(u64, u64, usize, String, Result<PathBuf, String>),
+    PrivateFolderPicked(u64, u64, Result<Option<PathBuf>, String>),
     CropHints(u64, crate::crop_edges::Hints),
     CropFinished(u64, Result<CropCompletion, String>),
     OpenWithListed(PathBuf, Result<Vec<crate::open_with::Handler>, String>),
@@ -928,6 +929,12 @@ struct Viewer {
     grid_crop_pending: Option<(PathBuf, u64, crate::crop::SourceIdentity)>,
     pin: String,
     pin_confirm: String,
+    change_pin: bool,
+    pin_error: Option<String>,
+    pin_confirm_error: Option<String>,
+    private_error: Option<String>,
+    private_picker_generation: u64,
+    private_picker_busy: bool,
     new_private: String,
     private_validation_lanes: std::collections::HashSet<usize>,
     browse_generation: u64,
@@ -1206,6 +1213,12 @@ impl Viewer {
             grid_crop_pending: None,
             pin: String::new(),
             pin_confirm: String::new(),
+            change_pin: false,
+            pin_error: None,
+            pin_confirm_error: None,
+            private_error: None,
+            private_picker_generation: 0,
+            private_picker_busy: false,
             new_private: String::new(),
             private_validation_lanes: std::collections::HashSet::new(),
             browse_generation: 0,
@@ -1281,6 +1294,90 @@ impl Viewer {
             .is_ok_and(|p| !p.unlocked || p.folders != self.config.privacy.protected_folders);
         if changed {
             *self.policy.write().unwrap() = privacy::snapshot(&self.config.privacy, true);
+        }
+    }
+    fn reset_privacy_form(&mut self) {
+        self.pin.clear();
+        self.pin_confirm.clear();
+        self.change_pin = false;
+        self.pin_error = None;
+        self.pin_confirm_error = None;
+        self.private_error = None;
+        self.new_private.clear();
+        self.private_picker_generation = self.private_picker_generation.wrapping_add(1);
+        self.private_picker_busy = false;
+    }
+    fn submit_privacy_pin(&mut self) {
+        if self.config.privacy.pin_hash.is_some() && !self.unlocked {
+            return;
+        }
+        self.pin_error = None;
+        self.pin_confirm_error = None;
+        if !(4..=128).contains(&self.pin.len()) || !self.pin.bytes().all(|b| b.is_ascii_digit()) {
+            self.pin_error = Some("PIN musí obsahovat 4 až 128 číslic.".into());
+            return;
+        }
+        if self.pin != self.pin_confirm {
+            self.pin_confirm_error = Some("PINy se neshodují.".into());
+            return;
+        }
+        match privacy::set_pin(&mut self.config.privacy, &self.pin) {
+            Ok(()) => {
+                self.unlocked = true;
+                self.pin.clear();
+                self.pin_confirm.clear();
+                self.change_pin = false;
+                *self.policy.write().unwrap() = privacy::snapshot(&self.config.privacy, true);
+                self.save();
+            }
+            Err(error) => self.pin_error = Some(error.to_string()),
+        }
+    }
+    fn pick_private_folder(&mut self) {
+        if self.private_picker_busy || !self.unlocked {
+            return;
+        }
+        self.private_picker_generation = self.private_picker_generation.wrapping_add(1);
+        let token = self.private_picker_generation;
+        let epoch = self.policy.read().map_or(0, |p| p.epoch);
+        let (send, ctx, hwnd) = (self.send.clone(), self.ctx.clone(), self.hwnd);
+        self.private_picker_busy = true;
+        std::thread::spawn(move || {
+            let result = crate::native_dialog::pick_folder(hwnd, None).map_err(|e| e.to_string());
+            let _ = send.send(Event::PrivateFolderPicked(token, epoch, result));
+            ctx.request_repaint();
+        });
+    }
+    fn apply_private_folder_picker(
+        &mut self,
+        token: u64,
+        epoch: u64,
+        result: Result<Option<PathBuf>, String>,
+    ) {
+        if token != self.private_picker_generation {
+            return;
+        }
+        self.private_picker_busy = false;
+        if !self.unlocked
+            || self.dialog != Dialog::Settings
+            || self
+                .ctx
+                .data(|d| d.get_temp::<usize>(egui::Id::unique("settings-category")))
+                != Some(3)
+            || !self
+                .policy
+                .read()
+                .is_ok_and(|p| p.unlocked && p.epoch == epoch)
+        {
+            return;
+        }
+        match result {
+            Ok(Some(path)) => {
+                self.new_private = display_path(&path);
+                self.private_error = None;
+            }
+            Ok(None) => {}
+            Err(error) => self.private_error = Some(error),
         }
     }
     pub(super) fn validate_private_directory(&mut self) {
@@ -3898,6 +3995,7 @@ impl Viewer {
         self.gallery_current = None;
         self.playback_request = None;
         self.unlocked = false;
+        self.reset_privacy_form();
         self.media_authorizations.clear();
         self.collection_active = false;
         *self.policy.write().unwrap() = privacy::snapshot(&self.config.privacy, false);
@@ -4386,6 +4484,9 @@ impl Viewer {
                     Settings::remember(&mut self.config.move_folders, folder);
                     self.save();
                 }
+                Event::PrivateFolderPicked(token, epoch, result) => {
+                    self.apply_private_folder_picker(token, epoch, result)
+                }
                 Event::PrivateFolderValidated(token, epoch, lane, input, result) => {
                     self.private_validation_lanes.remove(&lane);
                     if token == self.operation_generation
@@ -4406,7 +4507,10 @@ impl Viewer {
                                     self.new_private.clear();
                                 }
                             }
-                            Err(error) => self.status = error,
+                            Err(error) if self.new_private == input => {
+                                self.private_error = Some(error)
+                            }
+                            Err(_) => {}
                         }
                     }
                 }
@@ -5812,6 +5916,9 @@ impl Viewer {
                     | Dialog::Move
                     | Dialog::About
             ) {
+                if self.dialog == Dialog::Settings {
+                    self.reset_privacy_form();
+                }
                 self.dialog = Dialog::None;
                 self.move_session = None;
             } else if self.crop_session.is_some() {
@@ -12900,6 +13007,100 @@ mod tests {
             false
         ));
     }
+    #[test]
+    fn privacy_pin_change_and_cancel_preserve_existing_configuration() {
+        let (_temp, mut app, _, _) = quality_fixture();
+        privacy::set_pin(&mut app.config.privacy, "123456").unwrap();
+        app.config
+            .privacy
+            .protected_folders
+            .push(PathBuf::from("protected"));
+        app.unlocked = true;
+        let old_hash = app.config.privacy.pin_hash.clone();
+        app.change_pin = true;
+        app.pin = "123".into();
+        app.pin_confirm = "123".into();
+        app.submit_privacy_pin();
+        assert!(app.pin_error.is_some());
+        assert_eq!(app.config.privacy.pin_hash, old_hash);
+        app.pin = "1234".into();
+        app.pin_confirm = "1235".into();
+        app.submit_privacy_pin();
+        assert!(app.pin_confirm_error.is_some());
+        assert!(privacy::verify_pin(&app.config.privacy, "123456"));
+        app.reset_privacy_form();
+        assert_eq!(app.config.privacy.pin_hash, old_hash);
+        assert_eq!(
+            app.config.privacy.protected_folders,
+            vec![PathBuf::from("protected")]
+        );
+        app.change_pin = true;
+        app.pin = "1234".into();
+        app.pin_confirm = "1234".into();
+        app.submit_privacy_pin();
+        assert!(privacy::verify_pin(&app.config.privacy, "1234"));
+        assert!(!privacy::verify_pin(&app.config.privacy, "123456"));
+        assert_eq!(
+            app.config.privacy.protected_folders,
+            vec![PathBuf::from("protected")]
+        );
+    }
+    #[test]
+    fn private_picker_result_requires_active_unlocked_form_and_current_generation() {
+        let (_temp, mut app, _, _) = quality_fixture();
+        app.unlocked = true;
+        app.sync_unlocked_privacy_policy();
+        app.dialog = Dialog::Settings;
+        app.ctx
+            .data_mut(|d| d.insert_temp(egui::Id::unique("settings-category"), 3usize));
+        let epoch = app.policy.read().unwrap().epoch;
+        app.private_picker_generation = 2;
+        app.private_picker_busy = true;
+        assert!(
+            app.send
+                .send(Event::PrivateFolderPicked(
+                    2,
+                    epoch,
+                    Ok(Some(PathBuf::from("chosen")))
+                ))
+                .is_ok()
+        );
+        app.drain();
+        assert_eq!(app.new_private, "chosen");
+        assert!(
+            app.send
+                .send(Event::PrivateFolderPicked(2, epoch, Ok(None)))
+                .is_ok()
+        );
+        app.drain();
+        assert_eq!(app.new_private, "chosen");
+        app.reset_privacy_form();
+        assert!(
+            app.send
+                .send(Event::PrivateFolderPicked(
+                    2,
+                    epoch,
+                    Ok(Some(PathBuf::from("stale")))
+                ))
+                .is_ok()
+        );
+        app.drain();
+        assert!(app.new_private.is_empty());
+        let current = app.private_picker_generation;
+        app.lock();
+        assert!(
+            app.send
+                .send(Event::PrivateFolderPicked(
+                    current,
+                    epoch,
+                    Ok(Some(PathBuf::from("locked")))
+                ))
+                .is_ok()
+        );
+        app.drain();
+        assert!(app.new_private.is_empty());
+    }
+
     #[test]
     fn private_directory_validation_is_background_and_stale_result_is_ignored() {
         let (_temp, mut app, _, _) = quality_fixture();

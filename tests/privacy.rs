@@ -6,7 +6,7 @@ use atom_image_viewer::privacy::{
 fn pin_is_salted_and_verified_without_plaintext() {
     let mut a = PrivacyConfig::default();
     let mut b = PrivacyConfig::default();
-    assert!(set_pin(&mut a, "12345").is_err());
+    assert!(set_pin(&mut a, "123").is_err());
     assert!(set_pin(&mut a, "123abc").is_err());
     set_pin(&mut a, "123456").unwrap();
     set_pin(&mut b, "123456").unwrap();

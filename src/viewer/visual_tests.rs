@@ -2481,9 +2481,20 @@ fn render_responsive_gallery_header_offscreen() {
 
     for (name, width, height, zoom, font, dark, sidebar, overflow) in [
         ("wide-inline", 1920, 800, 1.0, 14.0, false, false, false),
+        ("wide-inline-dark", 1920, 800, 1.0, 14.0, true, false, false),
         ("wide-sidebar", 1280, 800, 1.0, 18.0, true, true, true),
         ("compact-overflow", 800, 800, 1.25, 18.0, false, false, true),
         ("dpi-200-font-24", 3840, 2160, 2.0, 24.0, true, true, true),
+        (
+            "dpi-200-font-24-light",
+            3840,
+            2160,
+            2.0,
+            24.0,
+            false,
+            true,
+            true,
+        ),
     ] {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("Ukázkové složky");
@@ -3498,19 +3509,31 @@ fn render_settings_ux_audit_offscreen() {
         ("complete-dark", 1000, 4400, 1.0, true),
         ("complete-light", 1000, 4400, 1.0, false),
         ("complete-options", 1000, 4400, 1.0, true),
+        ("complete-privacy-setup-error", 1000, 4400, 1.0, true),
+        ("complete-privacy-change-error", 1000, 4400, 1.0, true),
         ("privacy-locked", 1000, 1000, 1.0, true),
         ("desktop", 1280, 800, 1.0, true),
         ("narrow", 680, 800, 1.0, true),
+        ("large-light", 1000, 800, 1.0, false),
         ("zoom", 1280, 1000, 1.5, false),
     ] {
         for category in 0..count {
-            if variant == "privacy-locked" && category != 3 {
+            if std::env::var("ATOMIMAGEVIEWER_SETTINGS_AUDIT_CATEGORY")
+                .ok()
+                .and_then(|value| value.parse::<usize>().ok())
+                .is_some_and(|selected| category != selected)
+            {
+                continue;
+            }
+            if (variant == "privacy-locked" || variant.starts_with("complete-privacy-"))
+                && category != 3
+            {
                 continue;
             }
             let ctx = egui::Context::default();
             let temp = tempfile::tempdir().unwrap();
             let mut settings = Settings {
-                font_size: 14.0,
+                font_size: if variant == "large-light" { 24.0 } else { 14.0 },
                 glass_panels: false,
                 theme_mode: if dark {
                     crate::settings::ThemeMode::Dark
@@ -3525,10 +3548,14 @@ fn render_settings_ux_audit_offscreen() {
                 settings.thumbnail_cache_auto = false;
                 settings.auto_reveal_panels = false;
                 settings.privacy.pin_hash = Some("synthetic-fixture-not-a-real-hash".into());
-                settings.privacy.protected_folders =
-                    vec![PathBuf::from("C:/Demo/Chráněné fotografie")];
-            } else if variant == "privacy-locked" {
+            } else if matches!(variant, "privacy-locked" | "complete-privacy-change-error") {
                 settings.privacy.pin_hash = Some("synthetic-fixture-not-a-real-hash".into());
+            }
+            if matches!(variant, "complete-options" | "privacy-locked") {
+                settings.privacy.protected_folders = vec![
+                    PathBuf::from("C:/Demo/Chráněné fotografie"),
+                    PathBuf::from("C:/Demo/Rodinné album"),
+                ];
             }
             let policy = Arc::new(RwLock::new(privacy::snapshot(
                 &settings.privacy,
@@ -3549,7 +3576,16 @@ fn render_settings_ux_audit_offscreen() {
             crate::theme::ThemeState::default().update(&ctx, &app.config, true);
             ctx.set_zoom_factor(zoom);
             app.dialog = Dialog::Settings;
-            app.unlocked = variant == "complete-options";
+            app.unlocked = matches!(
+                variant,
+                "complete-options" | "complete-privacy-change-error"
+            );
+            if variant == "complete-privacy-setup-error" {
+                app.pin_error = Some("PIN musí obsahovat 4 až 128 číslic.".into());
+            } else if variant == "complete-privacy-change-error" {
+                app.change_pin = true;
+                app.pin_confirm_error = Some("PINy se neshodují.".into());
+            }
             ctx.data_mut(|d| d.insert_temp(egui::Id::unique("settings-category"), category));
             let name = format!("{variant}-{category}.png");
             render_visual_frame(

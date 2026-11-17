@@ -36,8 +36,8 @@ pub fn snapshot(config: &PrivacyConfig, unlocked: bool) -> PrivacySnapshot {
 
 pub fn set_pin(config: &mut PrivacyConfig, pin: &str) -> anyhow::Result<()> {
     anyhow::ensure!(
-        (6..=128).contains(&pin.len()) && pin.bytes().all(|b| b.is_ascii_digit()),
-        "PIN musí obsahovat 6 až 128 číslic"
+        (4..=128).contains(&pin.len()) && pin.bytes().all(|b| b.is_ascii_digit()),
+        "PIN musí obsahovat 4 až 128 číslic"
     );
     let hash = Argon2::default()
         .hash_password(pin.as_bytes())
@@ -263,4 +263,22 @@ pub(crate) fn commit_guard<'a>(
         "Nastavení soukromí se změnilo"
     );
     Ok(guard)
+}
+
+#[cfg(test)]
+mod pin_tests {
+    use super::*;
+
+    #[test]
+    fn four_digit_pins_and_existing_six_digit_pins_are_verified() {
+        let mut config = PrivacyConfig::default();
+        assert!(set_pin(&mut config, "123").is_err());
+        assert!(set_pin(&mut config, "12a4").is_err());
+        set_pin(&mut config, "1234").unwrap();
+        assert!(verify_pin(&config, "1234"));
+        assert!(!verify_pin(&config, "1235"));
+        set_pin(&mut config, "123456").unwrap();
+        assert!(verify_pin(&config, "123456"));
+        assert!(!verify_pin(&config, "1234"));
+    }
 }
