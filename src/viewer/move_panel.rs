@@ -618,6 +618,8 @@ impl Viewer {
                                         ui.clip_rect(),
                                     )
                                 });
+                                let tabs_left = ui.cursor().left();
+                                let tabs_width = ui.available_width();
                                 let tabs = ui.horizontal(|ui| {
                                     if move_tab(ui, !favorites, "Nedávné").clicked()
                                         && let Some(session) = &mut self.move_session
@@ -637,8 +639,16 @@ impl Viewer {
                                         tabs.response.rect,
                                     )
                                 });
-                                #[cfg(not(test))]
-                                let _ = tabs;
+                                ui.painter().line_segment(
+                                    [
+                                        egui::pos2(tabs_left, tabs.response.rect.bottom()),
+                                        egui::pos2(
+                                            tabs_left + tabs_width,
+                                            tabs.response.rect.bottom(),
+                                        ),
+                                    ],
+                                    egui::Stroke::new(2.0, crate::theme::accent(ui.ctx())),
+                                );
                                 let favorites = self
                                     .move_session
                                     .as_ref()
@@ -674,11 +684,21 @@ impl Viewer {
                                         for (index, path) in visible_candidates.iter().enumerate() {
                                             ui.horizontal(|ui| {
                                                 let text = display_path(path);
-                                                let label = if index < 9 {
-                                                    format!("{}  {}", index + 1, text)
+                                                let number = if index < 9 {
+                                                    (index + 1).to_string()
                                                 } else {
-                                                    text.clone()
+                                                    String::new()
                                                 };
+                                                ui.add_sized(
+                                                    [24.0, row_height],
+                                                    egui::Label::new(
+                                                        egui::RichText::new(number).font(
+                                                            egui::TextStyle::Button
+                                                                .resolve(ui.style()),
+                                                        ),
+                                                    )
+                                                    .selectable(false),
+                                                );
                                                 let row_width = (ui.available_width()
                                                     - if favorites {
                                                         0.0
@@ -687,7 +707,7 @@ impl Viewer {
                                                     })
                                                 .max(1.0);
                                                 let destination = destination_button(
-                                                    ui, &label, true, false, row_width, false, true,
+                                                    ui, &text, true, false, row_width, false, true,
                                                 );
                                                 let destination = if index < 9 {
                                                     destination.on_hover_text(format!(
