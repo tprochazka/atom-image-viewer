@@ -1,24 +1,20 @@
-﻿param([switch]$Build, [string]$RuntimePath)
+param([switch]$Build)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $identity = Get-Content -LiteralPath (Join-Path $projectRoot 'app-identity.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 Push-Location $projectRoot
 try {
-    if ($Build) {
-        cargo build --release --locked --bin $identity.cargo_binary -j 1
-        if ($LASTEXITCODE -ne 0) { throw 'Release build failed' }
-    }
-    if (-not $RuntimePath) {
-        $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-        $vsRoot = & $vswhere -latest -property installationPath
-        $RuntimePath = Get-ChildItem -Path (Join-Path $vsRoot 'VC\Redist\MSVC\*\x64\Microsoft.VC143.CRT\vcruntime140.dll') |
-            Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
-    }
-    if (-not $RuntimePath -or -not (Test-Path -LiteralPath $RuntimePath)) { throw 'Pass -RuntimePath with the MSVC redistributable vcruntime140.dll path' }
+    & (Join-Path $PSScriptRoot 'Test.ps1')
+    if ($Build) { & (Join-Path $PSScriptRoot 'build-release-binary.ps1') }
+    $candidate = Join-Path $projectRoot (Join-Path 'target\release' $identity.executable_name)
+    & python (Join-Path $PSScriptRoot 'verify_static_crt.py') $candidate
+    if ($LASTEXITCODE -ne 0) { throw 'Release executable failed static CRT import validation.' }
     $packageDir = Join-Path $projectRoot 'dist\ATomImageViewer'
     New-Item -ItemType Directory -Path $packageDir -Force | Out-Null
-    Copy-Item -LiteralPath (Join-Path 'target\release' $identity.executable_name) -Destination (Join-Path $packageDir $identity.executable_name)
-    Copy-Item -LiteralPath $RuntimePath -Destination (Join-Path $packageDir 'vcruntime140.dll')
+    # Remove only this obsolete package-owned file, not installed dependencies.
+    $obsoleteRuntime = Join-Path $packageDir 'vcruntime140.dll'
+    if (Test-Path -LiteralPath $obsoleteRuntime -PathType Leaf) { Remove-Item -LiteralPath $obsoleteRuntime }
+    Copy-Item -LiteralPath $candidate -Destination (Join-Path $packageDir $identity.executable_name)
     Copy-Item -LiteralPath (Join-Path $projectRoot 'LICENSE'), (Join-Path $projectRoot 'THIRD_PARTY_NOTICES.md') -Destination $packageDir
     & git -C $projectRoot archive --format=zip ('--output=' + (Join-Path $packageDir 'SOURCE.zip')) HEAD
     if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
@@ -26,7 +22,6 @@ try {
 ATomImageViewer 0.1.0 · ATomSoft — Windows x64
 
 Spusťte ATomImageViewer.exe, otevřete fotografii nebo ji přetáhněte do okna.
-Ponechte vcruntime140.dll ve stejné složce (Microsoft Visual C++ runtime).
 
 Ctrl+O: obrázek; Ctrl+Shift+O: složka; šipky: předchozí / další.
 0: Fit; 1 (také numerická): 1:1; + / - nebo kolečko: zoom; tažení: posun.
@@ -60,11 +55,12 @@ Výchozí renderer je OpenGL; v Nastavení lze pro další start zvolit DirectX 
 Licence aplikace: GPL-3.0-or-later (LICENSE). Původ kódu: THIRD_PARTY_NOTICES.md.
 Verzované zdroje a sestavovací skripty této aplikace: SOURCE.zip.
 '@ | Set-Content -LiteralPath (Join-Path $packageDir 'START.txt') -Encoding utf8
-    $hashes = $identity.executable_name,'vcruntime140.dll','START.txt','LICENSE','THIRD_PARTY_NOTICES.md','SOURCE.zip' | ForEach-Object {
+    $hashes = $identity.executable_name,'START.txt','LICENSE','THIRD_PARTY_NOTICES.md','SOURCE.zip' | ForEach-Object {
         $digest = Get-FileHash -LiteralPath (Join-Path $packageDir $_) -Algorithm SHA256
         "$($digest.Hash.ToLowerInvariant())  $_"
     }
     $hashes | Set-Content -LiteralPath (Join-Path $packageDir 'SHA256SUMS.txt') -Encoding ascii
-    Compress-Archive -LiteralPath $packageDir -DestinationPath (Join-Path $projectRoot 'dist\ATomImageViewer-win-x64.zip') -Force
+    $archiveFiles = @($identity.executable_name, 'START.txt', 'SHA256SUMS.txt', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'SOURCE.zip') | ForEach-Object { Join-Path $packageDir $_ }
+    Compress-Archive -LiteralPath $archiveFiles -DestinationPath (Join-Path $projectRoot 'dist\ATomImageViewer-win-x64.zip') -Force
     Get-Item -LiteralPath (Join-Path $projectRoot 'dist\ATomImageViewer-win-x64.zip') | Select-Object Name,Length
 } finally { Pop-Location }

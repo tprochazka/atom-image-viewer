@@ -28,6 +28,10 @@ pub mod gpu_options;
 #[cfg(feature = "gui")]
 pub mod icons;
 pub mod identity;
+#[cfg(feature = "gui")]
+mod install_ui;
+#[cfg(feature = "gui")]
+pub mod installation;
 #[cfg(all(feature = "gui", windows))]
 mod jpeg_native;
 #[cfg(feature = "gui")]

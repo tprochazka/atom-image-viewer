@@ -86,6 +86,8 @@ fn deserialize_font_size<'de, D: serde::Deserializer<'de>>(
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(default)]
 pub struct Settings {
+    #[serde(default = "legacy_association_prompt_seen")]
+    pub association_prompt_seen: bool,
     pub renderer: RendererPreference,
     pub fullscreen: bool,
     pub ui_zoom: f32,
@@ -130,9 +132,14 @@ pub struct Settings {
     pub delete_permanently: bool,
     pub privacy: crate::privacy::PrivacyConfig,
 }
+fn legacy_association_prompt_seen() -> bool {
+    true
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            association_prompt_seen: false,
             renderer: RendererPreference::Auto,
             fullscreen: true,
             ui_zoom: 1.0,
@@ -189,14 +196,21 @@ impl Settings {
         if let Some(root) = config_override() {
             return root.join("settings.json");
         }
-        let (legacy, current) = default_dirs();
-        settings_path(&legacy, &current)
+        static PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        PATH.get_or_init(|| {
+            if let Some(portable) = portable_config_dir() {
+                return portable.join("settings.json");
+            }
+            let (legacy, current) = default_dirs();
+            settings_path(&legacy, &current)
+        })
+        .clone()
     }
     pub fn load() -> Self {
         Self::load_with_warning().0
     }
     pub fn load_with_warning() -> (Self, bool) {
-        if config_override().is_none() {
+        if config_override().is_none() && portable_config_dir().is_none() {
             let (legacy, current) = default_dirs();
             // If migration fails, path() continues to use the legacy settings until
             // a new settings file exists. Never discard the original files.
@@ -441,13 +455,22 @@ pub fn same_folder(a: &Path, b: &Path) -> bool {
     }
 }
 
-fn config_override() -> Option<PathBuf> {
+pub(crate) fn config_override() -> Option<PathBuf> {
     std::env::var_os("ATOMIMAGEVIEWER_CONFIG_DIR")
         .or_else(|| std::env::var_os("LUMENVIEW_CONFIG_DIR"))
         .map(PathBuf::from)
 }
 
-fn default_dirs() -> (PathBuf, PathBuf) {
+pub(crate) fn portable_config_dir() -> Option<PathBuf> {
+    portable_config_for_exe(&std::env::current_exe().ok()?)
+}
+
+fn portable_config_for_exe(exe: &Path) -> Option<PathBuf> {
+    let dir = exe.parent()?.join("config");
+    dir.is_dir().then_some(dir)
+}
+
+pub(crate) fn default_dirs() -> (PathBuf, PathBuf) {
     let legacy = directories::ProjectDirs::from("", "LumenView", "LumenView")
         .map(|d| d.config_dir().to_path_buf())
         .unwrap_or_else(|| std::env::temp_dir().join("lumenview"));
@@ -927,6 +950,32 @@ mod tests {
     fn drive_root_is_not_drive_relative() {
         assert!(!same_folder(Path::new(r"C:\"), Path::new("C:")));
         assert!(same_folder(Path::new(r"C:\"), Path::new(r"c:\")));
+    }
+
+    #[test]
+    fn portable_config_requires_existing_directory_and_never_creates_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let exe = temp.path().join("app.exe");
+        assert_eq!(portable_config_for_exe(&exe), None);
+        assert!(!temp.path().join("config").exists());
+        std::fs::create_dir(temp.path().join("config")).unwrap();
+        assert_eq!(
+            portable_config_for_exe(&exe),
+            Some(temp.path().join("config"))
+        );
+    }
+
+    #[test]
+    fn association_prompt_only_defaults_unseen_for_new_settings() {
+        assert!(!Settings::default().association_prompt_seen);
+        assert!(
+            serde_json::from_str::<Settings>("{}")
+                .unwrap()
+                .association_prompt_seen
+        );
+        let restored: Settings =
+            serde_json::from_str(&serde_json::to_string(&Settings::default()).unwrap()).unwrap();
+        assert!(!restored.association_prompt_seen);
     }
 
     #[test]

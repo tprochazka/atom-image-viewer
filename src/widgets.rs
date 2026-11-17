@@ -62,12 +62,6 @@ fn styled<'a>(
             ui.painter().rect_stroke(
                 rect,
                 4.0,
-                egui::Stroke::new(3.0, egui::Color32::BLACK),
-                egui::StrokeKind::Outside,
-            );
-            ui.painter().rect_stroke(
-                rect,
-                4.0,
                 egui::Stroke::new(1.5, egui::Color32::WHITE),
                 egui::StrokeKind::Outside,
             );
@@ -140,9 +134,8 @@ mod tests {
                 focused = checkbox(ui, &mut checked, "Test").has_focus();
             });
             let white = out.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(rect) if rect.stroke.color == egui::Color32::WHITE && rect.stroke.width == 1.5));
-            let black = out.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(rect) if rect.stroke.color == egui::Color32::BLACK && rect.stroke.width == 3.0));
             out.textures_delta.clear();
-            assert!(focused && white && black);
+            assert!(focused && white);
         }
     }
 

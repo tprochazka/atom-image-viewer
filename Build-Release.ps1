@@ -5,8 +5,7 @@ param(
     [switch]$OpenDefaultApps,
     [switch]$StopRunning,
     [string]$PerformanceReportPath,
-    [ValidateRange(1, 64)][int]$Jobs = 1,
-    [string]$RuntimePath
+    [ValidateRange(1, 64)][int]$Jobs = 1
 )
 
 Set-StrictMode -Version 2.0
@@ -33,7 +32,9 @@ function Assert-NoRunningInstances {
     if ($running.Count -gt 0 -and -not $StopRunning) {
         throw "ATomImageViewer is running (PID $($running.Id -join ', ')). Close it and retry, or explicitly pass -StopRunning."
     }
-    foreach ($process in $running) { Stop-Process -Id $process.Id -ErrorAction Stop }
+    foreach ($process in $running) {
+        if (-not $process.CloseMainWindow()) { throw "Cannot gracefully close viewer PID $($process.Id)." }
+    }
     if ($running.Count -gt 0) { Wait-Process -Id @($running.Id) -Timeout 15 -ErrorAction Stop }
 }
 
@@ -45,8 +46,7 @@ $performanceStatus = 'unmeasured'
 Push-Location $root
 try {
     if (-not $SkipBuild) {
-        & cargo build --release --locked --bin $identity.cargo_binary -j $Jobs
-        if ($LASTEXITCODE -ne 0) { throw "Release build failed ($LASTEXITCODE)." }
+        & (Join-Path $root "scripts\build-release-binary.ps1") -Jobs $Jobs
     }
     # A measured comparison may approve only this exact executable. Never reuse
     # a passing result from another build, or publish a known measured regression.
@@ -68,13 +68,11 @@ try {
         }
         if ($matchesCurrent) { $performanceStatus = 'pass' }
     }
-    $packageArgs = @{}
-    if ($RuntimePath) { $packageArgs.RuntimePath = $RuntimePath }
-    & (Join-Path $root 'scripts\package.ps1') @packageArgs
+    & (Join-Path $root 'scripts\package.ps1')
 } finally { Pop-Location }
 
 $bundle = Join-Path $root 'dist\ATomImageViewer'
-$packageNames = @($identity.executable_name, 'vcruntime140.dll', 'START.txt', 'SHA256SUMS.txt', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'SOURCE.zip')
+$packageNames = @($identity.executable_name, 'START.txt', 'SHA256SUMS.txt', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'SOURCE.zip')
 $names = $packageNames + @('deployment.json')
 $versionLine = Select-String -LiteralPath (Join-Path $root 'Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
 if (-not $versionLine) { throw 'Could not determine package version.' }

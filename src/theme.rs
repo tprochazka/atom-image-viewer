@@ -227,6 +227,8 @@ impl ThemeState {
             visuals.selection.bg_fill = palette.accent;
             visuals.selection.stroke.color = palette.on_accent;
         }
+        // Keyboard focus is a navigation state, independent of the accent palette.
+        visuals.widgets.active.bg_stroke = egui::Stroke::new(1.5, Color32::WHITE);
         ctx.set_theme(if dark {
             egui::ThemePreference::Dark
         } else {
@@ -380,6 +382,10 @@ mod tests {
             Color32::from_rgb(35, 69, 77)
         );
         assert_eq!(v.widgets.active.weak_bg_fill, Color32::from_rgb(31, 81, 85));
+        assert_eq!(
+            v.widgets.active.bg_stroke,
+            egui::Stroke::new(1.5, Color32::WHITE)
+        );
         assert_eq!(v.selection.bg_fill, Color32::from_rgb(29, 71, 78));
         assert_eq!(v.selection.stroke.color, Color32::from_rgb(139, 239, 229));
         assert_eq!(

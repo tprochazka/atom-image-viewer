@@ -88,16 +88,13 @@ fn registration(exe: &Path, display: &str) -> Vec<Value> {
     values
 }
 
-/// Register the stable deployed executable; never write Windows UserChoice or its hash.
+/// Register the running executable; never write Windows UserChoice or its hash.
 pub fn register() -> Result<()> {
     #[cfg(windows)]
     {
         use winreg::{RegKey, enums::HKEY_CURRENT_USER};
-        let exe = installed_executable()?;
-        ensure!(
-            exe.is_file(),
-            "Nejprve nainstalujte aplikaci pomocí Build-Release.ps1"
-        );
+        let exe = std::env::current_exe().context("Cestu aplikace nelze zjistit")?;
+        ensure!(exe.is_file(), "Spuštěný soubor aplikace nebyl nalezen");
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         for value in registration(&exe, &crate::identity::app().display_name) {
             hkcu.create_subkey(value.key)?

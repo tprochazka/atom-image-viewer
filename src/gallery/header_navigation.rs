@@ -84,6 +84,28 @@ impl HeaderNavigation {
         true
     }
 
+    pub(super) fn focus_tab_neighbor(&self, ctx: &Context, backwards: bool) -> bool {
+        let mut responses = self.responses(ctx);
+        responses.sort_by(|(a, _), (b, _)| a.rect.center().x.total_cmp(&b.rect.center().x));
+        let Some(index) = responses
+            .iter()
+            .position(|(response, _)| response.has_focus())
+        else {
+            return false;
+        };
+        let next = if backwards {
+            index.checked_sub(1)
+        } else {
+            index.checked_add(1)
+        };
+        if let Some((response, _)) = next.and_then(|index| responses.get(index)) {
+            focus(ctx, response);
+            true
+        } else {
+            false
+        }
+    }
+
     pub(super) fn route_arrows(&self, ctx: &Context) -> Option<Move> {
         if egui::Popup::is_any_open(ctx) || ctx.input(|i| i.modifiers != egui::Modifiers::NONE) {
             return None;
@@ -104,6 +126,12 @@ impl HeaderNavigation {
                 continue;
             }
             ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+            if matches!(key, Key::ArrowUp | Key::ArrowDown) {
+                return Some(Move::Exit {
+                    key,
+                    origin: origin.rect,
+                });
+            }
             let neighbor = responses
                 .iter()
                 .filter(|(response, _)| response.id != origin.id)
@@ -166,6 +194,75 @@ fn direction_score(origin: Rect, target: Rect, key: Key) -> Option<(f32, f32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn actual_focus_routes_tab_and_down_from_text_and_checkbox() {
+        for from_text in [true, false] {
+            let ctx = Context::default();
+            let mut navigation = HeaderNavigation::default();
+            let mut value = String::new();
+            let mut checked = false;
+            let mut ids = Vec::new();
+            for pass in 0..2 {
+                let mut out = ctx.run_ui(Default::default(), |ui| {
+                    navigation.begin();
+                    ui.horizontal(|ui| {
+                        let text = ui.text_edit_singleline(&mut value);
+                        let checkbox = ui.checkbox(&mut checked, "Option");
+                        ids = vec![text.id, checkbox.id];
+                        navigation.register(&text, Kind::Text);
+                        navigation.register(&checkbox, Kind::Button);
+                        if pass == 0 {
+                            if from_text {
+                                text.request_focus();
+                            } else {
+                                checkbox.request_focus();
+                            }
+                        }
+                    });
+                });
+                out.textures_delta.clear();
+            }
+            if from_text {
+                assert!(navigation.focus_tab_neighbor(&ctx, false));
+                assert!(ctx.memory(|m| m.has_focus(ids[1])));
+                assert!(navigation.focus_tab_neighbor(&ctx, true));
+                assert!(ctx.memory(|m| m.has_focus(ids[0])));
+            }
+            let event = egui::Event::Key {
+                key: Key::ArrowDown,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let mut result = None;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    events: vec![event],
+                    ..Default::default()
+                },
+                |ui| {
+                    navigation.begin();
+                    ui.horizontal(|ui| {
+                        let text = ui.text_edit_singleline(&mut value);
+                        let checkbox = ui.checkbox(&mut checked, "Option");
+                        navigation.register(&text, Kind::Text);
+                        navigation.register(&checkbox, Kind::Button);
+                    });
+                    result = navigation.route_arrows(&ctx);
+                },
+            );
+            out.textures_delta.clear();
+            assert!(matches!(
+                result,
+                Some(Move::Exit {
+                    key: Key::ArrowDown,
+                    ..
+                })
+            ));
+        }
+    }
 
     #[test]
     fn chooses_closest_rectangle_in_requested_direction() {

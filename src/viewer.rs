@@ -469,6 +469,9 @@ pub fn run() -> eframe::Result {
         }
         return Ok(());
     }
+    if crate::install_ui::should_show() {
+        return run_setup(args, started);
+    }
     let slide = args.first().is_some_and(|s| s == "--slideshow");
     let path = args.get(usize::from(slide)).map(PathBuf::from);
     crate::startup_profile::mark("args_ready");
@@ -548,6 +551,104 @@ pub fn run() -> eframe::Result {
         return Ok(());
     }
     result
+}
+struct SetupApp {
+    setup: crate::install_ui::Setup,
+    viewer: Option<Viewer>,
+    args: Vec<std::ffi::OsString>,
+    hwnd: isize,
+    render_state: Option<eframe::egui_wgpu::RenderState>,
+    started: Instant,
+}
+impl eframe::App for SetupApp {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        if let Some(viewer) = &mut self.viewer {
+            viewer.ui(ui, frame);
+            return;
+        }
+        match self.setup.ui(ui) {
+            crate::install_ui::Outcome::Pending => {}
+            crate::install_ui::Outcome::Launched => {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close)
+            }
+            crate::install_ui::Outcome::Portable => {
+                let (config, warning) = Settings::load_with_warning();
+                let slide = self.args.first().is_some_and(|s| s == "--slideshow");
+                let path = self.args.get(usize::from(slide)).map(PathBuf::from);
+                let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
+                let media = media::Worker::start(policy.clone());
+                let renderer_info = self
+                    .render_state
+                    .as_ref()
+                    .map(|state| {
+                        let info = state.adapter.get_info();
+                        format!("{} ({:?})", info.name, info.backend)
+                    })
+                    .unwrap_or_else(|| "Nedostupné".to_owned());
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Decorations(false));
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Fullscreen(config.fullscreen));
+                let mut viewer = Viewer::new_in_context(
+                    ui.ctx().clone(),
+                    self.hwnd,
+                    renderer_info,
+                    path,
+                    slide,
+                    config,
+                    policy,
+                    media,
+                    Settings::path(),
+                );
+                viewer.backdrop.set_state(self.render_state.clone());
+                if let Some(state) = &self.render_state {
+                    let info = state.adapter.get_info();
+                    crate::gallery::State::set_cache_adapter(ui.ctx(), info.vendor, info.device);
+                }
+                viewer.settings_warning = warning;
+                viewer.started = self.started;
+                self.viewer = Some(viewer);
+                ui.ctx().request_repaint();
+            }
+        }
+    }
+}
+fn run_setup(args: Vec<std::ffi::OsString>, started: Instant) -> eframe::Result {
+    let options = eframe::NativeOptions {
+        renderer: eframe::Renderer::Wgpu,
+        wgpu_options: crate::gpu_options::configuration(crate::settings::RendererPreference::Auto),
+        viewport: egui::ViewportBuilder::default()
+            .with_icon(crate::icons::app_icon())
+            .with_title(&crate::identity::app().display_name)
+            .with_inner_size([760.0, 560.0])
+            .with_min_inner_size([700.0, 500.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        &crate::identity::app().app_id,
+        options,
+        Box::new(move |cc| {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            let hwnd = cc
+                .window_handle()
+                .ok()
+                .and_then(|h| match h.as_raw() {
+                    RawWindowHandle::Win32(w) => Some(w.hwnd.get()),
+                    _ => None,
+                })
+                .unwrap_or(0);
+            let mut theme = crate::theme::ThemeState::default();
+            theme.update(&cc.egui_ctx, &Settings::default(), false);
+            Ok(Box::new(SetupApp {
+                setup: crate::install_ui::Setup::new(args.clone()),
+                viewer: None,
+                args,
+                hwnd,
+                render_state: cc.wgpu_render_state.clone(),
+                started,
+            }))
+        }),
+    )
 }
 fn planned_grid_requested(collection_active: bool, mixed: bool) -> bool {
     collection_active && mixed
@@ -632,6 +733,7 @@ struct ScaleAnimation {
 }
 
 struct Viewer {
+    association_prompt_active: bool,
     scale_animation: Option<ScaleAnimation>,
     rotation: Option<RotationAnimation>,
     config: Settings,
@@ -892,7 +994,9 @@ impl Viewer {
         };
         let (send, events) = mpsc::channel();
         let initial_scale = config.initial_scale_mode();
+        let association_prompt_active = !config.association_prompt_seen;
         let mut app = Self {
+            association_prompt_active,
             rotation: None,
             backdrop: backdrop::Backdrop::default(),
             photo_viewport: egui::Rect::NOTHING,
@@ -6278,35 +6382,64 @@ impl eframe::App for Viewer {
         {
             self.loading_started = None;
             let c = rect.center();
-            let p = ui.painter();
-            p.text(
-                c - Vec2::new(0.0, 94.0),
-                egui::Align2::CENTER_CENTER,
-                "AT",
-                egui::FontId::proportional(68.0),
-                GOLD,
-            );
-            p.text(
-                c - Vec2::new(0.0, 10.0),
-                egui::Align2::CENTER_CENTER,
-                "Fotografie v hlavní roli.",
-                egui::FontId::proportional(30.0),
-                Color32::from_rgb(237, 236, 229),
-            );
-            p.text(
-                c + Vec2::new(0.0, 36.0),
-                egui::Align2::CENTER_CENTER,
-                "Otevřete obrázek nebo jej přetáhněte sem.  Ctrl+O",
-                egui::FontId::proportional(crate::theme::font_size(&ctx, 16.0)),
-                Color32::from_gray(150),
-            );
-            p.text(
-                c + Vec2::new(0.0, 78.0),
-                egui::Align2::CENTER_CENTER,
-                "Rychlé prohlížení  ·  Uložené prezentace  ·  Vaše soukromí",
-                egui::FontId::proportional(crate::theme::font_size(&ctx, 13.0)),
-                Color32::from_gray(100),
-            );
+            if self.association_prompt_active {
+                if !self.config.association_prompt_seen {
+                    self.config.association_prompt_seen = true;
+                    self.save();
+                }
+                egui::Area::new(egui::Id::unique("association-onboarding"))
+                    .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                    .show(&ctx, |ui| {
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.set_max_width(450.0);
+                            ui.vertical_centered(|ui| {
+                                ui.heading("Otevírat obrázky v ATomImageVieweru");
+                                ui.label("Ve Windows můžete zvolit tuto aplikaci jako výchozí pro obrázky.");
+                                ui.horizontal(|ui| {
+                                    if ui.button("Nastavit ve Windows").clicked() {
+                                        match crate::windows::register().and_then(|()| crate::windows::open_default_apps()) {
+                                            Ok(()) => { self.association_prompt_active = false; }
+                                            Err(error) => self.status = format!("Nastavení se nezdařilo: {error}"),
+                                        }
+                                    }
+                                    if ui.button("Přeskočit").clicked() {
+                                        self.association_prompt_active = false;
+                                    }
+                                });
+                            });
+                        });
+                    });
+            } else {
+                let p = ui.painter();
+                p.text(
+                    c - Vec2::new(0.0, 94.0),
+                    egui::Align2::CENTER_CENTER,
+                    "AT",
+                    egui::FontId::proportional(68.0),
+                    GOLD,
+                );
+                p.text(
+                    c - Vec2::new(0.0, 10.0),
+                    egui::Align2::CENTER_CENTER,
+                    "Fotografie v hlavní roli.",
+                    egui::FontId::proportional(30.0),
+                    Color32::from_rgb(237, 236, 229),
+                );
+                p.text(
+                    c + Vec2::new(0.0, 36.0),
+                    egui::Align2::CENTER_CENTER,
+                    "Otevřete obrázek nebo jej přetáhněte sem.  Ctrl+O",
+                    egui::FontId::proportional(crate::theme::font_size(&ctx, 16.0)),
+                    Color32::from_gray(150),
+                );
+                p.text(
+                    c + Vec2::new(0.0, 78.0),
+                    egui::Align2::CENTER_CENTER,
+                    "Rychlé prohlížení  ·  Uložené prezentace  ·  Vaše soukromí",
+                    egui::FontId::proportional(crate::theme::font_size(&ctx, 13.0)),
+                    Color32::from_gray(100),
+                );
+            }
         }
         if self.gallery.expanded
             && self.gallery_dirty

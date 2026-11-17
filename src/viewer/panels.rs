@@ -556,7 +556,7 @@ fn settings_segments<T: Copy + PartialEq>(
                         ui.painter().rect_stroke(
                             response.rect.shrink(1.0),
                             7.0,
-                            egui::Stroke::new(1.5, crate::theme::accent_text(ui.ctx())),
+                            egui::Stroke::new(1.5, Color32::WHITE),
                             egui::StrokeKind::Inside,
                         );
                     }

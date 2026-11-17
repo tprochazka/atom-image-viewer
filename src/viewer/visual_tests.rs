@@ -2788,3 +2788,70 @@ fn render_wrap_feedback_notice_offscreen() {
         "interval notice should render above the foreground Info panel"
     );
 }
+
+#[test]
+#[ignore = "offscreen first-run setup and empty association onboarding; no native window"]
+fn render_install_onboarding_offscreen() {
+    let out = PathBuf::from(".local/install-wizard-visual");
+    std::fs::create_dir_all(&out).unwrap();
+    let config = WgpuConfiguration::default();
+    let WgpuSetup::CreateNew(setup) = config.wgpu_setup.clone() else {
+        unreachable!()
+    };
+    let instance = wgpu::Instance::new(setup.instance_descriptor);
+    let renderer = pollster::block_on(RenderState::create(
+        &config,
+        &instance,
+        None,
+        RendererOptions::default(),
+    ))
+    .unwrap();
+    for (width, height, zoom) in [(760, 560, 1.0), (1400, 1000, 2.0)] {
+        let ctx = egui::Context::default();
+        let settings = Settings {
+            theme_mode: crate::settings::ThemeMode::Dark,
+            ..Default::default()
+        };
+        crate::theme::ThemeState::default().update(&ctx, &settings, false);
+        ctx.set_zoom_factor(zoom);
+        let mut app = crate::install_ui::Setup::new(Vec::new());
+        render_visual_frame(
+            &ctx,
+            &renderer,
+            width,
+            height,
+            &out.join(format!("wizard-{width}x{height}-zoom{zoom}.png")),
+            |_, ui| {
+                let _ = app.ui(ui);
+            },
+        );
+        let ctx = egui::Context::default();
+        let temp = tempfile::tempdir().unwrap();
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
+        let media = media::Worker::start(policy.clone());
+        let mut viewer = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            "Offscreen".into(),
+            None,
+            false,
+            settings,
+            policy,
+            media,
+            temp.path().join("settings.json"),
+        );
+        ctx.set_zoom_factor(zoom);
+        let mut frame = eframe::Frame::_new_kittest();
+        render_visual_frame(
+            &ctx,
+            &renderer,
+            width,
+            height,
+            &out.join(format!("association-{width}x{height}-zoom{zoom}.png")),
+            |_, ui| {
+                eframe::App::ui(&mut viewer, ui, &mut frame);
+            },
+        );
+        assert!(viewer.association_prompt_active && viewer.config.association_prompt_seen);
+    }
+}

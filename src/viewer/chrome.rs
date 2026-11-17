@@ -411,7 +411,7 @@ pub(super) fn icon_button_styled(
         ui.painter().rect_stroke(
             rect.shrink(1.0),
             8.0,
-            egui::Stroke::new(1.5, crate::theme::accent_text(ui.ctx())),
+            egui::Stroke::new(1.5, Color32::WHITE),
             egui::StrokeKind::Inside,
         );
     }
@@ -821,6 +821,14 @@ fn caption_button(ui: &mut egui::Ui, icon: CaptionIcon, help: &str) -> egui::Res
             ui.visuals().widgets.hovered.bg_fill
         };
         ui.painter().rect_filled(rect, 0.0, fill);
+    }
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect.shrink(1.0),
+            0.0,
+            egui::Stroke::new(1.5, Color32::WHITE),
+            egui::StrokeKind::Inside,
+        );
     }
     let p = ui.painter();
     let c = rect.center();

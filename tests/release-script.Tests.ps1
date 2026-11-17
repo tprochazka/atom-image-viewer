@@ -17,7 +17,7 @@ try {
     $script = $script.Replace('-ExecutablePath $exe', ('-ExecutablePath $exe -ProgramsDirectory ' + "'" + $programs.Replace("'", "''") + "'"))
     Set-Content -LiteralPath (Join-Path $root 'Build-Release.ps1') -Value $script -Encoding UTF8
     $bundle = Join-Path $root 'dist\ATomImageViewer'
-    foreach ($name in @('ATomImageViewer.exe','vcruntime140.dll','START.txt','SHA256SUMS.txt','LICENSE','THIRD_PARTY_NOTICES.md','SOURCE.zip')) { Set-Content (Join-Path $bundle $name) "new-$name" }
+    foreach ($name in @('ATomImageViewer.exe','START.txt','SHA256SUMS.txt','LICENSE','THIRD_PARTY_NOTICES.md','SOURCE.zip')) { Set-Content (Join-Path $bundle $name) "new-$name" }
     function Get-Process { @() }
     # Like a native process, the producer must finish before its exit code is
     # reliable. Selecting its first output inline would interrupt this function.

@@ -62,20 +62,25 @@ if($Mode -eq 'Prepare' -and $BaselineExePath) {
         $dest=Join-Path $bench $item.name
         if(Test-Path -LiteralPath $dest) { throw "Refusing to overwrite existing snapshot: $dest" }
         $runtime=Join-Path (Split-Path -Parent $sourceExe) 'vcruntime140.dll'
-        if(!(Test-Path -LiteralPath $runtime)) { throw "Missing runtime beside $sourceExe" }
+        & python (Join-Path $PSScriptRoot 'verify_static_crt.py') --quiet $sourceExe
+        $staticCrt = $LASTEXITCODE -eq 0
+        if(!$staticCrt -and !(Test-Path -LiteralPath $runtime)) { throw "Missing runtime beside $sourceExe" }
         $sourceHash=(Get-FileHash -LiteralPath $sourceExe -Algorithm SHA256).Hash
-        $runtimeHash=(Get-FileHash -LiteralPath $runtime -Algorithm SHA256).Hash
+        $runtimeHash=if(!$staticCrt) { (Get-FileHash -LiteralPath $runtime -Algorithm SHA256).Hash } else { $null }
         New-Item -ItemType Directory -Path $dest | Out-Null
         Copy-Item -LiteralPath $sourceExe -Destination (Join-Path $dest 'ATomImageViewer.exe')
-        Copy-Item -LiteralPath $runtime -Destination (Join-Path $dest 'vcruntime140.dll')
-        if((Get-FileHash -LiteralPath $sourceExe).Hash -ne $sourceHash -or (Get-FileHash -LiteralPath (Join-Path $dest 'ATomImageViewer.exe')).Hash -ne $sourceHash -or (Get-FileHash -LiteralPath $runtime).Hash -ne $runtimeHash -or (Get-FileHash -LiteralPath (Join-Path $dest 'vcruntime140.dll')).Hash -ne $runtimeHash) { throw 'Snapshot changed during copy.' }
+        if(!$staticCrt) { Copy-Item -LiteralPath $runtime -Destination (Join-Path $dest 'vcruntime140.dll') }
+        if((Get-FileHash -LiteralPath $sourceExe).Hash -ne $sourceHash -or (Get-FileHash -LiteralPath (Join-Path $dest 'ATomImageViewer.exe')).Hash -ne $sourceHash -or (!$staticCrt -and ((Get-FileHash -LiteralPath $runtime).Hash -ne $runtimeHash -or (Get-FileHash -LiteralPath (Join-Path $dest 'vcruntime140.dll')).Hash -ne $runtimeHash))) { throw 'Snapshot changed during copy.' }
         [ordered]@{source_sha256=$sourceHash; runtime_sha256=$runtimeHash; benchmark_generated=$true} | ConvertTo-Json | Set-Content -Encoding UTF8 (Join-Path $dest 'deployment.json')
     }
 } elseif($Mode -eq 'Prepare') {
     $source=Join-Path $env:LOCALAPPDATA 'Programs/ATomSoft/ImageViewer';
     $dest=Join-Path $bench 'optimized';
     New-Item -ItemType Directory -Force $dest | Out-Null;
-    foreach($f in @('ATomImageViewer.exe','vcruntime140.dll','deployment.json')) {
+    & python (Join-Path $PSScriptRoot 'verify_static_crt.py') --quiet (Join-Path $source 'ATomImageViewer.exe')
+    $files = @('ATomImageViewer.exe','deployment.json')
+    if($LASTEXITCODE -ne 0) { $files += 'vcruntime140.dll' }
+    foreach($f in $files) {
         if(!(Test-Path (Join-Path $source $f))) {
             throw "Stable installation missing $f; snapshot incomplete."
         };
@@ -194,7 +199,10 @@ foreach($app in $apps){
     }
 }
 foreach($name in @('baseline','optimized')) {
-    foreach($dependency in @('vcruntime140.dll','deployment.json')) {
+    & python (Join-Path $PSScriptRoot 'verify_static_crt.py') --quiet (Join-Path $bench "$name/ATomImageViewer.exe")
+    $dependencies = @('deployment.json')
+    if($LASTEXITCODE -ne 0) { $dependencies += 'vcruntime140.dll' }
+    foreach($dependency in $dependencies) {
         if(!(Test-Path (Join-Path $bench "$name/$dependency"))) {
             throw "$name snapshot is missing $dependency."
         }

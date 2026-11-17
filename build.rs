@@ -9,6 +9,16 @@ fn main() {
         serde_json::from_str(include_str!("app-identity.json")).expect("app-identity.json");
     let text = |key| identity[key].as_str().expect("identity string");
     let mut resource = winresource::WindowsResource::new();
+    // Opening user photographs must never implicitly elevate the viewer.
+    // The narrowly scoped installation helper requests UAC explicitly.
+    resource.set_manifest(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges>
+    <requestedExecutionLevel level="asInvoker" uiAccess="false" />
+  </requestedPrivileges></security></trustInfo>
+</assembly>"#,
+    );
     resource.set_icon_with_id("assets/icons/app.ico", "1");
     resource.set_icon_with_id("assets/icons/file.ico", "2");
     resource.set("CompanyName", text("manufacturer"));

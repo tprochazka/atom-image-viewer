@@ -1950,7 +1950,7 @@ impl State {
                     .max_rect(rect)
                     .layout(egui::Layout::left_to_right(egui::Align::Center)),
                 |ui| {
-                    ui.set_clip_rect(ui.clip_rect().intersect(rect));
+                    ui.set_clip_rect(ui.clip_rect().intersect(rect.expand(4.0)));
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                     match control {
                         "count" => {
@@ -1999,6 +1999,21 @@ impl State {
                                     }
                                 },
                             );
+                            #[cfg(test)]
+                            ui.ctx().data_mut(|d| {
+                                d.insert_temp(
+                                    egui::Id::unique("gallery-sort-focus-id"),
+                                    sorting.response.id,
+                                );
+                                d.insert_temp(
+                                    egui::Id::unique("gallery-sort-response-rect"),
+                                    sorting.response.rect,
+                                );
+                                d.insert_temp(
+                                    egui::Id::unique("gallery-sort-clip-rect"),
+                                    ui.clip_rect(),
+                                );
+                            });
                             self.register_header_control(
                                 &sorting.response,
                                 header_navigation::Kind::Button,
@@ -3360,6 +3375,13 @@ impl State {
         // begin_pass, before our region router can inspect the input.
         ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
         if header_focused {
+            if self
+                .header_navigation
+                .focus_tab_neighbor(ctx, modifiers.shift)
+            {
+                self.relinquish_grid_focus();
+                return true;
+            }
             if modifiers.shift {
                 if self.has_open_folder_tree() {
                     self.request_tree_focus(ctx);
@@ -7404,6 +7426,72 @@ mod tests {
     }
 
     #[test]
+    fn scaled_4k_header_focus_rings_fit_their_clips() {
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(2.0);
+        let mut state = State {
+            context: Context::Folder,
+            ..Default::default()
+        };
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0));
+        let frame = |state: &mut State| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.add_space(10.0);
+                    state.grid_header(ui, 1900.0, Some(std::path::Path::new(r"C:\Photos")));
+                },
+            )
+        };
+        let mut out = frame(&mut state);
+        out.textures_delta.clear();
+        let (checkbox, sort, sort_rect, sort_clip) = ctx.data(|d| {
+            (
+                d.get_temp::<egui::Id>(egui::Id::unique("gallery-recursive-focus-id"))
+                    .unwrap(),
+                d.get_temp::<egui::Id>(egui::Id::unique("gallery-sort-focus-id"))
+                    .unwrap(),
+                d.get_temp::<egui::Rect>(egui::Id::unique("gallery-sort-response-rect"))
+                    .unwrap(),
+                d.get_temp::<egui::Rect>(egui::Id::unique("gallery-sort-clip-rect"))
+                    .unwrap(),
+            )
+        });
+        assert!(
+            sort_clip.contains_rect(sort_rect.expand(2.0)),
+            "sort={sort_rect:?} clip={sort_clip:?}"
+        );
+        ctx.memory_mut(|m| m.request_focus(checkbox));
+        let mut out = frame(&mut state);
+        let rings: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect)
+                    if rect.stroke.color == egui::Color32::WHITE && rect.stroke.width == 1.5 =>
+                {
+                    Some((shape.clip_rect, rect.rect))
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(
+            rings
+                .iter()
+                .any(|(clip, rect)| clip.contains_rect(rect.expand(1.5))),
+            "checkbox ring clipped: {rings:?}"
+        );
+        out.textures_delta.clear();
+        ctx.memory_mut(|m| m.request_focus(sort));
+        let mut out = frame(&mut state);
+        assert!(ctx.memory(|m| m.has_focus(sort)));
+        out.textures_delta.clear();
+    }
+
+    #[test]
     fn long_folder_path_and_search_stay_on_one_row() {
         for width in [200.0, 320.0, 650.0, 917.0, 950.0] {
             for font_size in [14.0, 24.0] {
@@ -8529,7 +8617,12 @@ mod tests {
             "grid Tab enters grid controls"
         );
         assert!(state.selection_frame.is_none());
-        frame(&mut state, Some(false));
+        for _ in 0..10 {
+            if !state.header_navigation.has_focus(&ctx) {
+                break;
+            }
+            frame(&mut state, Some(false));
+        }
         assert!(ctx.memory(|memory| memory.has_focus(header_id.get().unwrap())));
         frame(&mut state, Some(false));
         assert!(state.has_item_focus());
@@ -8553,7 +8646,12 @@ mod tests {
             state.header_navigation.has_focus(&ctx),
             "sidebar Tab enters grid controls"
         );
-        frame(&mut state, Some(false));
+        for _ in 0..10 {
+            if !state.header_navigation.has_focus(&ctx) {
+                break;
+            }
+            frame(&mut state, Some(false));
+        }
         assert!(ctx.memory(|memory| memory.has_focus(header_id.get().unwrap())));
         frame(&mut state, Some(true));
         assert!(state.header_navigation.has_focus(&ctx));
