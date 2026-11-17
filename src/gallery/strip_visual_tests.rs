@@ -205,3 +205,119 @@ fn render_grouped_folder_grid_offscreen() {
         );
     }
 }
+
+#[test]
+#[ignore = "offscreen filmstrip removal timeline visual review"]
+fn render_filmstrip_removal_timeline_offscreen() {
+    let out = PathBuf::from(".local/filmstrip-removal-visual");
+    std::fs::create_dir_all(&out).unwrap();
+    let config = WgpuConfiguration::default();
+    let WgpuSetup::CreateNew(setup) = config.wgpu_setup.clone() else {
+        unreachable!()
+    };
+    let instance = wgpu::Instance::new(setup.instance_descriptor);
+    let renderer = pollster::block_on(RenderState::create(
+        &config,
+        &instance,
+        None,
+        RendererOptions::default(),
+    ))
+    .unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let policy = Arc::new(RwLock::new(crate::privacy::snapshot(
+        &Default::default(),
+        true,
+    )));
+    let mut gallery = State::visual_fixture(&ctx, policy.clone(), temp.path().to_path_buf());
+    gallery.policy_identity = policy
+        .read()
+        .ok()
+        .map(|p| (p.epoch, p.unlocked, p.folders.clone()));
+    gallery.expanded = false;
+    gallery.was_expanded = false;
+    gallery.selection = Some(1);
+    let page = gallery.page.as_mut().unwrap();
+    page.total = 4;
+    page.current = Some(1);
+    page.items.truncate(4);
+    gallery.source = Some(Source::Paths(Arc::new(
+        page.items.iter().map(|item| item.path.clone()).collect(),
+    )));
+    gallery.removal_motion.set_test_time(0.0);
+    crate::viewer::visual_tests::render_visual_frame(
+        &ctx,
+        &renderer,
+        800,
+        600,
+        &out.join("before.png"),
+        |ctx, _| {
+            gallery.show(ctx, &policy, None, false, true, ctx.content_rect(), false);
+        },
+    );
+    let removed = gallery.page.as_ref().unwrap().items[1].path.clone();
+    gallery.stage_deleted(&removed);
+    let page = gallery.page.as_mut().unwrap();
+    page.total = 3;
+    for (index, item) in page.items.iter_mut().enumerate() {
+        item.index = index as u64;
+    }
+    for (name, time) in [
+        ("fade", 0.04),
+        ("delay", 0.10),
+        ("middle", 0.21),
+        ("settled", 0.55),
+    ] {
+        gallery.removal_motion.set_test_time(time);
+        crate::viewer::visual_tests::render_visual_frame(
+            &ctx,
+            &renderer,
+            800,
+            600,
+            &out.join(format!("{name}.png")),
+            |ctx, _| {
+                gallery.show(ctx, &policy, None, false, true, ctx.content_rect(), false);
+            },
+        );
+    }
+    let grid_ctx = egui::Context::default();
+    let mut grid = State::visual_fixture(&grid_ctx, policy.clone(), temp.path().to_path_buf());
+    grid.policy_identity = policy
+        .read()
+        .ok()
+        .map(|p| (p.epoch, p.unlocked, p.folders.clone()));
+    grid.expanded = true;
+    grid.was_expanded = true;
+    grid.selection = Some(1);
+    grid.removal_motion.set_test_time(0.0);
+    crate::viewer::visual_tests::render_visual_frame(
+        &grid_ctx,
+        &renderer,
+        800,
+        600,
+        &out.join("grid-before.png"),
+        |ctx, _| {
+            grid.show(ctx, &policy, None, false, true, ctx.content_rect(), false);
+        },
+    );
+    let removed = grid.page.as_ref().unwrap().items[1].path.clone();
+    grid.stage_deleted(&removed);
+    let page = grid.page.as_mut().unwrap();
+    page.total -= 1;
+    for (index, item) in page.items.iter_mut().enumerate() {
+        item.index = index as u64;
+    }
+    for (name, time) in [("middle", 0.24), ("settled", 0.55)] {
+        grid.removal_motion.set_test_time(time);
+        crate::viewer::visual_tests::render_visual_frame(
+            &grid_ctx,
+            &renderer,
+            800,
+            600,
+            &out.join(format!("grid-{name}.png")),
+            |ctx, _| {
+                grid.show(ctx, &policy, None, false, true, ctx.content_rect(), false);
+            },
+        );
+    }
+}

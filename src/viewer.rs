@@ -3,6 +3,9 @@ mod chrome;
 mod crop_navigation;
 mod gallery_reveal;
 mod glass;
+mod grid_actions;
+mod grid_dispatch;
+mod move_panel;
 mod panels;
 mod photo_info_panel;
 use crate::{
@@ -205,6 +208,20 @@ struct PlaybackFeedback {
     started: Instant,
     color: Color32,
 }
+struct HeldPanKey {
+    key: egui::Key,
+    modifiers: egui::Modifiers,
+    direction: Vec2,
+    speed: f32,
+}
+struct KeyboardPan {
+    path: PathBuf,
+    target: Vec2,
+    velocity: Vec2,
+    last_time: f64,
+    held: Vec<HeldPanKey>,
+    hold_time: f32,
+}
 struct PendingWrap {
     generation: u64,
     root: PathBuf,
@@ -345,6 +362,33 @@ struct CropSession {
     message: Option<String>,
     help_visible: bool,
 }
+#[derive(Clone, Copy)]
+enum MoveOrigin {
+    Detail,
+    Grid { generation: u64, index: u64 },
+    Strip { generation: u64, index: u64 },
+}
+struct RenameSession {
+    id: u64,
+    source: PathBuf,
+    identity: crate::crop::SourceIdentity,
+    origin: MoveOrigin,
+    gallery_context: crate::gallery::Context,
+    photo_request: u64,
+    operation: u64,
+}
+struct MoveSession {
+    id: u64,
+    source: PathBuf,
+    identity: crate::crop::SourceIdentity,
+    photo_request: u64,
+    operation: u64,
+    picker_pending: bool,
+    show_favorites: bool,
+    notice: Option<String>,
+    origin: MoveOrigin,
+    gallery_context: crate::gallery::Context,
+}
 enum CropCompletion {
     Saved,
     Reset,
@@ -362,7 +406,43 @@ enum Event {
     SourceOrders(Vec<(PathBuf, SlideshowOrder, bool)>),
     Listing(u64, BrowseResult),
     FolderPicked(u64, u64, bool, Result<Option<PathBuf>, String>),
-    Moved(u64, PathBuf, Result<PathBuf, String>),
+    MoveFolderPicked(
+        u64,
+        Result<Option<(PathBuf, privacy::Authorization)>, String>,
+    ),
+    MoveDestinationUsed(PathBuf),
+    GridRotated {
+        id: u64,
+        operation: u64,
+        origin_session: u64,
+        source: PathBuf,
+        result: Result<(), String>,
+    },
+    PhotoRenamed {
+        rename_id: u64,
+        operation: u64,
+        photo_request: u64,
+        origin_session: u64,
+        origin_root: Option<PathBuf>,
+        origin_context: crate::gallery::Context,
+        origin_mixed: bool,
+        roots: Vec<PathBuf>,
+        source: PathBuf,
+        result: Result<PathBuf, String>,
+    },
+    PhotoMovedAway {
+        move_id: u64,
+        operation: u64,
+        photo_request: u64,
+        origin_session: u64,
+        origin_root: Option<PathBuf>,
+        origin_context: crate::gallery::Context,
+        origin_mixed: bool,
+        roots: Vec<PathBuf>,
+        direction: i64,
+        source: PathBuf,
+        result: Result<PathBuf, String>,
+    },
     Rotated(PathBuf, Result<(), String>),
     Unlocked(u64, bool),
     Error(u64, String),
@@ -549,6 +629,7 @@ struct Viewer {
     photo_viewport: egui::Rect,
     fit_viewport: egui::Rect,
     fit_between_visible_panels: bool,
+    keyboard_pan: Option<KeyboardPan>,
     ui_collection: crate::gallery::Context,
     hover_panels: chrome::HoverPanels,
     ui_keyboard_focus: bool,
@@ -565,6 +646,8 @@ struct Viewer {
     deletion: crate::deletion::Worker,
     delete_pending: bool,
     delete_capture: Option<PreviousFrame>,
+    delete_direction: i64,
+    move_capture: Option<(u64, PreviousFrame)>,
     feedback: Option<Feedback>,
     playback_feedback: Option<PlaybackFeedback>,
     pending_wrap: Option<PendingWrap>,
@@ -588,6 +671,8 @@ struct Viewer {
     media_keys: MediaKeys,
     _window_chrome: crate::window_chrome::WindowChrome,
     generation: u64,
+    collection_session: u64,
+    maintenance_refresh_pending: Option<u64>,
     photo_request: u64,
     photo_in_flight: bool,
     quality_in_flight: bool,
@@ -637,6 +722,27 @@ struct Viewer {
     dialog: Dialog,
     rename: String,
     move_target: String,
+    move_session: Option<MoveSession>,
+    move_serial: u64,
+    move_picker_inflight: bool,
+    favorites_snapshot: Option<Arc<std::collections::HashSet<PathBuf>>>,
+    move_pending: Option<u64>,
+    rename_session: Option<RenameSession>,
+    rename_serial: u64,
+    rename_pending: Option<u64>,
+    grid_prepare: Option<grid_actions::PrepareWorker>,
+    grid_info_path: Option<PathBuf>,
+    grid_info_detail_path: Option<PathBuf>,
+    grid_open_with: bool,
+    grid_open_with_armed: bool,
+    grid_open_with_pos: Option<egui::Pos2>,
+    grid_open_with_return_focus: Option<egui::Id>,
+    grid_open_with_action: Option<crate::gallery::photo_actions::PhotoAction>,
+    grid_open_with_popup: Option<egui::Id>,
+    grid_open_with_identity: Option<crate::crop::SourceIdentity>,
+    grid_rotation_pending: Option<u64>,
+    grid_rotation_serial: u64,
+    grid_crop_pending: Option<(PathBuf, u64, crate::crop::SourceIdentity)>,
     pin: String,
     pin_confirm: String,
     new_private: String,
@@ -782,6 +888,7 @@ impl Viewer {
             fit_viewport: egui::Rect::NOTHING,
             fit_between_visible_panels: initial_scale
                 == crate::settings::InitialScaleMode::BetweenPanels,
+            keyboard_pan: None,
             ui_collection: crate::gallery::Context::Folder,
             hover_panels: chrome::HoverPanels::default(),
             ui_keyboard_focus: false,
@@ -800,6 +907,8 @@ impl Viewer {
             deletion,
             delete_pending: false,
             delete_capture: None,
+            delete_direction: 1,
+            move_capture: None,
             feedback: None,
             playback_feedback: None,
             pending_wrap: None,
@@ -826,6 +935,8 @@ impl Viewer {
             },
             _window_chrome: crate::window_chrome::WindowChrome::install(hwnd),
             generation: 0,
+            collection_session: 0,
+            maintenance_refresh_pending: None,
             photo_request: 0,
             photo_in_flight: false,
             quality_in_flight: false,
@@ -875,6 +986,27 @@ impl Viewer {
             dialog: Dialog::None,
             rename: String::new(),
             move_target: String::new(),
+            move_session: None,
+            move_serial: 0,
+            move_picker_inflight: false,
+            favorites_snapshot: None,
+            move_pending: None,
+            rename_session: None,
+            rename_serial: 0,
+            rename_pending: None,
+            grid_prepare: None,
+            grid_info_path: None,
+            grid_info_detail_path: None,
+            grid_open_with: false,
+            grid_open_with_armed: false,
+            grid_open_with_pos: None,
+            grid_open_with_return_focus: None,
+            grid_open_with_action: None,
+            grid_open_with_popup: None,
+            grid_open_with_identity: None,
+            grid_rotation_pending: None,
+            grid_rotation_serial: 0,
+            grid_crop_pending: None,
             pin: String::new(),
             pin_confirm: String::new(),
             new_private: String::new(),
@@ -1411,6 +1543,7 @@ impl Viewer {
         )
     }
     fn cycle_image_scale(&mut self) {
+        self.keyboard_pan = None;
         self.finish_transition();
         if self.fit {
             if self.fit_between_visible_panels {
@@ -2101,6 +2234,7 @@ impl Viewer {
         });
     }
     fn save(&mut self) {
+        self.favorites_snapshot = None;
         self.settings_writer.queue(
             self.config.clone(),
             self.settings_path.clone(),
@@ -2108,6 +2242,19 @@ impl Viewer {
         );
     }
     fn command(&mut self, c: Command) {
+        if matches!(
+            &c,
+            Command::Open(..)
+                | Command::OpenFolder { .. }
+                | Command::Catalog { .. }
+                | Command::Mix { .. }
+                | Command::GalleryMix { .. }
+                | Command::Favorites(..)
+                | Command::FavoritesAt(..)
+                | Command::Clear
+        ) {
+            self.collection_session = self.collection_session.wrapping_add(1);
+        }
         self.ready_wrap = None;
         // Favorites replaces an in-memory path list and does not mutate a catalog.
         if matches!(&c, Command::Favorites(..) | Command::FavoritesAt(..)) {
@@ -2159,6 +2306,8 @@ impl Viewer {
                 | Command::SourceOrder { .. }
                 | Command::ResetSource(..)
                 | Command::StageDelete(..)
+                | Command::StageDeleteDirected { .. }
+                | Command::RemoveMoved { .. }
                 | Command::UndoDelete(..)
                 | Command::UndoDeleteKeepingSelection(..)
                 | Command::CommitDelete(..)
@@ -2169,7 +2318,16 @@ impl Viewer {
                 | Command::RepeatPolicy { .. }
                 | Command::Clear
         ) {
-            let ack = self.gallery.invalidate_release();
+            let ack = if matches!(
+                &c,
+                Command::StageDeleteDirected { .. }
+                    | Command::RemoveMoved { .. }
+                    | Command::Relocate(..)
+            ) {
+                self.gallery.invalidate_for_removal_release()
+            } else {
+                self.gallery.invalidate_release()
+            };
             self.gallery_dirty = true;
             self.generation += 1;
             self.busy = true;
@@ -2687,6 +2845,9 @@ impl Viewer {
         });
     }
     fn request(&mut self, p: PathBuf, next: Vec<PathBuf>) {
+        if self.path.as_ref() != Some(&p) {
+            self.keyboard_pan = None;
+        }
         self.content_requested = true;
         self.loading_started = Some(Instant::now());
         if self.displayed_path.as_ref() != Some(&p)
@@ -2753,6 +2914,7 @@ impl Viewer {
     }
     fn request_high_quality_if_needed(&mut self) {
         if self.fit
+            || self.busy
             || self.quality_attempted
             || self.photo_in_flight
             || self.crop_session.is_some()
@@ -2786,6 +2948,8 @@ impl Viewer {
         }
     }
     fn clear(&mut self) {
+        self.move_capture = None;
+        self.keyboard_pan = None;
         self.pending_wrap = None;
         self.ready_wrap = None;
         self.wrap_feedback = None;
@@ -3382,6 +3546,27 @@ impl Viewer {
         self.pin_confirm.clear();
         self.rename.clear();
         self.move_target.clear();
+        self.move_session = None;
+        self.move_capture = None;
+        self.move_pending = None;
+        self.rename_session = None;
+        self.rename_pending = None;
+        self.grid_rotation_pending = None;
+        self.grid_crop_pending = None;
+        self.grid_info_path = None;
+        self.grid_info_detail_path = None;
+        self.grid_open_with = false;
+        if let Some(id) = self.grid_open_with_popup.take() {
+            egui::Popup::close_id(&self.ctx, id);
+        }
+        self.grid_open_with_armed = false;
+        self.grid_open_with_pos = None;
+        self.grid_open_with_return_focus = None;
+        self.grid_open_with_action = None;
+        self.grid_open_with_identity = None;
+        if let Some(worker) = &self.grid_prepare {
+            worker.cancel();
+        }
         self.new_private.clear();
         self.browse_clear();
         self.operation_generation += 1;
@@ -3495,6 +3680,7 @@ impl Viewer {
                     expires,
                 } => {
                     self.delete_pending = false;
+                    self.gallery.set_removal_direction(self.delete_direction);
                     self.gallery.stage_deleted(&path);
                     if let Some(frame) = self.delete_capture.take().filter(|f| {
                         f.path == path && self.allowed(&path) && !self.config.reduce_motion
@@ -3524,7 +3710,11 @@ impl Viewer {
                         self.photo = None;
                         self.texture = None;
                     }
-                    self.command(Command::StageDelete(path, self.deletion_roots()));
+                    self.command(Command::StageDeleteDirected {
+                        path,
+                        roots: self.deletion_roots(),
+                        direction: self.delete_direction,
+                    });
                     self.refresh_source_progress();
                 }
                 DeleteEvent::Restored { id, path } => {
@@ -3775,6 +3965,13 @@ impl Viewer {
                         Err(e) => self.status = e,
                     }
                 }
+                Event::MoveFolderPicked(id, result) => {
+                    self.apply_move_picker_result(id, result);
+                }
+                Event::MoveDestinationUsed(folder) => {
+                    Settings::remember(&mut self.config.move_folders, folder);
+                    self.save();
+                }
                 Event::PrivateFolderValidated(token, epoch, lane, input, result) => {
                     self.private_validation_lanes.remove(&lane);
                     if token == self.operation_generation
@@ -3799,40 +3996,189 @@ impl Viewer {
                         }
                     }
                 }
-                Event::Moved(token, old, r) => {
-                    let current = token == self.operation_generation;
-                    if current {
+                Event::PhotoMovedAway {
+                    move_id,
+                    operation,
+                    photo_request,
+                    origin_session,
+                    origin_root,
+                    origin_context,
+                    origin_mixed,
+                    roots,
+                    direction,
+                    source,
+                    result,
+                } => {
+                    let pending_move = self.move_pending == Some(move_id);
+                    if pending_move {
+                        self.move_pending = None;
+                    }
+                    let same_album = operation == self.operation_generation
+                        && origin_session == self.collection_session
+                        && origin_context == self.ui_collection
+                        && origin_mixed == self.collection_active
+                        && (origin_mixed
+                            || self
+                                .view
+                                .as_ref()
+                                .map(|view| &view.root)
+                                .filter(|root| !root.as_os_str().is_empty())
+                                == origin_root.as_ref());
+                    let current = same_album
+                        && photo_request == self.photo_request
+                        && self.path.as_ref() == Some(&source)
+                        && self.displayed_path.as_ref() == Some(&source);
+                    if current || (pending_move && same_album && !self.photo_in_flight) {
                         self.busy = false;
                     }
-                    match r {
-                        Ok(p) => {
-                            // A completed filesystem transaction still needs its
-                            // bookkeeping even if Lock/navigation made its UI reply stale.
-                            let id = if current {
-                                self.generation
-                            } else {
-                                self.generation.wrapping_sub(1)
-                            };
-                            let _ = self
-                                .library
-                                .tx
-                                .send((id, Command::Relocate(old.clone(), p.clone())));
+                    let capture =
+                        if self.move_capture.as_ref().is_some_and(|(token, frame)| {
+                            *token == operation && frame.path == source
+                        }) {
+                            self.move_capture.take().map(|(_, frame)| frame)
+                        } else {
+                            None
+                        };
+                    match result {
+                        Ok(destination) if destination == source => {
+                            if current {
+                                self.status = "Fotografie už v této složce je".into();
+                            }
+                        }
+                        Ok(destination) => {
                             for favorite in &mut self.config.favorites {
-                                if *favorite == old {
-                                    *favorite = p.clone();
+                                if *favorite == source {
+                                    *favorite = destination.clone();
                                 }
                             }
                             self.save();
-                            if current && self.path.as_ref() == Some(&old) {
-                                if self.view.as_ref().is_some_and(|v| v.mixed) {
+                            if same_album {
+                                self.gallery.set_removal_direction(direction);
+                                self.gallery.stage_deleted(&source);
+                                if current {
+                                    let frame = capture.filter(|_| {
+                                        self.allowed(&source) && !self.config.reduce_motion
+                                    });
                                     self.clear();
-                                    self.busy = true;
-                                } else {
-                                    self.open(p);
+                                    if let Some(frame) = frame {
+                                        self.feedback = Some(Feedback {
+                                            kind: motion::FeedbackKind::Discard,
+                                            started: Instant::now(),
+                                            frame: Some(frame),
+                                            backdrop: None,
+                                        });
+                                    }
                                 }
+                                self.command(Command::RemoveMoved {
+                                    path: source,
+                                    roots,
+                                    direction,
+                                });
+                                self.refresh_source_progress();
+                            } else {
+                                let _ = self.library.tx.send((
+                                    self.generation,
+                                    Command::CommitMovedMaintenance {
+                                        path: source,
+                                        roots,
+                                    },
+                                ));
                             }
                         }
                         Err(error) if current => self.status = error,
+                        Err(_) => {}
+                    }
+                }
+                Event::GridRotated {
+                    id,
+                    operation,
+                    origin_session,
+                    source,
+                    result,
+                } => {
+                    let pending = self.grid_rotation_pending == Some(id);
+                    if pending {
+                        self.grid_rotation_pending = None;
+                    }
+                    if pending
+                        && operation == self.operation_generation
+                        && origin_session == self.collection_session
+                    {
+                        if !self.photo_in_flight {
+                            self.busy = false;
+                        }
+                        match result {
+                            Ok(()) => {
+                                self.gallery.invalidate_photo_thumbnail(&source);
+                                if self.path.as_ref() == Some(&source) && self.allowed(&source) {
+                                    self.reload_cropped_photo(source);
+                                }
+                            }
+                            Err(error) => self.status = error,
+                        }
+                    }
+                }
+                Event::PhotoRenamed {
+                    rename_id,
+                    operation,
+                    photo_request,
+                    origin_session,
+                    origin_root,
+                    origin_context,
+                    origin_mixed,
+                    roots,
+                    source,
+                    result,
+                } => {
+                    let pending = self.rename_pending == Some(rename_id);
+                    if pending {
+                        self.rename_pending = None;
+                    }
+                    let same_album = operation == self.operation_generation
+                        && origin_session == self.collection_session
+                        && origin_context == self.ui_collection
+                        && origin_mixed == self.collection_active
+                        && (origin_mixed
+                            || self
+                                .view
+                                .as_ref()
+                                .map(|view| &view.root)
+                                .filter(|root| !root.as_os_str().is_empty())
+                                == origin_root.as_ref());
+                    let current = same_album
+                        && photo_request == self.photo_request
+                        && self.path.as_ref() == Some(&source)
+                        && self.displayed_path.as_ref() == Some(&source);
+                    if current || (pending && same_album && !self.photo_in_flight) {
+                        self.busy = false;
+                    }
+                    match result {
+                        Ok(destination) if destination == source => {}
+                        Ok(destination) => {
+                            for favorite in &mut self.config.favorites {
+                                if *favorite == source {
+                                    *favorite = destination.clone();
+                                }
+                            }
+                            self.save();
+                            if same_album {
+                                self.gallery.prepare_rename_reselect(&source, &destination);
+                                if current {
+                                    self.clear();
+                                }
+                                self.command(Command::Relocate(source, destination));
+                            } else {
+                                let _ = self.library.tx.send((
+                                    self.generation,
+                                    Command::RelocateMaintenance {
+                                        old: source,
+                                        new: destination,
+                                        roots,
+                                    },
+                                ));
+                            }
+                        }
+                        Err(error) if current || same_album => self.status = error,
                         Err(_) => {}
                     }
                 }
@@ -3877,6 +4223,9 @@ impl Viewer {
                 }
                 _ => {}
             }
+        }
+        while self.library.maintenance_refresh_rx.try_recv().is_ok() {
+            self.maintenance_refresh_pending = Some(self.collection_session);
         }
         while self.library.maintenance_warning_rx.try_recv().is_ok() {
             self.status = "Aktualizaci některého indexu po mazání se nepodařilo dokončit".into();
@@ -4105,6 +4454,56 @@ impl Viewer {
                 }
             }
         }
+        if let Some((path, operation, identity)) = self.grid_crop_pending.clone() {
+            if operation != self.operation_generation {
+                self.grid_crop_pending = None;
+            } else if !self.busy
+                && !self.photo_in_flight
+                && self.move_pending.is_none()
+                && self.rename_pending.is_none()
+                && self.grid_rotation_pending.is_none()
+                && !self.delete_pending
+                && !self.gallery.expanded
+                && self.gallery_open_queued.is_none()
+            {
+                self.grid_crop_pending = None;
+                if self.path.as_ref() == Some(&path) && self.displayed_path.as_ref() == Some(&path)
+                {
+                    if self
+                        .photo
+                        .as_ref()
+                        .is_some_and(|photo| photo.source_identity == identity)
+                    {
+                        self.begin_crop();
+                    } else {
+                        self.status = "Fotografie se změnila; ořez nebyl otevřen".into();
+                    }
+                }
+            }
+        }
+        if self.move_pending.is_some()
+            || self.rename_pending.is_some()
+            || self.grid_rotation_pending.is_some()
+            || self.delete_pending
+        {
+            self.busy = true;
+        }
+        if self
+            .maintenance_refresh_pending
+            .is_some_and(|session| session != self.collection_session)
+        {
+            self.maintenance_refresh_pending = None;
+        }
+        if self.maintenance_refresh_pending.is_some()
+            && !self.busy
+            && !self.photo_in_flight
+            && !self.delete_pending
+            && self.dialog == Dialog::None
+            && !self.gallery.expanded
+        {
+            self.maintenance_refresh_pending = None;
+            self.command(Command::RefreshCurrent);
+        }
         if !self.busy && !self.photo_in_flight {
             self.loading_started = None;
         }
@@ -4239,16 +4638,21 @@ impl Viewer {
         {
             return;
         }
+        if self.photo.is_none() {
+            return;
+        }
         if let Some(path) = self.path.clone().filter(|p| self.allowed(p))
             && self
                 .deletion
                 .tx
-                .send(crate::deletion::Command::Delete {
+                .send(crate::deletion::Command::DeleteExpected {
                     path: path.clone(),
                     permanent: self.config.delete_permanently,
+                    expected: self.photo.as_ref().unwrap().source_identity.clone(),
                 })
                 .is_ok()
         {
+            self.delete_direction = i64::from(self.navigation_direction);
             self.delete_capture =
                 self.texture
                     .as_ref()
@@ -4439,30 +4843,389 @@ impl Viewer {
             self.photo_action_wait();
             return;
         }
-        if let Some(p) = &self.path {
-            self.rename = p
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_string();
-            self.dialog = Dialog::Rename;
+        if let (Some(path), Some(photo)) = (self.displayed_path.clone(), self.photo.as_ref()) {
+            self.open_rename_for_target(path, photo.source_identity.clone(), MoveOrigin::Detail);
         }
+    }
+    fn open_rename_for_target(
+        &mut self,
+        source: PathBuf,
+        identity: crate::crop::SourceIdentity,
+        origin: MoveOrigin,
+    ) {
+        let foreign_decode = matches!(origin, MoveOrigin::Grid { .. } | MoveOrigin::Strip { .. })
+            && self.photo_in_flight
+            && self.path.as_ref() != Some(&source);
+        if self.move_pending.is_some()
+            || self.rename_pending.is_some()
+            || self.grid_rotation_pending.is_some()
+            || self.delete_pending
+            || (self.busy && !foreign_decode)
+            || (self.photo_in_flight && !foreign_decode)
+        {
+            return;
+        }
+        self.rename_serial = self.rename_serial.wrapping_add(1);
+        self.rename = source
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        self.rename_session = Some(RenameSession {
+            id: self.rename_serial,
+            source,
+            identity,
+            origin,
+            gallery_context: self.gallery.context,
+            photo_request: self.photo_request,
+            operation: self.operation_generation,
+        });
+        self.dialog = Dialog::Rename;
+    }
+    fn rename_session_current(&self) -> bool {
+        self.rename_session.as_ref().is_some_and(|session| {
+            let target = match session.origin {
+                MoveOrigin::Detail => {
+                    self.photo_request == session.photo_request
+                        && self.path.as_ref() == Some(&session.source)
+                        && self.displayed_path.as_ref() == Some(&session.source)
+                        && self
+                            .photo
+                            .as_ref()
+                            .is_some_and(|photo| photo.source_identity == session.identity)
+                }
+                MoveOrigin::Grid { generation, index } => {
+                    self.gallery.expanded
+                        && self.gallery.selection == Some(index)
+                        && self.gallery.contains_photo_target(
+                            generation,
+                            session.gallery_context,
+                            index,
+                            &session.source,
+                        )
+                }
+                MoveOrigin::Strip { generation, index } => {
+                    !self.gallery.expanded
+                        && self.gallery.contains_photo_target(
+                            generation,
+                            session.gallery_context,
+                            index,
+                            &session.source,
+                        )
+                }
+            };
+            let foreign_decode = matches!(
+                session.origin,
+                MoveOrigin::Grid { .. } | MoveOrigin::Strip { .. }
+            ) && self.photo_in_flight
+                && self.path.as_ref() != Some(&session.source);
+            self.dialog == Dialog::Rename
+                && self.operation_generation == session.operation
+                && target
+                && self.move_pending.is_none()
+                && self.rename_pending.is_none()
+                && self.grid_rotation_pending.is_none()
+                && !self.delete_pending
+                && (!self.busy || foreign_decode)
+                && (!self.photo_in_flight || foreign_decode)
+        })
+    }
+    fn submit_rename(&mut self) {
+        if !self.rename_session_current() || self.rename.trim().is_empty() {
+            return;
+        }
+        let session = self.rename_session.take().unwrap();
+        if !self.allowed(&session.source) {
+            self.status = "Fotografie není dostupná".into();
+            return;
+        }
+        let name = self.rename.clone();
+        let photo_request = self.photo_request;
+        let origin_session = self.collection_session;
+        let origin_root = self
+            .view
+            .as_ref()
+            .map(|view| view.root.clone())
+            .filter(|root| !root.as_os_str().is_empty());
+        let origin_context = self.ui_collection;
+        let origin_mixed = self.collection_active;
+        let mut roots = self.deletion_roots();
+        if let Some(root) = &origin_root
+            && !roots.contains(root)
+        {
+            roots.push(root.clone());
+        }
+        let send = self.send.clone();
+        let ctx = self.ctx.clone();
+        let policy = self.policy.clone();
+        self.rename_pending = Some(session.id);
+        self.busy = true;
+        self.dialog = Dialog::None;
+        std::thread::spawn(move || {
+            let result = crate::files::rename_photo_authorized_expected(
+                &session.source,
+                &name,
+                &policy,
+                &session.identity,
+            )
+            .map_err(|error| error.to_string());
+            let _ = send.send(Event::PhotoRenamed {
+                rename_id: session.id,
+                operation: session.operation,
+                photo_request,
+                origin_session,
+                origin_root,
+                origin_context,
+                origin_mixed,
+                roots,
+                source: session.source,
+                result,
+            });
+            ctx.request_repaint();
+        });
     }
     fn move_dialog(&mut self) {
         if self.busy || self.path.is_none() || self.path != self.displayed_path {
             self.photo_action_wait();
-        } else {
-            self.dialog = Dialog::Move;
+        } else if let (Some(source), Some(photo)) =
+            (self.displayed_path.clone(), self.photo.as_ref())
+        {
+            self.open_move_for_target(source, photo.source_identity.clone(), MoveOrigin::Detail);
         }
+    }
+    fn open_move_for_target(
+        &mut self,
+        source: PathBuf,
+        identity: crate::crop::SourceIdentity,
+        origin: MoveOrigin,
+    ) {
+        let foreign_decode = matches!(origin, MoveOrigin::Grid { .. } | MoveOrigin::Strip { .. })
+            && self.photo_in_flight
+            && self.path.as_ref() != Some(&source);
+        if self.move_pending.is_some()
+            || self.rename_pending.is_some()
+            || self.grid_rotation_pending.is_some()
+            || self.delete_pending
+            || (self.busy && !foreign_decode)
+            || (self.photo_in_flight && !foreign_decode)
+        {
+            return;
+        }
+        self.move_serial = self.move_serial.wrapping_add(1);
+        self.move_target.clear();
+        self.move_session = Some(MoveSession {
+            id: self.move_serial,
+            source,
+            identity,
+            photo_request: self.photo_request,
+            operation: self.operation_generation,
+            picker_pending: false,
+            show_favorites: true,
+            notice: None,
+            origin,
+            gallery_context: self.gallery.context,
+        });
+        self.dialog = Dialog::Move;
     }
     fn set_fullscreen(&mut self, ctx: &egui::Context, fullscreen: bool) {
         self.config.fullscreen = fullscreen;
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(fullscreen));
         self.save();
     }
+    fn update_keyboard_pan(&mut self, ctx: &egui::Context) {
+        use crate::shortcuts::{self, Action};
+        if self.keyboard_pan.is_some()
+            && ctx.input(|input| {
+                input.pointer.any_pressed()
+                    || input
+                        .events
+                        .iter()
+                        .any(|event| matches!(event, egui::Event::MouseWheel { .. }))
+            })
+        {
+            self.keyboard_pan = None;
+        }
+        let eligible = self.dialog == Dialog::None
+            && !self.gallery.expanded
+            && self.crop_session.is_none()
+            && !egui::Popup::is_any_open(ctx)
+            && !ctx.egui_wants_keyboard_input()
+            && ctx.input(|i| i.focused)
+            && self.texture.is_some()
+            && self.photo.is_some()
+            && self.path.is_some()
+            && self.path == self.displayed_path;
+        if !eligible {
+            self.keyboard_pan = None;
+            return;
+        }
+        let has_press = ctx.input(|input| {
+            input.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Key {
+                        pressed: true,
+                        repeat: false,
+                        ..
+                    }
+                )
+            })
+        });
+        let native_pending = shortcuts::native_pending(ctx);
+        if self.keyboard_pan.is_none() && !has_press && !native_pending {
+            return;
+        }
+        let events = if has_press {
+            ctx.input(|i| i.events.clone())
+        } else {
+            Vec::new()
+        };
+        let mut pressed = Vec::new();
+        let mut native_steps = Vec::new();
+        if native_pending {
+            for (action, direction) in [
+                (Action::PanLeft, egui::vec2(-1.0, 0.0)),
+                (Action::PanRight, egui::vec2(1.0, 0.0)),
+                (Action::PanUp, egui::vec2(0.0, -1.0)),
+                (Action::PanDown, egui::vec2(0.0, 1.0)),
+            ] {
+                let bindings = shortcuts::bindings(&self.config.shortcuts, &action);
+                while let Some(binding) = shortcuts::take_native_matching(ctx, &bindings) {
+                    native_steps.push(direction * if binding.shift { 64.0 } else { 8.0 });
+                }
+            }
+        }
+        for event in &events {
+            let egui::Event::Key {
+                key,
+                modifiers,
+                pressed: true,
+                repeat: false,
+                ..
+            } = event
+            else {
+                continue;
+            };
+            for (action, direction) in [
+                (Action::PanLeft, egui::vec2(-1.0, 0.0)),
+                (Action::PanRight, egui::vec2(1.0, 0.0)),
+                (Action::PanUp, egui::vec2(0.0, -1.0)),
+                (Action::PanDown, egui::vec2(0.0, 1.0)),
+            ] {
+                if shortcuts::bindings(&self.config.shortcuts, &action)
+                    .iter()
+                    .any(|binding| shortcuts::binding_matches_event(binding, event))
+                {
+                    let fast = modifiers.shift;
+                    pressed.push((
+                        HeldPanKey {
+                            key: *key,
+                            modifiers: *modifiers,
+                            direction,
+                            speed: if fast { 1920.0 } else { 240.0 },
+                        },
+                        if fast { 64.0 } else { 8.0 },
+                    ));
+                    break;
+                }
+            }
+        }
+        if !pressed.is_empty() || !native_steps.is_empty() {
+            let consumed: Vec<_> = pressed
+                .iter()
+                .map(|(held, _)| (held.key, held.modifiers))
+                .collect();
+            ctx.input_mut(|input| input.events.retain(|event| {
+                !matches!(event, egui::Event::Key { key, modifiers, pressed: true, .. } if consumed.contains(&(*key, *modifiers)))
+            }));
+            self.finish_transition();
+            self.hide_cursor_for_detail();
+            let now = ctx.input(|i| i.time);
+            let path = self.path.clone().unwrap();
+            let pan = self.pan;
+            let state = self.keyboard_pan.get_or_insert_with(|| KeyboardPan {
+                path,
+                target: pan,
+                velocity: Vec2::ZERO,
+                last_time: now,
+                held: Vec::new(),
+                hold_time: 0.0,
+            });
+            if state.held.is_empty() && !pressed.is_empty() {
+                state.hold_time = 0.0;
+            }
+            for step in native_steps {
+                state.target += step;
+            }
+            for (key, step) in pressed {
+                state.target += key.direction * step;
+                state.held.retain(|old| old.key != key.key);
+                state.held.push(key);
+            }
+        }
+        let Some(state) = self.keyboard_pan.as_mut() else {
+            return;
+        };
+        ctx.input_mut(|input| {
+            input.events.retain(|event| {
+            !matches!(event, egui::Event::Key { key, modifiers, pressed: true, repeat: true, .. }
+                if state.held.iter().any(|held| held.key == *key && held.modifiers == *modifiers))
+        })
+        });
+        if self.path.as_ref() != Some(&state.path) {
+            self.keyboard_pan = None;
+            return;
+        }
+        let (now, keys_down, modifiers) = ctx.input(|i| (i.time, i.keys_down.clone(), i.modifiers));
+        let dt = ((now - state.last_time).max(0.0) as f32).min(0.05);
+        state.last_time = now;
+        let was_held = !state.held.is_empty();
+        state
+            .held
+            .retain(|held| keys_down.contains(&held.key) && held.modifiers == modifiers);
+        if was_held && state.held.is_empty() && state.hold_time >= 0.12 {
+            let remaining = state.target - self.pan;
+            let limit = state.velocity.length() * 0.08;
+            if remaining.length() > limit {
+                state.target = self.pan + remaining.normalized() * limit;
+            }
+            state.hold_time = 0.0;
+        }
+        let mut direction = Vec2::ZERO;
+        let mut speed = 0.0_f32;
+        for held in &state.held {
+            direction += held.direction;
+            speed = speed.max(held.speed);
+        }
+        if direction != Vec2::ZERO {
+            state.target += direction.normalized() * speed * dt;
+            state.hold_time += dt;
+        }
+        if self.config.reduce_motion {
+            self.pan = state.target;
+            state.velocity = Vec2::ZERO;
+        } else {
+            let omega = 18.0;
+            let displacement = self.pan - state.target;
+            let combined = state.velocity + displacement * omega;
+            let decay = (-omega * dt).exp();
+            self.pan = state.target + (displacement + combined * dt) * decay;
+            state.velocity = (state.velocity - combined * (omega * dt)) * decay;
+        }
+        let settled = state.held.is_empty()
+            && (self.pan - state.target).length_sq() < 0.0001
+            && state.velocity.length_sq() < 0.0001;
+        if settled {
+            self.pan = state.target;
+            self.keyboard_pan = None;
+        } else {
+            ctx.request_repaint_after(Duration::from_millis(16));
+        }
+    }
     fn keyboard(&mut self, ctx: &egui::Context) {
         use crate::shortcuts::{self, Action};
         shortcuts::publish(ctx, &self.config.shortcuts);
+        self.update_keyboard_pan(ctx);
         if panels::capture_shortcut_input(ctx, &self.config) {
             return;
         }
@@ -4473,13 +5236,14 @@ impl Viewer {
         // The two side panels close before the viewer, even while their text fields have focus.
         if matches!(
             self.dialog,
-            Dialog::Settings | Dialog::Slideshow | Dialog::PhotoInfo
+            Dialog::Settings | Dialog::Slideshow | Dialog::PhotoInfo | Dialog::Move
         ) && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
             if self.dialog == Dialog::PhotoInfo {
                 self.close_photo_info();
             } else {
                 self.dialog = Dialog::None;
+                self.move_session = None;
             }
             return;
         }
@@ -4527,9 +5291,10 @@ impl Viewer {
         if key!(Close) {
             if matches!(
                 self.dialog,
-                Dialog::Settings | Dialog::Slideshow | Dialog::PhotoInfo
+                Dialog::Settings | Dialog::Slideshow | Dialog::PhotoInfo | Dialog::Move
             ) {
                 self.dialog = Dialog::None;
+                self.move_session = None;
             } else {
                 self.save();
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -4736,43 +5501,6 @@ impl Viewer {
         if key!(TogglePlayback) {
             self.user_set_playing(!self.playing);
         }
-        if self.dialog == Dialog::None
-            && !ctx.egui_wants_keyboard_input()
-            && self.texture.is_some()
-            && self.photo.is_some()
-            && ctx.input(|input| {
-                input
-                    .events
-                    .iter()
-                    .any(|event| matches!(event, egui::Event::Key { pressed: true, .. }))
-            })
-        {
-            let mut delta = Vec2::ZERO;
-            for (action, direction) in [
-                (Action::PanLeft, egui::vec2(-1.0, 0.0)),
-                (Action::PanRight, egui::vec2(1.0, 0.0)),
-                (Action::PanUp, egui::vec2(0.0, -1.0)),
-                (Action::PanDown, egui::vec2(0.0, 1.0)),
-            ] {
-                let bindings = shortcuts::bindings(&self.config.shortcuts, &action);
-                for (fast, step) in [(false, 8.0), (true, 64.0)] {
-                    let keys: Vec<_> = bindings
-                        .iter()
-                        .filter(|binding| binding.shift == fast)
-                        .cloned()
-                        .collect();
-                    while shortcuts::consume_bindings(ctx, &keys, true) {
-                        delta += direction * step;
-                    }
-                }
-            }
-            if delta != Vec2::ZERO {
-                self.finish_transition();
-                self.pan += delta;
-                self.hide_cursor_for_detail();
-                ctx.request_repaint();
-            }
-        }
         let mut zoom_steps = Vec::new();
         while repeated!(ZoomIn) {
             zoom_steps.push(1.2);
@@ -4781,6 +5509,7 @@ impl Viewer {
             zoom_steps.push(1.0 / 1.2);
         }
         if !zoom_steps.is_empty() && self.texture.is_some() && self.photo.is_some() {
+            self.keyboard_pan = None;
             self.leave_fit(ctx.pixels_per_point());
             for step in zoom_steps {
                 self.zoom = (self.zoom * step).clamp(0.01, 32.0);
@@ -4789,12 +5518,14 @@ impl Viewer {
             self.fit = false;
         }
         if key!(Fit) {
+            self.keyboard_pan = None;
             self.finish_transition();
             self.fit = true;
             self.fit_between_visible_panels = false;
             self.pan = Vec2::ZERO;
         }
         if key!(ActualSize) {
+            self.keyboard_pan = None;
             self.finish_transition();
             self.fit = false;
             self.zoom = 1.0;
@@ -5308,6 +6039,7 @@ impl eframe::App for Viewer {
             {
                 let scroll = ctx.input(|i| i.smooth_scroll_delta.y);
                 if scroll != 0.0 {
+                    self.keyboard_pan = None;
                     self.leave_fit(ctx.pixels_per_point());
                     self.zoom = (self.zoom * (scroll * 0.002).exp()).clamp(0.01, 32.0);
                 }
@@ -5318,6 +6050,7 @@ impl eframe::App for Viewer {
                 && !self.gallery.expanded
                 && self.crop_session.is_none()
             {
+                self.keyboard_pan = None;
                 self.pan += photo_drag_delta(&r);
             }
             self.request_high_quality_if_needed();
@@ -5501,7 +6234,11 @@ impl eframe::App for Viewer {
             && self.crop_session.is_none()
             && matches!(
                 self.dialog,
-                Dialog::None | Dialog::Slideshow | Dialog::Settings | Dialog::PhotoInfo
+                Dialog::None
+                    | Dialog::Slideshow
+                    | Dialog::Settings
+                    | Dialog::PhotoInfo
+                    | Dialog::Move
             )
             && (!self.gallery_dirty || self.gallery.context == crate::gallery::Context::Folder)
         {
@@ -5520,6 +6257,11 @@ impl eframe::App for Viewer {
             let previous_grid_origin = self.gallery.virtual_origin();
             self.gallery
                 .set_favorite_folders(self.config.favorite_folders.clone());
+            let favorites = self
+                .favorites_snapshot
+                .get_or_insert_with(|| Arc::new(self.config.favorites.iter().cloned().collect()))
+                .clone();
+            self.gallery.set_favorites(favorites);
             self.gallery.set_chrome_opacity(self.strip_controls_alpha());
             self.gallery.set_sort_options(self.sort, self.descending);
             self.gallery.set_sort_enabled(!self.collection_active);
@@ -5543,6 +6285,7 @@ impl eframe::App for Viewer {
                 ),
                 self.config.glass_panels,
             );
+            self.process_grid_actions(&ctx);
             if let Some((sort, descending)) = self.gallery.take_sort_change() {
                 self.sort = sort;
                 self.descending = descending;
@@ -5662,21 +6405,17 @@ impl eframe::App for Viewer {
             self.config.grid_thumbnail_scale = grid_scale;
             self.save();
         }
-        let info_path = if self.dialog == Dialog::PhotoInfo {
-            if self.gallery.expanded {
-                self.gallery.selected_path().map(ToOwned::to_owned)
-            } else {
-                self.path.clone()
-            }
-        } else {
-            None
-        };
+        let info_path = self.resolved_info_path();
         if self.dialog == Dialog::PhotoInfo {
             self.photo_info
                 .get_or_insert_with(Default::default)
                 .select_authorized(info_path, &ctx, self.policy.clone());
-        } else if let Some(loader) = &mut self.photo_info {
-            loader.select(None, &ctx);
+        } else {
+            self.grid_info_path = None;
+            self.grid_info_detail_path = None;
+            if let Some(loader) = &mut self.photo_info {
+                loader.select(None, &ctx);
+            }
         }
         self.backdrop.update(
             &ctx,
@@ -5687,6 +6426,7 @@ impl eframe::App for Viewer {
                 ),
         );
         self.dialogs(&ctx);
+        self.draw_grid_open_with(&ctx);
         raise_open_popups(&ctx);
         if self.settings_warning {
             egui::Window::new("Obnova nastavení")
@@ -5979,6 +6719,745 @@ mod tests {
     }
 
     #[test]
+    fn replaced_delete_target_keeps_photo_and_reports_error() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        let source = temp.path().join("photo.png");
+        std::fs::write(&source, b"original").unwrap();
+        set_fixture_photo(&mut viewer, source.clone());
+        Arc::get_mut(viewer.photo.as_mut().unwrap())
+            .unwrap()
+            .source_identity = crate::crop::source_identity(&source).unwrap();
+        std::fs::write(&source, b"different replacement").unwrap();
+        viewer.delete_photo();
+        let result = viewer
+            .deletion
+            .rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+        assert!(matches!(&result, crate::deletion::Event::Error { .. }));
+        let (tx, rx) = mpsc::channel();
+        viewer.deletion.rx = rx;
+        tx.send(result).unwrap();
+        viewer.drain();
+        assert_eq!(viewer.path.as_ref(), Some(&source));
+        assert!(viewer.photo.is_some() && source.exists());
+        assert!(viewer.status.contains("změnila"));
+        assert!(!viewer.delete_pending);
+    }
+
+    #[test]
+    fn grid_open_with_popup_uses_shared_keyboard_navigation() {
+        use crate::gallery::photo_actions::{ActionKind, Origin, PhotoAction};
+        let (temp, mut viewer, _, _) = quality_fixture();
+        let target = temp.path().join("target.png");
+        std::fs::write(&target, b"target").unwrap();
+        let ctx = viewer.ctx.clone();
+        viewer.gallery = crate::gallery::State::product_fixture(
+            &ctx,
+            viewer.policy.clone(),
+            temp.path().to_path_buf(),
+            vec![target.clone()],
+            &std::collections::HashMap::new(),
+            true,
+            false,
+        );
+        viewer.gallery.selection = Some(0);
+        let action = PhotoAction {
+            item: crate::gallery::Item {
+                index: 0,
+                path: target.clone(),
+                root: None,
+                source_position: 0,
+                playback: None,
+            },
+            kind: ActionKind::OpenWith,
+            context: viewer.gallery.context,
+            generation: viewer.gallery.generation,
+            origin: Origin::Grid,
+        };
+        let identity = crate::crop::source_identity(&target).unwrap();
+        viewer.open_with_path = Some(target);
+        viewer.open_with_entries = (0..3)
+            .map(|i| OpenWithEntry {
+                handler: crate::open_with::Handler {
+                    id: format!("fixture-{i}"),
+                    name: format!("Application {i}"),
+                    recommended: true,
+                    icon: None,
+                },
+                texture: None,
+            })
+            .collect();
+        viewer.open_with_loading = false;
+        let frame = |viewer: &mut Viewer, key: Option<egui::Key>| {
+            let events = key
+                .into_iter()
+                .flat_map(|key| {
+                    [true, false].map(move |pressed| egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    })
+                })
+                .collect();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(900.0, 700.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| viewer.draw_grid_open_with(ui.ctx()),
+            );
+            output.textures_delta.clear();
+        };
+        for closing_key in [
+            egui::Key::Escape,
+            egui::Key::ArrowLeft,
+            egui::Key::ArrowRight,
+        ] {
+            viewer.grid_open_with = true;
+            viewer.grid_open_with_armed = true;
+            viewer.grid_open_with_action = Some(action.clone());
+            viewer.grid_open_with_identity = Some(identity.clone());
+            frame(&mut viewer, None);
+            frame(&mut viewer, None);
+            frame(&mut viewer, None);
+            assert!(egui::Popup::is_any_open(&ctx));
+            let first = ctx.memory(|m| m.focused()).unwrap();
+            frame(&mut viewer, Some(egui::Key::ArrowDown));
+            let second = ctx.memory(|m| m.focused()).unwrap();
+            assert_ne!(first, second);
+            frame(&mut viewer, Some(egui::Key::ArrowUp));
+            assert_eq!(ctx.memory(|m| m.focused()), Some(first));
+            frame(&mut viewer, Some(closing_key));
+            frame(&mut viewer, None);
+            assert!(!egui::Popup::is_any_open(&ctx));
+        }
+    }
+
+    #[test]
+    fn prepared_grid_action_uses_target_and_rejects_stale_selection_or_privacy() {
+        use crate::gallery::photo_actions::{ActionKind, Origin, PhotoAction};
+        let (temp, mut viewer, _, _) = quality_fixture();
+        let detail = temp.path().join("detail.png");
+        let target = temp.path().join("target.png");
+        std::fs::write(&detail, b"detail").unwrap();
+        std::fs::write(&target, b"target").unwrap();
+        set_fixture_photo(&mut viewer, detail.clone());
+        let ctx = viewer.ctx.clone();
+        viewer.gallery = crate::gallery::State::product_fixture(
+            &ctx,
+            viewer.policy.clone(),
+            temp.path().to_path_buf(),
+            vec![detail.clone(), target.clone()],
+            &std::collections::HashMap::new(),
+            true,
+            false,
+        );
+        viewer.gallery.selection = Some(1);
+        let identity = crate::crop::source_identity(&target).unwrap();
+        let proof = privacy::authorize_worker(&viewer.policy, &target).unwrap();
+        let make = |kind, origin| grid_actions::PreparedTarget {
+            action: PhotoAction {
+                item: crate::gallery::Item {
+                    index: 1,
+                    path: target.clone(),
+                    root: Some(temp.path().to_path_buf()),
+                    source_position: 1,
+                    playback: None,
+                },
+                kind,
+                context: viewer.gallery.context,
+                generation: viewer.gallery.generation,
+                origin,
+            },
+            identity: identity.clone(),
+            crop_supported: true,
+            rotate_supported: false,
+            rotation: None,
+            proof: proof.clone(),
+        };
+        let action = make(ActionKind::Move, Origin::Grid);
+        let grid_info = make(ActionKind::Info, Origin::Grid);
+        viewer.apply_grid_prepared(action);
+        assert!(viewer.dialog == Dialog::Move);
+        assert_eq!(viewer.move_session.as_ref().unwrap().source, target);
+        assert_eq!(viewer.path.as_ref(), Some(&detail));
+        viewer.dialog = Dialog::None;
+        viewer.move_session = None;
+        viewer.apply_grid_prepared(grid_info);
+        assert_eq!(viewer.resolved_info_path().as_ref(), Some(&target));
+        viewer.gallery.selection = Some(0);
+        assert_eq!(viewer.resolved_info_path().as_ref(), Some(&detail));
+        viewer.dialog = Dialog::None;
+        let stale = grid_actions::PreparedTarget {
+            action: PhotoAction {
+                item: crate::gallery::Item {
+                    index: 1,
+                    path: target.clone(),
+                    root: None,
+                    source_position: 1,
+                    playback: None,
+                },
+                kind: ActionKind::Favorite,
+                context: viewer.gallery.context,
+                generation: viewer.gallery.generation,
+                origin: Origin::Grid,
+            },
+            identity: identity.clone(),
+            crop_supported: true,
+            rotate_supported: false,
+            rotation: None,
+            proof: proof.clone(),
+        };
+        let mut stale_move = grid_actions::PreparedTarget {
+            action: stale.action.clone(),
+            identity: identity.clone(),
+            crop_supported: true,
+            rotate_supported: false,
+            rotation: None,
+            proof: proof.clone(),
+        };
+        stale_move.action.kind = ActionKind::Move;
+        viewer.apply_grid_prepared(stale_move);
+        assert!(
+            viewer.move_session.is_none(),
+            "other actions still require selection"
+        );
+        viewer.apply_grid_prepared(stale);
+        assert!(viewer.config.favorites.contains(&target));
+        assert_eq!(
+            viewer.gallery.selection,
+            Some(0),
+            "favoriting another card keeps selection"
+        );
+        viewer.config.favorites.retain(|path| path != &target);
+        viewer.gallery.expanded = false;
+        let strip_info = grid_actions::PreparedTarget {
+            action: PhotoAction {
+                item: crate::gallery::Item {
+                    index: 1,
+                    path: target.clone(),
+                    root: None,
+                    source_position: 1,
+                    playback: None,
+                },
+                kind: ActionKind::Info,
+                context: viewer.gallery.context,
+                generation: viewer.gallery.generation,
+                origin: Origin::Strip,
+            },
+            identity: identity.clone(),
+            crop_supported: true,
+            rotate_supported: false,
+            rotation: None,
+            proof: proof.clone(),
+        };
+        viewer.apply_grid_prepared(strip_info);
+        assert_eq!(viewer.grid_info_path.as_ref(), Some(&target));
+        assert_eq!(viewer.path.as_ref(), Some(&detail));
+        viewer.path = Some(target.clone());
+        viewer.displayed_path = Some(target.clone());
+        assert_eq!(viewer.resolved_info_path().as_ref(), Some(&target));
+        assert!(
+            viewer.grid_info_path.is_none(),
+            "strip override must clear when displayed photo changes"
+        );
+        *viewer.policy.write().unwrap() = privacy::snapshot(&viewer.config.privacy, true);
+        let stale_proof = grid_actions::PreparedTarget {
+            action: PhotoAction {
+                item: crate::gallery::Item {
+                    index: 1,
+                    path: target.clone(),
+                    root: None,
+                    source_position: 1,
+                    playback: None,
+                },
+                kind: ActionKind::Favorite,
+                context: viewer.gallery.context,
+                generation: viewer.gallery.generation,
+                origin: Origin::Strip,
+            },
+            identity,
+            crop_supported: true,
+            rotate_supported: false,
+            rotation: None,
+            proof,
+        };
+        viewer.apply_grid_prepared(stale_proof);
+        assert!(!viewer.config.favorites.contains(&target));
+    }
+
+    #[test]
+    fn grid_rename_uses_selected_file_and_keeps_detail() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        let root = temp.path().to_path_buf();
+        let detail = root.join("detail.png");
+        let selected = root.join("selected.png");
+        let renamed = root.join("renamed.png");
+        std::fs::write(&detail, b"detail").unwrap();
+        std::fs::write(&selected, b"selected").unwrap();
+        set_fixture_photo(&mut viewer, detail.clone());
+        let ctx = viewer.ctx.clone();
+        viewer.gallery = crate::gallery::State::product_fixture(
+            &ctx,
+            viewer.policy.clone(),
+            root.clone(),
+            vec![detail.clone(), selected.clone()],
+            &std::collections::HashMap::new(),
+            true,
+            false,
+        );
+        viewer.gallery.selection = Some(1);
+        viewer.view = Some(crate::library::View {
+            playback_warning: None,
+            source_progress: vec![],
+            path: Some(detail.clone()),
+            next: vec![],
+            total: 2,
+            collection_total: None,
+            position: 0,
+            root,
+            catalog: false,
+            mixed: false,
+            forward_end: false,
+            backward_end: false,
+        });
+        let (tx, rx) = mpsc::channel();
+        viewer.library.tx = tx;
+        let identity = crate::crop::source_identity(&selected).unwrap();
+        let generation = viewer.gallery.generation;
+        viewer.open_rename_for_target(
+            selected.clone(),
+            identity,
+            MoveOrigin::Grid {
+                generation,
+                index: 1,
+            },
+        );
+        assert!(viewer.dialog == Dialog::Rename);
+        viewer.rename = "renamed.png".into();
+        viewer.submit_rename();
+        let event = viewer.events.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(matches!(&event, Event::PhotoRenamed { result: Ok(path), .. } if path == &renamed));
+        viewer.send.send(event).unwrap();
+        viewer.drain();
+        assert_eq!(viewer.path.as_ref(), Some(&detail));
+        assert!(viewer.gallery.expanded && renamed.exists() && !selected.exists());
+        let (_, command) = rx.try_recv().unwrap();
+        let Command::GalleryGuarded(command, _) = command else {
+            panic!("guarded relocate")
+        };
+        assert!(
+            matches!(*command, Command::Relocate(old, new) if old == selected && new == renamed)
+        );
+    }
+
+    #[test]
+    fn grid_move_target_does_not_require_decoded_photo() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        let source = temp.path().join("thumbnail.png");
+        std::fs::write(&source, b"synthetic source bytes").unwrap();
+        let identity = crate::crop::source_identity(&source).unwrap();
+        let ctx = viewer.ctx.clone();
+        viewer.gallery = crate::gallery::State::product_fixture(
+            &ctx,
+            viewer.policy.clone(),
+            temp.path().to_path_buf(),
+            vec![source.clone()],
+            &std::collections::HashMap::new(),
+            true,
+            false,
+        );
+        let generation = viewer.gallery.generation;
+        viewer.gallery.selection = Some(0);
+        assert!(viewer.photo.is_none());
+        viewer.open_move_for_target(
+            source.clone(),
+            identity,
+            MoveOrigin::Grid {
+                generation,
+                index: 0,
+            },
+        );
+        assert!(viewer.dialog == Dialog::Move);
+        assert!(
+            viewer
+                .move_session
+                .as_ref()
+                .is_some_and(|s| s.source == source)
+        );
+        viewer.gallery.selection = Some(1);
+        viewer.move_target = "destination".into();
+        viewer.execute_move();
+        assert!(!viewer.busy, "changed grid selection must prevent move");
+    }
+
+    #[test]
+    fn successful_move_preserves_album_and_requests_directional_neighbor() {
+        for direction in [-1, 1] {
+            let (temp, mut viewer, _, _) = quality_fixture();
+            let source_root = temp.path().join("album");
+            let destination_root = temp.path().join("destination");
+            std::fs::create_dir(&source_root).unwrap();
+            std::fs::create_dir(&destination_root).unwrap();
+            let source = source_root.join("photo.png");
+            let destination = destination_root.join("photo.png");
+            std::fs::write(&source, b"synthetic").unwrap();
+            set_fixture_photo(&mut viewer, source.clone());
+            viewer.config.favorites.push(source.clone());
+            viewer.sort = Sort::Path;
+            viewer.descending = true;
+            viewer.ui_collection = crate::gallery::Context::Folder;
+            viewer.view = Some(crate::library::View {
+                playback_warning: None,
+                source_progress: vec![],
+                path: Some(source.clone()),
+                next: vec![],
+                total: 3,
+                collection_total: None,
+                position: 1,
+                root: source_root.clone(),
+                catalog: false,
+                mixed: false,
+                forward_end: false,
+                backward_end: false,
+            });
+            let (tx, rx) = mpsc::channel();
+            viewer.library.tx = tx;
+            let token = viewer.operation_generation;
+            let photo_request = viewer.photo_request;
+            viewer.move_capture = Some((
+                token,
+                PreviousFrame {
+                    texture: viewer.texture.as_ref().unwrap().clone(),
+                    original: viewer.photo.as_ref().unwrap().original,
+                    path: source.clone(),
+                    fit: viewer.fit,
+                    zoom: viewer.zoom,
+                    pan: viewer.pan,
+                },
+            ));
+            std::fs::rename(&source, &destination).unwrap();
+            viewer
+                .send
+                .send(Event::PhotoMovedAway {
+                    move_id: 1,
+                    operation: token,
+                    photo_request,
+                    origin_session: viewer.collection_session,
+                    origin_root: Some(source_root.clone()),
+                    origin_context: viewer.ui_collection,
+                    origin_mixed: viewer.collection_active,
+                    roots: vec![],
+                    direction,
+                    source: source.clone(),
+                    result: Ok(destination.clone()),
+                })
+                .unwrap();
+            viewer.drain();
+            assert_eq!(viewer.view.as_ref().unwrap().root, source_root);
+            assert!(viewer.ui_collection == crate::gallery::Context::Folder);
+            assert!(viewer.sort == Sort::Path && viewer.descending);
+            assert_eq!(viewer.config.favorites, vec![destination]);
+            assert!(viewer.path.is_none());
+            assert!(
+                viewer
+                    .feedback
+                    .as_ref()
+                    .is_some_and(|f| f.kind == motion::FeedbackKind::Discard)
+            );
+            let (_, command) = rx.try_recv().unwrap();
+            let Command::GalleryGuarded(command, _) = command else {
+                panic!("guarded command expected")
+            };
+            assert!(
+                matches!(*command, Command::RemoveMoved { path, direction: actual, .. } if path == source && actual == direction)
+            );
+        }
+    }
+
+    #[test]
+    fn delayed_move_keeps_new_photo_and_never_navigates_new_album() {
+        for same_album in [true, false] {
+            let (temp, mut viewer, _, _) = quality_fixture();
+            let album = temp.path().join("album");
+            let source = album.join("old.png");
+            let next = album.join("next.png");
+            let destination = temp.path().join("destination.png");
+            set_fixture_photo(&mut viewer, source.clone());
+            viewer.view = Some(crate::library::View {
+                playback_warning: None,
+                source_progress: vec![],
+                path: Some(source.clone()),
+                next: vec![],
+                total: 3,
+                collection_total: None,
+                position: 0,
+                root: album.clone(),
+                catalog: false,
+                mixed: false,
+                forward_end: false,
+                backward_end: false,
+            });
+            let operation = viewer.operation_generation;
+            let photo_request = viewer.photo_request;
+            let origin_session = viewer.collection_session;
+            let origin_context = viewer.ui_collection;
+            let origin_mixed = viewer.collection_active;
+            set_fixture_photo(&mut viewer, next.clone());
+            viewer.photo_request += 1;
+            if !same_album {
+                viewer.collection_session += 1;
+            }
+            let (tx, rx) = mpsc::channel();
+            viewer.library.tx = tx;
+            viewer
+                .send
+                .send(Event::PhotoMovedAway {
+                    move_id: 1,
+                    operation,
+                    photo_request,
+                    origin_session,
+                    origin_root: Some(album.clone()),
+                    origin_context,
+                    origin_mixed,
+                    roots: vec![album.clone()],
+                    direction: 1,
+                    source: source.clone(),
+                    result: Ok(destination),
+                })
+                .unwrap();
+            viewer.drain();
+            assert_eq!(viewer.path.as_ref(), Some(&next));
+            assert!(
+                viewer
+                    .feedback
+                    .as_ref()
+                    .is_none_or(|f| f.kind != motion::FeedbackKind::Discard)
+            );
+            let (_, command) = rx.try_recv().unwrap();
+            if same_album {
+                let Command::GalleryGuarded(command, _) = command else {
+                    panic!("guarded command")
+                };
+                assert!(matches!(*command, Command::RemoveMoved { path, .. } if path == source));
+            } else {
+                assert!(
+                    matches!(command, Command::CommitMovedMaintenance { path, roots } if path == source && roots == vec![album])
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn failed_move_keeps_photo_and_album_without_discard() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        let source = temp.path().join("photo.png");
+        let destination = temp.path().join("destination");
+        std::fs::create_dir(&destination).unwrap();
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([10, 20, 30, 255]))
+            .save(&source)
+            .unwrap();
+        std::fs::write(destination.join("photo.png"), b"existing").unwrap();
+        set_fixture_photo(&mut viewer, source.clone());
+        Arc::get_mut(viewer.photo.as_mut().unwrap())
+            .unwrap()
+            .source_identity = crate::crop::source_identity(&source).unwrap();
+        viewer.move_dialog();
+        viewer.move_target = display_path(&destination);
+        viewer.execute_move();
+        let event = viewer.events.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(matches!(
+            &event,
+            Event::PhotoMovedAway { result: Err(_), .. }
+        ));
+        viewer.send.send(event).unwrap();
+        viewer.drain();
+        assert_eq!(viewer.path.as_ref(), Some(&source));
+        assert!(viewer.photo.is_some() && source.exists());
+        assert!(
+            viewer
+                .feedback
+                .as_ref()
+                .is_none_or(|f| f.kind != motion::FeedbackKind::Discard)
+        );
+        assert_eq!(
+            std::fs::read(destination.join("photo.png")).unwrap(),
+            b"existing"
+        );
+    }
+
+    #[test]
+    fn move_rejects_source_replaced_after_panel_opened() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        let source = temp.path().join("photo.png");
+        let destination = temp.path().join("destination");
+        std::fs::create_dir(&destination).unwrap();
+        std::fs::write(&source, b"first").unwrap();
+        set_fixture_photo(&mut viewer, source.clone());
+        Arc::get_mut(viewer.photo.as_mut().unwrap())
+            .unwrap()
+            .source_identity = crate::crop::source_identity(&source).unwrap();
+        viewer.move_dialog();
+        viewer.move_target = display_path(&destination);
+        std::fs::write(&source, b"replacement with a different size").unwrap();
+        viewer.execute_move();
+        let event = viewer.events.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(matches!(
+            event,
+            Event::PhotoMovedAway { result: Err(_), .. }
+        ));
+        assert_eq!(
+            std::fs::read(&source).unwrap(),
+            b"replacement with a different size"
+        );
+        assert!(!destination.join("photo.png").exists());
+    }
+
+    #[test]
+    fn move_favorite_prefills_and_only_confirm_starts_move() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        let source = temp.path().join("photo.png");
+        let destination = temp.path().join("favorite");
+        std::fs::create_dir(&destination).unwrap();
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([20, 30, 40, 255]))
+            .save(&source)
+            .unwrap();
+        set_fixture_photo(&mut viewer, source.clone());
+        Arc::get_mut(viewer.photo.as_mut().unwrap())
+            .unwrap()
+            .source_identity = crate::crop::source_identity(&source).unwrap();
+        viewer.config.favorite_folders.push(destination.clone());
+        viewer.move_dialog();
+        let ctx = viewer.ctx.clone();
+        let run = |viewer: &mut Viewer, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000.0, 700.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| viewer.move_panel(ui.ctx()),
+            );
+            output.textures_delta.clear();
+        };
+        run(&mut viewer, vec![]);
+        run(&mut viewer, vec![]);
+        let rect = ctx
+            .data(|data| {
+                data.get_temp::<egui::Rect>(egui::Id::unique((
+                    "test-move-destination",
+                    &destination,
+                )))
+            })
+            .expect("favorite row");
+        for pressed in [true, false] {
+            run(
+                &mut viewer,
+                vec![
+                    egui::Event::PointerMoved(rect.center()),
+                    egui::Event::PointerButton {
+                        pos: rect.center(),
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        assert_eq!(viewer.move_target, display_path(&destination));
+        assert!(
+            source.exists() && !viewer.busy,
+            "selection only prefills target"
+        );
+        let rect = ctx
+            .data(|data| data.get_temp::<egui::Rect>(egui::Id::unique("test-move-confirm")))
+            .expect("confirm");
+        for pressed in [true, false] {
+            run(
+                &mut viewer,
+                vec![
+                    egui::Event::PointerMoved(rect.center()),
+                    egui::Event::PointerButton {
+                        pos: rect.center(),
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        assert!(viewer.busy, "only explicit confirm starts the move worker");
+        let mut moved = None;
+        for _ in 0..2 {
+            if let Event::PhotoMovedAway { result, .. } =
+                viewer.events.recv_timeout(Duration::from_secs(5)).unwrap()
+            {
+                moved = Some(result.unwrap());
+            }
+        }
+        assert_eq!(
+            moved.as_deref(),
+            Some(destination.join("photo.png").as_path())
+        );
+        assert!(!source.exists());
+    }
+
+    #[test]
+    fn move_picker_result_is_session_source_and_privacy_guarded() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        let source = temp.path().join("photo.jpg");
+        let destination = temp.path().join("target");
+        std::fs::create_dir(&destination).unwrap();
+        set_fixture_photo(&mut viewer, source);
+        viewer.move_dialog();
+        assert!(viewer.dialog == Dialog::Move);
+        let first = viewer.move_session.as_ref().unwrap().id;
+        viewer.execute_move();
+        assert!(!viewer.busy, "empty target cannot start a move");
+        let proof = privacy::authorize_worker(&viewer.policy, &destination).unwrap();
+        viewer.apply_move_picker_result(first, Ok(Some((destination.clone(), proof.clone()))));
+        assert_eq!(viewer.move_target, display_path(&destination));
+        assert!(!viewer.busy, "picker selection never starts a move");
+        viewer.apply_move_picker_result(first, Ok(None));
+        assert_eq!(viewer.move_target, display_path(&destination));
+        viewer.dialog = Dialog::None;
+        viewer.move_session = None;
+        viewer.move_dialog();
+        let second = viewer.move_session.as_ref().unwrap().id;
+        viewer.apply_move_picker_result(first, Ok(Some((destination.clone(), proof.clone()))));
+        assert!(
+            viewer.move_target.is_empty(),
+            "old session must not update reopened panel"
+        );
+        viewer.photo_request += 1;
+        viewer.apply_move_picker_result(second, Ok(Some((destination.clone(), proof.clone()))));
+        assert!(
+            viewer.move_target.is_empty(),
+            "changed photo request must reject picker result"
+        );
+        viewer.dialog = Dialog::None;
+        viewer.move_session = None;
+        viewer.move_dialog();
+        let third = viewer.move_session.as_ref().unwrap().id;
+        *viewer.policy.write().unwrap() = privacy::snapshot(&viewer.config.privacy, true);
+        viewer.apply_move_picker_result(third, Ok(Some((destination, proof))));
+        assert!(
+            viewer.move_target.is_empty(),
+            "old privacy proof must fail closed"
+        );
+    }
+
+    #[test]
     fn photo_capabilities_stay_visible_while_loading_but_cannot_edit_old_photo() {
         let (temp, mut viewer, commands, _ready) = quality_fixture();
         let old = temp.path().join("old.jpg");
@@ -6195,6 +7674,7 @@ mod tests {
         use crate::shortcuts::{Action, Binding};
         let (temp, mut viewer, _, _) = quality_fixture();
         set_fixture_photo(&mut viewer, temp.path().join("photo.jpg"));
+        viewer.config.reduce_motion = true;
         let ctx = viewer.ctx.clone();
         let press = |viewer: &mut Viewer, key, modifiers| {
             let mut output = ctx.run_ui(
@@ -6249,6 +7729,265 @@ mod tests {
         );
         press(&mut viewer, egui::Key::J, egui::Modifiers::NONE);
         assert_eq!(viewer.pan, egui::vec2(48.0, 56.0));
+    }
+
+    #[test]
+    fn keyboard_pan_tap_settles_and_hold_moves_without_repeat_events() {
+        let (temp, mut viewer, _commands, _ready) = quality_fixture();
+        set_fixture_photo(&mut viewer, temp.path().join("photo.jpg"));
+        let ctx = viewer.ctx.clone();
+        let ctrl = egui::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+        let event = |pressed| egui::Event::Key {
+            key: egui::Key::ArrowRight,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: ctrl,
+        };
+        let frame = |viewer: &mut Viewer, time, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| viewer.keyboard(ui.ctx()),
+            );
+            output.textures_delta.clear();
+        };
+        frame(
+            &mut viewer,
+            1.0,
+            vec![
+                egui::Event::ModifiersChanged(ctrl),
+                event(true),
+                event(false),
+            ],
+        );
+        assert_eq!(viewer.pan.x, 0.0);
+        frame(&mut viewer, 1.016, vec![]);
+        assert!(viewer.pan.x > 0.0 && viewer.pan.x < 8.0);
+        for n in 2..80 {
+            frame(&mut viewer, 1.0 + n as f64 / 60.0, vec![]);
+        }
+        assert!((viewer.pan.x - 8.0).abs() < 0.01);
+        assert!(viewer.keyboard_pan.is_none());
+
+        frame(
+            &mut viewer,
+            3.0,
+            vec![egui::Event::ModifiersChanged(ctrl), event(true)],
+        );
+        for n in 1..=30 {
+            frame(&mut viewer, 3.0 + n as f64 / 60.0, vec![]);
+        }
+        let target = viewer.keyboard_pan.as_ref().unwrap().target.x;
+        assert!((target - 136.0).abs() < 1.0, "target {target}");
+        frame(&mut viewer, 3.51, vec![event(false)]);
+        let limited = viewer.keyboard_pan.as_ref().unwrap().target.x;
+        assert!(
+            limited <= target && limited - viewer.pan.x <= 25.0,
+            "release coast exceeds velocity-based limit"
+        );
+        for n in 1..80 {
+            frame(&mut viewer, 3.51 + n as f64 / 60.0, vec![]);
+        }
+        assert!((viewer.pan.x - limited).abs() < 0.01);
+        assert!(viewer.keyboard_pan.is_none());
+    }
+
+    #[test]
+    fn keyboard_pan_respects_custom_keys_repeat_and_context_cancellation() {
+        let (temp, mut viewer, _commands, _ready) = quality_fixture();
+        set_fixture_photo(&mut viewer, temp.path().join("photo.jpg"));
+        viewer.config.shortcuts.insert(
+            crate::shortcuts::Action::PanRight,
+            vec![crate::shortcuts::Binding {
+                key: "J".into(),
+                ..Default::default()
+            }],
+        );
+        viewer.config.reduce_motion = true;
+        let ctx = viewer.ctx.clone();
+        let event = |pressed, repeat| egui::Event::Key {
+            key: egui::Key::J,
+            physical_key: None,
+            pressed,
+            repeat,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let frame = |viewer: &mut Viewer, time, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| viewer.keyboard(ui.ctx()),
+            );
+            output.textures_delta.clear();
+        };
+        frame(&mut viewer, 1.0, vec![event(true, false)]);
+        assert_eq!(viewer.pan.x, 8.0);
+        frame(&mut viewer, 1.016, vec![event(true, true)]);
+        assert!(
+            viewer.pan.x > 8.0 && viewer.pan.x < 16.0,
+            "repeat must not add another tap"
+        );
+        viewer.dialog = Dialog::Help;
+        frame(&mut viewer, 1.032, vec![]);
+        assert!(viewer.keyboard_pan.is_none());
+        let stopped = viewer.pan;
+        frame(&mut viewer, 1.05, vec![]);
+        assert_eq!(viewer.pan, stopped);
+    }
+
+    #[test]
+    fn native_custom_pan_uses_discrete_taps_and_leaves_other_events() {
+        use crate::shortcuts::{Action, Binding, NativeShortcut};
+        let (temp, mut viewer, _commands, _ready) = quality_fixture();
+        set_fixture_photo(&mut viewer, temp.path().join("photo.jpg"));
+        viewer.config.reduce_motion = true;
+        let key = Binding {
+            key: "NumMultiply".into(),
+            ..Default::default()
+        };
+        viewer
+            .config
+            .shortcuts
+            .insert(Action::PanRight, vec![key.clone()]);
+        let other = Binding {
+            key: "NumMultiply".into(),
+            alt: true,
+            ..Default::default()
+        };
+        let ctx = viewer.ctx.clone();
+        crate::shortcuts::publish_native(
+            &ctx,
+            vec![
+                NativeShortcut {
+                    binding: key.clone(),
+                    repeat: false,
+                },
+                NativeShortcut {
+                    binding: other.clone(),
+                    repeat: false,
+                },
+            ],
+        );
+        let mut output = ctx.run_ui(Default::default(), |ui| viewer.keyboard(ui.ctx()));
+        output.textures_delta.clear();
+        assert_eq!(viewer.pan.x, 8.0);
+        assert!(viewer.keyboard_pan.is_none());
+        assert_eq!(crate::shortcuts::take_native_capture(&ctx), Some(other));
+        crate::shortcuts::publish_native(
+            &ctx,
+            vec![NativeShortcut {
+                binding: key,
+                repeat: true,
+            }],
+        );
+        let mut output = ctx.run_ui(Default::default(), |ui| viewer.keyboard(ui.ctx()));
+        output.textures_delta.clear();
+        assert_eq!(viewer.pan.x, 16.0);
+        assert!(viewer.keyboard_pan.is_none());
+    }
+
+    #[test]
+    fn repeated_short_pan_taps_keep_their_full_requested_distance() {
+        let (temp, mut viewer, _commands, _ready) = quality_fixture();
+        set_fixture_photo(&mut viewer, temp.path().join("photo.jpg"));
+        let ctx = viewer.ctx.clone();
+        let ctrl = egui::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+        let tap = || {
+            [true, false]
+                .into_iter()
+                .map(|pressed| egui::Event::Key {
+                    key: egui::Key::ArrowRight,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: ctrl,
+                })
+                .collect::<Vec<_>>()
+        };
+        let frame = |viewer: &mut Viewer, time, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| viewer.keyboard(ui.ctx()),
+            );
+            output.textures_delta.clear();
+        };
+        let mut events = vec![egui::Event::ModifiersChanged(ctrl)];
+        events.extend(tap());
+        frame(&mut viewer, 1.0, events);
+        frame(&mut viewer, 1.03, tap());
+        for n in 1..100 {
+            frame(&mut viewer, 1.03 + n as f64 / 60.0, vec![]);
+        }
+        assert!((viewer.pan.x - 16.0).abs() < 0.01);
+        assert!(viewer.keyboard_pan.is_none());
+    }
+
+    #[test]
+    fn mouse_press_interrupts_pan_before_toolbar_zoom_changes_geometry() {
+        let (temp, mut viewer, _commands, _ready) = quality_fixture();
+        set_fixture_photo(&mut viewer, temp.path().join("photo.jpg"));
+        let ctx = viewer.ctx.clone();
+        let ctrl = egui::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+        let frame = |viewer: &mut Viewer, time, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| viewer.keyboard(ui.ctx()),
+            );
+            output.textures_delta.clear();
+        };
+        let key = |pressed| egui::Event::Key {
+            key: egui::Key::ArrowRight,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: ctrl,
+        };
+        frame(
+            &mut viewer,
+            1.0,
+            vec![egui::Event::ModifiersChanged(ctrl), key(true), key(false)],
+        );
+        assert!(viewer.keyboard_pan.is_some());
+        frame(
+            &mut viewer,
+            1.016,
+            vec![egui::Event::PointerButton {
+                pos: egui::pos2(20.0, 20.0),
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(viewer.keyboard_pan.is_none());
+        viewer.pan = egui::vec2(70.0, 45.0);
+        viewer.zoom = 1.7;
+        frame(&mut viewer, 1.1, vec![]);
+        assert_eq!(viewer.pan, egui::vec2(70.0, 45.0));
+        assert_eq!(viewer.zoom, 1.7);
     }
 
     #[test]
@@ -8884,6 +10623,40 @@ mod tests {
     }
 
     #[test]
+    fn v_cycles_three_scale_modes_through_keyboard_input() {
+        let (temp, mut viewer, _commands, _ready) = quality_fixture();
+        set_fixture_photo(&mut viewer, temp.path().join("photo.jpg"));
+        viewer.fit = false;
+        viewer.zoom = 1.0;
+        let ctx = viewer.ctx.clone();
+        for (fit, between) in [(true, false), (true, true), (false, true)] {
+            let modifiers = egui::Modifiers::NONE;
+            let events = [true, false]
+                .into_iter()
+                .map(|pressed| egui::Event::Key {
+                    key: egui::Key::V,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers,
+                })
+                .collect();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| viewer.keyboard(ui.ctx()),
+            );
+            output.textures_delta.clear();
+            assert_eq!(
+                (viewer.fit, viewer.fit_between_visible_panels),
+                (fit, between)
+            );
+        }
+    }
+
+    #[test]
     fn fit_between_panels_reserves_only_shown_toolbars_not_info_bubble() {
         let (_temp, mut viewer, _, _) = quality_fixture();
         viewer.config.fullscreen = true;
@@ -9533,10 +11306,25 @@ mod tests {
         let new = temp.path().join("after.jpg");
         viewer.config.favorites = vec![old.clone()];
         let token = viewer.operation_generation;
+        let origin_session = viewer.collection_session;
+        let origin_context = viewer.ui_collection;
+        let origin_mixed = viewer.collection_active;
+        let photo_request = viewer.photo_request;
         viewer.lock();
         viewer
             .send
-            .send(Event::Moved(token, old, Ok(new.clone())))
+            .send(Event::PhotoRenamed {
+                rename_id: 1,
+                operation: token,
+                photo_request,
+                origin_session,
+                origin_root: None,
+                origin_context,
+                origin_mixed,
+                roots: vec![],
+                source: old,
+                result: Ok(new.clone()),
+            })
             .unwrap();
         viewer.drain();
         assert_eq!(viewer.config.favorites, vec![new]);

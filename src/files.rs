@@ -139,6 +139,22 @@ fn authorized_commit<T>(
 }
 
 pub fn rename_photo_authorized(path: &Path, name: &str, policy: &SharedPolicy) -> Result<PathBuf> {
+    rename_photo_checked(path, name, policy, None)
+}
+pub fn rename_photo_authorized_expected(
+    path: &Path,
+    name: &str,
+    policy: &SharedPolicy,
+    expected: &crate::crop::SourceIdentity,
+) -> Result<PathBuf> {
+    rename_photo_checked(path, name, policy, Some(expected))
+}
+fn rename_photo_checked(
+    path: &Path,
+    name: &str,
+    policy: &SharedPolicy,
+    expected: Option<&crate::crop::SourceIdentity>,
+) -> Result<PathBuf> {
     let dest = renamed_path(path, name)?;
     authorize(policy, &[path, &dest])?;
     let source = fs::symlink_metadata(path)?;
@@ -146,19 +162,54 @@ pub fn rename_photo_authorized(path: &Path, name: &str, policy: &SharedPolicy) -
         source.is_file() && !source.file_type().is_symlink(),
         "Nelze přejmenovat adresář nebo odkaz"
     );
+    if let Some(expected) = expected {
+        verify_move_source(path, expected)?;
+    }
     if dest == path {
         return Ok(dest);
     }
     ensure!(!dest.exists(), "Cílový soubor už existuje");
     with_companion_authorized(path, &dest, policy, |_| {
+        if let Some(expected) = expected {
+            verify_move_source(path, expected)?;
+        }
         rename_no_replace(path, &dest).context("Přejmenování se nezdařilo")
     })?;
     Ok(dest)
 }
 pub fn move_photo_authorized(path: &Path, folder: &Path, policy: &SharedPolicy) -> Result<PathBuf> {
+    move_photo_checked(path, folder, policy, None)
+}
+pub fn move_photo_authorized_expected(
+    path: &Path,
+    folder: &Path,
+    policy: &SharedPolicy,
+    expected: &crate::crop::SourceIdentity,
+) -> Result<PathBuf> {
+    move_photo_checked(path, folder, policy, Some(expected))
+}
+fn verify_move_source(path: &Path, expected: &crate::crop::SourceIdentity) -> Result<()> {
+    let meta = fs::symlink_metadata(path)?;
+    ensure!(
+        meta.is_file()
+            && !meta.file_type().is_symlink()
+            && crate::crop::SourceIdentity::from_metadata(&meta) == *expected,
+        "Zdrojová fotografie se změnila; operace byla zrušena"
+    );
+    Ok(())
+}
+fn move_photo_checked(
+    path: &Path,
+    folder: &Path,
+    policy: &SharedPolicy,
+    expected: Option<&crate::crop::SourceIdentity>,
+) -> Result<PathBuf> {
     let dest = folder.join(path.file_name().context("Chybí název")?);
     authorize(policy, &[path, &dest])?;
     ensure!(folder.is_dir(), "Cílová složka neexistuje");
+    if let Some(expected) = expected {
+        verify_move_source(path, expected)?;
+    }
     if dest == path {
         return Ok(dest);
     }
@@ -170,6 +221,9 @@ pub fn move_photo_authorized(path: &Path, folder: &Path, policy: &SharedPolicy) 
     );
     // Try the constant-time same-volume operation first. It never copies data.
     let fast = with_companion_authorized(path, &dest, policy, |_| {
+        if let Some(expected) = expected {
+            verify_move_source(path, expected)?;
+        }
         rename_no_replace(path, &dest).map_err(Into::into)
     });
     match fast {
@@ -215,6 +269,7 @@ fn move_photo_copy(
             Ok(())
         },
         |has_companion| {
+            verify_move_source(path, &crate::crop::SourceIdentity::from_metadata(meta))?;
             ensure!(
                 !has_companion || staged == crate::crop::SourceIdentity::from_metadata(meta),
                 "Cílový svazek nedokáže zachovat čas souboru"

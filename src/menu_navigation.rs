@@ -145,6 +145,25 @@ impl Navigation {
     }
 }
 
+/// Open a normal navigable popup from an explicit target rather than a click.
+pub(crate) fn open_popup(response: &Response) {
+    let popup_id = egui::Popup::menu(response).get_id();
+    let ctx = &response.ctx;
+    egui::Popup::open_id(ctx, popup_id);
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|data| {
+        data.insert_temp(
+            popup_id.with("navigation"),
+            State {
+                items: Vec::new(),
+                first_after: Some(pass),
+            },
+        )
+    });
+    response.request_focus();
+    ctx.request_repaint();
+}
+
 pub(crate) fn popup<R>(
     response: &Response,
     neighbors: Option<[Id; 2]>,

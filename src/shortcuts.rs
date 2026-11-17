@@ -269,17 +269,20 @@ impl Action {
                 shift: false,
                 alt: false,
             }],
-            Self::CycleImageScale => vec![],
-            Self::Fit => vec![
-                Binding {
-                    key: "0".into(),
-                    ..Binding::default()
-                },
+            Self::CycleImageScale => vec![
                 Binding {
                     key: "NumMultiply".into(),
                     ..Binding::default()
                 },
+                Binding {
+                    key: "V".into(),
+                    ..Binding::default()
+                },
             ],
+            Self::Fit => vec![Binding {
+                key: "0".into(),
+                ..Binding::default()
+            }],
             Self::ActualSize => vec![Binding {
                 key: "1".into(),
                 ctrl: false,
@@ -414,7 +417,11 @@ pub fn bindings(map: &Overrides, action: &Action) -> Vec<Binding> {
     let mut defaults = action.default_bindings();
     if matches!(
         action,
-        Action::PanLeft | Action::PanRight | Action::PanUp | Action::PanDown
+        Action::PanLeft
+            | Action::PanRight
+            | Action::PanUp
+            | Action::PanDown
+            | Action::CycleImageScale
     ) {
         defaults.retain(|candidate| {
             let candidate = normalized(candidate);
@@ -616,6 +623,13 @@ pub fn from_event(event: &eframe::egui::Event) -> Option<Binding> {
         alt: modifiers.alt,
     })
 }
+
+#[cfg(feature = "gui")]
+pub(crate) fn binding_matches_event(binding: &Binding, event: &eframe::egui::Event) -> bool {
+    normalized(binding)
+        .zip(from_event(event))
+        .is_some_and(|(a, b)| a == b)
+}
 /// Native keys absent from egui's key enum, forwarded once per UI frame.
 #[cfg(feature = "gui")]
 #[derive(Clone, Debug)]
@@ -632,6 +646,30 @@ fn native_id() -> eframe::egui::Id {
 #[cfg(feature = "gui")]
 pub(crate) fn publish_native(ctx: &eframe::egui::Context, events: Vec<NativeShortcut>) {
     ctx.data_mut(|data| data.insert_temp(native_id(), events));
+}
+
+#[cfg(feature = "gui")]
+pub(crate) fn native_pending(ctx: &eframe::egui::Context) -> bool {
+    ctx.data_mut(|data| {
+        !data
+            .get_temp_mut_or_default::<Vec<NativeShortcut>>(native_id())
+            .is_empty()
+    })
+}
+
+#[cfg(feature = "gui")]
+pub(crate) fn take_native_matching(
+    ctx: &eframe::egui::Context,
+    bindings: &[Binding],
+) -> Option<Binding> {
+    let available: Vec<_> = bindings.iter().filter_map(normalized).collect();
+    ctx.data_mut(|data| {
+        let events = data.get_temp_mut_or_default::<Vec<NativeShortcut>>(native_id());
+        let index = events.iter().position(|event| {
+            normalized(&event.binding).is_some_and(|binding| available.contains(&binding))
+        })?;
+        Some(events.remove(index).binding)
+    })
 }
 
 #[cfg(feature = "gui")]
@@ -728,16 +766,51 @@ mod tests {
     }
 
     #[test]
-    fn num_multiply_is_editable_and_conflicts_with_fit() {
+    fn scale_cycle_defaults_respect_older_and_explicit_overrides() {
+        let num = Binding {
+            key: "NumMultiply".into(),
+            ..Default::default()
+        };
+        let v = Binding {
+            key: "V".into(),
+            ..Default::default()
+        };
+        let zero = Binding {
+            key: "0".into(),
+            ..Default::default()
+        };
+        let one = Binding {
+            key: "1".into(),
+            ..Default::default()
+        };
+        let mut map = Overrides::new();
+        assert_eq!(
+            bindings(&map, &Action::CycleImageScale),
+            vec![num.clone(), v.clone()]
+        );
+        assert_eq!(bindings(&map, &Action::Fit), vec![zero]);
+        assert_eq!(bindings(&map, &Action::ActualSize), vec![one]);
+        map.insert(Action::Fit, vec![num.clone()]);
+        assert_eq!(bindings(&map, &Action::Fit), vec![num.clone()]);
+        assert_eq!(bindings(&map, &Action::CycleImageScale), vec![v.clone()]);
+        map.insert(Action::Help, vec![v]);
+        assert!(bindings(&map, &Action::CycleImageScale).is_empty());
+        map.clear();
+        map.insert(Action::CycleImageScale, vec![]);
+        assert!(bindings(&map, &Action::CycleImageScale).is_empty());
+    }
+
+    #[test]
+    fn num_multiply_is_editable_and_conflicts_with_cycle() {
         let key = Binding {
             key: "NumMultiply".into(),
             ..Binding::default()
         };
         assert_eq!(key.display(), "Num *");
-        assert!(Action::Fit.default_bindings().contains(&key));
+        assert!(Action::CycleImageScale.default_bindings().contains(&key));
         assert!(validate_assignment(&Overrides::new(), Action::Help, &key).is_err());
         let mut overrides = Overrides::new();
-        overrides.insert(Action::Fit, vec![]);
+        overrides.insert(Action::CycleImageScale, vec![]);
         assert!(validate_assignment(&overrides, Action::Help, &key).is_ok());
         assert_eq!(
             serde_json::from_str::<Binding>(&serde_json::to_string(&key).unwrap()).unwrap(),
@@ -760,14 +833,24 @@ mod tests {
         publish_native(&ctx, vec![repeated.clone()]);
         assert_eq!(take_native_capture(&ctx), None);
         publish_native(&ctx, vec![repeated]);
-        assert!(!consume(&ctx, &Overrides::new(), Action::Fit, false));
-        assert!(consume(&ctx, &Overrides::new(), Action::Fit, true));
+        assert!(!consume(
+            &ctx,
+            &Overrides::new(),
+            Action::CycleImageScale,
+            false
+        ));
+        assert!(consume(
+            &ctx,
+            &Overrides::new(),
+            Action::CycleImageScale,
+            true
+        ));
         let modified = Binding {
             ctrl: true,
             ..key.clone()
         };
         let mut overrides = Overrides::new();
-        overrides.insert(Action::Fit, vec![modified.clone()]);
+        overrides.insert(Action::CycleImageScale, vec![modified.clone()]);
         publish_native(
             &ctx,
             vec![NativeShortcut {
@@ -775,7 +858,7 @@ mod tests {
                 repeat: false,
             }],
         );
-        assert!(!consume(&ctx, &overrides, Action::Fit, false));
+        assert!(!consume(&ctx, &overrides, Action::CycleImageScale, false));
         publish_native(
             &ctx,
             vec![NativeShortcut {
@@ -784,7 +867,7 @@ mod tests {
             }],
         );
         assert_eq!(take_native_capture(&ctx), Some(modified));
-        assert!(!consume(&ctx, &overrides, Action::Fit, false));
+        assert!(!consume(&ctx, &overrides, Action::CycleImageScale, false));
     }
 
     #[test]

@@ -2140,7 +2140,6 @@ impl Viewer {
         self.dock_rect = Some(dock.response.rect);
     }
     fn open_with_menu(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
         let open_path = self
             .path
             .clone()
@@ -2167,7 +2166,7 @@ impl Viewer {
                 false,
             );
             #[cfg(test)]
-            ctx.data_mut(|data| {
+            ui.ctx().data_mut(|data| {
                 data.insert_temp(egui::Id::unique("test-open-with-anchor"), response.id)
             });
             crate::menu_navigation::popup(&response, None, |ui, menu| {
@@ -2177,156 +2176,166 @@ impl Viewer {
                     ui.label("Počkejte na načtení fotografie");
                     return;
                 };
-                if self.open_with_path.as_ref() != Some(&path) {
-                    self.open_with_path = Some(path.clone());
-                    self.open_with_loading = true;
-                    self.open_with_entries.clear();
-                    self.open_with_error = None;
+                self.open_with_contents(ui, menu, path, None, true);
+            });
+        });
+    }
+    pub(super) fn open_with_contents(
+        &mut self,
+        ui: &mut egui::Ui,
+        menu: &mut crate::menu_navigation::Items,
+        path: PathBuf,
+        expected: Option<crate::crop::SourceIdentity>,
+        enforce_current: bool,
+    ) {
+        let ctx = ui.ctx().clone();
+        if self.open_with_path.as_ref() != Some(&path) {
+            self.open_with_path = Some(path.clone());
+            self.open_with_loading = true;
+            self.open_with_entries.clear();
+            self.open_with_error = None;
+            let send = self.send.clone();
+            let ctx = ctx.clone();
+            let path = path.clone();
+            std::thread::spawn(move || {
+                let result = crate::open_with::enumerate(&path);
+                let _ = send.send(Event::OpenWithListed(path, result));
+                ctx.request_repaint();
+            });
+        }
+        if self.open_with_loading {
+            ui.label("Načítání aplikací…");
+        } else if let Some(error) = &self.open_with_error {
+            ui.label(error);
+            if menu.item(ui.button("Zkusit znovu")).clicked() {
+                self.open_with_path = None;
+                ui.ctx().request_repaint();
+            }
+        } else if self.open_with_entries.is_empty() {
+            ui.label("Žádné registrované aplikace");
+        } else {
+            let mut selected = None;
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .show(ui, |ui| {
+                    let mut row = |ui: &mut egui::Ui, entry: &OpenWithEntry| {
+                        let (rect, response) = ui.allocate_exact_size(
+                            Vec2::new(ui.available_width(), 30.0),
+                            egui::Sense::click(),
+                        );
+                        let response = menu.item(response);
+                        response.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::Role::Button,
+                                ui.is_enabled(),
+                                &entry.handler.name,
+                            )
+                        });
+                        if response.hovered() || response.has_focus() {
+                            ui.painter().rect_filled(
+                                rect,
+                                4.0,
+                                ui.visuals().widgets.hovered.bg_fill,
+                            );
+                        }
+                        let icon_rect = egui::Rect::from_center_size(
+                            egui::pos2(rect.left() + 14.0, rect.center().y),
+                            Vec2::splat(22.0),
+                        );
+                        if let Some(texture) = &entry.texture {
+                            ui.painter().image(
+                                texture.id(),
+                                icon_rect,
+                                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                                egui::Color32::WHITE,
+                            );
+                        } else {
+                            ui.painter().text(
+                                icon_rect.center(),
+                                egui::Align2::CENTER_CENTER,
+                                "▣",
+                                egui::FontId::proportional(crate::theme::font_size(ui.ctx(), 18.0)),
+                                ui.visuals().text_color(),
+                            );
+                        }
+                        ui.painter().with_clip_rect(rect).text(
+                            egui::pos2(rect.left() + 32.0, rect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            &entry.handler.name,
+                            egui::TextStyle::Body.resolve(ui.style()),
+                            ui.visuals().text_color(),
+                        );
+                        if response.clicked() {
+                            selected = Some(entry.handler.id.clone());
+                        }
+                    };
+                    let recent = &self.config.open_with_recent;
+                    let is_recent = |entry: &&OpenWithEntry| {
+                        crate::open_with::recent_rank(&entry.handler.id, recent).is_some()
+                    };
+                    if self.open_with_entries.iter().any(|entry| is_recent(&entry)) {
+                        ui.strong("Naposledy použité");
+                        for entry in self.open_with_entries.iter().filter(is_recent) {
+                            row(ui, entry);
+                        }
+                        ui.separator();
+                    }
+                    if self
+                        .open_with_entries
+                        .iter()
+                        .any(|entry| entry.handler.recommended && !is_recent(&entry))
+                    {
+                        ui.strong("Pro tento formát");
+                        for entry in self
+                            .open_with_entries
+                            .iter()
+                            .filter(|entry| entry.handler.recommended && !is_recent(entry))
+                        {
+                            row(ui, entry);
+                        }
+                    }
+                    if self
+                        .open_with_entries
+                        .iter()
+                        .any(|entry| !entry.handler.recommended && !is_recent(&entry))
+                    {
+                        let other =
+                            egui::CollapsingHeader::new("Další registrované aplikace")
+                                .id_salt("open-with-other-apps")
+                                .show_unindented(ui, |ui| {
+                                    for entry in self.open_with_entries.iter().filter(|entry| {
+                                        !entry.handler.recommended && !is_recent(entry)
+                                    }) {
+                                        row(ui, entry);
+                                    }
+                                });
+                        menu.item(other.header_response);
+                    }
+                });
+            if let Some(id) = selected {
+                if self.allowed(&path)
+                    && (!enforce_current
+                        || (self.path.as_ref() == Some(&path)
+                            && self.displayed_path.as_ref() == Some(&path)))
+                {
+                    let policy = self.policy.clone();
                     let send = self.send.clone();
                     let ctx = ctx.clone();
-                    let path = path.clone();
                     std::thread::spawn(move || {
-                        let result = crate::open_with::enumerate(&path);
-                        let _ = send.send(Event::OpenWithListed(path, result));
+                        let result = if expected.as_ref().is_none_or(|identity| {
+                            crate::crop::source_identity(&path).ok().as_ref() == Some(identity)
+                        }) {
+                            crate::open_with::invoke(&path, &id, &policy)
+                        } else {
+                            Err("Fotografie se změnila; otevření bylo zrušeno".into())
+                        };
+                        let _ = send.send(Event::OpenWithInvoked(id, result));
                         ctx.request_repaint();
                     });
                 }
-                if self.open_with_loading {
-                    ui.label("Načítání aplikací…");
-                } else if let Some(error) = &self.open_with_error {
-                    ui.label(error);
-                    if menu.item(ui.button("Zkusit znovu")).clicked() {
-                        self.open_with_path = None;
-                        ui.ctx().request_repaint();
-                    }
-                } else if self.open_with_entries.is_empty() {
-                    ui.label("Žádné registrované aplikace");
-                } else {
-                    let mut selected = None;
-                    egui::ScrollArea::vertical()
-                        .max_height(320.0)
-                        .show(ui, |ui| {
-                            let mut row = |ui: &mut egui::Ui, entry: &OpenWithEntry| {
-                                let (rect, response) = ui.allocate_exact_size(
-                                    Vec2::new(ui.available_width(), 30.0),
-                                    egui::Sense::click(),
-                                );
-                                let response = menu.item(response);
-                                response.widget_info(|| {
-                                    egui::WidgetInfo::labeled(
-                                        egui::Role::Button,
-                                        ui.is_enabled(),
-                                        &entry.handler.name,
-                                    )
-                                });
-                                if response.hovered() || response.has_focus() {
-                                    ui.painter().rect_filled(
-                                        rect,
-                                        4.0,
-                                        ui.visuals().widgets.hovered.bg_fill,
-                                    );
-                                }
-                                let icon_rect = egui::Rect::from_center_size(
-                                    egui::pos2(rect.left() + 14.0, rect.center().y),
-                                    Vec2::splat(22.0),
-                                );
-                                if let Some(texture) = &entry.texture {
-                                    ui.painter().image(
-                                        texture.id(),
-                                        icon_rect,
-                                        egui::Rect::from_min_max(
-                                            egui::Pos2::ZERO,
-                                            egui::pos2(1.0, 1.0),
-                                        ),
-                                        egui::Color32::WHITE,
-                                    );
-                                } else {
-                                    ui.painter().text(
-                                        icon_rect.center(),
-                                        egui::Align2::CENTER_CENTER,
-                                        "▣",
-                                        egui::FontId::proportional(crate::theme::font_size(
-                                            ui.ctx(),
-                                            18.0,
-                                        )),
-                                        ui.visuals().text_color(),
-                                    );
-                                }
-                                ui.painter().with_clip_rect(rect).text(
-                                    egui::pos2(rect.left() + 32.0, rect.center().y),
-                                    egui::Align2::LEFT_CENTER,
-                                    &entry.handler.name,
-                                    egui::TextStyle::Body.resolve(ui.style()),
-                                    ui.visuals().text_color(),
-                                );
-                                if response.clicked() {
-                                    selected = Some(entry.handler.id.clone());
-                                }
-                            };
-                            let recent = &self.config.open_with_recent;
-                            let is_recent = |entry: &&OpenWithEntry| {
-                                crate::open_with::recent_rank(&entry.handler.id, recent).is_some()
-                            };
-                            if self.open_with_entries.iter().any(|entry| is_recent(&entry)) {
-                                ui.strong("Naposledy použité");
-                                for entry in self.open_with_entries.iter().filter(is_recent) {
-                                    row(ui, entry);
-                                }
-                                ui.separator();
-                            }
-                            if self
-                                .open_with_entries
-                                .iter()
-                                .any(|entry| entry.handler.recommended && !is_recent(&entry))
-                            {
-                                ui.strong("Pro tento formát");
-                                for entry in self
-                                    .open_with_entries
-                                    .iter()
-                                    .filter(|entry| entry.handler.recommended && !is_recent(entry))
-                                {
-                                    row(ui, entry);
-                                }
-                            }
-                            if self
-                                .open_with_entries
-                                .iter()
-                                .any(|entry| !entry.handler.recommended && !is_recent(&entry))
-                            {
-                                let other =
-                                    egui::CollapsingHeader::new("Další registrované aplikace")
-                                        .id_salt("open-with-other-apps")
-                                        .show_unindented(ui, |ui| {
-                                            for entry in
-                                                self.open_with_entries.iter().filter(|entry| {
-                                                    !entry.handler.recommended && !is_recent(entry)
-                                                })
-                                            {
-                                                row(ui, entry);
-                                            }
-                                        });
-                                menu.item(other.header_response);
-                            }
-                        });
-                    if let Some(id) = selected {
-                        if self.path.as_ref() == Some(&path)
-                            && self.displayed_path.as_ref() == Some(&path)
-                            && self.allowed(&path)
-                        {
-                            let policy = self.policy.clone();
-                            let send = self.send.clone();
-                            let ctx = ctx.clone();
-                            std::thread::spawn(move || {
-                                let result = crate::open_with::invoke(&path, &id, &policy);
-                                let _ = send.send(Event::OpenWithInvoked(id, result));
-                                ctx.request_repaint();
-                            });
-                        }
-                        ui.close();
-                    }
-                }
-            });
-        });
+                ui.close();
+            }
+        }
     }
 }
 
@@ -2416,6 +2425,13 @@ mod shortcut_hint_tests {
     #[test]
     fn icon_help_keeps_accessibility_and_avoids_duplicate_visible_labels() {
         let ctx = egui::Context::default();
+        let (_, cycle_tip) = icon_help(
+            &ctx,
+            Some(crate::shortcuts::Action::CycleImageScale),
+            "",
+            "Zobrazení: celé plátno",
+        );
+        assert!(cycle_tip.contains("Num *") && cycle_tip.contains("V"));
         let (accessible, tooltip) = icon_help(
             &ctx,
             Some(crate::shortcuts::Action::Gallery),

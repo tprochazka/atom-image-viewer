@@ -688,6 +688,10 @@ impl Viewer {
             self.side_panel(ctx);
             return;
         }
+        if self.dialog == Dialog::Move {
+            self.move_panel(ctx);
+            return;
+        }
         let mut open = true;
         let title = match self.dialog {
             Dialog::Settings => "Nastavení",
@@ -844,79 +848,9 @@ impl Viewer {
                             egui::TextEdit::singleline(&mut self.rename)
                                 .desired_width(f32::INFINITY),
                         );
-                        if (ui.button("Přejmenovat").clicked()
-                            || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))))
-                            && let Some(p) = self.path.clone().filter(|p| {
-                                self.displayed_path.as_ref() == Some(p) && self.allowed(p)
-                            })
-                        {
-                            let name = self.rename.clone();
-                            let send = self.send.clone();
-                            let ctx = ctx.clone();
-                            self.busy = true;
-                            let token = self.operation_generation;
-                            let policy = self.policy.clone();
-                            std::thread::spawn(move || {
-                                let _ = send.send(Event::Moved(
-                                    token,
-                                    p.clone(),
-                                    crate::files::rename_photo_authorized(&p, &name, &policy)
-                                        .map_err(|e| e.to_string()),
-                                ));
-                                ctx.request_repaint();
-                            });
-                            self.dialog = Dialog::None;
-                        }
-                    }
-                    Dialog::Move => {
-                        ui.label("Existující soubor se nikdy nepřepíše.");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.move_target)
-                                .hint_text("Cílová složka"),
-                        );
-                        let recent = self.config.move_folders.clone();
-                        for p in recent
-                            .into_iter()
-                            .filter(|p| self.allowed(p))
-                            .collect::<Vec<_>>()
-                        {
-                            if ui.button(display_path(&p)).clicked() {
-                                self.move_target = display_path(&p);
-                            }
-                        }
-                        if ui.button("Přesunout").clicked()
-                            && let Some(p) = self.path.clone().filter(|p| {
-                                self.displayed_path.as_ref() == Some(p) && self.allowed(p)
-                            })
-                        {
-                            let folder = self
-                                .config
-                                .move_folders
-                                .iter()
-                                .find(|p| display_path(p) == self.move_target)
-                                .cloned()
-                                .unwrap_or_else(|| PathBuf::from(&self.move_target));
-                            if !self.allowed(&folder) {
-                                self.status = "Cílová složka je zamčená".into();
-                            } else {
-                                Settings::remember(&mut self.config.move_folders, folder.clone());
-                                self.save();
-                                let send = self.send.clone();
-                                let ctx = ctx.clone();
-                                self.busy = true;
-                                let token = self.operation_generation;
-                                let policy = self.policy.clone();
-                                std::thread::spawn(move || {
-                                    let _ = send.send(Event::Moved(
-                                        token,
-                                        p.clone(),
-                                        crate::files::move_photo_authorized(&p, &folder, &policy)
-                                            .map_err(|e| e.to_string()),
-                                    ));
-                                    ctx.request_repaint();
-                                });
-                                self.dialog = Dialog::None;
-                            }
+                        if (ui.add_enabled(self.rename_session_current(), egui::Button::new("Přejmenovat")).clicked()
+                            || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))) && self.rename_session_current() {
+                            self.submit_rename();
                         }
                     }
                     Dialog::Help => {
@@ -2511,7 +2445,7 @@ fn navigation_button(ui: &mut egui::Ui, selected: bool, title: &str) -> egui::Re
     response
 }
 
-fn panel_surface(ctx: &egui::Context) -> egui::Color32 {
+pub(super) fn panel_surface(ctx: &egui::Context) -> egui::Color32 {
     let color = crate::theme::surface(ctx);
     egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 225)
 }

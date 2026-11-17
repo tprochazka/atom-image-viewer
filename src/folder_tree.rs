@@ -29,14 +29,16 @@ type ListingSlot = Arc<(Mutex<Queue>, Condvar)>;
 #[cfg(test)]
 type WorkerHook = Arc<dyn Fn(&Path, bool) + Send + Sync>;
 #[cfg(test)]
+type ProgressHook = Arc<dyn Fn() + Send + Sync>;
+#[cfg(test)]
 type TestGate = Arc<(Mutex<bool>, Condvar)>;
 struct Reply {
     generation: u64,
     path: PathBuf,
     kind: JobKind,
-    children: Vec<PathBuf>,
+    children: Arc<Vec<PathBuf>>,
     allowed: bool,
-    truncated: bool,
+    complete: bool,
     failed: bool,
 }
 
@@ -152,9 +154,8 @@ pub struct FolderTree {
     spatial_exit: Option<(egui::Key, egui::Rect)>,
     denied: HashSet<PathBuf>,
     failed: HashSet<PathBuf>,
-    truncated: HashSet<PathBuf>,
     expanded: HashSet<PathBuf>,
-    children: HashMap<PathBuf, Vec<PathBuf>>,
+    children: HashMap<PathBuf, Arc<Vec<PathBuf>>>,
     pending: HashSet<PathBuf>,
     generation: u64,
     identity: Option<(u64, bool, Vec<PathBuf>)>,
@@ -192,6 +193,10 @@ pub struct FolderTree {
     product_children: Option<HashMap<PathBuf, Vec<PathBuf>>>,
     #[cfg(test)]
     worker_hook: Option<WorkerHook>,
+    #[cfg(test)]
+    progress_hook: Option<ProgressHook>,
+    #[cfg(test)]
+    full_hook: Option<ProgressHook>,
 }
 impl FolderTree {
     pub fn new(ctx: egui::Context, policy: Arc<RwLock<PrivacySnapshot>>) -> Self {
@@ -212,7 +217,6 @@ impl FolderTree {
             spatial_exit: None,
             denied: HashSet::new(),
             failed: HashSet::new(),
-            truncated: HashSet::new(),
             expanded: HashSet::new(),
             children: HashMap::new(),
             pending: HashSet::new(),
@@ -252,6 +256,10 @@ impl FolderTree {
             product_children: None,
             #[cfg(test)]
             worker_hook: None,
+            #[cfg(test)]
+            progress_hook: None,
+            #[cfg(test)]
+            full_hook: None,
         }
     }
     fn request(&mut self, path: PathBuf) {
@@ -259,7 +267,7 @@ impl FolderTree {
         if let Some(children) = &self.product_children {
             self.children
                 .entry(path.clone())
-                .or_insert_with(|| children.get(&path).cloned().unwrap_or_default());
+                .or_insert_with(|| Arc::new(children.get(&path).cloned().unwrap_or_default()));
             return;
         }
         if self.children.contains_key(&path)
@@ -291,7 +299,12 @@ impl FolderTree {
             }
         }
         for list in children.values_mut() {
-            list.sort();
+            list.sort_by_cached_key(|path| {
+                path.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_lowercase()
+            });
         }
         self.root = Some(root);
         self.product_children = Some(children);
@@ -307,6 +320,10 @@ impl FolderTree {
             let ctx = self.listing_ctx.clone();
             #[cfg(test)]
             let hook = self.worker_hook.clone();
+            #[cfg(test)]
+            let progress_hook = self.progress_hook.clone();
+            #[cfg(test)]
+            let full_hook = self.full_hook.clone();
             std::thread::spawn(move || {
                 loop {
                     let (lock, cv) = &*work;
@@ -330,7 +347,6 @@ impl FolderTree {
                         continue;
                     }
                     let mut children = Vec::new();
-                    let mut truncated = false;
                     let mut failed = false;
                     // Never hold the policy lock during filesystem resolution.
                     let snapshot = policy.read().ok().map(|p| p.clone());
@@ -356,13 +372,11 @@ impl FolderTree {
                     if current.load(Ordering::Acquire) != generation {
                         continue;
                     }
+                    let mut last_publish = Instant::now();
+                    let mut published_len = 0;
                     if let Some(entries) = entries {
-                        for (index, entry) in entries.flatten().enumerate() {
+                        for entry in entries.flatten() {
                             if current.load(Ordering::Acquire) != generation {
-                                break;
-                            }
-                            if index == 4096 {
-                                truncated = true;
                                 break;
                             }
                             let child = entry.path();
@@ -373,32 +387,81 @@ impl FolderTree {
                             {
                                 children.push(child);
                             }
+                            let due = last_publish.elapsed() >= Duration::from_millis(75);
+                            #[cfg(test)]
+                            let due = due || (published_len == 0 && progress_hook.is_some());
+                            if children.len() != published_len && due {
+                                let mut ordered = children.clone();
+                                ordered.sort_by_cached_key(|p| {
+                                    p.file_name()
+                                        .unwrap_or_default()
+                                        .to_string_lossy()
+                                        .to_lowercase()
+                                });
+                                let reply = Reply {
+                                    generation,
+                                    path: path.clone(),
+                                    kind,
+                                    children: Arc::new(ordered),
+                                    allowed,
+                                    complete: false,
+                                    failed: false,
+                                };
+                                if tx.try_send(reply).is_ok() {
+                                    published_len = children.len();
+                                    ctx.request_repaint();
+                                    #[cfg(test)]
+                                    if let Some(hook) = &progress_hook {
+                                        hook();
+                                    }
+                                }
+                                last_publish = Instant::now();
+                            }
                         }
                     }
                     if current.load(Ordering::Acquire) != generation {
                         continue;
                     }
-                    children.sort_by_key(|p| {
+                    children.sort_by_cached_key(|p| {
                         p.file_name()
                             .unwrap_or_default()
                             .to_string_lossy()
                             .to_lowercase()
                     });
-                    if tx
-                        .send(Reply {
-                            generation,
-                            path,
-                            kind,
-                            children,
-                            allowed,
-                            truncated,
-                            failed,
-                        })
-                        .is_err()
-                    {
-                        break;
+                    let mut reply = Reply {
+                        generation,
+                        path,
+                        kind,
+                        children: Arc::new(children),
+                        allowed,
+                        complete: true,
+                        failed,
+                    };
+                    #[cfg(test)]
+                    let mut reported_full = false;
+                    loop {
+                        if current.load(Ordering::Acquire) != generation {
+                            break;
+                        }
+                        match tx.try_send(reply) {
+                            Ok(()) => {
+                                ctx.request_repaint();
+                                break;
+                            }
+                            Err(mpsc::TrySendError::Full(returned)) => {
+                                #[cfg(test)]
+                                if !reported_full {
+                                    reported_full = true;
+                                    if let Some(hook) = &full_hook {
+                                        hook();
+                                    }
+                                }
+                                reply = returned;
+                                std::thread::sleep(Duration::from_millis(5));
+                            }
+                            Err(mpsc::TrySendError::Disconnected(_)) => return,
+                        }
                     }
-                    ctx.request_repaint();
                 }
             });
             self.slots[lane] = Some(slot);
@@ -432,13 +495,12 @@ impl FolderTree {
         }
         match reply.kind {
             JobKind::Listing => {
-                self.pending.remove(&reply.path);
+                if reply.complete {
+                    self.pending.remove(&reply.path);
+                }
                 if reply.failed {
                     self.failed.insert(reply.path);
                 } else if reply.allowed {
-                    if reply.truncated {
-                        self.truncated.insert(reply.path.clone());
-                    }
                     self.children.insert(reply.path, reply.children);
                 } else {
                     self.denied.insert(reply.path);
@@ -491,7 +553,6 @@ impl FolderTree {
         self.pending.clear();
         self.denied.clear();
         self.failed.clear();
-        self.truncated.clear();
         self.valid_favorites.clear();
         self.rejected_favorites.clear();
         self.pending_favorites.clear();
@@ -851,6 +912,59 @@ impl FolderTree {
         }
         true
     }
+    fn cursor_is_visible(&self, cursor: &Path) -> bool {
+        if self.show_favorites {
+            return self.valid_favorites.contains(cursor);
+        }
+        let Some(root) = &self.root else { return false };
+        if !cursor.starts_with(root) {
+            return false;
+        }
+        let mut child = cursor;
+        loop {
+            if self.denied.contains(child) || self.failed.contains(child) {
+                return false;
+            }
+            if child == root {
+                return true;
+            }
+            let Some(parent) = child.parent() else {
+                return false;
+            };
+            if !parent.starts_with(root) || !self.expanded.contains(parent) {
+                return false;
+            }
+            let Some(siblings) = self.children.get(parent) else {
+                return false;
+            };
+            let name = child
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_lowercase();
+            let index = siblings.partition_point(|path| {
+                path.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_lowercase()
+                    < name
+            });
+            if !siblings[index..]
+                .iter()
+                .take_while(|path| {
+                    path.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_lowercase()
+                        == name
+                })
+                .any(|path| path == child)
+            {
+                return false;
+            }
+            child = parent;
+        }
+    }
     fn visible_folders(&self) -> Vec<PathBuf> {
         if self.show_favorites {
             return self
@@ -1075,8 +1189,14 @@ impl FolderTree {
                 }
             }
         }
-        while let Ok(reply) = self.rx.try_recv() {
+        let mut drained = 0;
+        while drained < 8 {
+            let Ok(reply) = self.rx.try_recv() else { break };
             self.apply_reply(reply);
+            drained += 1;
+        }
+        if drained == 8 {
+            ctx.request_repaint();
         }
         if self.show_favorites {
             for path in self.favorites.clone() {
@@ -1119,16 +1239,26 @@ impl FolderTree {
         let root = self.root.clone();
         if !self.show_favorites
             && let Some(root) = &root
+            && self.expanded.contains(root)
         {
             self.request(root.clone());
         }
-        let visible_folders = self.visible_folders();
         self.keyboard_anchor = self
             .keyboard_cursor
             .as_ref()
-            .filter(|p| visible_folders.contains(*p))
+            .filter(|cursor| self.cursor_is_visible(cursor))
             .cloned()
-            .or_else(|| visible_folders.first().cloned());
+            .or_else(|| {
+                if self.show_favorites {
+                    self.favorites
+                        .iter()
+                        .find(|p| self.valid_favorites.contains(*p))
+                        .cloned()
+                } else {
+                    root.clone()
+                        .filter(|p| !self.denied.contains(p) && !self.failed.contains(p))
+                }
+            });
         let width = self.width(bounds);
         let mut controls = Vec::new();
         self.navigation_rows.clear();
@@ -1463,7 +1593,7 @@ impl FolderTree {
                                 }
                                 Some(root) => {
                                     egui::ScrollArea::vertical().show(ui, |ui| {
-                                        self.node(ui, root.clone(), 0);
+                                        self.node(ui, root, 0);
                                     });
                                 }
                             }
@@ -1723,7 +1853,13 @@ impl FolderTree {
                 }
             }
         }
-        let search_hit = self.search_results.contains(&path.to_path_buf());
+        if !ui.clip_rect().intersects(rect)
+            && !keyboard_row
+            && self.search_scroll.as_deref() != Some(path)
+        {
+            return;
+        }
+        let search_hit = self.search_results.iter().any(|result| result == path);
         let active_hit = self
             .search_results
             .get(self.search_index)
@@ -1831,18 +1967,15 @@ impl FolderTree {
             self.choice = Some(path.to_path_buf());
         }
     }
-    fn node(&mut self, ui: &mut egui::Ui, path: PathBuf, depth: usize) {
-        self.folder_row(ui, &path, depth, true);
-        if self.expanded.contains(&path) {
-            self.request(path.clone());
-            if let Some(children) = self.children.get(&path).cloned() {
-                for child in children {
+    fn node(&mut self, ui: &mut egui::Ui, path: &Path, depth: usize) {
+        self.folder_row(ui, path, depth, true);
+        if self.expanded.contains(path) {
+            self.request(path.to_path_buf());
+            if let Some(children) = self.children.get(path).cloned() {
+                for child in children.iter() {
                     self.node(ui, child, depth + 1);
                 }
-                if self.truncated.contains(&path) {
-                    ui.small("Prozkoumáno pouze prvních 4096 položek složky.");
-                }
-            } else if self.pending.contains(&path) {
+            } else if self.pending.contains(path) {
                 ui.spinner();
             }
         }
@@ -1873,6 +2006,259 @@ impl Drop for FolderTree {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    fn unlocked_policy() -> Arc<RwLock<PrivacySnapshot>> {
+        Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
+            folders: vec![],
+            unlocked: true,
+        }))
+    }
+    fn receive_listing_final(tree: &mut FolderTree) -> Reply {
+        loop {
+            let reply = tree
+                .rx
+                .recv_timeout(Duration::from_secs(30))
+                .expect("listing reply");
+            if reply.complete {
+                return reply;
+            }
+            tree.apply_reply(reply);
+        }
+    }
+    #[test]
+    fn keyboard_cursor_visibility_tracks_partial_final_and_denied_children() {
+        let root = PathBuf::from("root");
+        let first = root.join("a");
+        let target = root.join("b");
+        let mut tree = FolderTree::new(egui::Context::default(), unlocked_policy());
+        tree.root = Some(root.clone());
+        tree.expanded.insert(root.clone());
+        tree.keyboard_cursor = Some(target.clone());
+        tree.pending.insert(root.clone());
+        assert!(!tree.cursor_is_visible(&target));
+        tree.apply_reply(Reply {
+            generation: tree.generation,
+            path: root.clone(),
+            kind: JobKind::Listing,
+            children: Arc::new(vec![first.clone()]),
+            allowed: true,
+            complete: false,
+            failed: false,
+        });
+        assert!(!tree.cursor_is_visible(&target));
+        assert_eq!(tree.keyboard_cursor.as_ref(), Some(&target));
+        tree.apply_reply(Reply {
+            generation: tree.generation,
+            path: root.clone(),
+            kind: JobKind::Listing,
+            children: Arc::new(vec![first, target.clone()]),
+            allowed: true,
+            complete: true,
+            failed: false,
+        });
+        assert!(tree.cursor_is_visible(&target));
+        tree.denied.insert(target.clone());
+        assert!(!tree.cursor_is_visible(&target));
+        assert_eq!(tree.keyboard_cursor.as_ref(), Some(&target));
+    }
+
+    #[test]
+    #[ignore = "optional read-only aggregate listing probe; requires ATOMIMAGEVIEWER_FOLDER_PROBE_ROOT"]
+    fn probe_configured_folder_listing() {
+        let Some(root) = std::env::var_os("ATOMIMAGEVIEWER_FOLDER_PROBE_ROOT") else {
+            eprintln!("folder probe skipped: environment variable absent");
+            return;
+        };
+        let mut tree = FolderTree::new(egui::Context::default(), unlocked_policy());
+        tree.request(PathBuf::from(root));
+        let mut partial_count = 0usize;
+        loop {
+            let reply = tree
+                .rx
+                .recv_timeout(Duration::from_secs(60))
+                .expect("folder probe worker timed out");
+            if reply.complete {
+                eprintln!(
+                    "folder probe: final=true allowed={} error={} directories={} partial_snapshots={}",
+                    reply.allowed,
+                    reply.failed,
+                    reply.children.len(),
+                    partial_count
+                );
+                assert!(
+                    reply.allowed && !reply.failed,
+                    "folder probe could not list the configured root"
+                );
+                break;
+            }
+            partial_count += 1;
+        }
+    }
+
+    #[test]
+    fn listing_scans_past_4096_mixed_entries_and_all_subdirectories() {
+        let dir = tempfile::tempdir().unwrap();
+        for n in 0..4100 {
+            std::fs::write(dir.path().join(format!("file-{n:05}")), b"").unwrap();
+        }
+        for n in 0..5 {
+            std::fs::create_dir(dir.path().join(format!("folder-{n}"))).unwrap();
+        }
+        let mut tree = FolderTree::new(egui::Context::default(), unlocked_policy());
+        tree.request(dir.path().to_path_buf());
+        let final_reply = receive_listing_final(&mut tree);
+        assert!(final_reply.complete && final_reply.allowed && !final_reply.failed);
+        assert_eq!(final_reply.children.len(), 5);
+        tree.apply_reply(final_reply);
+        assert!(!tree.pending.contains(dir.path()));
+    }
+    #[test]
+    fn listing_includes_more_than_4096_directories_sorted() {
+        let dir = tempfile::tempdir().unwrap();
+        for n in (0..4100).rev() {
+            std::fs::create_dir(dir.path().join(format!("folder-{n:05}"))).unwrap();
+        }
+        let mut tree = FolderTree::new(egui::Context::default(), unlocked_policy());
+        tree.request(dir.path().to_path_buf());
+        let reply = receive_listing_final(&mut tree);
+        assert_eq!(reply.children.len(), 4100);
+        assert!(
+            reply
+                .children
+                .windows(2)
+                .all(|pair| pair[0].file_name() <= pair[1].file_name())
+        );
+    }
+    #[test]
+    fn partial_snapshot_keeps_pending_until_final_and_reset_discards_stale() {
+        let dir = tempfile::tempdir().unwrap();
+        for n in 0..3 {
+            std::fs::create_dir(dir.path().join(format!("sub-{n}"))).unwrap();
+        }
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let worker_gate = gate.clone();
+        let (ready, wait) = mpsc::channel();
+        let mut tree = FolderTree::new(egui::Context::default(), unlocked_policy());
+        tree.progress_hook = Some(Arc::new(move || {
+            ready.send(()).ok();
+            let mut released = worker_gate.0.lock().unwrap();
+            while !*released {
+                released = worker_gate.1.wait(released).unwrap();
+            }
+        }));
+        let path = dir.path().to_path_buf();
+        tree.request(path.clone());
+        wait.recv_timeout(Duration::from_secs(5)).unwrap();
+        let partial = tree.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(!partial.complete && !partial.children.is_empty());
+        tree.apply_reply(partial);
+        assert!(tree.pending.contains(&path));
+        assert!(!tree.children[&path].is_empty());
+        *gate.0.lock().unwrap() = true;
+        gate.1.notify_all();
+        let final_reply = receive_listing_final(&mut tree);
+        assert_eq!(final_reply.children.len(), 3);
+        tree.apply_reply(final_reply);
+        assert!(!tree.pending.contains(&path));
+        let stale = Reply {
+            generation: tree.generation,
+            path: path.clone(),
+            kind: JobKind::Listing,
+            children: Arc::new(vec![path.clone()]),
+            allowed: true,
+            complete: false,
+            failed: false,
+        };
+        tree.reset();
+        tree.apply_reply(stale);
+        assert!(tree.children.is_empty());
+    }
+    #[test]
+    fn failed_listing_completes_and_clears_pending() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing");
+        let mut tree = FolderTree::new(egui::Context::default(), unlocked_policy());
+        tree.request(missing.clone());
+        let reply = receive_listing_final(&mut tree);
+        assert!(reply.complete && reply.failed);
+        tree.apply_reply(reply);
+        assert!(!tree.pending.contains(&missing));
+        assert!(tree.failed.contains(&missing));
+    }
+
+    #[test]
+    fn privacy_reset_rejects_partial_reply_from_previous_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let secret = dir.path().join("secret");
+        std::fs::create_dir(&secret).unwrap();
+        let policy = unlocked_policy();
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let worker_gate = gate.clone();
+        let (ready, wait) = mpsc::channel();
+        let mut tree = FolderTree::new(egui::Context::default(), policy.clone());
+        tree.progress_hook = Some(Arc::new(move || {
+            ready.send(()).ok();
+            let mut released = worker_gate.0.lock().unwrap();
+            while !*released {
+                released = worker_gate.1.wait(released).unwrap();
+            }
+        }));
+        tree.request(dir.path().to_path_buf());
+        wait.recv_timeout(Duration::from_secs(5)).unwrap();
+        let stale = tree.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(stale.children.contains(&secret));
+        *policy.write().unwrap() = PrivacySnapshot {
+            epoch: 1,
+            folders: vec![secret.clone()],
+            unlocked: false,
+        };
+        tree.reset();
+        tree.apply_reply(stale);
+        assert!(tree.children.is_empty());
+        *gate.0.lock().unwrap() = true;
+        gate.1.notify_all();
+        tree.request(dir.path().to_path_buf());
+        let final_reply = receive_listing_final(&mut tree);
+        assert!(!final_reply.children.contains(&secret));
+    }
+
+    #[test]
+    fn full_reply_channel_does_not_block_cancellation_or_next_job() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut tree = FolderTree::new(egui::Context::default(), unlocked_policy());
+        for _ in 0..8 {
+            assert!(
+                tree.tx
+                    .try_send(Reply {
+                        generation: tree.generation,
+                        path: dir.path().to_path_buf(),
+                        kind: JobKind::Listing,
+                        children: Arc::new(vec![]),
+                        allowed: true,
+                        complete: false,
+                        failed: false
+                    })
+                    .is_ok()
+            );
+        }
+        let (ready, wait) = mpsc::channel();
+        tree.full_hook = Some(Arc::new(move || {
+            ready.send(()).ok();
+        }));
+        tree.request(dir.path().to_path_buf());
+        wait.recv_timeout(Duration::from_secs(5))
+            .expect("worker hit full channel");
+        tree.reset();
+        while tree.rx.try_recv().is_ok() {}
+        tree.validate_choice(dir.path().to_path_buf());
+        let result = tree
+            .rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("new job completed after cancellation");
+        tree.apply_reply(result);
+        assert_eq!(tree.take_choice().as_deref(), Some(dir.path()));
+    }
 
     #[test]
     fn tree_arrows_reach_toolbar_and_parent_shortcut_is_rebindable_without_breaking_text() {
@@ -2118,7 +2504,7 @@ mod tests {
         let mut tree = FolderTree::new(egui::Context::default(), policy);
         tree.set_product_paths(root.clone(), &[allowed.join("photo.jpg")]);
         tree.request(root.clone());
-        assert_eq!(tree.children.get(&root).unwrap(), &vec![allowed]);
+        assert_eq!(tree.children.get(&root).unwrap().as_ref(), &vec![allowed]);
         assert!(tree.slots.iter().all(Option::is_none));
     }
 
@@ -2565,9 +2951,9 @@ mod tests {
             generation: tree.generation,
             path: secret.clone(),
             kind: JobKind::Choice,
-            children: vec![],
+            children: Arc::new(vec![]),
             allowed: true,
-            truncated: false,
+            complete: true,
             failed: false,
         };
         tree.reset();
@@ -2590,9 +2976,9 @@ mod tests {
             generation: tree.generation,
             path: first,
             kind: JobKind::Choice,
-            children: vec![],
+            children: Arc::new(vec![]),
             allowed: true,
-            truncated: false,
+            complete: true,
             failed: false,
         });
         assert!(tree.take_choice().is_none());
@@ -2600,9 +2986,9 @@ mod tests {
             generation: tree.generation,
             path: second.clone(),
             kind: JobKind::Choice,
-            children: vec![],
+            children: Arc::new(vec![]),
             allowed: true,
-            truncated: false,
+            complete: true,
             failed: false,
         });
         assert_eq!(tree.take_choice(), Some(second));

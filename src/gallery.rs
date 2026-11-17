@@ -2,6 +2,10 @@
 use crate::{catalog::Catalog, privacy::PrivacySnapshot};
 mod group_layout;
 mod header_navigation;
+pub(crate) mod photo_actions;
+#[cfg(test)]
+mod photo_actions_visual_tests;
+mod removal;
 mod search;
 #[cfg(test)]
 mod strip_visual_tests;
@@ -780,6 +784,10 @@ struct FavoritePending {
 }
 
 pub struct State {
+    photo_actions: std::collections::VecDeque<photo_actions::PhotoAction>,
+    favorites: Arc<std::collections::HashSet<PathBuf>>,
+    photo_capability: Option<(u64, u64, PathBuf, bool, bool)>,
+    favorite_removed_during_verification: std::collections::HashSet<PathBuf>,
     folder_tree: Option<crate::folder_tree::FolderTree>,
     folder_drag_start: Option<f32>,
     favorite_folders: Vec<PathBuf>,
@@ -869,6 +877,10 @@ pub struct State {
     revision: u64,
     policy_identity: Option<(u64, bool, Vec<PathBuf>)>,
     strip_offset: f32,
+    removal_motion: removal::Motion,
+    removal_direction: i64,
+    pending_grid_removal: Option<u64>,
+    pending_grid_rename: Option<PathBuf>,
     strip_rect: Option<egui::Rect>,
     strip_id: Option<egui::Id>,
     strip_hovered: bool,
@@ -1130,11 +1142,19 @@ impl Default for State {
             manual_grid_scroll: false,
             grid_scroll_id: None,
             grid_anchor: None,
+            photo_actions: Default::default(),
+            favorites: Default::default(),
+            photo_capability: None,
+            favorite_removed_during_verification: Default::default(),
             item_focused: false,
             recenter_current: false,
             revision: 0,
             policy_identity: None,
             strip_offset: 0.0,
+            removal_motion: removal::Motion::default(),
+            removal_direction: 1,
+            pending_grid_removal: None,
+            pending_grid_rename: None,
             strip_rect: None,
             strip_id: None,
             strip_hovered: false,
@@ -1187,7 +1207,53 @@ impl State {
             _textures: self.textures.values().cloned().collect(),
         })
     }
+    pub(crate) fn prepare_rename_reselect(&mut self, old: &std::path::Path, new: &std::path::Path) {
+        if self.expanded {
+            self.pending_grid_rename = self
+                .page
+                .as_ref()
+                .and_then(|page| {
+                    page.items
+                        .iter()
+                        .find(|item| Some(item.index) == self.selection)
+                })
+                .map(|item| {
+                    if item.path.as_path() == old {
+                        new.to_owned()
+                    } else {
+                        item.path.clone()
+                    }
+                });
+        }
+    }
+    pub(crate) fn set_removal_direction(&mut self, direction: i64) {
+        self.removal_direction = if direction < 0 { -1 } else { 1 };
+    }
     pub fn stage_deleted(&mut self, path: &PathBuf) {
+        if self.expanded
+            && let Some(page) = &self.page
+            && let Some(removed) = page
+                .items
+                .iter()
+                .find(|item| &item.path == path)
+                .map(|item| item.index)
+            && let Some(selected) = self.selection
+        {
+            let target = if selected == removed {
+                if self.removal_direction < 0 {
+                    removed.saturating_sub(1)
+                } else {
+                    removed
+                }
+            } else if selected > removed {
+                selected - 1
+            } else {
+                selected
+            };
+            self.pending_grid_removal = Some(target);
+        }
+        self.removal_direction = 1;
+        self.removal_motion.remove(path, self.expanded);
         self.tombstones.insert(path.clone());
         if let Some(page) = &mut self.page {
             page.items.retain(|item| &item.path != path);
@@ -1198,7 +1264,18 @@ impl State {
         self.deferred_thumbnails.remove(path);
         self.thumb_batch.retain(|(p, _)| p != path);
     }
+    pub(crate) fn invalidate_photo_thumbnail(&mut self, path: &PathBuf) {
+        self.remove_texture(path);
+        self.loading_since.remove(path);
+        self.failed_thumbnails.remove(path);
+        self.deferred_thumbnails.remove(path);
+        self.thumb_batch.retain(|(candidate, _)| candidate != path);
+        if let Some(worker) = &mut self.thumbnails {
+            worker.request(self.generation, vec![]);
+        }
+    }
     pub fn restore_deleted(&mut self, path: &PathBuf) {
+        self.removal_motion.restore(path);
         self.tombstones.remove(path);
     }
     pub fn sync_policy(&mut self, policy: &Arc<RwLock<PrivacySnapshot>>) -> bool {
@@ -1224,6 +1301,14 @@ impl State {
         }
     }
     pub fn invalidate_release(&mut self) -> mpsc::Receiver<()> {
+        self.invalidate_internal(false)
+    }
+    /// Release the old source before a same-collection removal while keeping
+    /// the visible strip and its already-decoded thumbnail cache available.
+    pub(crate) fn invalidate_for_removal_release(&mut self) -> mpsc::Receiver<()> {
+        self.invalidate_internal(true)
+    }
+    fn invalidate_internal(&mut self, preserve_removal: bool) -> mpsc::Receiver<()> {
         if let Some(worker) = &self.search_worker {
             worker.cancel();
         }
@@ -1239,42 +1324,59 @@ impl State {
         self.group_layout = None;
         self.hidden_grid_indices.clear();
         self.source = None;
-        self.strip_offset = 0.0;
-        self.strip_rect = None;
-        self.strip_hovered = false;
-        self.strip_leave_deadline = None;
-        self.strip_shift = 0;
-        self.strip_snap = true;
-        self.detail_selection = None;
-        self.last_strip_frame = None;
+        if !preserve_removal {
+            self.removal_motion = removal::Motion::default();
+            self.pending_grid_removal = None;
+            self.pending_grid_rename = None;
+            self.strip_offset = 0.0;
+            self.strip_rect = None;
+            self.strip_hovered = false;
+            self.strip_leave_deadline = None;
+            self.strip_shift = 0;
+            self.strip_snap = true;
+            self.detail_selection = None;
+            self.last_strip_frame = None;
+        }
         self.playback_pending = false;
         self.hold_playback_prefixes = false;
         self.playback_grid = false;
         self.grid_demand = None;
         self.requested = None;
-        self.selection = None;
+        if !preserve_removal || !self.expanded {
+            self.selection = None;
+            self.grid_anchor = None;
+            self.grid_offset = 0.0;
+            self.manual_grid_scroll = false;
+            self.center = true;
+        } else {
+            self.selection = self.pending_grid_removal.or(self.selection);
+            self.center = false;
+        }
         self.virtual_origin = 0;
         self.recenter_current = false;
-        self.grid_anchor = None;
-        self.grid_offset = 0.0;
-        self.manual_grid_scroll = false;
-        self.center = true;
         self.thumb_batch.clear();
-        self.clear_textures();
-        self.loading_since.clear();
-        self.failed_thumbnails.clear();
-        self.deferred_thumbnails.clear();
-        self.glow = GlowState::default();
-        self.selection_frame = None;
-        self.selection_content_origin = None;
-        self.selection_velocity = [egui::Vec2::ZERO; 2];
-        self.strip_target_offset = None;
-        self.strip_velocity = 0.0;
+        if !preserve_removal {
+            self.clear_textures();
+            self.loading_since.clear();
+            self.failed_thumbnails.clear();
+            self.deferred_thumbnails.clear();
+            self.glow = GlowState::default();
+            self.selection_frame = None;
+            self.selection_content_origin = None;
+            self.selection_velocity = [egui::Vec2::ZERO; 2];
+            self.strip_target_offset = None;
+            self.strip_velocity = 0.0;
+        }
         self.error = None;
-        self.focus_selection = self.expanded;
-        self.grid_focus_intent = self.expanded;
-        self.grid_focus_id = None;
-        self.pending_focus_origin = None;
+        if !preserve_removal {
+            self.focus_selection = self.expanded;
+            self.grid_focus_intent = self.expanded;
+            self.grid_focus_id = None;
+            self.pending_focus_origin = None;
+        } else if self.expanded && self.grid_focus_intent {
+            self.focus_selection = true;
+            self.pending_focus_origin = None;
+        }
         if let Some(t) = &mut self.thumbnails {
             t.request(self.generation, vec![]);
         }
@@ -1571,6 +1673,11 @@ impl State {
         }
     }
     pub fn set_current(&mut self, path: Option<&PathBuf>) {
+        if self.expanded
+            && (self.pending_grid_removal.is_some() || self.pending_grid_rename.is_some())
+        {
+            return;
+        }
         if self.is_prepared() {
             return;
         }
@@ -1605,7 +1712,80 @@ impl State {
             _ => None,
         }
     }
+    /// Remove an unfavorited item from the favorites collection without reopening a photo.
+    pub(crate) fn remove_favorite_from_source(&mut self, path: &std::path::Path) -> bool {
+        if self.context != Context::Favorites {
+            return false;
+        }
+        let Some(source) = &self.source else {
+            return false;
+        };
+        let (paths, verified) = match source {
+            Source::Favorites(paths) => (paths, false),
+            Source::VerifiedFavorites(paths) => (paths, true),
+            _ => return false,
+        };
+        let Some(index) = paths.iter().position(|entry| entry == path) else {
+            return false;
+        };
+        let mut updated = paths.as_ref().clone();
+        updated.remove(index);
+        if verified && self.favorite_pending.is_some() {
+            self.favorite_removed_during_verification
+                .insert(path.to_owned());
+        }
+        let total = updated.len() as u64;
+        let index = index as u64;
+        self.source = Some(if verified {
+            Source::VerifiedFavorites(Arc::new(updated))
+        } else {
+            Source::Favorites(Arc::new(updated))
+        });
+        self.generation = self.generation.wrapping_add(1);
+        self.revision = self.revision.wrapping_add(1);
+        self.requested = None;
+        self.photo_capability = None;
+        let adjust = |value: Option<u64>| {
+            value.and_then(|v| {
+                if total == 0 {
+                    None
+                } else if v > index {
+                    Some(v - 1)
+                } else {
+                    Some(v.min(total - 1))
+                }
+            })
+        };
+        self.selection = adjust(self.selection);
+        self.detail_selection = adjust(self.detail_selection);
+        if let Some(page) = &mut self.page {
+            page.generation = self.generation;
+            page.total = total;
+            page.current = adjust(page.current);
+            if page.start > index {
+                page.start -= 1;
+            }
+            page.items.retain(|item| item.path != path);
+            for item in &mut page.items {
+                if item.index > index {
+                    item.index -= 1;
+                    item.source_position -= 1;
+                }
+            }
+        }
+        // Preserve viewport and the logical keyboard focus; the next fetch fills the last gap.
+        self.center = false;
+        if self.item_focused {
+            self.focus_selection = true;
+            self.grid_focus_intent = true;
+        }
+        if let Some(worker) = &mut self.thumbnails {
+            worker.request(self.generation, vec![]);
+        }
+        true
+    }
     pub fn set_source(&mut self, source: Source) {
+        self.favorite_removed_during_verification.clear();
         if self.context == Context::Folder
             && self.folder_recursive
             && self.sort_options.0 == crate::library::Sort::Path
@@ -1620,7 +1800,8 @@ impl State {
         }
         self.source = Some(source);
         self.requested = None;
-        self.center = true;
+        self.center = !(self.expanded
+            && (self.pending_grid_removal.is_some() || self.pending_grid_rename.is_some()));
     }
     #[cfg(test)]
     pub(crate) fn visual_search_query(&mut self, query: &str) {
@@ -2301,6 +2482,7 @@ impl State {
         pages: u64,
         current: Option<PathBuf>,
     ) {
+        let current = self.pending_grid_rename.clone().or(current);
         let effective = if self.search_key.is_some() {
             &self.search_source
         } else {
@@ -2811,6 +2993,51 @@ impl State {
     pub fn key(&mut self, ctx: &egui::Context) -> Option<Item> {
         self.key_with_shortcuts(ctx, &crate::shortcuts::Overrides::default())
     }
+    pub(crate) fn set_favorites(&mut self, favorites: Arc<std::collections::HashSet<PathBuf>>) {
+        self.favorites = favorites;
+    }
+    pub(crate) fn set_photo_capability(
+        &mut self,
+        action: &photo_actions::PhotoAction,
+        crop_supported: bool,
+        rotate_supported: bool,
+    ) {
+        if self.context == action.context && self.generation == action.generation {
+            self.photo_capability = Some((
+                action.generation,
+                action.item.index,
+                action.item.path.clone(),
+                crop_supported,
+                rotate_supported,
+            ));
+        }
+    }
+    pub(crate) fn contains_photo_target(
+        &self,
+        generation: u64,
+        context: Context,
+        index: u64,
+        path: &std::path::Path,
+    ) -> bool {
+        self.context == context
+            && self.generation == generation
+            && self.page.as_ref().is_some_and(|page| {
+                page.items
+                    .iter()
+                    .any(|item| item.index == index && item.path == path)
+            })
+    }
+    pub(crate) fn matches_photo_target(&self, action: &photo_actions::PhotoAction) -> bool {
+        self.contains_photo_target(
+            action.generation,
+            action.context,
+            action.item.index,
+            &action.item.path,
+        )
+    }
+    pub(crate) fn take_photo_action(&mut self) -> Option<photo_actions::PhotoAction> {
+        self.photo_actions.pop_front()
+    }
     pub(crate) fn selected_path(&self) -> Option<&std::path::Path> {
         let selected = self.selection?;
         self.page
@@ -3179,8 +3406,31 @@ impl State {
         shortcuts: &crate::shortcuts::Overrides,
     ) -> Option<Item> {
         use crate::shortcuts::{Action, consume};
-        if !self.owns_grid_input(ctx) || self.playback_pending {
+        if !self.owns_grid_input(ctx) || self.playback_pending || egui::Popup::is_any_open(ctx) {
             return None;
+        }
+        if !ctx.text_edit_focused() {
+            for (shortcut, kind) in photo_actions::KEY_ACTIONS {
+                if consume(ctx, shortcuts, shortcut, true) {
+                    if let Some(item) = self.page.as_ref().and_then(|page| {
+                        page.items
+                            .iter()
+                            .find(|item| Some(item.index) == self.selection)
+                    }) {
+                        photo_actions::enqueue(
+                            &mut self.photo_actions,
+                            photo_actions::PhotoAction {
+                                item: item.clone(),
+                                kind,
+                                context: self.context,
+                                generation: self.generation,
+                                origin: photo_actions::Origin::Grid,
+                            },
+                        );
+                    }
+                    return None;
+                }
+            }
         }
         let mut index = self.selection.unwrap_or(0);
         let resume_visible = self.manual_grid_scroll && !self.index_visible_in_grid(index);
@@ -3639,7 +3889,9 @@ impl State {
                 .paths
                 .iter()
                 .zip(&pending.allowed)
-                .filter(|(_, allowed)| **allowed)
+                .filter(|(path, allowed)| {
+                    **allowed && !self.favorite_removed_during_verification.contains(*path)
+                })
                 .map(|(path, _)| path.clone())
                 .collect();
             self.selection = selected
@@ -3766,6 +4018,19 @@ impl State {
         bounds: egui::Rect,
         glass_panels: bool,
     ) -> (Option<Item>, Option<Context>) {
+        if self.removal_motion.active() {
+            self.sync_policy(policy);
+        }
+        self.removal_motion.tick(
+            ctx.input(|input| input.time),
+            bounds,
+            ctx.pixels_per_point(),
+            reduce_motion,
+            self.expanded,
+        );
+        if self.removal_motion.active() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+        }
         let wheel_scroll = self.expanded
             && ctx.input(|input| {
                 self.grid_rect.is_some_and(|rect| {
@@ -3828,6 +4093,25 @@ impl State {
         self.sync_folder_search(ctx);
         self.advance_favorites_verification(ctx, policy);
         self.poll(ctx, policy);
+        if self.expanded
+            && self.pending_grid_rename.is_some()
+            && let Some(page) = &self.page
+            && let Some(index) = page.current
+        {
+            self.selection = Some(index);
+            self.pending_grid_rename = None;
+            self.recenter_current = false;
+            self.center = false;
+        }
+        if self.expanded
+            && let Some(index) = self.pending_grid_removal
+            && let Some(page) = &self.page
+        {
+            self.selection = (page.total > 0).then_some(index.min(page.total.saturating_sub(1)));
+            self.pending_grid_removal = None;
+            self.recenter_current = false;
+            self.center = false;
+        }
         if self.was_expanded && !self.expanded {
             self.restore_collapsed_selection(current.as_ref());
         }
@@ -3853,6 +4137,29 @@ impl State {
             bounds
         };
         if self.source.is_none() {
+            if self.expanded && self.removal_motion.active() {
+                egui::Area::new(egui::Id::unique("gallery-grid-removal-fallback"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(bounds.min)
+                    .constrain(false)
+                    .show(ctx, |ui| {
+                        ui.set_clip_rect(self.grid_rect.unwrap_or(bounds).intersect(bounds));
+                        self.removal_motion.paint_ghosts(ui);
+                    });
+            }
+            if !self.expanded && self.removal_motion.active() {
+                egui::Area::new(egui::Id::unique("gallery-removal-fallback"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(egui::pos2(bounds.left(), bounds.bottom() - STRIP_HEIGHT))
+                    .constrain(false)
+                    .show(ctx, |ui| {
+                        ui.set_clip_rect(egui::Rect::from_min_max(
+                            egui::pos2(bounds.left(), bounds.bottom() - STRIP_HEIGHT),
+                            bounds.max,
+                        ));
+                        self.removal_motion.paint_fallback(ui, current.as_deref());
+                    });
+            }
             if self.expanded {
                 // The header layout depends on width/font/options, not on the
                 // folder reply. Measure and paint it now so the drawer starts
@@ -4015,9 +4322,16 @@ impl State {
                         }
                     }
                     let Some(page) = &self.page else {
-                        ui.label("Načítání…");
+                        if !full && self.removal_motion.active() {
+                            self.removal_motion.paint_fallback(ui, current.as_deref());
+                        } else {
+                            ui.label("Načítání…");
+                            if full { self.removal_motion.paint_ghosts(ui); }
+                        }
                         return;
                     };
+                    if !full { self.removal_motion.page_ready(); }
+                    self.removal_motion.begin_frame();
                     let total = page.total;
                     let padding = if full { GRID_PADDING } else { 8.0 };
                     let gutter = if full {
@@ -4442,6 +4756,10 @@ impl State {
                             let mut hover_candidate = None;
                             let mut focus_candidate = None;
                             let mut visible_glow = Vec::new();
+                            let mut removal_occurrences = std::collections::HashMap::<&std::path::Path, usize>::new();
+                            if !full && self.removal_motion.active() {
+                                for item in &page.items { *removal_occurrences.entry(&item.path).or_default() += 1; }
+                            }
                             for item in page
                                 .items
                                 .iter()
@@ -4462,6 +4780,11 @@ impl State {
                                         + egui::vec2(padding_x + x as f32 * step.x, padding + y),
                                     cell,
                                 );
+                                let rect = if full { rect } else { self.removal_motion.rect(&item.path, rect, removal_occurrences.get(item.path.as_path()).is_some_and(|count| *count > 1)) };
+                                if rect.intersects(ui.clip_rect()) {
+                                    let texture = self.textures.get(&item.path).cloned();
+                                    self.removal_motion.record(removal::Card { path: item.path.clone(), rect, texture, fill: thumbnail_fill });
+                                }
                                 #[cfg(test)]
                                 if full && x == 0 {
                                     ctx.data_mut(|d| {
@@ -4480,6 +4803,11 @@ impl State {
                                         )
                                     });
                                 }
+                                let star_hit = egui::Rect::from_center_size(
+                                    rect.right_top() + egui::vec2(-18.0, 18.0), egui::vec2(28.0, 28.0));
+                                let star_press = ctx.input(|input| input.pointer.primary_down()
+                                    && input.pointer.interact_pos().is_some_and(|pos| star_hit.contains(pos)));
+                                let previous_focus = ctx.memory(|memory| memory.focused());
                                 let mut card_ui = ui.new_child(
                                     egui::UiBuilder::new()
                                         .scope_id(egui::Id::unique((
@@ -4541,8 +4869,13 @@ impl State {
                                         }
                                     }
                                 }
-                                if response.gained_focus() {
+                                if response.gained_focus() && !star_press {
                                     self.selection = Some(item.index);
+                                }
+                                if star_press && response.has_focus()
+                                    && let Some(previous) = previous_focus.filter(|id| *id != response.id)
+                                {
+                                    ctx.memory_mut(|memory| memory.request_focus(previous));
                                 }
                                 if response.has_focus() {
                                     self.grid_focus_id = Some(response.id);
@@ -4560,7 +4893,9 @@ impl State {
                                     });
                                 }
                                 self.item_focused |= response.has_focus();
-                                card_tooltip(&response, &name, self.glow.keyboard);
+                                if !pointer.is_some_and(|pos| star_hit.contains(pos)) {
+                                    card_tooltip(&response, &name, self.glow.keyboard);
+                                }
 
                                 ui.painter()
                                     .rect_filled(rect, 10.0, egui::Color32::from_gray(35));
@@ -4670,6 +5005,60 @@ impl State {
                                         egui::Color32::WHITE,
                                     );
                                 }
+                                let favorite = self.favorites.contains(&item.path);
+                                let star_rect = egui::Rect::from_center_size(
+                                    image_card.right_top() + egui::vec2(-18.0, 18.0),
+                                    egui::vec2(28.0, 28.0),
+                                );
+                                #[cfg(test)]
+                                ctx.data_mut(|data| data.insert_temp(egui::Id::unique(("gallery-star-test-rect", item.index, full)), star_rect));
+                                let star_hover = pointer_inside && pointer.is_some_and(|p| image_card.contains(p));
+                                if favorite || star_hover {
+                                    ui.painter().circle_filled(star_rect.center(), 13.0, egui::Color32::BLACK);
+                                    ui.painter().circle_stroke(star_rect.center(), 13.0, egui::Stroke::new(1.0, egui::Color32::WHITE));
+                                    let center = star_rect.center();
+                                    let points: Vec<_> = (0..10).map(|i| {
+                                        let angle = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
+                                        let radius = if i % 2 == 0 { 8.0 } else { 3.5 };
+                                        center + egui::vec2(angle.cos() * radius, angle.sin() * radius)
+                                    }).collect();
+                                    let color = if favorite && !star_hover { egui::Color32::from_rgb(255, 211, 45) } else { egui::Color32::WHITE };
+                                    if favorite && !star_hover {
+                                        for i in 0..points.len() {
+                                            ui.painter().add(egui::Shape::convex_polygon(
+                                                vec![center, points[i], points[(i + 1) % points.len()]], color, egui::Stroke::NONE));
+                                        }
+                                    }
+                                    ui.painter().add(egui::Shape::closed_line(points, egui::Stroke::new(1.5, color)));
+                                }
+                                let star_response = card_ui.interact(star_rect, response.id.with("favorite"), egui::Sense::CLICK);
+                                if star_response.hovered() {
+                                    let label = if favorite { "Odebrat z oblíbených" } else { "Přidat do oblíbených" };
+                                    let hint = crate::shortcuts::bindings(&crate::shortcuts::current(ctx), &crate::shortcuts::Action::Favorite)
+                                        .iter().map(crate::shortcuts::Binding::display).collect::<Vec<_>>().join(" / ");
+                                    let tooltip = if hint.is_empty() { label.to_owned() } else { format!("{label} · {hint}") };
+                                    star_response.clone().on_hover_text(tooltip);
+                                }
+                                let star_clicked = star_hover && (star_response.clicked()
+                                    || response.clicked() && pointer.is_some_and(|p| star_rect.contains(p)));
+                                if star_clicked {
+                                    photo_actions::enqueue(&mut self.photo_actions, photo_actions::PhotoAction {
+                                        item: item.clone(), kind: photo_actions::ActionKind::Favorite,
+                                        context: self.context, generation: self.generation, origin: if full { photo_actions::Origin::Grid } else { photo_actions::Origin::Strip },
+                                    });
+                                }
+                                if response.secondary_clicked() {
+                                    if full { self.selection = Some(item.index); }
+                                    self.photo_capability = None;
+                                    photo_actions::enqueue(&mut self.photo_actions, photo_actions::PhotoAction {
+                                        item: item.clone(), kind: photo_actions::ActionKind::Probe,
+                                        context: self.context, generation: self.generation, origin: if full { photo_actions::Origin::Grid } else { photo_actions::Origin::Strip },
+                                    });
+                                }
+                                let capabilities = self.photo_capability.as_ref().filter(|(generation, index, path, _, _)|
+                                    *generation == self.generation && *index == item.index && *path == item.path)
+                                    .map_or((false, false), |(_, _, _, crop, rotate)| (*crop, *rotate));
+                                photo_actions::context_menu(&response, item, self.context, self.generation, full, favorite, capabilities, &mut self.photo_actions);
                                 let key = GlowKey {
                                     path: item.path.clone(),
                                     occurrence: if self.playback_grid || prepared {
@@ -4689,7 +5078,7 @@ impl State {
                                     }
                                 }
                                 visible_glow.push((key, rect));
-                                if response.clicked() && !self.playback_pending {
+                                if response.clicked() && !star_clicked && !self.playback_pending {
                                     self.selection = Some(item.index);
                                     chosen = Some(item.clone());
                                 }
@@ -4697,6 +5086,7 @@ impl State {
                                     (cell.max_elem() * ctx.pixels_per_point()).ceil() as u32;
                                 batch.push((item.path.clone(), pixels.clamp(1, 512)));
                             }
+                            self.removal_motion.paint_ghosts(ui);
                             // Keep a small neighborhood warm after the visible strip. The
                             // page is already in memory; this never scans the filesystem.
                             if !full {
@@ -4801,28 +5191,28 @@ impl State {
                                     self.selection_velocity[0].x,
                                     target.min.x,
                                     dt,
-                                    reduce_motion,
+                                    reduce_motion || (!full && self.removal_motion.active()),
                                 );
                                 let (min_y, vy1) = spring_step(
                                     old.min.y,
                                     self.selection_velocity[0].y,
                                     target.min.y,
                                     dt,
-                                    reduce_motion,
+                                    reduce_motion || (!full && self.removal_motion.active()),
                                 );
                                 let (max_x, vx2) = spring_step(
                                     old.max.x,
                                     self.selection_velocity[1].x,
                                     target.max.x,
                                     dt,
-                                    reduce_motion,
+                                    reduce_motion || (!full && self.removal_motion.active()),
                                 );
                                 let (max_y, vy2) = spring_step(
                                     old.max.y,
                                     self.selection_velocity[1].y,
                                     target.max.y,
                                     dt,
-                                    reduce_motion,
+                                    reduce_motion || (!full && self.removal_motion.active()),
                                 );
                                 self.selection_velocity =
                                     [egui::vec2(vx1, vy1), egui::vec2(vx2, vy2)];
@@ -5538,6 +5928,309 @@ mod tests {
                 "delayed page stole focus for {destination}"
             );
         }
+    }
+
+    #[test]
+    fn unfavorite_removes_source_item_and_preserves_other_selection_and_viewport() {
+        let paths: Vec<_> = ["a.jpg", "b.jpg", "c.jpg"]
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        let mut state = State {
+            context: Context::Favorites,
+            expanded: true,
+            item_focused: true,
+            selection: Some(2),
+            grid_offset: 123.0,
+            source: Some(Source::Favorites(Arc::new(paths.clone()))),
+            page: Some(Page {
+                groups: None,
+                generation: 0,
+                start: 0,
+                total: 3,
+                current: Some(2),
+                unavailable: 0,
+                items: paths
+                    .iter()
+                    .enumerate()
+                    .map(|(i, path)| Item {
+                        index: i as u64,
+                        path: path.clone(),
+                        root: None,
+                        source_position: i as u64,
+                        playback: None,
+                    })
+                    .collect(),
+            }),
+            ..Default::default()
+        };
+        assert!(state.remove_favorite_from_source(&paths[0]));
+        assert_eq!(state.favorites_snapshot().unwrap(), paths[1..]);
+        assert_eq!(state.selection, Some(1));
+        assert_eq!(state.selected_path(), Some(paths[2].as_path()));
+        assert_eq!(state.grid_offset, 123.0);
+        assert!(state.item_focused);
+        assert!(!state.tombstones.contains(&paths[0]));
+    }
+
+    #[test]
+    fn clicking_hover_star_emits_favorite_without_opening_or_changing_selection() {
+        let ctx = egui::Context::default();
+        let policy = Arc::new(unlocked());
+        let paths = Arc::new(vec![PathBuf::from("0.jpg"), PathBuf::from("1.jpg")]);
+        let (tx, _commands) = mpsc::channel();
+        let (_send, rx) = mpsc::channel();
+        let mut state = State {
+            expanded: true,
+            source: Some(Source::Paths(paths.clone())),
+            selection: Some(0),
+            worker: Some(Worker {
+                tx,
+                rx,
+                cancel: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            }),
+            page: Some(Page {
+                groups: None,
+                generation: 0,
+                start: 0,
+                total: 2,
+                current: Some(0),
+                unavailable: 0,
+                items: paths
+                    .iter()
+                    .enumerate()
+                    .map(|(index, path)| Item {
+                        index: index as u64,
+                        path: path.clone(),
+                        root: None,
+                        source_position: index as u64,
+                        playback: None,
+                    })
+                    .collect(),
+            }),
+            ..Default::default()
+        };
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0));
+        let opaque_disk = std::cell::Cell::new(false);
+        let frame = |state: &mut State, events| {
+            let mut chosen = None;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    chosen = state
+                        .show(ui.ctx(), &policy, None, true, false, bounds, false)
+                        .0;
+                },
+            );
+            opaque_disk.set(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Circle(circle) if circle.radius == 13.0 && circle.fill == egui::Color32::BLACK)));
+            output.textures_delta.clear();
+            chosen
+        };
+        state.request_grid_focus();
+        frame(&mut state, vec![]);
+        frame(&mut state, vec![]);
+        let original_focus = ctx
+            .memory(|memory| memory.focused())
+            .expect("original card must have keyboard focus");
+        assert_eq!(state.selection, Some(0));
+        let star = ctx
+            .data(|d| {
+                d.get_temp::<egui::Rect>(egui::Id::unique(("gallery-star-test-rect", 1u64, true)))
+            })
+            .unwrap();
+        let pos = star.center();
+        frame(&mut state, vec![egui::Event::PointerMoved(pos)]);
+        assert!(
+            opaque_disk.get(),
+            "hover star must have an opaque black background on every photo"
+        );
+        let event = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut state, vec![event(true)]);
+        let chosen = frame(&mut state, vec![event(false)]);
+        assert!(chosen.is_none());
+        assert_eq!(state.selection, Some(0));
+        let action = state.take_photo_action().unwrap();
+        assert_eq!(action.item.path, PathBuf::from("1.jpg"));
+        assert_eq!(action.kind, photo_actions::ActionKind::Favorite);
+        assert_eq!(ctx.memory(|memory| memory.focused()), Some(original_focus));
+        assert!(state.owns_grid_input(&ctx));
+        let press_key = |state: &mut State, key| {
+            let events = [true, false]
+                .into_iter()
+                .map(|pressed| egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                })
+                .collect();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    state.key_with_shortcuts(ui.ctx(), &Default::default());
+                    state.show(ui.ctx(), &policy, None, true, false, bounds, false);
+                },
+            );
+            output.textures_delta.clear();
+        };
+        press_key(&mut state, egui::Key::F);
+        let action = state
+            .take_photo_action()
+            .expect("F must target the focused card");
+        assert_eq!(action.kind, photo_actions::ActionKind::Favorite);
+        assert_eq!(action.item.path, PathBuf::from("0.jpg"));
+        press_key(&mut state, egui::Key::ArrowRight);
+        assert_eq!(
+            state.selection,
+            Some(1),
+            "Right must still navigate from the original card"
+        );
+    }
+
+    #[test]
+    fn photo_shortcuts_target_grid_selection_and_do_not_use_detail_selection() {
+        let ctx = egui::Context::default();
+        let mut state = State {
+            expanded: true,
+            item_focused: true,
+            selection: Some(1),
+            detail_selection: Some(0),
+            generation: 42,
+            page: Some(Page {
+                groups: None,
+                generation: 42,
+                start: 0,
+                total: 2,
+                current: Some(0),
+                unavailable: 0,
+                items: (0..2)
+                    .map(|index| Item {
+                        index,
+                        path: PathBuf::from(format!("{index}.jpg")),
+                        root: None,
+                        source_position: index,
+                        playback: None,
+                    })
+                    .collect(),
+            }),
+            ..Default::default()
+        };
+        use photo_actions::ActionKind as Kind;
+        for (key, modifiers, kind) in [
+            (egui::Key::F, egui::Modifiers::NONE, Kind::Favorite),
+            (egui::Key::Delete, egui::Modifiers::NONE, Kind::Delete),
+            (egui::Key::F2, egui::Modifiers::NONE, Kind::Rename),
+            (egui::Key::M, egui::Modifiers::NONE, Kind::Move),
+            (egui::Key::R, egui::Modifiers::NONE, Kind::RotateClockwise),
+            (
+                egui::Key::R,
+                egui::Modifiers::SHIFT,
+                Kind::RotateCounterclockwise,
+            ),
+            (egui::Key::C, egui::Modifiers::NONE, Kind::Crop),
+            (egui::Key::C, egui::Modifiers::CTRL, Kind::Copy),
+            (egui::Key::I, egui::Modifiers::NONE, Kind::Info),
+        ] {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events: vec![
+                        egui::Event::ModifiersChanged(modifiers),
+                        egui::Event::Key {
+                            key,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers,
+                        },
+                        egui::Event::Key {
+                            key,
+                            physical_key: None,
+                            pressed: false,
+                            repeat: false,
+                            modifiers,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |ui| {
+                    state.key_with_shortcuts(ui.ctx(), &Default::default());
+                },
+            );
+            output.textures_delta.clear();
+            let action = state
+                .take_photo_action()
+                .expect("shortcut should emit a target");
+            assert_eq!(action.item.path, PathBuf::from("1.jpg"));
+            assert_eq!(action.kind, kind);
+            assert_eq!(action.generation, 42);
+            assert_eq!(state.selection, Some(1));
+        }
+    }
+
+    #[test]
+    fn focused_text_edit_does_not_dispatch_grid_shortcuts() {
+        let ctx = egui::Context::default();
+        let mut state = State {
+            expanded: true,
+            item_focused: true,
+            selection: Some(0),
+            page: Some(Page {
+                groups: None,
+                generation: 0,
+                start: 0,
+                total: 1,
+                current: None,
+                unavailable: 0,
+                items: vec![Item {
+                    index: 0,
+                    path: PathBuf::from("photo.jpg"),
+                    root: None,
+                    source_position: 0,
+                    playback: None,
+                }],
+            }),
+            ..Default::default()
+        };
+        let mut value = String::new();
+        let id = egui::Id::unique("gallery-action-search-test");
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            ui.add(egui::TextEdit::singleline(&mut value).id(id))
+                .request_focus();
+        });
+        out.textures_delta.clear();
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::F,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            },
+            |ui| {
+                ui.add(egui::TextEdit::singleline(&mut value).id(id));
+                state.key_with_shortcuts(ui.ctx(), &Default::default());
+            },
+        );
+        out.textures_delta.clear();
+        assert!(state.take_photo_action().is_none());
     }
 
     #[test]
@@ -8914,6 +9607,91 @@ mod tests {
                 .all(|x| (x - count_positions[0]).abs() <= 0.1),
             "{count_positions:?}"
         );
+    }
+
+    #[test]
+    fn grid_removal_preserves_scroll_and_captures_directional_neighbor() {
+        for (direction, expected) in [(-1, 399), (1, 400)] {
+            let mut state = State {
+                expanded: true,
+                grid_focus_intent: true,
+                grid_offset: 4200.0,
+                manual_grid_scroll: true,
+                selection: Some(400),
+                ..Default::default()
+            };
+            let path = PathBuf::from("removed.jpg");
+            state.page = Some(Page {
+                groups: None,
+                generation: state.generation,
+                start: 384,
+                total: 600,
+                current: Some(3),
+                items: vec![Item {
+                    index: 400,
+                    path: path.clone(),
+                    root: None,
+                    source_position: 400,
+                    playback: None,
+                }],
+                unavailable: 0,
+            });
+            state.set_removal_direction(direction);
+            state.stage_deleted(&path);
+            state.invalidate_for_removal_release().recv().unwrap();
+            assert_eq!(state.grid_offset, 4200.0);
+            assert!(state.manual_grid_scroll);
+            assert!(!state.center);
+            assert_eq!(state.selection, Some(expected));
+            assert_eq!(state.pending_grid_removal, Some(expected));
+            state.set_current(Some(&PathBuf::from("detail.jpg")));
+            assert_eq!(state.selection, Some(expected));
+            state.invalidate_release().recv().unwrap();
+            assert_eq!(state.pending_grid_removal, None);
+        }
+    }
+
+    #[test]
+    fn deleting_in_grid_discards_old_strip_snapshot() {
+        let mut state = State::default();
+        let path = PathBuf::from("old.jpg");
+        state.removal_motion.tick(
+            0.0,
+            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)),
+            1.0,
+            false,
+            false,
+        );
+        state.removal_motion.record(removal::Card {
+            path: path.clone(),
+            rect: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(112.0, 96.0)),
+            texture: None,
+            fill: false,
+        });
+        state.expanded = true;
+        state.stage_deleted(&path);
+        assert!(!state.removal_motion.active());
+        state.expanded = false;
+        assert!(!state.removal_motion.active());
+    }
+
+    #[test]
+    fn removal_release_preserves_only_until_normal_invalidation() {
+        let mut state = State::default();
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let path = PathBuf::from("old.jpg");
+        state.removal_motion.tick(0.0, bounds, 1.0, false, false);
+        state.removal_motion.record(removal::Card {
+            path: path.clone(),
+            rect: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(112.0, 96.0)),
+            texture: None,
+            fill: false,
+        });
+        state.stage_deleted(&path);
+        state.invalidate_for_removal_release().recv().unwrap();
+        assert!(state.removal_motion.active());
+        state.invalidate_release().recv().unwrap();
+        assert!(!state.removal_motion.active());
     }
 
     #[test]

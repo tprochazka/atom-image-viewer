@@ -116,6 +116,29 @@ pub enum Command {
         favorites: Vec<PathBuf>,
     },
     StageDelete(PathBuf, Vec<PathBuf>),
+    StageDeleteDirected {
+        path: PathBuf,
+        roots: Vec<PathBuf>,
+        direction: i64,
+    },
+    RemoveMoved {
+        path: PathBuf,
+        roots: Vec<PathBuf>,
+        direction: i64,
+    },
+    /// Persist a completed move without changing the active session or sending a view reply.
+    CommitMovedMaintenance {
+        path: PathBuf,
+        roots: Vec<PathBuf>,
+    },
+    /// Return the current view after background structural maintenance.
+    RefreshCurrent,
+    /// Reconcile an already completed rename without accepting an old UI reply.
+    RelocateMaintenance {
+        old: PathBuf,
+        new: PathBuf,
+        roots: Vec<PathBuf>,
+    },
     UndoDelete(PathBuf, Vec<PathBuf>),
     UndoDeleteKeepingSelection(PathBuf, Vec<PathBuf>),
     CommitDelete(PathBuf, Vec<PathBuf>),
@@ -214,6 +237,7 @@ static ACTIVE_DELETE_FAIL_ONCE: Mutex<Option<PathBuf>> = Mutex::new(None);
 struct DeleteRecord {
     path: PathBuf,
     action: DeleteAction,
+    relocated_to: Option<PathBuf>,
 }
 
 // The global locks protect only maps/log snapshots; filesystem work is done
@@ -234,7 +258,20 @@ impl MaintenanceCoordinator {
     }
     fn append(&self, path: PathBuf, action: DeleteAction) -> usize {
         let mut log = self.log.lock().expect("maintenance log");
-        log.push(DeleteRecord { path, action });
+        log.push(DeleteRecord {
+            path,
+            action,
+            relocated_to: None,
+        });
+        log.len()
+    }
+    fn append_relocate(&self, old: PathBuf, new: PathBuf) -> usize {
+        let mut log = self.log.lock().expect("maintenance log");
+        log.push(DeleteRecord {
+            path: old,
+            action: DeleteAction::Commit,
+            relocated_to: Some(new),
+        });
         log.len()
     }
     fn replay(
@@ -257,8 +294,18 @@ impl MaintenanceCoordinator {
                     continue;
                 }
                 let mut db = Catalog::open(root)?;
-                let mut last = crate::slideshow::load_cursor(root);
-                update_catalog_delete(&mut db, root, &record.path, record.action, &mut last)?;
+                if let Some(new) = &record.relocated_to {
+                    anyhow::ensure!(
+                        progress_allowed(policy, new),
+                        "Index je chráněný nebo nedostupný"
+                    );
+                    if db.position_of(&record.path)?.is_some() {
+                        db.relocate(&record.path, new)?;
+                    }
+                } else {
+                    let mut last = crate::slideshow::load_cursor(root);
+                    update_catalog_delete(&mut db, root, &record.path, record.action, &mut last)?;
+                }
             }
             *applied = index + 1;
         }
@@ -275,6 +322,7 @@ pub struct Worker {
     pub tx: mpsc::Sender<(u64, Command)>,
     pub rx: mpsc::Receiver<Reply>,
     pub maintenance_warning_rx: mpsc::Receiver<()>,
+    pub maintenance_refresh_rx: mpsc::Receiver<()>,
     pub source_progress_rx: mpsc::Receiver<(u64, Vec<SourceProgress>)>,
     pub playback_preview_rx: mpsc::Receiver<PreviewReply>,
     pub preview_generation: Arc<AtomicU64>,
@@ -297,6 +345,27 @@ impl Default for RepeatPolicy {
         }
     }
 }
+fn removal_position(index: u64, len: u64, direction: i64, repeat: bool) -> u64 {
+    if len == 0 {
+        return 0;
+    }
+    if direction < 0 {
+        if index > 0 {
+            (index - 1).min(len - 1)
+        } else if repeat {
+            len - 1
+        } else {
+            0
+        }
+    } else if index < len {
+        index
+    } else if repeat {
+        0
+    } else {
+        len - 1
+    }
+}
+
 fn step_position(pos: u64, delta: i64, len: u64, repeat: bool) -> u64 {
     if len == 0 {
         return 0;
@@ -1055,6 +1124,7 @@ impl Worker {
         let (tx, commands) = mpsc::channel::<(u64, Command)>();
         let (results, rx) = mpsc::channel();
         let (maintenance_warning_tx, maintenance_warning_rx) = mpsc::channel();
+        let (maintenance_refresh_tx, maintenance_refresh_rx) = mpsc::channel();
         let (source_progress_tx, source_progress_rx) = mpsc::channel();
         let (playback_preview_tx, playback_preview_rx) = mpsc::channel();
         let preview_generation = Arc::new(AtomicU64::new(0));
@@ -1074,6 +1144,7 @@ impl Worker {
                 let mut maintenance_thread: Option<std::thread::JoinHandle<()>> = None;
                 let mut pending_preview: Option<PendingPreview> = None;
                 let mut session = Session::Empty;
+                let mut folder_order: Option<(Sort, bool)> = None;
                 let mut repeat = RepeatPolicy::default();
                 let mut session_version = 0u64;
                 let mut grid: Option<crate::slideshow::PlaybackGridPlanner> = None;
@@ -1169,6 +1240,210 @@ impl Worker {
                         }
                         break;
                     };
+                    if let Command::RelocateMaintenance { old, new, roots } = &command {
+                        let permitted = allowed(&policy, old) && allowed(&policy, new);
+                        let mut active_roots = match &session {
+                            Session::Index { root, .. } if old.starts_with(root) => vec![root.clone()],
+                            Session::Mixed(mixed) => mixed.active_roots().into_iter().filter(|root| old.starts_with(root)).collect(),
+                            _ => vec![],
+                        };
+                        active_roots.retain(|root| permitted && allowed(&policy, root));
+                        active_roots.sort();
+                        active_roots.dedup();
+                        let locks: Vec<_> = active_roots.iter().map(|root| coordinator.root_lock(root)).collect();
+                        let mut guards: Vec<_> = locks.iter().map(|lock| lock.lock().expect("maintenance root")).collect();
+                        let sequence = coordinator.append_relocate(old.clone(), new.clone());
+                        let result = (|| -> anyhow::Result<bool> {
+                            let mut changed = false;
+                            match &mut session {
+                                Session::Folder { entries, pos, .. } if permitted => {
+                                    let current = entries.get(*pos).map(|entry| if entry.path == *old { new.clone() } else { entry.path.clone() });
+                                    if let Some(entry) = entries.iter_mut().find(|entry| entry.path == *old) {
+                                        entry.path = new.clone();
+                                        entry.name = new.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+                                        if let Some((sort, descending)) = folder_order { sort_entries(entries, sort, descending); }
+                                        *pos = current.and_then(|path| entries.iter().position(|entry| entry.path == path)).unwrap_or(0);
+                                        changed = true;
+                                    }
+                                }
+                                Session::Index { root, db, pos } if active_roots.contains(root) => {
+                                    let current = db.get(*pos)?;
+                                    if db.position_of(old)?.is_some() {
+                                        db.relocate(old, new)?;
+                                        let selected = current.map(|path| if path == *old { new.clone() } else { path });
+                                        *pos = selected.as_ref().map(|path| db.position_of(path)).transpose()?.flatten().unwrap_or(0);
+                                        changed = true;
+                                    }
+                                }
+                                Session::Mixed(mixed) if !active_roots.is_empty() && mixed.contains_catalog_path(old)? => {
+                                    mixed.relocate(old, new, &policy)?;
+                                    changed = true;
+                                }
+                                _ => {}
+                            }
+                            Ok(changed)
+                        })();
+                        if result.is_ok() { for guard in &mut guards { **guard = sequence; } }
+                        drop(guards);
+                        match result {
+                            Ok(true) => {
+                                session_version = session_version.wrapping_add(1);
+                                actor_generation.fetch_add(1, Ordering::AcqRel);
+                                grid = None;
+                                grid_policy = None;
+                                let _ = maintenance_refresh_tx.send(());
+                                ctx.request_repaint();
+                            }
+                            Ok(false) => {}
+                            Err(_) => {
+                                session = Session::Empty;
+                                grid = None;
+                                grid_policy = None;
+                                let _ = maintenance_warning_tx.send(());
+                                let _ = maintenance_refresh_tx.send(());
+                                ctx.request_repaint();
+                            }
+                        }
+                        if !roots.is_empty() || !active_roots.is_empty() {
+                                    let sender = maintenance_tx.get_or_insert_with(|| {
+                                        let (tx, rx) = mpsc::channel::<PathBuf>();
+                                        let coordinator = coordinator.clone();
+                                        let policy = policy.clone();
+                                        let warnings = maintenance_warning_tx.clone();
+                                        let repaint = ctx.clone();
+                                        maintenance_thread = Some(std::thread::Builder::new().name("catalog-delete-maintenance".into()).spawn(move || {
+                                            while let Ok(requested) = rx.recv() {
+                                                #[cfg(test)]
+                                                {
+                                                    let hook = {
+                                                        let mut hook = MAINTENANCE_BLOCK_HOOK.lock().unwrap();
+                                                        if hook.as_ref().is_some_and(|(path, _, _)| *path == requested) { hook.take() } else { None }
+                                                    };
+                                                    if let Some((_, entered, release)) = hook { let _ = entered.send(()); let _ = release.recv(); }
+                                                }
+                                                let result = (|| -> anyhow::Result<()> {
+                                                    anyhow::ensure!(progress_allowed(&policy, &requested), "Index je chráněný nebo nedostupný");
+                                                    let root = requested.canonicalize()?;
+                                                    anyhow::ensure!(progress_allowed(&policy, &root), "Index je chráněný nebo nedostupný");
+                                                    coordinator.reconcile(&root, &policy)
+                                                })();
+                                                if result.is_err() { let _ = warnings.send(()); repaint.request_repaint(); }
+                                            }
+                                        }).expect("catalog maintenance worker"));
+                                        tx
+                                    });
+                            for requested in roots.iter().chain(active_roots.iter()) { let _ = sender.send(requested.clone()); }
+                        }
+                        continue;
+                    }
+                    if let Command::CommitMovedMaintenance { path, roots } = &command {
+                        let mut active_roots = match &session {
+                            Session::Index { root, .. } if path.starts_with(root) => vec![root.clone()],
+                            Session::Mixed(mixed) => mixed.active_roots().into_iter().filter(|root| path.starts_with(root)).collect(),
+                            _ => vec![],
+                        };
+                        active_roots.retain(|root| allowed(&policy, root) && allowed(&policy, path));
+                        active_roots.sort();
+                        active_roots.dedup();
+                        let locks: Vec<_> = active_roots.iter().map(|root| coordinator.root_lock(root)).collect();
+                        let mut guards: Vec<_> = locks.iter().map(|lock| lock.lock().expect("maintenance root")).collect();
+                        coordinator.append(path.clone(), DeleteAction::Stage);
+                        let sequence = coordinator.append(path.clone(), DeleteAction::Commit);
+                        let result = (|| -> anyhow::Result<bool> {
+                            let mut changed = false;
+                            match &mut session {
+                                Session::Index { root, db, pos } if active_roots.contains(root) && allowed(&policy, root) => {
+                                    let current = db.get(*pos)?;
+                                    let removed = db.position_of(path)?;
+                                    if let Some(index) = removed {
+                                        let mut last = crate::slideshow::load_cursor(root);
+                                        update_catalog_delete(db, root, path, DeleteAction::Stage, &mut last)?;
+                                        update_catalog_delete(db, root, path, DeleteAction::Commit, &mut last)?;
+                                        *pos = match current {
+                                            Some(current) if current != *path => db.position_of(&current)?.unwrap_or(0),
+                                            _ => removal_position(index, db.len(), 1, repeat.presentation),
+                                        };
+                                        if !db.is_empty() { save_cursor(root, *pos); }
+                                        changed = true;
+                                    } else {
+                                        let mut last = crate::slideshow::load_cursor(root);
+                                        update_catalog_delete(db, root, path, DeleteAction::Commit, &mut last)?;
+                                    }
+                                }
+                                Session::Mixed(mixed) if !active_roots.is_empty() => {
+                                    if mixed.contains_catalog_path(path)? {
+                                        mixed.delete_catalogs(path, DeleteAction::Stage, &policy)?;
+                                        changed = true;
+                                    }
+                                    mixed.delete_catalogs(path, DeleteAction::Commit, &policy)?;
+                                }
+                                Session::Folder { entries, pos, .. } => {
+                                    if let Some(index) = entries.iter().position(|entry| entry.path == *path) {
+                                        entries.remove(index);
+                                        if index < *pos { *pos -= 1; }
+                                        else if index == *pos { *pos = removal_position(index as u64, entries.len() as u64, 1, repeat.folder) as usize; }
+                                        changed = true;
+                                    }
+                                }
+                                _ => {}
+                            }
+                            Ok(changed)
+                        })();
+                        if result.is_ok() {
+                            for guard in &mut guards { **guard = sequence; }
+                        }
+                        drop(guards);
+                        match result {
+                            Ok(true) => {
+                                session_version = session_version.wrapping_add(1);
+                                actor_generation.fetch_add(1, Ordering::AcqRel);
+                                grid = None;
+                                grid_policy = None;
+                                let _ = maintenance_refresh_tx.send(());
+                                ctx.request_repaint();
+                            }
+                            Ok(false) => {}
+                            Err(_) => {
+                                session = Session::Empty;
+                                grid = None;
+                                grid_policy = None;
+                                let _ = maintenance_warning_tx.send(());
+                                let _ = maintenance_refresh_tx.send(());
+                                ctx.request_repaint();
+                            }
+                        }
+                        if !roots.is_empty() || !active_roots.is_empty() {
+                                    let sender = maintenance_tx.get_or_insert_with(|| {
+                                        let (tx, rx) = mpsc::channel::<PathBuf>();
+                                        let coordinator = coordinator.clone();
+                                        let policy = policy.clone();
+                                        let warnings = maintenance_warning_tx.clone();
+                                        let repaint = ctx.clone();
+                                        maintenance_thread = Some(std::thread::Builder::new().name("catalog-delete-maintenance".into()).spawn(move || {
+                                            while let Ok(requested) = rx.recv() {
+                                                #[cfg(test)]
+                                                {
+                                                    let hook = {
+                                                        let mut hook = MAINTENANCE_BLOCK_HOOK.lock().unwrap();
+                                                        if hook.as_ref().is_some_and(|(path, _, _)| *path == requested) { hook.take() } else { None }
+                                                    };
+                                                    if let Some((_, entered, release)) = hook { let _ = entered.send(()); let _ = release.recv(); }
+                                                }
+                                                let result = (|| -> anyhow::Result<()> {
+                                                    anyhow::ensure!(progress_allowed(&policy, &requested), "Index je chráněný nebo nedostupný");
+                                                    let root = requested.canonicalize()?;
+                                                    anyhow::ensure!(progress_allowed(&policy, &root), "Index je chráněný nebo nedostupný");
+                                                    coordinator.reconcile(&root, &policy)
+                                                })();
+                                                if result.is_err() { let _ = warnings.send(()); repaint.request_repaint(); }
+                                            }
+                                        }).expect("catalog maintenance worker"));
+                                        tx
+                                    });
+                            for requested in roots.iter().chain(active_roots.iter()) { let _ = sender.send(requested.clone()); }
+                        }
+                        continue;
+                    }
                     if jump.is_some() {
                         match &command {
                             Command::PlaybackPreview { .. } => {
@@ -1476,11 +1751,12 @@ impl Worker {
                     session_version = session_version.wrapping_add(1);
                     actor_generation.fetch_add(1, Ordering::AcqRel);
                     grid = None;
-                    let direction = if matches!(&command,Command::Step(d) if *d<0) {
-                        -1
-                    } else {
-                        1
+                    let direction = match &command {
+                        Command::Step(d) | Command::StageDeleteDirected { direction: d, .. }
+                        | Command::RemoveMoved { direction: d, .. } if *d < 0 => -1,
+                        _ => 1,
                     };
+                    let directed = matches!(&command, Command::StageDeleteDirected { .. } | Command::RemoveMoved { .. });
                     let gallery_target = match &command {
                         Command::GalleryMix { target, .. } => Some(target.clone()),
                         _ => None,
@@ -1489,6 +1765,8 @@ impl Worker {
                     let fresh_mix = matches!(&command, Command::Mix { fresh: true, .. });
                     let command_kind = match &command {
                         Command::StageDelete(..) => 0,
+                        Command::StageDeleteDirected { .. } => 0,
+                        Command::RemoveMoved { .. } => 5,
                         Command::UndoDelete(..) => 1,
                         Command::UndoDeleteKeepingSelection(..) => 4,
                         Command::CommitDelete(..) => 2,
@@ -1497,11 +1775,13 @@ impl Worker {
                     let result = (|| -> anyhow::Result<View> {
                         match command {
                             Command::StageDelete(path, roots)
+                            | Command::StageDeleteDirected { path, roots, .. }
+                            | Command::RemoveMoved { path, roots, .. }
                             | Command::UndoDelete(path, roots)
                             | Command::UndoDeleteKeepingSelection(path, roots)
                             | Command::CommitDelete(path, roots) => {
                                 let action = match &command_kind {
-                                    0 => DeleteAction::Stage,
+                                    0 | 5 => DeleteAction::Stage,
                                     1 | 4 => DeleteAction::Undo,
                                     _ => DeleteAction::Commit,
                                 };
@@ -1520,6 +1800,7 @@ impl Worker {
                                 let locks: Vec<_> = active_roots.iter().map(|root| coordinator.root_lock(root)).collect();
                                 let mut guards: Vec<_> = locks.iter().map(|lock| lock.lock().expect("maintenance root")).collect();
                                 let sequence = coordinator.append(path.clone(), action);
+                                let sequence = if command_kind == 5 { coordinator.append(path.clone(), DeleteAction::Commit) } else { sequence };
                                 if !roots.is_empty() || !active_roots.is_empty() {
                                     let sender = maintenance_tx.get_or_insert_with(|| {
                                         let (tx, rx) = mpsc::channel::<PathBuf>();
@@ -1553,8 +1834,13 @@ impl Worker {
                                 let mut handled = Vec::new();
                                 match &mut session {
                                     Session::Mixed(mixed) => {
+                                        if directed && mixed.current_path_is(&path) {
+                                            let _ = mixed.step(direction, &policy);
+                                            if mixed.current_path_is(&path) { let _ = mixed.step(-direction, &policy); }
+                                        }
                                         let current = if command_kind == 4 { mixed.view(&policy).ok().and_then(|view| view.path.map(|path| (view.root, path))) } else { None };
                                         handled = mixed.delete_catalogs(&path, action, &policy)?;
+                                        if command_kind == 5 { mixed.delete_catalogs(&path, DeleteAction::Commit, &policy)?; }
                                         if let Some((root, current)) = current { mixed.jump_source(&root, 0, Some(&current), &policy)?; }
                                     }
                                     Session::Index { root, db, pos }
@@ -1564,6 +1850,7 @@ impl Worker {
                                         let current = db.get(*pos)?;
                                         let mut last = crate::slideshow::load_cursor(root);
                                         update_catalog_delete(db, root, &path, action, &mut last)?;
+                                        if command_kind == 5 { update_catalog_delete(db, root, &path, DeleteAction::Commit, &mut last)?; }
                                         #[cfg(test)]
                                         {
                                             let mut hook = ACTIVE_DELETE_FAIL_ONCE.lock().unwrap();
@@ -1574,7 +1861,7 @@ impl Worker {
                                             if let Some(selected) = selected && let Some(position) = db.position_of(selected)? { *pos = position; }
                                         } else if matches!(action, DeleteAction::Stage) {
                                             if was_current {
-                                                *pos = (*pos).min(db.len().saturating_sub(1));
+                                                *pos = if directed { removal_position(*pos, db.len(), direction, repeat.presentation) } else { (*pos).min(db.len().saturating_sub(1)) };
                                                 if !db.is_empty() {
                                                     save_cursor(root, *pos);
                                                 }
@@ -1590,10 +1877,13 @@ impl Worker {
                                                 entries.iter().position(|e| e.path == path)
                                             {
                                                 let entry = entries.remove(i);
-                                                deleted_folder_entries
-                                                    .insert(path.clone(), (root.clone(), entry, i));
+                                                if command_kind != 5 {
+                                                    deleted_folder_entries.insert(path.clone(), (root.clone(), entry, i));
+                                                }
                                                 if i < *pos {
                                                     *pos -= 1;
+                                                } else if directed && i == *pos {
+                                                    *pos = removal_position(i as u64, entries.len() as u64, direction, repeat.folder) as usize;
                                                 }
                                                 *pos = (*pos).min(entries.len().saturating_sub(1));
                                             }
@@ -1622,6 +1912,7 @@ impl Worker {
                                 drop(guards);
 
                             }
+                            Command::RefreshCurrent => {},
                             Command::ReadSourceProgress(_) => unreachable!(),
                             Command::ResetSource(requested) => {
                                 anyhow::ensure!(
@@ -1675,6 +1966,7 @@ impl Worker {
                                 let mut entries=if recursive {scan_folder_recursive(&root,sort,&policy,&cancelled,progress)?} else {scan_folder(&root,sort,&policy,&cancelled)?};
                                 if descending {entries.reverse();}
                                 let pos=current.as_ref().and_then(|p|entries.iter().position(|e|e.path==*p)).unwrap_or(0);
+                                folder_order = Some((sort, descending));
                                 session=Session::Folder{root,entries,pos};
                             }
                             Command::Open(path, sort, desc) => {
@@ -1694,9 +1986,11 @@ impl Worker {
                                     entries.reverse()
                                 }
                                 let pos = entries.iter().position(|e| e.path == path).unwrap_or(0);
+                                folder_order = Some((sort, desc));
                                 session = Session::Folder { root, entries, pos };
                             }
                             Command::Favorites(paths) => {
+                                folder_order = None;
                                 let cached = crate::favorites_metadata::snapshot(&paths, &policy);
                                 let entries = paths.into_iter().map(|path| {
                                     let meta = cached.get(&path).cloned().unwrap_or_default();
@@ -1712,6 +2006,7 @@ impl Worker {
                                 session = Session::Folder { root: PathBuf::new(), entries, pos: 0 };
                             }
                             Command::FavoritesAt(paths, target, all_favorites) => {
+                                folder_order = None;
                                 let target = Some(target);
                                 let cached = crate::favorites_metadata::snapshot(&all_favorites, &policy);
                                 let entries: Vec<Entry> = paths.into_iter().map(|path| {
@@ -1967,7 +2262,7 @@ impl Worker {
                             | Command::StepPreview { .. } => {
                                 unreachable!("handled before navigation")
                             }
-                            Command::GalleryGuarded(..) => {
+                            Command::GalleryGuarded(..) | Command::CommitMovedMaintenance { .. } | Command::RelocateMaintenance { .. } => {
                                 unreachable!("handled before navigation")
                             }
                             Command::GalleryFolderSnapshot { .. } => {
@@ -1975,6 +2270,7 @@ impl Worker {
                             }
                             Command::Sort(sort, desc) => match &mut session {
                                 Session::Folder { entries, pos, .. } => {
+                                    folder_order = Some((sort, desc));
                                     let current = entries.get(*pos).map(|e| e.path.clone());
                                     if sort == Sort::Exif {
                                         for e in entries.iter_mut() {
@@ -2001,6 +2297,13 @@ impl Worker {
                             Command::Star(path, value) => {
                                 if allowed(&policy, &path) {
                                     match &mut session {
+                                        Session::Folder { root, entries, pos } if root.as_os_str().is_empty() && !value => {
+                                            if let Some(index) = entries.iter().position(|entry| entry.path == path) {
+                                                entries.remove(index);
+                                                if index < *pos { *pos -= 1; }
+                                                else if index == *pos { *pos = index.min(entries.len().saturating_sub(1)); }
+                                            }
+                                        }
                                         Session::Index { db, .. } => {
                                             db.set_favorite(&path, value)?
                                         }
@@ -2010,6 +2313,19 @@ impl Worker {
                                 }
                             }
                             Command::Relocate(old, new) => match &mut session {
+                                Session::Folder { entries, pos, .. } => {
+                                    let current = entries.get(*pos).map(|entry| {
+                                        if entry.path == old { new.clone() } else { entry.path.clone() }
+                                    });
+                                    if let Some(entry) = entries.iter_mut().find(|entry| entry.path == old) {
+                                        entry.path = new.clone();
+                                        entry.name = new.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+                                        if let Some((sort, descending)) = folder_order {
+                                            sort_entries(entries, sort, descending);
+                                        }
+                                        *pos = current.and_then(|path| entries.iter().position(|entry| entry.path == path)).unwrap_or(0);
+                                    }
+                                }
                                 Session::Index { db, pos, root } => {
                                     db.relocate(&old, &new)?;
                                     *pos = (*pos).min(db.len().saturating_sub(1));
@@ -2042,6 +2358,7 @@ impl Worker {
             tx,
             rx,
             maintenance_warning_rx,
+            maintenance_refresh_rx,
             source_progress_rx,
             playback_preview_rx,
             preview_generation,
@@ -2190,6 +2507,739 @@ mod preview_tests {
     }
 
     use std::time::Duration;
+
+    #[test]
+    fn stale_move_maintenance_preserves_other_folder_and_mixed_session() {
+        for mixed in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let roots: Vec<_> = ["old", "one", "two"]
+                .iter()
+                .map(|name| {
+                    let root = dir.path().join(name);
+                    std::fs::create_dir(&root).unwrap();
+                    std::fs::write(root.join("a.jpg"), b"fixture").unwrap();
+                    std::fs::write(root.join("b.jpg"), b"fixture").unwrap();
+                    let root = root.canonicalize().unwrap();
+                    Catalog::build(&root, false, |_| {}, &AtomicBool::new(false)).unwrap();
+                    root
+                })
+                .collect();
+            let path = roots[0].join("a.jpg");
+            let policy = Arc::new(RwLock::new(PrivacySnapshot {
+                epoch: 0,
+                folders: vec![],
+                unlocked: false,
+            }));
+            let mut worker = Worker::new(egui::Context::default(), policy);
+            let send = |worker: &Worker, id, command| {
+                worker.tx.send((id, command)).unwrap();
+                worker
+                    .rx
+                    .recv_timeout(Duration::from_secs(10))
+                    .unwrap()
+                    .result
+                    .unwrap()
+            };
+            let open = if mixed {
+                Command::Mix {
+                    fresh: true,
+                    sources: roots[1..]
+                        .iter()
+                        .cloned()
+                        .map(|root| SlideshowSource {
+                            root,
+                            weight: 1,
+                            ..Default::default()
+                        })
+                        .collect(),
+                    exif: false,
+                    favorites: vec![],
+                }
+            } else {
+                Command::OpenFolder {
+                    root: roots[1].clone(),
+                    current: Some(roots[1].join("b.jpg")),
+                    recursive: false,
+                    sort: Sort::Name,
+                    descending: false,
+                }
+            };
+            let before = send(&worker, 1, open);
+            let cursors: Vec<_> = roots[1..]
+                .iter()
+                .map(|root| crate::slideshow::load_cursor(root))
+                .collect();
+            std::fs::rename(&path, dir.path().join("moved.jpg")).unwrap();
+            worker
+                .tx
+                .send((
+                    2,
+                    Command::CommitMovedMaintenance {
+                        path: path.clone(),
+                        roots: vec![roots[0].clone()],
+                    },
+                ))
+                .unwrap();
+            let after = send(&worker, 3, Command::Step(0));
+            assert_eq!(after.path, before.path);
+            assert_eq!(after.root, before.root);
+            assert_eq!(after.position, before.position);
+            assert!(worker.rx.try_recv().is_err());
+            assert_eq!(
+                roots[1..]
+                    .iter()
+                    .map(|root| crate::slideshow::load_cursor(root))
+                    .collect::<Vec<_>>(),
+                cursors
+            );
+            worker.shutdown();
+            assert!(
+                Catalog::open(&roots[0])
+                    .unwrap()
+                    .position_of(&path)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn moving_noncurrent_mixed_item_keeps_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for name in ["a.jpg", "b.jpg", "c.jpg"] {
+            std::fs::write(root.join(name), b"fixture").unwrap();
+        }
+        Catalog::build(&root, false, |_| {}, &AtomicBool::new(false)).unwrap();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
+            folders: vec![],
+            unlocked: false,
+        }));
+        let mut worker = Worker::new(egui::Context::default(), policy);
+        let send = |worker: &Worker, id, command| {
+            worker.tx.send((id, command)).unwrap();
+            worker
+                .rx
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap()
+                .result
+                .unwrap()
+        };
+        let source = SlideshowSource {
+            root: root.clone(),
+            weight: 1,
+            ..Default::default()
+        };
+        let before = send(
+            &worker,
+            1,
+            Command::Mix {
+                fresh: true,
+                sources: vec![source],
+                exif: false,
+                favorites: vec![],
+            },
+        );
+        let path = ["a.jpg", "b.jpg", "c.jpg"]
+            .iter()
+            .map(|name| root.join(name))
+            .find(|path| Some(path) != before.path.as_ref())
+            .unwrap();
+        std::fs::rename(&path, dir.path().join("moved.tmp")).unwrap();
+        let after = send(
+            &worker,
+            2,
+            Command::RemoveMoved {
+                path,
+                roots: vec![],
+                direction: 1,
+            },
+        );
+        assert_eq!(after.path, before.path);
+        assert_eq!(after.root, before.root);
+        worker.shutdown();
+    }
+
+    #[test]
+    fn unfavorite_updates_live_favorites_navigation_and_count() {
+        for remove_current in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().canonicalize().unwrap();
+            let paths: Vec<_> = ["a.jpg", "b.jpg", "c.jpg"]
+                .iter()
+                .map(|name| root.join(name))
+                .collect();
+            for path in &paths {
+                std::fs::write(path, b"fixture").unwrap();
+            }
+            let policy = Arc::new(RwLock::new(PrivacySnapshot {
+                epoch: 0,
+                folders: vec![],
+                unlocked: false,
+            }));
+            let mut worker = Worker::new(egui::Context::default(), policy);
+            let send = |worker: &Worker, id, command| {
+                worker.tx.send((id, command)).unwrap();
+                worker
+                    .rx
+                    .recv_timeout(Duration::from_secs(10))
+                    .unwrap()
+                    .result
+                    .unwrap()
+            };
+            send(
+                &worker,
+                1,
+                Command::FavoritesAt(paths.clone(), paths[1].clone(), paths.clone()),
+            );
+            let removed = paths[if remove_current { 1 } else { 0 }].clone();
+            let view = send(&worker, 2, Command::Star(removed.clone(), false));
+            assert_eq!(view.total, 2);
+            assert_eq!(
+                view.path,
+                Some(paths[if remove_current { 2 } else { 1 }].clone())
+            );
+            let next = send(&worker, 3, Command::Step(1));
+            assert_eq!(
+                next.path,
+                Some(paths[if remove_current { 0 } else { 2 }].clone())
+            );
+            let same = send(&worker, 4, Command::Star(removed, true));
+            assert_eq!(same.total, 2);
+            assert_eq!(same.path, next.path);
+            worker.shutdown();
+        }
+    }
+
+    #[test]
+    fn stale_rename_updates_original_catalog_and_preserves_new_session() {
+        for same_root in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let old_root = dir.path().join("old");
+            let other_root = dir.path().join("other");
+            for root in [&old_root, &other_root] {
+                std::fs::create_dir(root).unwrap();
+                for name in ["a.jpg", "b.jpg"] {
+                    std::fs::write(root.join(name), b"fixture").unwrap();
+                }
+                Catalog::build(root, false, |_| {}, &AtomicBool::new(false)).unwrap();
+            }
+            let old_root = old_root.canonicalize().unwrap();
+            let other_root = other_root.canonicalize().unwrap();
+            let policy = Arc::new(RwLock::new(PrivacySnapshot {
+                epoch: 0,
+                folders: vec![],
+                unlocked: false,
+            }));
+            let mut worker = Worker::new(egui::Context::default(), policy);
+            let send = |worker: &Worker, id, command| {
+                worker.tx.send((id, command)).unwrap();
+                worker
+                    .rx
+                    .recv_timeout(Duration::from_secs(10))
+                    .unwrap()
+                    .result
+                    .unwrap()
+            };
+            let active_root = if same_root {
+                old_root.clone()
+            } else {
+                other_root.clone()
+            };
+            let before = send(
+                &worker,
+                1,
+                Command::Catalog {
+                    root: active_root,
+                    scan: false,
+                    exif: false,
+                    order: SlideshowOrder::Name,
+                    descending: false,
+                    favorites: vec![],
+                },
+            );
+            let old = old_root.join("b.jpg");
+            let new = old_root.join("renamed.jpg");
+            std::fs::rename(&old, &new).unwrap();
+            worker
+                .tx
+                .send((
+                    2,
+                    Command::RelocateMaintenance {
+                        old: old.clone(),
+                        new: new.clone(),
+                        roots: vec![old_root.clone()],
+                    },
+                ))
+                .unwrap();
+            if same_root {
+                worker
+                    .maintenance_refresh_rx
+                    .recv_timeout(Duration::from_secs(10))
+                    .unwrap();
+            }
+            let after = send(&worker, 3, Command::RefreshCurrent);
+            assert_eq!(after.path, before.path);
+            assert_eq!(after.total, 2);
+            assert!(worker.rx.try_recv().is_err());
+            worker.shutdown();
+            let db = Catalog::open(&old_root).unwrap();
+            assert!(db.position_of(&old).unwrap().is_none());
+            assert!(db.position_of(&new).unwrap().is_some());
+        }
+    }
+
+    #[test]
+    fn stale_move_reconciles_reopened_active_index_without_changing_current() {
+        for mixed in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().canonicalize().unwrap();
+            for name in ["a.jpg", "b.jpg", "c.jpg"] {
+                std::fs::write(root.join(name), b"fixture").unwrap();
+            }
+            Catalog::build(&root, false, |_| {}, &AtomicBool::new(false)).unwrap();
+            let policy = Arc::new(RwLock::new(PrivacySnapshot {
+                epoch: 0,
+                folders: vec![],
+                unlocked: false,
+            }));
+            let mut worker = Worker::new(egui::Context::default(), policy);
+            let send = |worker: &Worker, id, command| {
+                worker.tx.send((id, command)).unwrap();
+                worker
+                    .rx
+                    .recv_timeout(Duration::from_secs(10))
+                    .unwrap()
+                    .result
+                    .unwrap()
+            };
+            let open = if mixed {
+                Command::Mix {
+                    fresh: true,
+                    sources: vec![SlideshowSource {
+                        root: root.clone(),
+                        weight: 1,
+                        ..Default::default()
+                    }],
+                    exif: false,
+                    favorites: vec![],
+                }
+            } else {
+                Command::Catalog {
+                    root: root.clone(),
+                    scan: false,
+                    exif: false,
+                    order: SlideshowOrder::Name,
+                    descending: false,
+                    favorites: vec![],
+                }
+            };
+            let before = send(&worker, 1, open);
+            let removed = ["a.jpg", "b.jpg", "c.jpg"]
+                .iter()
+                .map(|name| root.join(name))
+                .find(|path| Some(path) != before.path.as_ref())
+                .unwrap();
+            std::fs::rename(&removed, dir.path().join("moved.tmp")).unwrap();
+            worker
+                .tx
+                .send((
+                    2,
+                    Command::CommitMovedMaintenance {
+                        path: removed.clone(),
+                        roots: vec![root.clone()],
+                    },
+                ))
+                .unwrap();
+            worker
+                .maintenance_refresh_rx
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap();
+            let after = send(&worker, 3, Command::RefreshCurrent);
+            assert_eq!(after.path, before.path);
+            assert_eq!(after.total, 2);
+            assert!(worker.rx.try_recv().is_err());
+            worker.shutdown();
+            assert!(
+                Catalog::open(&root)
+                    .unwrap()
+                    .position_of(&removed)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn folder_relocate_preserves_current_and_reorders_without_rescan() {
+        for sort in [Sort::Name, Sort::Path] {
+            for descending in [false, true] {
+                for rename_current in [false, true] {
+                    let dir = tempfile::tempdir().unwrap();
+                    let root = dir.path().canonicalize().unwrap();
+                    let a = root.join("a.jpg");
+                    let b = root.join("b.jpg");
+                    let c = root.join("c.jpg");
+                    for path in [&a, &b, &c] {
+                        std::fs::write(path, b"fixture").unwrap();
+                    }
+                    let policy = Arc::new(RwLock::new(PrivacySnapshot {
+                        epoch: 0,
+                        folders: vec![],
+                        unlocked: false,
+                    }));
+                    let mut worker = Worker::new(egui::Context::default(), policy);
+                    let send = |worker: &Worker, id, command| {
+                        worker.tx.send((id, command)).unwrap();
+                        worker
+                            .rx
+                            .recv_timeout(Duration::from_secs(10))
+                            .unwrap()
+                            .result
+                            .unwrap()
+                    };
+                    send(
+                        &worker,
+                        1,
+                        Command::OpenFolder {
+                            root: root.clone(),
+                            current: Some(b.clone()),
+                            recursive: false,
+                            sort,
+                            descending,
+                        },
+                    );
+                    // A file added after scanning must not appear during rename.
+                    std::fs::write(root.join("new-after-open.jpg"), b"fixture").unwrap();
+                    let old = if rename_current { &b } else { &a };
+                    let renamed = root.join("z.jpg");
+                    std::fs::rename(old, &renamed).unwrap();
+                    let view = send(&worker, 2, Command::Relocate(old.clone(), renamed.clone()));
+                    assert_eq!(view.root, root);
+                    assert_eq!(view.total, 3);
+                    assert_eq!(view.path, Some(if rename_current { renamed } else { b }));
+                    let expected = if rename_current == descending { 0 } else { 2 };
+                    assert_eq!(view.position, expected);
+                    worker.shutdown();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn directed_removal_obeys_repeat_boundaries() {
+        for (index, len, direction, repeat, expected) in [
+            (1, 2, 1, true, 1),
+            (1, 2, -1, true, 0),
+            (2, 2, 1, true, 0),
+            (2, 2, 1, false, 1),
+            (0, 2, -1, true, 1),
+            (0, 2, -1, false, 0),
+            (0, 0, 1, true, 0),
+        ] {
+            assert_eq!(removal_position(index, len, direction, repeat), expected);
+        }
+    }
+
+    #[test]
+    fn directed_delete_and_move_keep_folder_or_index_and_choose_neighbor() {
+        for catalog in [false, true] {
+            for direction in [-1, 1] {
+                for moved in [false, true] {
+                    let dir = tempfile::tempdir().unwrap();
+                    let root = dir.path().join("album");
+                    std::fs::create_dir(&root).unwrap();
+                    let root = root.canonicalize().unwrap();
+                    let paths: Vec<_> = ["a.jpg", "b.jpg", "c.jpg"]
+                        .iter()
+                        .map(|name| root.join(name))
+                        .collect();
+                    for path in &paths {
+                        std::fs::write(path, b"fixture").unwrap();
+                    }
+                    if catalog {
+                        Catalog::build(&root, false, |_| {}, &AtomicBool::new(false)).unwrap();
+                    }
+                    let policy = Arc::new(RwLock::new(PrivacySnapshot {
+                        epoch: 0,
+                        folders: vec![],
+                        unlocked: false,
+                    }));
+                    let mut worker = Worker::new(egui::Context::default(), policy);
+                    let send = |worker: &Worker, id, command| {
+                        worker.tx.send((id, command)).unwrap();
+                        worker
+                            .rx
+                            .recv_timeout(Duration::from_secs(5))
+                            .unwrap()
+                            .result
+                            .unwrap()
+                    };
+                    let open = if catalog {
+                        Command::Catalog {
+                            root: root.clone(),
+                            scan: false,
+                            exif: false,
+                            order: SlideshowOrder::Name,
+                            descending: false,
+                            favorites: vec![],
+                        }
+                    } else {
+                        Command::OpenFolder {
+                            root: root.clone(),
+                            current: Some(paths[1].clone()),
+                            recursive: true,
+                            sort: Sort::Name,
+                            descending: false,
+                        }
+                    };
+                    send(&worker, 1, open);
+                    if catalog {
+                        send(&worker, 2, Command::Jump(1));
+                    }
+                    let held = dir.path().join("outside.jpg");
+                    std::fs::rename(&paths[1], &held).unwrap();
+                    let command = if moved {
+                        Command::RemoveMoved {
+                            path: paths[1].clone(),
+                            roots: vec![],
+                            direction,
+                        }
+                    } else {
+                        Command::StageDeleteDirected {
+                            path: paths[1].clone(),
+                            roots: vec![],
+                            direction,
+                        }
+                    };
+                    let view = send(&worker, 3, command);
+                    assert_eq!(view.root, root);
+                    assert_eq!(view.total, 2);
+                    assert_eq!(
+                        view.path,
+                        Some(paths[if direction < 0 { 0 } else { 2 }].clone())
+                    );
+                    if !moved {
+                        std::fs::rename(&held, &paths[1]).unwrap();
+                        let undo = send(&worker, 4, Command::UndoDelete(paths[1].clone(), vec![]));
+                        assert_eq!(undo.path, Some(paths[1].clone()));
+                        assert_eq!(undo.total, 3);
+                    } else if catalog {
+                        let db = Catalog::open(&root).unwrap();
+                        assert!(db.position_of(&paths[1]).unwrap().is_none());
+                        let check =
+                            rusqlite::Connection::open(root.join(".lumenview.sqlite")).unwrap();
+                        let pending: i64 = check
+                            .query_row("SELECT count(*) FROM pending_deletes", [], |r| r.get(0))
+                            .unwrap();
+                        assert_eq!(pending, 0);
+                    }
+                    worker.shutdown();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn directed_mixed_removal_selects_preview_neighbor_without_extra_preview_advance() {
+        for direction in [-1, 1] {
+            let dir = tempfile::tempdir().unwrap();
+            let roots: Vec<_> = ["one", "two"]
+                .iter()
+                .map(|name| {
+                    let root = dir.path().join(name);
+                    std::fs::create_dir(&root).unwrap();
+                    for i in 0..4 {
+                        std::fs::write(root.join(format!("{i}.jpg")), b"fixture").unwrap();
+                    }
+                    let root = root.canonicalize().unwrap();
+                    Catalog::build(&root, false, |_| {}, &AtomicBool::new(false)).unwrap();
+                    root
+                })
+                .collect();
+            let policy = Arc::new(RwLock::new(PrivacySnapshot {
+                epoch: 0,
+                folders: vec![],
+                unlocked: false,
+            }));
+            let mut worker = Worker::new(egui::Context::default(), policy);
+            let send = |worker: &Worker, id, command| {
+                worker.tx.send((id, command)).unwrap();
+                worker
+                    .rx
+                    .recv_timeout(Duration::from_secs(10))
+                    .unwrap()
+                    .result
+                    .unwrap()
+            };
+            let sources = roots
+                .iter()
+                .cloned()
+                .map(|root| SlideshowSource {
+                    root,
+                    weight: 1,
+                    ..Default::default()
+                })
+                .collect();
+            send(
+                &worker,
+                1,
+                Command::Mix {
+                    fresh: true,
+                    sources,
+                    exif: false,
+                    favorites: vec![],
+                },
+            );
+            let current = send(&worker, 2, Command::Step(1)).path.unwrap();
+            worker
+                .tx
+                .send((
+                    3,
+                    Command::PlaybackPreview {
+                        before: 1,
+                        after: 1,
+                    },
+                ))
+                .unwrap();
+            let preview = loop {
+                let reply = worker
+                    .playback_preview_rx
+                    .recv_timeout(Duration::from_secs(10))
+                    .unwrap();
+                if reply.id == 3 && reply.complete {
+                    break reply.result.unwrap();
+                }
+            };
+            let expected = preview
+                .photos
+                .iter()
+                .find(|photo| photo.offset == direction as i32)
+                .unwrap()
+                .path
+                .clone();
+            assert_ne!(current, expected);
+            std::fs::rename(&current, dir.path().join("removed.jpg")).unwrap();
+            let view = send(
+                &worker,
+                4,
+                Command::RemoveMoved {
+                    path: current,
+                    roots: vec![],
+                    direction,
+                },
+            );
+            assert_eq!(view.path, Some(expected));
+            let cursors: Vec<_> = roots
+                .iter()
+                .map(|root| crate::slideshow::load_cursor(root))
+                .collect();
+            worker
+                .tx
+                .send((
+                    5,
+                    Command::PlaybackPreview {
+                        before: 1,
+                        after: 1,
+                    },
+                ))
+                .unwrap();
+            loop {
+                let reply = worker
+                    .playback_preview_rx
+                    .recv_timeout(Duration::from_secs(10))
+                    .unwrap();
+                if reply.id == 5 && reply.complete {
+                    reply.result.unwrap();
+                    break;
+                }
+            }
+            assert_eq!(
+                roots
+                    .iter()
+                    .map(|root| crate::slideshow::load_cursor(root))
+                    .collect::<Vec<_>>(),
+                cursors
+            );
+            worker.shutdown();
+        }
+    }
+
+    #[test]
+    fn moving_one_catalog_item_preserves_another_pending_delete() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let a = root.join("a.jpg");
+        let b = root.join("b.jpg");
+        let c = root.join("c.jpg");
+        for path in [&a, &b, &c] {
+            std::fs::write(path, b"fixture").unwrap();
+        }
+        Catalog::build(&root, false, |_| {}, &AtomicBool::new(false)).unwrap();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
+            folders: vec![],
+            unlocked: false,
+        }));
+        let mut worker = Worker::new(egui::Context::default(), policy);
+        let send = |worker: &Worker, id, command| {
+            worker.tx.send((id, command)).unwrap();
+            worker
+                .rx
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap()
+                .result
+                .unwrap()
+        };
+        send(
+            &worker,
+            1,
+            Command::Catalog {
+                root: root.clone(),
+                scan: false,
+                exif: false,
+                order: SlideshowOrder::Name,
+                descending: false,
+                favorites: vec![],
+            },
+        );
+        send(&worker, 2, Command::Jump(1));
+        let holding = tempfile::tempdir().unwrap();
+        std::fs::rename(&a, holding.path().join("a.jpg")).unwrap();
+        assert_eq!(
+            send(
+                &worker,
+                3,
+                Command::StageDeleteDirected {
+                    path: a.clone(),
+                    roots: vec![],
+                    direction: 1
+                }
+            )
+            .path,
+            Some(b.clone())
+        );
+        std::fs::rename(&b, holding.path().join("b.jpg")).unwrap();
+        assert_eq!(
+            send(
+                &worker,
+                4,
+                Command::RemoveMoved {
+                    path: b,
+                    roots: vec![],
+                    direction: 1
+                }
+            )
+            .path,
+            Some(c)
+        );
+        std::fs::rename(holding.path().join("a.jpg"), &a).unwrap();
+        let restored = send(&worker, 5, Command::UndoDelete(a.clone(), vec![]));
+        assert_eq!(restored.path, Some(a));
+        assert_eq!(restored.total, 2);
+        worker.shutdown();
+    }
 
     #[test]
     fn failed_background_root_reports_separately_from_main_reply() {

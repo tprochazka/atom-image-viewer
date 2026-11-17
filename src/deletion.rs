@@ -14,7 +14,15 @@ use std::{
 };
 
 pub enum Command {
-    Delete { path: PathBuf, permanent: bool },
+    Delete {
+        path: PathBuf,
+        permanent: bool,
+    },
+    DeleteExpected {
+        path: PathBuf,
+        permanent: bool,
+        expected: crate::crop::SourceIdentity,
+    },
     Undo(u64),
     Shutdown,
 }
@@ -333,6 +341,17 @@ impl Actor {
                 .unwrap_or(Duration::from_secs(3600));
             match commands.recv_timeout(timeout) {
                 Ok(Command::Delete { path, permanent }) => self.stage(path, permanent),
+                Ok(Command::DeleteExpected {
+                    path,
+                    permanent,
+                    expected,
+                }) => {
+                    if let Err(error) =
+                        self.try_stage_with_fallback(&path, permanent, None, Some(&expected))
+                    {
+                        self.error(None, path, error, false);
+                    }
+                }
                 Ok(Command::Undo(id)) => self.undo(id),
                 Err(RecvTimeoutError::Timeout) => {}
                 Ok(Command::Shutdown) => {
@@ -378,13 +397,14 @@ impl Actor {
         }
     }
     fn try_stage(&mut self, path: &Path, permanent: bool) -> anyhow::Result<()> {
-        self.try_stage_with_fallback(path, permanent, None)
+        self.try_stage_with_fallback(path, permanent, None, None)
     }
     fn try_stage_with_fallback(
         &mut self,
         path: &Path,
         permanent: bool,
         expected_fingerprint: Option<&Fingerprint>,
+        expected_source: Option<&crate::crop::SourceIdentity>,
     ) -> anyhow::Result<()> {
         anyhow::ensure!(self.ready, "Záznam mazání nelze načíst");
         anyhow::ensure!(self.allowed(path), "Soubor je chráněn");
@@ -393,6 +413,12 @@ impl Actor {
             meta.is_file() && !meta.file_type().is_symlink(),
             "Nelze smazat odkaz nebo adresář"
         );
+        if let Some(expected) = expected_source {
+            anyhow::ensure!(
+                crate::crop::SourceIdentity::from_metadata(&meta) == *expected,
+                "Zdrojová fotografie se změnila; mazání bylo zrušeno"
+            );
+        }
         reject_reparse(path)?;
         let original = path.canonicalize()?;
         let recycle_unavailable = !permanent
@@ -443,6 +469,17 @@ impl Actor {
             if current.as_ref().ok() != Some(expected) {
                 self.forget(id)?;
                 anyhow::bail!("Obnovený soubor se změnil");
+            }
+        }
+        if let Some(expected) = expected_source {
+            let current = fs::symlink_metadata(&original).ok();
+            if current.as_ref().is_none_or(|meta| {
+                !meta.is_file()
+                    || meta.file_type().is_symlink()
+                    || crate::crop::SourceIdentity::from_metadata(meta) != *expected
+            }) {
+                self.forget(id)?;
+                anyhow::bail!("Zdrojová fotografie se změnila; mazání bylo zrušeno");
             }
         }
         if let Err(e) = rename_no_replace(&original, &staged) {
@@ -591,9 +628,12 @@ impl Actor {
                         }
                         // Only restage the same recovered file; unknown identity is not safe.
                         let result = match entry.fingerprint.as_ref() {
-                            Some(expected) => {
-                                self.try_stage_with_fallback(&entry.original, false, Some(expected))
-                            }
+                            Some(expected) => self.try_stage_with_fallback(
+                                &entry.original,
+                                false,
+                                Some(expected),
+                                None,
+                            ),
                             None => Err(anyhow::anyhow!("Chybí identita obnoveného souboru")),
                         };
                         if let Err(stage_error) = result {
@@ -697,6 +737,20 @@ mod tests {
         actor.ready = true;
         actor
     }
+    #[test]
+    fn expected_delete_rejects_replaced_source_without_staging() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        fs::write(&path, b"original").unwrap();
+        let expected = crate::crop::source_identity(&path).unwrap();
+        fs::write(&path, b"different replacement").unwrap();
+        let mut actor = actor(dir.path(), Box::new(|_| Ok(())));
+        let result = actor.try_stage_with_fallback(&path, true, None, Some(&expected));
+        assert!(result.is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"different replacement");
+        assert!(actor.entries.is_empty() && actor.pending.is_empty());
+    }
+
     #[test]
     fn unavailable_bin_stages_thirty_seconds_and_can_undo_or_commit() {
         let dir = tempfile::tempdir().unwrap();

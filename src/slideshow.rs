@@ -1795,6 +1795,19 @@ impl MixedSlideshow {
             .map(|source| source.root.clone())
             .collect()
     }
+    pub(crate) fn contains_catalog_path(&self, path: &Path) -> Result<bool> {
+        for source in &self.sources {
+            if path.starts_with(&source.root) && source.db.position_of(path)?.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+    pub(crate) fn current_path_is(&self, path: &Path) -> bool {
+        self.history
+            .get(self.index)
+            .is_some_and(|photo| photo.path == path)
+    }
     pub fn delete_catalogs(
         &mut self,
         path: &Path,

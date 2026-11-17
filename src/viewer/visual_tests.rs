@@ -1735,6 +1735,197 @@ pub(crate) fn render_video_frame(
 }
 
 #[test]
+#[ignore = "offscreen move panel with synthetic photo and filmstrip"]
+fn render_move_panel_with_filmstrip_offscreen() {
+    let out = std::env::var_os("ATOMIMAGEVIEWER_MOVE_VISUAL_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(".local/move-panel-visual"));
+    std::fs::create_dir_all(&out).unwrap();
+    let mut config = WgpuConfiguration::default();
+    let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup else {
+        unreachable!()
+    };
+    setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    let WgpuSetup::CreateNew(setup) = config.wgpu_setup.clone() else {
+        unreachable!()
+    };
+    let instance = wgpu::Instance::new(setup.instance_descriptor);
+    let renderer = pollster::block_on(RenderState::create(
+        &config,
+        &instance,
+        None,
+        RendererOptions::default(),
+    ))
+    .unwrap();
+    for (font, dark, populated, width, height) in [
+        (14.0, true, true, 1100, 700),
+        (14.0, false, false, 1100, 700),
+        (24.0, true, true, 1100, 700),
+        (24.0, false, false, 1100, 700),
+        (24.0, true, true, 360, 320),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().to_path_buf();
+        let paths: Vec<_> = (0..12)
+            .map(|n| root.join(format!("photo-{n:02}.png")))
+            .collect();
+        for (n, path) in paths.iter().enumerate() {
+            image::RgbaImage::from_pixel(80, 60, image::Rgba([(n * 17) as u8, 120, 150, 255]))
+                .save(path)
+                .unwrap();
+        }
+        let favorite = root.join("Oblíbená složka s delším názvem");
+        std::fs::create_dir(&favorite).unwrap();
+        let ctx = egui::Context::default();
+        let mut settings = Settings {
+            fullscreen: true,
+            font_size: font,
+            theme_mode: if dark {
+                crate::settings::ThemeMode::Dark
+            } else {
+                crate::settings::ThemeMode::Light
+            },
+            ..Default::default()
+        };
+        if populated {
+            settings.favorite_folders.push(favorite.clone());
+            settings.move_folders.push(favorite);
+        }
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, true)));
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            "offscreen".into(),
+            None,
+            false,
+            settings,
+            policy.clone(),
+            media::Worker::start(policy.clone()),
+            root.join("settings.json"),
+        );
+        super::product_web_tests::set_photo(&mut app, &ctx, &paths[0]);
+        app.overlay = true;
+        app.gallery_current = Some(paths[0].clone());
+        app.gallery = crate::gallery::State::product_fixture(
+            &ctx,
+            policy,
+            root.clone(),
+            paths.clone(),
+            &super::product_web_tests::thumbnail_cache(&paths),
+            false,
+            false,
+        );
+        app.view = Some(crate::library::View {
+            playback_warning: None,
+            source_progress: vec![],
+            path: Some(paths[0].clone()),
+            next: vec![],
+            total: paths.len() as u64,
+            collection_total: None,
+            position: 0,
+            root: root.clone(),
+            catalog: false,
+            mixed: false,
+            forward_end: false,
+            backward_end: false,
+        });
+        let mut frame = eframe::Frame::_new_kittest();
+        app.move_dialog();
+        assert!(app.dialog == Dialog::Move);
+        render_visual_frame(
+            &ctx,
+            &renderer,
+            width,
+            height,
+            &out.join(format!(
+                "move-{width}x{height}-{font}-{}-{}.png",
+                if dark { "dark" } else { "light" },
+                if populated { "populated" } else { "empty" }
+            )),
+            |_ctx, ui| eframe::App::ui(&mut app, ui, &mut frame),
+        );
+        assert!(
+            app.gallery.visual_geometry().0.is_some(),
+            "filmstrip must remain painted"
+        );
+        app.move_session.as_mut().unwrap().show_favorites = false;
+        render_visual_frame(
+            &ctx,
+            &renderer,
+            width,
+            height,
+            &out.join(format!(
+                "move-{width}x{height}-{font}-{}-{}-recent.png",
+                if dark { "dark" } else { "light" },
+                if populated { "populated" } else { "empty" }
+            )),
+            |_ctx, ui| eframe::App::ui(&mut app, ui, &mut frame),
+        );
+        let selection = app.gallery.selection;
+        let offset = app.gallery.test_strip_offset();
+        let source = match app.gallery.source.as_ref().unwrap() {
+            crate::gallery::Source::Paths(paths) => paths.clone(),
+            _ => panic!("folder source"),
+        };
+        if width >= 700 {
+            for pressed in [true, false] {
+                let point = egui::pos2(950.0, 660.0);
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width as f32, height as f32),
+                        )),
+                        events: vec![
+                            egui::Event::PointerMoved(point),
+                            egui::Event::PointerButton {
+                                pos: point,
+                                button: egui::PointerButton::Primary,
+                                pressed,
+                                modifiers: egui::Modifiers::NONE,
+                            },
+                        ],
+                        ..Default::default()
+                    },
+                    |ui| eframe::App::ui(&mut app, ui, &mut frame),
+                );
+                output.textures_delta.clear();
+            }
+        }
+        assert!(
+            app.dialog == Dialog::Move,
+            "background click must not close or act through modal"
+        );
+        assert_eq!(app.gallery.selection, selection);
+        assert_eq!(app.path.as_ref(), Some(&paths[0]));
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width as f32, height as f32),
+                )),
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            },
+            |ui| eframe::App::ui(&mut app, ui, &mut frame),
+        );
+        output.textures_delta.clear();
+        assert!(app.dialog == Dialog::None);
+        assert_eq!(app.gallery.selection, selection);
+        assert_eq!(app.gallery.test_strip_offset(), offset);
+        assert!(
+            matches!(app.gallery.source.as_ref(), Some(crate::gallery::Source::Paths(paths)) if Arc::ptr_eq(paths, &source))
+        );
+    }
+}
+
+#[test]
 #[ignore = "offscreen GPU render writes gallery artifacts"]
 fn render_gallery_with_drawer_offscreen() {
     let out = std::env::var_os("ATOMIMAGEVIEWER_VISUAL_DIR")
