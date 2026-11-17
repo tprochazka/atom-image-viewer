@@ -155,12 +155,17 @@ impl Action {
                 shift: false,
                 alt: false,
             }],
-            Self::Fullscreen => vec![Binding {
-                key: "F11".into(),
-                ctrl: false,
-                shift: false,
-                alt: false,
-            }],
+            Self::Fullscreen => vec![
+                Binding {
+                    key: "F11".into(),
+                    ..Default::default()
+                },
+                Binding {
+                    key: "Enter".into(),
+                    alt: true,
+                    ..Default::default()
+                },
+            ],
             Self::OpenImage => vec![Binding {
                 key: "O".into(),
                 ctrl: true,
@@ -433,7 +438,8 @@ pub fn bindings(map: &Overrides, action: &Action) -> Vec<Binding> {
     let mut defaults = action.default_bindings();
     if matches!(
         action,
-        Action::PanLeft
+        Action::Fullscreen
+            | Action::PanLeft
             | Action::PanRight
             | Action::PanUp
             | Action::PanDown
@@ -904,6 +910,56 @@ mod tests {
         );
         assert_eq!(take_native_capture(&ctx), Some(modified));
         assert!(!consume(&ctx, &overrides, Action::CycleImageScale, false));
+    }
+
+    #[cfg(feature = "gui")]
+    #[test]
+    fn fullscreen_shortcuts_respect_modifiers_and_existing_overrides() {
+        use eframe::egui::{self, Event, Key, Modifiers};
+        let alt_enter = Binding {
+            key: "Enter".into(),
+            alt: true,
+            ..Default::default()
+        };
+        let mut overrides = Overrides::new();
+        let run = |key, modifiers, overrides: &Overrides| {
+            let ctx = egui::Context::default();
+            let mut consumed = false;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events: vec![Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers,
+                    }],
+                    ..Default::default()
+                },
+                |_| consumed = consume(&ctx, overrides, Action::Fullscreen, false),
+            );
+            output.textures_delta.clear();
+            consumed
+        };
+        let alt = Modifiers {
+            alt: true,
+            ..Modifiers::NONE
+        };
+        assert!(run(Key::F11, Modifiers::NONE, &overrides));
+        assert!(run(Key::Enter, alt, &overrides));
+        assert!(!run(Key::Enter, Modifiers::NONE, &overrides));
+        assert!(!run(
+            Key::Enter,
+            Modifiers { ctrl: true, ..alt },
+            &overrides
+        ));
+        overrides.insert(Action::Help, vec![alt_enter.clone()]);
+        assert!(!run(Key::Enter, alt, &overrides));
+        assert!(run(Key::F11, Modifiers::NONE, &overrides));
+        overrides.insert(Action::Fullscreen, vec![]);
+        assert!(!run(Key::F11, Modifiers::NONE, &overrides));
+        overrides.insert(Action::Fullscreen, vec![alt_enter]);
+        assert!(run(Key::Enter, alt, &overrides));
     }
 
     #[test]
