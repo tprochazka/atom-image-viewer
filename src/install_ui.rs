@@ -1,10 +1,8 @@
 use crate::installation::{self, InstallMode, InstallRequest};
 use eframe::egui;
-use std::{
-    ffi::OsString,
-    path::{Path, PathBuf},
-    sync::mpsc,
-};
+#[cfg(test)]
+use std::path::PathBuf;
+use std::{ffi::OsString, path::Path, sync::mpsc};
 
 pub(crate) fn should_show() -> bool {
     let Ok(exe) = std::env::current_exe() else {
