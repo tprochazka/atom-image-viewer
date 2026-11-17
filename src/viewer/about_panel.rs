@@ -4,18 +4,13 @@ impl Viewer {
     pub(super) fn about_panel(&mut self, ctx: &egui::Context) {
         let width = (ctx.content_rect().width() - 24.0).clamp(1.0, 520.0);
         let mut close = false;
-        egui::Area::new(egui::Id::unique("about-panel"))
-            .order(egui::Order::Foreground)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
+        let panel_id = egui::Id::unique("about-panel");
+        crate::widgets::centered_floating_area(ctx, panel_id, egui::vec2(width, 320.0)).show(
+            ctx,
+            |ui| {
                 crate::widgets::dialog_frame(ctx).show(ui, |ui| {
                     ui.set_width((width - 40.0).max(1.0));
-                    ui.horizontal(|ui| {
-                        ui.heading("O aplikaci");
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            close |= crate::folder_tree::FolderTree::close_button(ui).clicked();
-                        });
-                    });
+                    close |= crate::widgets::dialog_header(ui, panel_id, "O aplikaci").clicked();
                     ui.add_space(12.0);
                     egui::ScrollArea::vertical()
                         .max_height((ctx.content_rect().height() - 160.0).max(40.0))
@@ -68,7 +63,8 @@ impl Viewer {
                         close |= ui.button("Zavřít").clicked();
                     });
                 });
-            });
+            },
+        );
         if close {
             self.dialog = Dialog::None;
         }

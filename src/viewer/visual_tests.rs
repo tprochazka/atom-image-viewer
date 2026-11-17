@@ -3772,3 +3772,157 @@ fn render_photo_info_rows_offscreen() {
     )
     .unwrap();
 }
+
+#[test]
+#[ignore = "offscreen standard dialog screenshots; no native window"]
+fn render_standard_dialogs_offscreen() {
+    let out = std::env::var_os("ATOMIMAGEVIEWER_DIALOGS_VISUAL_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(".local/dialogs-offscreen"));
+    std::fs::create_dir_all(&out).unwrap();
+    let mut config = WgpuConfiguration::default();
+    let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup else {
+        unreachable!()
+    };
+    setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    let WgpuSetup::CreateNew(setup) = config.wgpu_setup.clone() else {
+        unreachable!()
+    };
+    let instance = wgpu::Instance::new(setup.instance_descriptor);
+    let renderer = pollster::block_on(RenderState::create(
+        &config,
+        &instance,
+        None,
+        RendererOptions::default(),
+    ))
+    .unwrap();
+    let mut cases = Vec::new();
+    for dark in [true, false] {
+        for (width, height) in [(1000_u32, 700_u32), (480, 360)] {
+            for kind in [
+                "unlock",
+                "help",
+                "browse",
+                "rename",
+                "rename-error",
+                "about",
+            ] {
+                cases.push((kind, dark, width, height, 14.0_f32, 1.0_f32));
+            }
+        }
+        for kind in ["unlock", "rename", "rename-error"] {
+            cases.push((kind, dark, 1000, 700, 24.0, 2.0));
+        }
+    }
+    for (kind, dark, width, height, font, zoom) in cases {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("Demo.jpg");
+        image::RgbImage::from_pixel(32, 24, image::Rgb([120, 145, 165]))
+            .save(&source)
+            .unwrap();
+        let original = std::fs::read(&source).unwrap();
+        let ctx = egui::Context::default();
+        ctx.set_zoom_factor(zoom);
+        let mut settings = Settings {
+            fullscreen: true,
+            palette_source: crate::settings::PaletteSource::Original,
+            font_size: font,
+            association_prompt_seen: true,
+            controls_hint_learned: true,
+            theme_mode: if dark {
+                crate::settings::ThemeMode::Dark
+            } else {
+                crate::settings::ThemeMode::Light
+            },
+            ..Default::default()
+        };
+        settings.privacy.pin_hash = Some("synthetic-unusable-hash".into());
+        crate::theme::ThemeState::default().update(&ctx, &settings, true);
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, true)));
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            "Offscreen".into(),
+            None,
+            false,
+            settings,
+            policy.clone(),
+            media::Worker::start(policy),
+            temp.path().join("settings.json"),
+        );
+        crate::theme::ThemeState::default().update(&ctx, &app.config, true);
+        ctx.set_zoom_factor(zoom);
+        match kind {
+            "unlock" => {
+                app.dialog = Dialog::Unlock;
+                app.pin.clear();
+            }
+            "help" => app.dialog = Dialog::Help,
+            "browse" => {
+                app.dialog = Dialog::Browse;
+                app.browse_input = r"C:\Demo".into();
+                app.browse_entries = vec![BrowseEntry {
+                    path: PathBuf::from(r"C:\Demo\Example.jpg"),
+                    name: "Example.jpg".into(),
+                    directory: false,
+                }];
+            }
+            "rename" | "rename-error" => {
+                super::product_web_tests::set_photo(&mut app, &ctx, &source);
+                let identity = crate::crop::source_identity(&source).unwrap();
+                app.open_rename_for_target(source.clone(), identity, MoveOrigin::Detail);
+                if kind == "rename-error" {
+                    app.rename = "neplatný?.jpg".into();
+                    let session = app.rename_session.as_ref().unwrap();
+                    ctx.data_mut(|d| {
+                        d.insert_temp(
+                            egui::Id::unique("rename-panel").with(("error", session.id)),
+                            "Neplatné znaky v názvu".to_owned(),
+                        )
+                    });
+                }
+            }
+            "about" => app.dialog = Dialog::About,
+            _ => unreachable!(),
+        }
+        let id = egui::Id::unique(match kind {
+            "rename" | "rename-error" => "rename-panel",
+            "about" => "about-panel",
+            _ => "viewer-auxiliary-dialog",
+        });
+        let name = format!(
+            "{kind}-{}-{width}x{height}-{font:.0}pt-{zoom:.0}x.png",
+            if dark { "dark" } else { "light" }
+        );
+        render_visual_frame(
+            &ctx,
+            &renderer,
+            width,
+            height,
+            &out.join(name),
+            |ctx, ui| {
+                ui.painter()
+                    .rect_filled(ctx.content_rect(), 0.0, ui.visuals().panel_fill);
+                app.dialogs(ctx);
+            },
+        );
+        let modal = ctx.memory(|m| m.area_rect(id)).expect("dialog area");
+        let bounds = ctx.content_rect();
+        assert!(
+            bounds.contains_rect(modal),
+            "{kind}: dialog {modal:?} outside {bounds:?}"
+        );
+        let (title, close) = ctx
+            .data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(id.with("dialog-header-test")))
+            .expect("shared dialog header geometry");
+        assert!(
+            bounds.contains_rect(title) && bounds.contains_rect(close),
+            "{kind}: title={title:?}, close={close:?}, bounds={bounds:?}"
+        );
+        assert!(
+            !title.intersects(close),
+            "{kind}: title={title:?}, close={close:?}"
+        );
+        assert_eq!(std::fs::read(&source).unwrap(), original);
+    }
+}

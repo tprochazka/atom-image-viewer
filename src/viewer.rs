@@ -512,7 +512,7 @@ enum Event {
     },
     Rotated(PathBuf, Result<(), String>),
     Unlocked(u64, bool),
-    Error(u64, String),
+    UnlockError(u64, String),
 }
 pub fn run() -> eframe::Result {
     crate::startup_profile::mark("viewer_run_begin");
@@ -4721,6 +4721,9 @@ impl Viewer {
                 Event::Unlocked(token, ok) if token == self.operation_generation => {
                     self.busy = false;
                     if ok {
+                        self.ctx.data_mut(|data| {
+                            data.remove::<String>(egui::Id::unique("unlock-dialog-error"))
+                        });
                         self.unlocked = true;
                         *self.policy.write().unwrap() =
                             privacy::snapshot(&self.config.privacy, true);
@@ -4733,12 +4736,24 @@ impl Viewer {
                         self.retry_at = Instant::now()
                             + Duration::from_secs((self.attempts as u64 * 2).min(30));
                         self.status = "Odemčení nebylo potvrzeno".into();
+                        if self.dialog == Dialog::Unlock {
+                            self.ctx.data_mut(|data| {
+                                data.insert_temp(
+                                    egui::Id::unique("unlock-dialog-error"),
+                                    "Odemčení nebylo potvrzeno.".to_owned(),
+                                )
+                            });
+                        }
                         self.pin.clear();
                     }
                 }
-                Event::Error(token, e) if token == self.operation_generation => {
-                    self.status = e;
+                Event::UnlockError(token, error) if token == self.operation_generation => {
                     self.busy = false;
+                    if self.dialog == Dialog::Unlock {
+                        self.ctx.data_mut(|data| {
+                            data.insert_temp(egui::Id::unique("unlock-dialog-error"), error)
+                        });
+                    }
                 }
                 _ => {}
             }
@@ -5811,11 +5826,9 @@ impl Viewer {
         if egui::Popup::is_any_open(ctx) {
             return;
         }
-        // The two side panels close before the viewer, even while their text fields have focus.
-        if matches!(
-            self.dialog,
-            Dialog::Settings | Dialog::Slideshow | Dialog::PhotoInfo | Dialog::Move | Dialog::About
-        ) && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        // Every dialog closes before the viewer, even while an input has focus.
+        if self.dialog != Dialog::None
+            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
             if self.dialog == Dialog::Move && self.cancel_move_collision() {
                 return;
@@ -5823,8 +5836,21 @@ impl Viewer {
             if self.dialog == Dialog::PhotoInfo {
                 self.close_photo_info();
             } else {
+                if self.dialog == Dialog::Settings {
+                    self.reset_privacy_form();
+                }
+                if self.dialog == Dialog::Unlock {
+                    self.pin.clear();
+                    ctx.data_mut(|data| {
+                        data.remove::<String>(egui::Id::unique("unlock-dialog-error"))
+                    });
+                }
+                if self.dialog == Dialog::Browse {
+                    self.browse_clear();
+                }
                 self.dialog = Dialog::None;
                 self.move_session = None;
+                self.rename_session = None;
             }
             return;
         }
@@ -5908,19 +5934,15 @@ impl Viewer {
             self.set_fullscreen(ctx, !self.config.fullscreen);
         }
         if key!(Close) {
-            if matches!(
-                self.dialog,
-                Dialog::Settings
-                    | Dialog::Slideshow
-                    | Dialog::PhotoInfo
-                    | Dialog::Move
-                    | Dialog::About
-            ) {
+            if self.dialog != Dialog::None {
                 if self.dialog == Dialog::Settings {
                     self.reset_privacy_form();
                 }
                 self.dialog = Dialog::None;
                 self.move_session = None;
+                self.rename_session = None;
+                self.pin.clear();
+                ctx.data_mut(|data| data.remove::<String>(egui::Id::unique("unlock-dialog-error")));
             } else if self.crop_session.is_some() {
                 self.cancel_crop(true);
             } else {
@@ -6211,6 +6233,8 @@ impl Viewer {
             return;
         }
         self.busy = true;
+        self.ctx
+            .data_mut(|data| data.remove::<String>(egui::Id::unique("unlock-dialog-error")));
         let pin = std::mem::take(&mut self.pin);
         let cfg = self.config.privacy.clone();
         let send = self.send.clone();
@@ -7109,16 +7133,24 @@ impl eframe::App for Viewer {
         self.draw_grid_open_with(&ctx);
         raise_open_popups(&ctx);
         if self.settings_warning {
-            egui::Window::new("Obnova nastavení")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            let id = egui::Id::unique("settings-recovery-dialog");
+            let width = 540.0_f32.min((ctx.content_rect().width() - 32.0).max(1.0));
+            egui::Modal::new(id)
+                .area(crate::widgets::centered_floating_area(&ctx, id, egui::vec2(width, 260.0)))
+                .frame(crate::widgets::dialog_frame(&ctx))
                 .show(&ctx, |ui| {
-                    ui.label("Nastavení nebylo možné načíst. Byla použita poslední platná záloha, pokud byla dostupná; jinak výchozí hodnoty.");
-                    ui.label("Původní soubor bude před dalším uložením zachován v adresáři settings.json.backups.");
-                    if ui.button("Rozumím").clicked() {
+                    ui.set_width((width - 40.0).max(1.0));
+                    if crate::widgets::dialog_header(ui, id, "Obnova nastavení").clicked() {
                         self.settings_warning = false;
                     }
+                    ui.add_space(12.0);
+                    ui.label("Nastavení nebylo možné načíst. Byla použita poslední platná záloha, pokud byla dostupná; jinak výchozí hodnoty.");
+                    ui.label("Původní soubor bude před dalším uložením zachován v adresáři settings.json.backups.");
+                    crate::widgets::dialog_footer(ui, |ui| {
+                        if ui.button("Rozumím").clicked() {
+                            self.settings_warning = false;
+                        }
+                    });
                 });
         }
         if snackbar.is_some() {

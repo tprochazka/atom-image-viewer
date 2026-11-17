@@ -815,8 +815,7 @@ impl Viewer {
             .is_some_and(|c| c.rename);
         let width =
             (if is_rename { 540.0_f32 } else { 1400.0_f32 }).min((bounds.width() - 32.0).max(1.0));
-        let available_height =
-            (bottom - top - if bounds.width() < 500.0 { 64.0 } else { 16.0 }).max(1.0);
+        let available_height = (bottom - top - 16.0).max(1.0);
         let height = if is_rename {
             (190.0 * (crate::theme::font_size(ctx, 14.0) / 14.0).max(1.0)).min(available_height)
         } else {
@@ -826,185 +825,210 @@ impl Viewer {
         let session = self.move_session.as_mut().unwrap();
         let collision = session.collision.as_mut().unwrap();
         let id = egui::Id::unique("move-collision-panel");
-        let center_offset = egui::vec2(0.0, (top + bottom) * 0.5 - bounds.center().y);
         let modal = egui::Modal::new(id)
-            .area(egui::Modal::default_area(id).anchor(egui::Align2::CENTER_CENTER, center_offset))
-            .frame(
-                egui::Frame::new()
-                    .fill(crate::theme::surface(ctx))
-                    .corner_radius(12)
-                    .inner_margin(14),
-            )
+            .area(crate::widgets::floating_area(
+                ctx,
+                id,
+                egui::Rect::from_center_size(
+                    egui::pos2(bounds.center().x, (top + bottom) * 0.5),
+                    egui::vec2(width, height),
+                ),
+            ))
+            .frame(crate::widgets::dialog_frame(ctx))
             .backdrop_color(egui::Color32::TRANSPARENT)
             .show(ctx, |ui| {
-                ui.set_width((width - 28.0).max(1.0));
-                ui.set_max_height((height - 28.0).max(1.0));
-                ui.set_min_height((height - 28.0).max(1.0));
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(if collision.rename {
-                            "Přejmenovat přesouvanou fotografii"
-                        } else {
-                            "Soubor v cílové složce již existuje"
-                        })
-                        .heading(),
-                    )
-                    .truncate(),
-                );
+                ui.set_width((width - 40.0).max(1.0));
+                ui.set_max_height((height - 40.0).max(1.0));
+                ui.set_min_height((height - 40.0).max(1.0));
+                if crate::widgets::dialog_header(
+                    ui,
+                    id,
+                    if collision.rename {
+                        "Přejmenovat přesouvanou fotografii"
+                    } else {
+                        "Soubor v cílové složce již existuje"
+                    },
+                )
+                .clicked()
+                {
+                    action = 1;
+                }
                 ui.separator();
-                if collision.rename {
-                    ui.label("Nový název fotografie");
-                    let input = ui.add(
-                        egui::TextEdit::singleline(&mut collision.name)
-                            .id(egui::Id::unique("move-collision-name"))
-                            .desired_width(f32::INFINITY),
-                    );
-                    if collision.focus {
-                        input.request_focus();
-                        collision.focus = false;
-                    }
-                    #[cfg(test)]
-                    ui.ctx().data_mut(|d| {
-                        d.insert_temp(egui::Id::unique("test-move-collision-name"), input.rect)
-                    });
-                    if input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        action = 3;
-                    }
-                } else {
-                    ui.horizontal(|ui| {
-                        let compact = width < 420.0;
-                        let small = |text| {
-                            let text = egui::RichText::new(text);
-                            if compact { text.size(14.0) } else { text }
-                        };
-                        if ui.small_button(small("−")).clicked() {
-                            collision.zoom = (collision.zoom / 1.25).max(0.05);
-                        }
-                        if ui.small_button(small("+")).clicked() {
-                            collision.zoom = (collision.zoom * 1.25).min(32.0);
-                        }
-                        if ui
-                            .small_button(small(if compact { "Fit" } else { "Přizpůsobit" }))
-                            .clicked()
-                        {
-                            collision.zoom = 1.0;
-                            collision.pan = egui::Vec2::ZERO;
-                            collision.one_to_one = false;
-                        }
-                        if ui
-                            .add_enabled(
-                                collision.originals_full_ready,
-                                egui::Button::new(small("1:1")).small(),
-                            )
-                            .on_hover_text("Jeden obrazový bod na jeden bod obrazovky")
-                            .clicked()
-                        {
-                            collision.zoom = 1.0;
-                            collision.pan = egui::Vec2::ZERO;
-                            collision.one_to_one = true;
-                        }
-                        ui.label(small(&format!("{:.0} %", collision.zoom * 100.0)));
-                    });
-                    ui.add(egui::Label::new(&collision.originals_status).truncate());
-                    let body = ui.text_style_height(&egui::TextStyle::Body);
-                    let heading = ui.text_style_height(&egui::TextStyle::Heading);
-                    let preview_height =
-                        (height - heading - body * 5.0 - if width < 500.0 { 168.0 } else { 95.0 })
-                            .max(20.0);
-                    let mut zoom_delta = 0.0;
-                    let mut drag_delta = egui::Vec2::ZERO;
-                    ui.columns(2, |columns| {
-                        let (left, right) = columns.split_at_mut(1);
-                        for (ui, title, image, texture) in [
-                            (
-                                &mut left[0],
-                                "Přesouvaná",
-                                &collision.data.source,
-                                &collision.source_texture,
-                            ),
-                            (
-                                &mut right[0],
-                                "V cílové složce",
-                                &collision.data.target,
-                                &collision.target_texture,
-                            ),
-                        ] {
-                            ui.add(
-                                egui::Label::new(egui::RichText::new(title).strong()).truncate(),
+                let footer_height = ui.text_style_height(&egui::TextStyle::Button)
+                    + ui.spacing().button_padding.y * 2.0
+                    + 52.0;
+                let body_height = (ui.available_height() - footer_height).max(1.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("collision-body")
+                    .max_height(body_height)
+                    .min_scrolled_height(body_height)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if collision.rename {
+                            ui.label("Nový název fotografie");
+                            let input = ui.add(
+                                egui::TextEdit::singleline(&mut collision.name)
+                                    .id(egui::Id::unique("move-collision-name"))
+                                    .desired_width(f32::INFINITY),
                             );
-                            let available =
-                                egui::vec2(ui.available_width().max(1.0), preview_height);
-                            let (rect, response) =
-                                ui.allocate_exact_size(available, egui::Sense::drag());
+                            if collision.focus {
+                                input.request_focus();
+                                collision.focus = false;
+                            }
                             #[cfg(test)]
                             ui.ctx().data_mut(|d| {
                                 d.insert_temp(
-                                    egui::Id::unique(if title == "Přesouvaná" {
-                                        "test-move-collision-source-image"
-                                    } else {
-                                        "test-move-collision-target-image"
-                                    }),
-                                    rect,
+                                    egui::Id::unique("test-move-collision-name"),
+                                    input.rect,
                                 )
                             });
-                            if response.hovered() {
-                                zoom_delta = ui.input(|input| input.smooth_scroll_delta.y);
+                            if input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                                action = 3;
                             }
-                            if response.dragged() {
-                                drag_delta = response.drag_delta() / rect.size();
-                            }
-                            if let Some(texture) = texture {
-                                let size = texture.size_vec2();
-                                let fit = (rect.width() / size.x).min(rect.height() / size.y);
-                                let scale = if collision.one_to_one {
-                                    collision.zoom / ctx.pixels_per_point()
-                                } else {
-                                    fit * collision.zoom
+                        } else {
+                            ui.horizontal(|ui| {
+                                let compact = width < 420.0;
+                                let small = |text| {
+                                    let text = egui::RichText::new(text);
+                                    if compact { text.size(14.0) } else { text }
                                 };
-                                let image_rect = egui::Rect::from_center_size(
-                                    rect.center() + collision.pan * rect.size(),
-                                    size * scale,
-                                );
-                                ui.painter().with_clip_rect(rect).image(
-                                    texture.id(),
-                                    image_rect,
-                                    egui::Rect::from_min_max(
-                                        egui::Pos2::ZERO,
-                                        egui::pos2(1.0, 1.0),
+                                if ui.small_button(small("−")).clicked() {
+                                    collision.zoom = (collision.zoom / 1.25).max(0.05);
+                                }
+                                if ui.small_button(small("+")).clicked() {
+                                    collision.zoom = (collision.zoom * 1.25).min(32.0);
+                                }
+                                if ui
+                                    .small_button(small(if compact {
+                                        "Fit"
+                                    } else {
+                                        "Přizpůsobit"
+                                    }))
+                                    .clicked()
+                                {
+                                    collision.zoom = 1.0;
+                                    collision.pan = egui::Vec2::ZERO;
+                                    collision.one_to_one = false;
+                                }
+                                if ui
+                                    .add_enabled(
+                                        collision.originals_full_ready,
+                                        egui::Button::new(small("1:1")).small(),
+                                    )
+                                    .on_hover_text("Jeden obrazový bod na jeden bod obrazovky")
+                                    .clicked()
+                                {
+                                    collision.zoom = 1.0;
+                                    collision.pan = egui::Vec2::ZERO;
+                                    collision.one_to_one = true;
+                                }
+                                ui.label(small(&format!("{:.0} %", collision.zoom * 100.0)));
+                            });
+                            ui.add(egui::Label::new(&collision.originals_status).truncate());
+                            let body = ui.text_style_height(&egui::TextStyle::Body);
+                            let heading = ui.text_style_height(&egui::TextStyle::Heading);
+                            let preview_height = (height
+                                - heading
+                                - body * 5.0
+                                - if width < 500.0 { 168.0 } else { 95.0 })
+                            .max(20.0);
+                            let mut zoom_delta = 0.0;
+                            let mut drag_delta = egui::Vec2::ZERO;
+                            ui.columns(2, |columns| {
+                                let (left, right) = columns.split_at_mut(1);
+                                for (ui, title, image, texture) in [
+                                    (
+                                        &mut left[0],
+                                        "Přesouvaná",
+                                        &collision.data.source,
+                                        &collision.source_texture,
                                     ),
-                                    egui::Color32::WHITE,
-                                );
-                            } else {
-                                ui.painter().text(
-                                    rect.center(),
-                                    egui::Align2::CENTER_CENTER,
-                                    "Náhled není dostupný",
-                                    egui::TextStyle::Body.resolve(ui.style()),
-                                    ui.visuals().weak_text_color(),
-                                );
+                                    (
+                                        &mut right[0],
+                                        "V cílové složce",
+                                        &collision.data.target,
+                                        &collision.target_texture,
+                                    ),
+                                ] {
+                                    ui.add(
+                                        egui::Label::new(egui::RichText::new(title).strong())
+                                            .truncate(),
+                                    );
+                                    let available =
+                                        egui::vec2(ui.available_width().max(1.0), preview_height);
+                                    let (rect, response) =
+                                        ui.allocate_exact_size(available, egui::Sense::drag());
+                                    #[cfg(test)]
+                                    ui.ctx().data_mut(|d| {
+                                        d.insert_temp(
+                                            egui::Id::unique(if title == "Přesouvaná" {
+                                                "test-move-collision-source-image"
+                                            } else {
+                                                "test-move-collision-target-image"
+                                            }),
+                                            rect,
+                                        )
+                                    });
+                                    if response.hovered() {
+                                        zoom_delta = ui.input(|input| input.smooth_scroll_delta.y);
+                                    }
+                                    if response.dragged() {
+                                        drag_delta = response.drag_delta() / rect.size();
+                                    }
+                                    if let Some(texture) = texture {
+                                        let size = texture.size_vec2();
+                                        let fit =
+                                            (rect.width() / size.x).min(rect.height() / size.y);
+                                        let scale = if collision.one_to_one {
+                                            collision.zoom / ctx.pixels_per_point()
+                                        } else {
+                                            fit * collision.zoom
+                                        };
+                                        let image_rect = egui::Rect::from_center_size(
+                                            rect.center() + collision.pan * rect.size(),
+                                            size * scale,
+                                        );
+                                        ui.painter().with_clip_rect(rect).image(
+                                            texture.id(),
+                                            image_rect,
+                                            egui::Rect::from_min_max(
+                                                egui::Pos2::ZERO,
+                                                egui::pos2(1.0, 1.0),
+                                            ),
+                                            egui::Color32::WHITE,
+                                        );
+                                    } else {
+                                        ui.painter().text(
+                                            rect.center(),
+                                            egui::Align2::CENTER_CENTER,
+                                            "Náhled není dostupný",
+                                            egui::TextStyle::Body.resolve(ui.style()),
+                                            ui.visuals().weak_text_color(),
+                                        );
+                                    }
+                                    let resolution = image.dimensions.map_or_else(
+                                        || "Rozlišení: neznámé".to_owned(),
+                                        |(w, h)| format!("Rozlišení: {w} × {h}"),
+                                    );
+                                    ui.add(egui::Label::new(&resolution).truncate())
+                                        .on_hover_text(&resolution);
+                                    let modified = format!("Změněno: {}", image.modified);
+                                    ui.add(egui::Label::new(&modified).truncate())
+                                        .on_hover_text(&modified);
+                                }
+                            });
+                            if zoom_delta != 0.0 {
+                                collision.zoom =
+                                    (collision.zoom * (zoom_delta * 0.002).exp()).clamp(0.05, 32.0);
                             }
-                            let resolution = image.dimensions.map_or_else(
-                                || "Rozlišení: neznámé".to_owned(),
-                                |(w, h)| format!("Rozlišení: {w} × {h}"),
-                            );
-                            ui.add(egui::Label::new(&resolution).truncate())
-                                .on_hover_text(&resolution);
-                            let modified = format!("Změněno: {}", image.modified);
-                            ui.add(egui::Label::new(&modified).truncate())
-                                .on_hover_text(&modified);
+                            collision.pan = (collision.pan + drag_delta)
+                                .clamp(egui::vec2(-1.0, -1.0), egui::vec2(1.0, 1.0));
+                        }
+                        if let Some(notice) = &session.notice {
+                            ui.colored_label(ui.visuals().error_fg_color, notice);
                         }
                     });
-                    if zoom_delta != 0.0 {
-                        collision.zoom =
-                            (collision.zoom * (zoom_delta * 0.002).exp()).clamp(0.05, 32.0);
-                    }
-                    collision.pan = (collision.pan + drag_delta)
-                        .clamp(egui::vec2(-1.0, -1.0), egui::vec2(1.0, 1.0));
-                }
-                if let Some(notice) = &session.notice {
-                    ui.colored_label(ui.visuals().error_fg_color, notice);
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                crate::widgets::dialog_footer(ui, |ui| {
                     let button_font = if width < 420.0 { Some(16.0) } else { None };
                     let label = |text| {
                         let text = egui::RichText::new(text);
@@ -1110,284 +1134,254 @@ impl Viewer {
         let mut text_focused = false;
         let mut remove_recent = None;
         let mut visible_candidates = Vec::new();
-        egui::Modal::new(egui::Id::unique("move-panel"))
+        let panel_id = egui::Id::unique("move-panel");
+        egui::Modal::new(panel_id)
+            .area(crate::widgets::centered_floating_area(
+                ctx,
+                panel_id,
+                egui::vec2(width, 380.0),
+            ))
             .frame(egui::Frame::NONE)
             .backdrop_color(egui::Color32::TRANSPARENT)
             .show(ctx, |ui| {
                 // A modal must remain readable above the photograph and filmstrip.
-                let fill = crate::theme::surface(ctx);
-                let panel = egui::Frame::new()
-                    .fill(fill)
-                    .stroke(egui::Stroke::new(
-                        1.0,
-                        ui.visuals().widgets.noninteractive.bg_stroke.color,
-                    ))
-                    .corner_radius(12)
-                    .inner_margin(14)
-                    .show(ui, |ui| {
-                        ui.set_width((width - 28.0).max(1.0));
-                        let header_height =
-                            ui.text_style_height(&egui::TextStyle::Heading).max(32.0);
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(ui.available_width(), header_height),
-                            egui::Layout::left_to_right(egui::Align::Center),
-                            |ui| {
-                                let title_width = (ui.available_width() - 40.0).max(1.0);
-                                ui.add_sized(
-                                    [title_width, header_height],
-                                    egui::Label::new(
-                                        egui::RichText::new("Přesunout fotografii").heading(),
-                                    )
-                                    .truncate(),
+                let panel = crate::widgets::dialog_frame(ctx).show(ui, |ui| {
+                    ui.set_width((width - 40.0).max(1.0));
+                    let header_height = ui.text_style_height(&egui::TextStyle::Heading).max(32.0);
+                    close = crate::widgets::dialog_header(ui, panel_id, "Přesunout fotografii")
+                        .clicked();
+                    ui.separator();
+                    let valid = self.move_session_current();
+                    let picker_available = valid
+                        && !self.move_picker_inflight
+                        && self
+                            .move_session
+                            .as_ref()
+                            .is_none_or(|session| !session.picker_pending);
+                    let row_height =
+                        (egui::TextStyle::Button.resolve(ui.style()).size + 10.0).max(32.0);
+                    let favorite_count = self
+                        .config
+                        .favorite_folders
+                        .iter()
+                        .filter(|path| self.allowed(path))
+                        .count();
+                    let recent_count = self
+                        .config
+                        .move_folders
+                        .iter()
+                        .filter(|path| self.allowed(path))
+                        .count();
+                    let max_count = favorite_count.max(recent_count);
+                    let fixed_minimum = header_height
+                        + row_height
+                        + 68.0
+                        + ui.text_style_height(&egui::TextStyle::Body)
+                        + row_height * 2.0
+                        + ui.spacing().item_spacing.y * 6.0
+                        + 32.0;
+                    let panel_budget = (bounds.height() * 0.75)
+                        .max(fixed_minimum)
+                        .min((bounds.height() - 16.0).max(1.0));
+                    let list_height = ((max_count as f32
+                        * (row_height + ui.spacing().item_spacing.y))
+                        .max(160.0))
+                    .min((panel_budget - header_height - row_height * 3.0 - 100.0).max(32.0));
+                    let body_cap = (panel_budget - header_height - row_height - 68.0).max(40.0);
+                    let body_height = (list_height + row_height * 3.0 + 80.0).min(body_cap);
+                    egui::ScrollArea::vertical()
+                        .id_salt("move-panel-body")
+                        .max_height(body_height)
+                        .min_scrolled_height(body_height)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.label("Cílová složka");
+                            ui.horizontal(|ui| {
+                                let text_width =
+                                    (ui.available_width() - 40.0 - ui.spacing().item_spacing.x)
+                                        .max(1.0);
+                                let response = ui.add_sized(
+                                    [text_width, row_height],
+                                    egui::TextEdit::singleline(&mut self.move_target)
+                                        .id(egui::Id::unique("move-target-input"))
+                                        .hint_text("Cesta ke složce"),
                                 );
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        close = crate::folder_tree::FolderTree::close_button(ui)
-                                            .clicked();
-                                    },
-                                );
-                            },
-                        );
-                        ui.separator();
-                        let valid = self.move_session_current();
-                        let picker_available = valid
-                            && !self.move_picker_inflight
-                            && self
+                                text_focused = response.has_focus();
+                                let button = folder_picker_button(ui, picker_available);
+                                #[cfg(test)]
+                                ui.ctx().data_mut(|d| {
+                                    d.insert_temp(
+                                        egui::Id::unique("test-move-picker-row"),
+                                        (response.rect, button.rect),
+                                    );
+                                });
+                                pick = button.clicked();
+                            });
+                            if let Some(notice) = self
                                 .move_session
                                 .as_ref()
-                                .is_none_or(|session| !session.picker_pending);
-                        let row_height =
-                            (egui::TextStyle::Button.resolve(ui.style()).size + 10.0).max(32.0);
-                        let favorite_count = self
-                            .config
-                            .favorite_folders
-                            .iter()
-                            .filter(|path| self.allowed(path))
-                            .count();
-                        let recent_count = self
-                            .config
-                            .move_folders
-                            .iter()
-                            .filter(|path| self.allowed(path))
-                            .count();
-                        let max_count = favorite_count.max(recent_count);
-                        let fixed_minimum = header_height
-                            + row_height
-                            + 68.0
-                            + ui.text_style_height(&egui::TextStyle::Body)
-                            + row_height * 2.0
-                            + ui.spacing().item_spacing.y * 6.0
-                            + 32.0;
-                        let panel_budget = (bounds.height() * 0.75)
-                            .max(fixed_minimum)
-                            .min((bounds.height() - 16.0).max(1.0));
-                        let list_height = ((max_count as f32
-                            * (row_height + ui.spacing().item_spacing.y))
-                            .max(160.0))
-                        .min((panel_budget - header_height - row_height * 3.0 - 100.0).max(32.0));
-                        let body_cap = (panel_budget - header_height - row_height - 68.0).max(40.0);
-                        let body_height = (list_height + row_height * 3.0 + 80.0).min(body_cap);
-                        egui::ScrollArea::vertical()
-                            .id_salt("move-panel-body")
-                            .max_height(body_height)
-                            .min_scrolled_height(body_height)
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                ui.label("Cílová složka");
-                                ui.horizontal(|ui| {
-                                    let text_width =
-                                        (ui.available_width() - 40.0 - ui.spacing().item_spacing.x)
-                                            .max(1.0);
-                                    let response = ui.add_sized(
-                                        [text_width, row_height],
-                                        egui::TextEdit::singleline(&mut self.move_target)
-                                            .id(egui::Id::unique("move-target-input"))
-                                            .hint_text("Cesta ke složce"),
-                                    );
-                                    text_focused = response.has_focus();
-                                    let button = folder_picker_button(ui, picker_available);
-                                    #[cfg(test)]
-                                    ui.ctx().data_mut(|d| {
-                                        d.insert_temp(
-                                            egui::Id::unique("test-move-picker-row"),
-                                            (response.rect, button.rect),
-                                        );
-                                    });
-                                    pick = button.clicked();
-                                });
-                                if let Some(notice) = self
-                                    .move_session
-                                    .as_ref()
-                                    .and_then(|session| session.notice.as_ref())
+                                .and_then(|session| session.notice.as_ref())
+                            {
+                                ui.colored_label(ui.visuals().error_fg_color, notice);
+                            }
+                            ui.add_space(6.0);
+                            let favorites = self
+                                .move_session
+                                .as_ref()
+                                .is_some_and(|session| session.show_favorites);
+                            #[cfg(test)]
+                            ui.ctx().data_mut(|data| {
+                                data.insert_temp(
+                                    egui::Id::unique("test-move-body-clip"),
+                                    ui.clip_rect(),
+                                )
+                            });
+                            let tabs_left = ui.cursor().left();
+                            let tabs_width = ui.available_width();
+                            let tabs = ui.horizontal(|ui| {
+                                if move_tab(ui, !favorites, "Nedávné").clicked()
+                                    && let Some(session) = &mut self.move_session
                                 {
-                                    ui.colored_label(ui.visuals().error_fg_color, notice);
+                                    session.show_favorites = false;
                                 }
-                                ui.add_space(6.0);
-                                let favorites = self
-                                    .move_session
-                                    .as_ref()
-                                    .is_some_and(|session| session.show_favorites);
-                                #[cfg(test)]
-                                ui.ctx().data_mut(|data| {
-                                    data.insert_temp(
-                                        egui::Id::unique("test-move-body-clip"),
-                                        ui.clip_rect(),
-                                    )
-                                });
-                                let tabs_left = ui.cursor().left();
-                                let tabs_width = ui.available_width();
-                                let tabs = ui.horizontal(|ui| {
-                                    if move_tab(ui, !favorites, "Nedávné").clicked()
-                                        && let Some(session) = &mut self.move_session
-                                    {
-                                        session.show_favorites = false;
-                                    }
-                                    if move_tab(ui, favorites, "Oblíbené").clicked()
-                                        && let Some(session) = &mut self.move_session
-                                    {
-                                        session.show_favorites = true;
-                                    }
-                                });
-                                #[cfg(test)]
-                                ui.ctx().data_mut(|data| {
-                                    data.insert_temp(
-                                        egui::Id::unique("test-move-tabs-rect"),
-                                        tabs.response.rect,
-                                    )
-                                });
-                                ui.painter().line_segment(
-                                    [
-                                        egui::pos2(tabs_left, tabs.response.rect.bottom()),
-                                        egui::pos2(
-                                            tabs_left + tabs_width,
-                                            tabs.response.rect.bottom(),
-                                        ),
-                                    ],
-                                    egui::Stroke::new(2.0, crate::theme::accent(ui.ctx())),
-                                );
-                                let favorites = self
-                                    .move_session
-                                    .as_ref()
-                                    .is_some_and(|session| session.show_favorites);
-                                let candidates = if favorites {
-                                    &self.config.favorite_folders
+                                if move_tab(ui, favorites, "Oblíbené").clicked()
+                                    && let Some(session) = &mut self.move_session
+                                {
+                                    session.show_favorites = true;
+                                }
+                            });
+                            #[cfg(test)]
+                            ui.ctx().data_mut(|data| {
+                                data.insert_temp(
+                                    egui::Id::unique("test-move-tabs-rect"),
+                                    tabs.response.rect,
+                                )
+                            });
+                            ui.painter().line_segment(
+                                [
+                                    egui::pos2(tabs_left, tabs.response.rect.bottom()),
+                                    egui::pos2(tabs_left + tabs_width, tabs.response.rect.bottom()),
+                                ],
+                                egui::Stroke::new(2.0, crate::theme::accent(ui.ctx())),
+                            );
+                            let favorites = self
+                                .move_session
+                                .as_ref()
+                                .is_some_and(|session| session.show_favorites);
+                            let candidates = if favorites {
+                                &self.config.favorite_folders
+                            } else {
+                                &self.config.move_folders
+                            };
+                            visible_candidates = candidates
+                                .iter()
+                                .filter(|path| self.allowed(path))
+                                .cloned()
+                                .collect();
+                            egui::ScrollArea::vertical()
+                                .id_salt(if favorites {
+                                    "move-favorites"
                                 } else {
-                                    &self.config.move_folders
-                                };
-                                visible_candidates = candidates
-                                    .iter()
-                                    .filter(|path| self.allowed(path))
-                                    .cloned()
-                                    .collect();
-                                egui::ScrollArea::vertical()
-                                    .id_salt(if favorites {
-                                        "move-favorites"
-                                    } else {
-                                        "move-recent"
-                                    })
-                                    .max_height(list_height)
-                                    .min_scrolled_height(list_height)
-                                    .auto_shrink([false, false])
-                                    .show(ui, |ui| {
-                                        ui.set_min_height(list_height);
-                                        if visible_candidates.is_empty() {
-                                            ui.label(if favorites {
-                                                "Žádné dostupné oblíbené složky."
-                                            } else {
-                                                "Žádné dostupné nedávné složky."
-                                            });
-                                        }
-                                        for (index, path) in visible_candidates.iter().enumerate() {
-                                            ui.horizontal(|ui| {
-                                                let text = display_path(path);
-                                                let row_width = (ui.available_width()
-                                                    - if favorites {
-                                                        0.0
-                                                    } else {
-                                                        36.0 + ui.spacing().item_spacing.x
-                                                    })
-                                                .max(1.0);
-                                                let destination = destination_button(
-                                                    ui,
-                                                    &text,
-                                                    true,
-                                                    false,
-                                                    row_width,
-                                                    DestinationIcon::Numbered(
-                                                        (index < 9).then_some(index + 1),
-                                                    ),
-                                                    true,
-                                                );
-                                                let destination = if index < 9 {
-                                                    destination.on_hover_text(format!(
-                                                        "{} · klávesa {} okamžitě přesune",
-                                                        text,
-                                                        index + 1
-                                                    ))
+                                    "move-recent"
+                                })
+                                .max_height(list_height)
+                                .min_scrolled_height(list_height)
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    ui.set_min_height(list_height);
+                                    if visible_candidates.is_empty() {
+                                        ui.label(if favorites {
+                                            "Žádné dostupné oblíbené složky."
+                                        } else {
+                                            "Žádné dostupné nedávné složky."
+                                        });
+                                    }
+                                    for (index, path) in visible_candidates.iter().enumerate() {
+                                        ui.horizontal(|ui| {
+                                            let text = display_path(path);
+                                            let row_width = (ui.available_width()
+                                                - if favorites {
+                                                    0.0
                                                 } else {
-                                                    destination
-                                                };
+                                                    36.0 + ui.spacing().item_spacing.x
+                                                })
+                                            .max(1.0);
+                                            let destination = destination_button(
+                                                ui,
+                                                &text,
+                                                true,
+                                                false,
+                                                row_width,
+                                                DestinationIcon::Numbered(
+                                                    (index < 9).then_some(index + 1),
+                                                ),
+                                                true,
+                                            );
+                                            let destination = if index < 9 {
+                                                destination.on_hover_text(format!(
+                                                    "{} · klávesa {} okamžitě přesune",
+                                                    text,
+                                                    index + 1
+                                                ))
+                                            } else {
+                                                destination
+                                            };
+                                            #[cfg(test)]
+                                            ui.ctx().data_mut(|data| {
+                                                data.insert_temp(
+                                                    egui::Id::unique((
+                                                        "test-move-destination",
+                                                        path,
+                                                    )),
+                                                    destination.rect,
+                                                )
+                                            });
+                                            if destination.clicked() {
+                                                self.move_target = text;
+                                            }
+                                            if !favorites {
+                                                let remove = recent_remove(ui);
                                                 #[cfg(test)]
                                                 ui.ctx().data_mut(|data| {
                                                     data.insert_temp(
                                                         egui::Id::unique((
-                                                            "test-move-destination",
+                                                            "test-remove-recent",
                                                             path,
                                                         )),
-                                                        destination.rect,
+                                                        remove.rect,
                                                     )
                                                 });
-                                                if destination.clicked() {
-                                                    self.move_target = text;
+                                                if remove.clicked() {
+                                                    remove_recent = Some(path.clone());
                                                 }
-                                                if !favorites {
-                                                    let remove = recent_remove(ui);
-                                                    #[cfg(test)]
-                                                    ui.ctx().data_mut(|data| {
-                                                        data.insert_temp(
-                                                            egui::Id::unique((
-                                                                "test-remove-recent",
-                                                                path,
-                                                            )),
-                                                            remove.rect,
-                                                        )
-                                                    });
-                                                    if remove.clicked() {
-                                                        remove_recent = Some(path.clone());
-                                                    }
-                                                }
-                                            });
-                                        }
-                                    });
-                            });
-                        ui.separator();
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("Zrušit").clicked() {
-                                close = true;
-                            }
-                            ui.add_space(12.0 - ui.spacing().item_spacing.x);
-                            let button_width =
-                                destination_button_width(ui, "Přesunout").min(ui.available_width());
-                            let response = destination_button(
-                                ui,
-                                "Přesunout",
-                                valid && !normalized_target(&self.move_target).is_empty(),
-                                true,
-                                button_width,
-                                DestinationIcon::Move,
-                                false,
-                            );
-                            #[cfg(test)]
-                            ui.ctx().data_mut(|data| {
-                                data.insert_temp(
-                                    egui::Id::unique("test-move-confirm"),
-                                    response.rect,
-                                )
-                            });
-                            submit = response.clicked();
+                                            }
+                                        });
+                                    }
+                                });
                         });
+                    crate::widgets::dialog_footer(ui, |ui| {
+                        if ui.button("Zrušit").clicked() {
+                            close = true;
+                        }
+                        ui.add_space(12.0 - ui.spacing().item_spacing.x);
+                        let button_width =
+                            destination_button_width(ui, "Přesunout").min(ui.available_width());
+                        let response = destination_button(
+                            ui,
+                            "Přesunout",
+                            valid && !normalized_target(&self.move_target).is_empty(),
+                            true,
+                            button_width,
+                            DestinationIcon::Move,
+                            false,
+                        );
+                        #[cfg(test)]
+                        ui.ctx().data_mut(|data| {
+                            data.insert_temp(egui::Id::unique("test-move-confirm"), response.rect)
+                        });
+                        submit = response.clicked();
                     });
+                });
                 #[cfg(test)]
                 ctx.data_mut(|data| {
                     data.insert_temp(

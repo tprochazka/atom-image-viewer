@@ -649,11 +649,21 @@ impl State {
             });
         });
         if self.confirm_overwrite {
-            egui::Modal::new(egui::Id::unique("crop-overwrite-confirmation"))
+            let confirmation_id = egui::Id::unique("crop-overwrite-confirmation");
+            egui::Modal::new(confirmation_id)
+                .area(crate::widgets::centered_floating_area(
+                    ui.ctx(),
+                    confirmation_id,
+                    egui::vec2(460.0, 200.0),
+                ))
                 .frame(crate::widgets::dialog_frame(ui.ctx()))
                 .show(ui.ctx(), |ui| {
                     ui.set_width(420.0_f32.min((ui.ctx().content_rect().width() - 56.0).max(1.0)));
-                    ui.heading("Přepsat originál?");
+                    if crate::widgets::dialog_header(ui, confirmation_id, "Přepsat originál?")
+                        .clicked()
+                    {
+                        self.confirm_overwrite = false;
+                    }
                     ui.add_space(12.0);
                     ui.label(
                         egui::RichText::new(

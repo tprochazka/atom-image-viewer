@@ -711,196 +711,225 @@ impl Viewer {
             self.about_panel(ctx);
             return;
         }
-        let mut open = true;
+        if self.dialog == Dialog::Rename {
+            self.rename_panel(ctx);
+            return;
+        }
+        let id = egui::Id::unique("viewer-auxiliary-dialog");
         let title = match self.dialog {
-            Dialog::Settings => "Nastavení",
-            Dialog::Rename => "Přejmenovat fotografii",
-            Dialog::Move => "Přesunout fotografii",
-            Dialog::Slideshow => "Prezentace",
             Dialog::Unlock => "Soukromý režim",
             Dialog::Help => "Ovládání",
             Dialog::Browse => "Otevřít",
-            _ => "",
+            _ => return,
         };
-        egui::Window::new(title)
-            .id(egui::Id::unique("dialog"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(true)
-            .vscroll(true)
-            .max_height((ctx.content_rect().height() - 80.0).max(200.0))
-            .default_width(510.0)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        let width = 510.0_f32.min((ctx.content_rect().width() - 32.0).max(1.0));
+        let mut close = false;
+        let mut unlock = false;
+        let mut hello = false;
+        let mut open_settings = false;
+        let mut open_folder = None;
+        let unlock_frame_key = egui::Id::unique("unlock-dialog-last-frame");
+        let frame = ctx.cumulative_frame_nr();
+        let unlock_first = self.dialog == Dialog::Unlock
+            && ctx.data_mut(|d| {
+                let previous = d.get_temp::<u64>(unlock_frame_key);
+                d.insert_temp(unlock_frame_key, frame);
+                previous.is_none_or(|last| frame.saturating_sub(last) > 1)
+            });
+        if unlock_first {
+            ctx.data_mut(|d| d.remove::<String>(egui::Id::unique("unlock-dialog-error")));
+        }
+        egui::Modal::new(id)
+            .area(crate::widgets::centered_floating_area(ctx, id, egui::vec2(width, 360.0)).order(egui::Order::Foreground))
+            .frame(crate::widgets::dialog_frame(ctx))
             .show(ctx, |ui| {
+                ui.set_width((width - 40.0).max(1.0));
+                close = crate::widgets::dialog_header(ui, id, title).clicked();
+                ui.add_space(8.0);
                 match self.dialog {
-                    Dialog::Browse => {
-                        ui.horizontal_wrapped(|ui| {
-                            if ui.button("↑ Nadřazená").clicked()
-                                && let Some(p) = self
-                                    .browse_path
-                                    .as_ref()
-                                    .and_then(|p| p.parent())
-                                    .map(|p| p.to_owned())
-                            {
-                                self.browse_to(p)
-                            }
-                            let response = ui.add(
-                                egui::TextEdit::singleline(&mut self.browse_input)
-                                    .desired_width(320.0)
-                                    .hint_text("Cesta ke složce nebo obrázku"),
-                            );
-                            if ui.button("Přejít").clicked()
-                                || (response.lost_focus()
-                                    && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-                            {
-                                let p = self
-                                    .browse_path
-                                    .as_ref()
-                                    .filter(|p| display_path(p) == self.browse_input.trim())
-                                    .cloned()
-                                    .unwrap_or_else(|| PathBuf::from(self.browse_input.trim()));
-                                self.browse_input = self
-                                    .browse_path
-                                    .as_ref()
-                                    .map(|p| display_path(p))
-                                    .unwrap_or_default();
-                                self.browse_to(p);
-                            }
-                        });
-                        if self.browse_loading {
-                            ui.spinner();
-                        }
-                        let mut chosen = None;
-                        egui::ScrollArea::vertical()
-                            .max_height(320.0)
-                            .show(ui, |ui| {
-                                for entry in &self.browse_entries {
-                                    if ui
-                                        .selectable_label(
-                                            false,
-                                            format!(
-                                                "{}  {}",
-                                                if entry.directory { "📁" } else { "▧" },
-                                                entry.name
-                                            ),
-                                        )
-                                        .clicked()
-                                    {
-                                        chosen = Some(entry.path.clone());
-                                    }
-                                }
-                            });
-                        if let Some(p) = chosen {
-                            self.browse_to(p)
-                        }
-                        if self.browse_folder
-                            && ui
-                                .add_enabled(
-                                    !self.browse_loading && self.browse_path.is_some(),
-                                    egui::Button::new("Použít tuto složku"),
-                                )
-                                .clicked()
-                            && let Some(p) = self.browse_path.clone()
-                        {
-                            let catalog = self.browse_catalog;
-                            self.browse_clear();
-                            self.dialog = Dialog::None;
-                            if catalog {
-                                self.open_catalog(p, false)
-                            } else {
-                                self.open(p)
-                            }
-                        }
-                    }
                     Dialog::Unlock => {
                         if self.config.privacy.pin_hash.is_none() {
                             ui.label("Soukromý režim ještě není nastavený.");
-                            if ui.button("Nastavit").clicked() {
-                                self.dialog = Dialog::Settings;
-                            }
+                            crate::widgets::dialog_footer(ui, |ui| {
+                                if ui.button("Zrušit").clicked() { close = true; }
+                                if ui.button("Nastavit").clicked() { open_settings = true; }
+                            });
                         } else {
                             ui.label("Odemčení platí pouze pro tuto relaci.");
-                            let r = ui.add(
-                                egui::TextEdit::singleline(&mut self.pin)
-                                    .password(true)
-                                    .hint_text("PIN"),
-                            );
-                            if ui
-                                .add_enabled(
-                                    !self.busy && Instant::now() >= self.retry_at,
-                                    egui::Button::new("Odemknout PINem"),
-                                )
-                                .clicked()
-                                || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-                            {
-                                self.unlock();
+                            ui.label("PIN");
+                            let input = ui.add(egui::TextEdit::singleline(&mut self.pin)
+                                .id(id.with("pin"))
+                                .password(true).desired_width(ui.available_width()).hint_text("PIN"));
+                            if unlock_first { input.request_focus(); }
+                            if input.changed() { ctx.data_mut(|d| d.remove::<String>(egui::Id::unique("unlock-dialog-error"))); }
+                            if let Some(error) = ctx.data(|d| d.get_temp::<String>(egui::Id::unique("unlock-dialog-error"))) {
+                                privacy_field_error(ui, &input, &Some(error));
                             }
-                            if self.config.privacy.use_windows_hello
-                                && ui
-                                    .add_enabled(!self.busy, egui::Button::new("Windows Hello"))
-                                    .clicked()
-                            {
-                                self.busy = true;
-                                let send = self.send.clone();
-                                let ctx = ctx.clone();
-                                let hwnd = self.hwnd;
-                                let token = self.operation_generation;
-                                std::thread::spawn(move || {
-                                    let r = privacy::hello_verify(hwnd);
-                                    let _ = send.send(match r {
-                                        Ok(b) => Event::Unlocked(token, b),
-                                        Err(e) => {
-                                            Event::Error(token, format!("Windows Hello: {e}"))
-                                        }
-                                    });
-                                    ctx.request_repaint();
-                                });
-                            }
-                            if Instant::now() < self.retry_at {
-                                ui.label("Před dalším pokusem chvíli vyčkejte.");
-                            }
-                        }
-                    }
-                    Dialog::Rename => {
-                        ui.label("Změní se jen název souboru; příponu zachovejte.");
-                        let r = ui.add(
-                            egui::TextEdit::singleline(&mut self.rename)
-                                .desired_width(f32::INFINITY),
-                        );
-                        if (ui.add_enabled(self.rename_session_current(), egui::Button::new("Přejmenovat")).clicked()
-                            || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))) && self.rename_session_current() {
-                            self.submit_rename();
+                            if (input.has_focus() || input.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !self.busy && Instant::now() >= self.retry_at { unlock = true; }
+                            if Instant::now() < self.retry_at { ui.label("Před dalším pokusem chvíli vyčkejte."); }
+                            crate::widgets::dialog_footer(ui, |ui| {
+                                if ui.button("Zrušit").clicked() { close = true; }
+                                if ui.add_enabled(!self.busy && Instant::now() >= self.retry_at, egui::Button::new("Odemknout PINem")).clicked() { unlock = true; }
+                                if self.config.privacy.use_windows_hello && ui.add_enabled(!self.busy, egui::Button::new("Windows Hello")).clicked() { hello = true; }
+                            });
                         }
                     }
                     Dialog::Help => {
-                        egui::Grid::new("shortcuts").striped(true).show(ui, |ui| {
-                            for action in Action::ALL {
-                                let names = shortcuts::bindings(&self.config.shortcuts, &action)
-                                    .iter().map(Binding::display).collect::<Vec<_>>().join(" / ");
-                                ui.label(RichText::new(if names.is_empty() { "—" } else { &names }).color(crate::theme::accent_text(ui.ctx())));
-                                ui.label(action.label());
-                                ui.end_row();
+                        egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 200.0).max(80.0)).show(ui, |ui| {
+                            egui::Grid::new("shortcuts").striped(true).show(ui, |ui| {
+                                for action in Action::ALL {
+                                    let names = shortcuts::bindings(&self.config.shortcuts, &action).iter().map(Binding::display).collect::<Vec<_>>().join(" / ");
+                                    ui.label(RichText::new(if names.is_empty() { "—" } else { &names }).color(crate::theme::accent_text(ui.ctx())));
+                                    ui.label(action.label());
+                                    ui.end_row();
+                                }
+                            });
+                            ui.label("Myš: levé / pravé tlačítko přechází na předchozí / další fotografii; kolečko a tažení ovládají zoom a posun. Mediální tlačítka přechází na předchozí / další fotografii.");
+                            ui.label("ATomImageViewer · ATomSoft · bez záruky");
+                            ui.hyperlink_to("GPL-3.0-or-later", "https://www.gnu.org/licenses/gpl-3.0.html");
+                            ui.label("Zdrojové soubory a sestavení: SOURCE.zip vedle aplikace.");
+                        });
+                        crate::widgets::dialog_footer(ui, |ui| { if ui.button("Zavřít").clicked() { close = true; } });
+                    }
+                    Dialog::Browse => {
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button("Nadřazená složka").clicked() && let Some(p) = self.browse_path.as_ref().and_then(|p| p.parent()).map(|p| p.to_owned()) { self.browse_to(p); }
+                            let response = ui.add(egui::TextEdit::singleline(&mut self.browse_input).desired_width(320.0).hint_text("Cesta ke složce nebo obrázku"));
+                            if ui.button("Přejít").clicked() || (response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
+                                let path = self.browse_path.as_ref().filter(|p| display_path(p) == self.browse_input.trim()).cloned().unwrap_or_else(|| PathBuf::from(self.browse_input.trim()));
+                                self.browse_input = self.browse_path.as_ref().map(|p| display_path(p)).unwrap_or_default();
+                                self.browse_to(path);
                             }
                         });
-                        ui.label("Myš: levé / pravé tlačítko přechází na předchozí / další fotografii; kolečko a tažení ovládají zoom a posun. Mediální tlačítka přechází na předchozí / další fotografii.");
-                        ui.separator();
-                        ui.label("ATomImageViewer · ATomSoft · bez záruky");
-                        ui.hyperlink_to(
-                            "GPL-3.0-or-later",
-                            "https://www.gnu.org/licenses/gpl-3.0.html",
-                        );
-                        ui.label("Zdrojové soubory a sestavení: SOURCE.zip vedle aplikace.");
+                        if self.browse_loading { ui.spinner(); }
+                        let mut chosen = None;
+                        egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 250.0).clamp(40.0, 320.0)).show(ui, |ui| {
+                            for entry in &self.browse_entries {
+                                if ui.selectable_label(false, if entry.directory { format!("Složka: {}", entry.name) } else { entry.name.clone() }).clicked() { chosen = Some(entry.path.clone()); }
+                            }
+                        });
+                        if let Some(path) = chosen { self.browse_to(path); }
+                        crate::widgets::dialog_footer(ui, |ui| {
+                            if ui.button("Zavřít").clicked() { close = true; }
+                            if self.browse_folder && ui.add_enabled(!self.browse_loading && self.browse_path.is_some(), egui::Button::new("Použít tuto složku")).clicked() { open_folder = self.browse_path.clone(); }
+                        });
                     }
                     _ => {}
                 }
-                ui.separator();
-                ui.label(RichText::new(&self.status).weak());
             });
-        if !open {
+        if unlock {
+            self.unlock();
+        }
+        if hello {
+            ctx.data_mut(|d| d.remove::<String>(egui::Id::unique("unlock-dialog-error")));
+            self.busy = true;
+            let send = self.send.clone();
+            let ctx = ctx.clone();
+            let hwnd = self.hwnd;
+            let token = self.operation_generation;
+            std::thread::spawn(move || {
+                let result = privacy::hello_verify(hwnd);
+                let _ = send.send(match result {
+                    Ok(value) => Event::Unlocked(token, value),
+                    Err(error) => Event::UnlockError(token, format!("Windows Hello: {error}")),
+                });
+                ctx.request_repaint();
+            });
+        }
+        if open_settings {
+            self.dialog = Dialog::Settings;
+        } else if let Some(path) = open_folder {
+            let catalog = self.browse_catalog;
+            self.browse_clear();
+            self.dialog = Dialog::None;
+            if catalog {
+                self.open_catalog(path, false);
+            } else {
+                self.open(path);
+            }
+        } else if close {
             self.dialog = Dialog::None;
             self.browse_clear();
             self.reset_privacy_form();
+            ctx.data_mut(|d| d.remove::<String>(egui::Id::unique("unlock-dialog-error")));
             self.save();
+        }
+    }
+    fn rename_panel(&mut self, ctx: &egui::Context) {
+        let Some(session) = self.rename_session.as_ref() else {
+            self.dialog = Dialog::None;
+            return;
+        };
+        let session_id = session.id;
+        let source = session.source.clone();
+        let id = egui::Id::unique("rename-panel");
+        let focus_key = id.with(("focus", session_id));
+        let error_key = id.with(("error", session_id));
+        let size = egui::vec2(
+            460.0_f32.min((ctx.content_rect().width() - 32.0).max(1.0)),
+            200.0,
+        );
+        let mut close = false;
+        let mut submit = false;
+        egui::Modal::new(id)
+            .area(
+                crate::widgets::centered_floating_area(ctx, id, size)
+                    .order(egui::Order::Foreground),
+            )
+            .frame(crate::widgets::dialog_frame(ctx))
+            .show(ctx, |ui| {
+                ui.set_width((size.x - 40.0).max(1.0));
+                close = crate::widgets::dialog_header(ui, id, "Přejmenovat fotografii").clicked();
+                ui.add_space(8.0);
+                ui.label("Název souboru");
+                let input = ui.add(
+                    egui::TextEdit::singleline(&mut self.rename)
+                        .id(id.with("input"))
+                        .desired_width(ui.available_width()),
+                );
+                if !ctx.data(|d| d.get_temp::<bool>(focus_key).unwrap_or(false)) {
+                    input.request_focus();
+                    ctx.data_mut(|d| d.insert_temp(focus_key, true));
+                }
+                if input.changed() {
+                    ctx.data_mut(|d| d.remove::<String>(error_key));
+                }
+                let error = ctx.data(|d| d.get_temp::<String>(error_key));
+                privacy_field_error(ui, &input, &error);
+                if (input.has_focus() || input.lost_focus())
+                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                {
+                    submit = true;
+                }
+                crate::widgets::dialog_footer(ui, |ui| {
+                    if ui.button("Zrušit").clicked() {
+                        close = true;
+                    }
+                    if ui
+                        .add_enabled(
+                            self.rename_session_current(),
+                            egui::Button::new("Přejmenovat"),
+                        )
+                        .clicked()
+                    {
+                        submit = true;
+                    }
+                });
+            });
+        if close {
+            self.dialog = Dialog::None;
+            self.rename_session = None;
+            ctx.data_mut(|d| {
+                d.remove::<String>(error_key);
+                d.remove::<bool>(focus_key);
+            });
+        } else if submit && self.rename_session_current() {
+            match crate::files::renamed_path(&source, &self.rename) {
+                Ok(_) => self.submit_rename(),
+                Err(error) => {
+                    ctx.data_mut(|d| d.insert_temp(error_key, error.to_string()));
+                }
+            }
         }
     }
     pub(super) fn side_panel(&mut self, ctx: &egui::Context) -> egui::Rect {
@@ -950,10 +979,14 @@ impl Viewer {
         );
         let height = (bottom - top).max(1.0);
         let mut close = false;
-        let panel = egui::Area::new(egui::Id::unique("viewer-side-panel"))
+        let panel_id = egui::Id::unique("viewer-side-panel");
+        let panel_rect = egui::Rect::from_min_size(
+            egui::pos2(bounds.right() - width - 8.0, top),
+            egui::vec2(width, height),
+        );
+        let panel = crate::widgets::floating_area(ctx, panel_id, panel_rect)
             .order(egui::Order::Foreground)
             .constrain(false)
-            .fixed_pos(egui::pos2(bounds.right() - width - 8.0, top))
             .show(ctx, |ui| {
                 let (rect, _) =
                     ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
@@ -977,22 +1010,20 @@ impl Viewer {
                         .layout(egui::Layout::top_down(egui::Align::Min)),
                 );
                 header.set_clip_rect(header.clip_rect().intersect(inner));
-                header.horizontal(|ui| {
-                    ui.set_min_height(32.0);
-                    ui.heading(if settings {
+                panel_focus_region(ctx, close_region);
+                let response = crate::widgets::dialog_header(
+                    &mut header,
+                    panel_id,
+                    if settings {
                         "Nastavení"
                     } else if info {
                         "Informace o fotografii"
                     } else {
                         "Prezentace"
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        panel_focus_region(ctx, close_region);
-                        let response = crate::folder_tree::FolderTree::close_button(ui);
-                        panel_focus_item(ui, &response, false);
-                        close = response.clicked();
-                    });
-                });
+                    },
+                );
+                panel_focus_item(&header, &response, false);
+                close = response.clicked();
                 header.separator();
                 let mut footer = ui.new_child(
                     egui::UiBuilder::new()
@@ -2187,34 +2218,45 @@ impl Viewer {
             .data(|d| d.get_temp::<Option<Option<Action>>>(shortcut_reset_confirm_id()))
         {
             let mut decision = None;
-            egui::Modal::new(egui::Id::unique("shortcut-reset-modal")).show(ui.ctx(), |ui| {
-                ui.heading("Obnovit výchozí zkratky?");
-                match target {
-                    Some(action) => {
-                        ui.label(format!("Obnovit výchozí zkratky pro {}?", action.label()));
-                    }
-                    None => {
-                        ui.label("Obnovit všechny klávesové zkratky na výchozí hodnoty?");
-                    }
-                }
-                ui.horizontal(|ui| {
-                    let confirm = ui.button("Obnovit");
-                    let cancel = ui.button("Zrušit");
-                    #[cfg(test)]
-                    ui.ctx().data_mut(|d| {
-                        d.insert_temp(
-                            egui::Id::unique("shortcut-reset-test-buttons"),
-                            (confirm.rect, cancel.rect),
-                        )
-                    });
-                    if confirm.clicked() {
-                        decision = Some(true);
-                    }
-                    if cancel.clicked() {
+            let id = egui::Id::unique("shortcut-reset-modal");
+            egui::Modal::new(id)
+                .area(
+                    crate::widgets::centered_floating_area(ui.ctx(), id, egui::vec2(420.0, 180.0))
+                        .order(egui::Order::Foreground),
+                )
+                .frame(crate::widgets::dialog_frame(ui.ctx()))
+                .show(ui.ctx(), |ui| {
+                    ui.set_width((ui.ctx().content_rect().width() - 56.0).clamp(1.0, 380.0));
+                    if crate::widgets::dialog_header(ui, id, "Obnovit výchozí zkratky?").clicked()
+                    {
                         decision = Some(false);
                     }
+                    match target {
+                        Some(action) => {
+                            ui.label(format!("Obnovit výchozí zkratky pro {}?", action.label()));
+                        }
+                        None => {
+                            ui.label("Obnovit všechny klávesové zkratky na výchozí hodnoty?");
+                        }
+                    }
+                    crate::widgets::dialog_footer(ui, |ui| {
+                        let cancel = ui.button("Zrušit");
+                        let confirm = ui.button("Obnovit");
+                        #[cfg(test)]
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(
+                                egui::Id::unique("shortcut-reset-test-buttons"),
+                                (confirm.rect, cancel.rect),
+                            )
+                        });
+                        if confirm.clicked() {
+                            decision = Some(true);
+                        }
+                        if cancel.clicked() {
+                            decision = Some(false);
+                        }
+                    });
                 });
-            });
             if let Some(confirm) = decision {
                 ui.ctx()
                     .data_mut(|d| d.remove::<Option<Option<Action>>>(shortcut_reset_confirm_id()));
@@ -2785,6 +2827,84 @@ mod panel_geometry_tests {
                 "button gap {gap}, rectangles {pair:?}"
             );
         }
+    }
+
+    #[test]
+    fn rename_panel_focuses_name_and_keeps_invalid_input_local() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("photo.jpg");
+        std::fs::write(&path, b"original").unwrap();
+        let identity = crate::crop::source_identity(&path).unwrap();
+        let ctx = egui::Context::default();
+        let config = Settings::default();
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, true)));
+        let media = media::Worker::start(policy.clone());
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            String::new(),
+            None,
+            false,
+            config,
+            policy,
+            media,
+            temp.path().join("settings.json"),
+        );
+        app.photo = Some(Arc::new(media::Photo {
+            pixels: Arc::new(egui::ColorImage::filled([1, 1], Color32::WHITE)),
+            reduced_preview: false,
+            original: [1, 1],
+            source_original: [1, 1],
+            source_orientation: 1,
+            crop_supported: true,
+            rotate_supported: true,
+            source_identity: identity.clone(),
+            applied_crop: None,
+            sidecar_warning: None,
+            sidecar_present: false,
+            metadata: Default::default(),
+            elapsed_ms: 0.0,
+        }));
+        app.path = Some(path.clone());
+        app.displayed_path = Some(path.clone());
+        app.open_rename_for_target(path.clone(), identity, MoveOrigin::Detail);
+        assert_eq!(app.rename, "photo.jpg");
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0));
+        let frame = |app: &mut Viewer, events| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.rename_panel(ui.ctx()),
+            );
+            out.textures_delta.clear();
+        };
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![]);
+        assert_eq!(
+            ctx.memory(|m| m.focused()),
+            Some(egui::Id::unique("rename-panel").with("input"))
+        );
+        app.rename = "bad/name.jpg".into();
+        frame(
+            &mut app,
+            vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        let session = app.rename_session.as_ref().unwrap();
+        let error = ctx.data(|d| {
+            d.get_temp::<String>(egui::Id::unique("rename-panel").with(("error", session.id)))
+        });
+        assert!(error.is_some());
+        assert!(app.dialog == Dialog::Rename);
+        assert_eq!(std::fs::read(path).unwrap(), b"original");
     }
 
     #[test]
