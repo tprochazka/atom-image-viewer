@@ -68,7 +68,7 @@ fn photo_drag_delta(response: &egui::Response) -> Vec2 {
 fn crop_help_rows(state: &crate::crop_ui::CropInteraction) -> Vec<(&'static str, &'static str)> {
     let mut rows = Vec::new();
     if !state.focused {
-        rows.push(("mouse-left", "uvnitř výřezu: posun výřezu"));
+        rows.push(("mouse-left", "posun výřezu"));
         rows.push(("mouse-middle", "posun fotografie"));
     }
     if state.dragging {
@@ -87,76 +87,120 @@ fn crop_help_rows(state: &crate::crop_ui::CropInteraction) -> Vec<(&'static str,
     rows
 }
 
-fn crop_help_row(ui: &mut egui::Ui, key: &str, text: &str) {
-    let row_height = ui.spacing().interact_size.y;
-    ui.allocate_ui_with_layout(
-        egui::vec2(ui.available_width(), row_height),
-        egui::Layout::right_to_left(egui::Align::Center),
-        |ui| {
-            if !key.is_empty() {
-                egui::Frame::new()
-                    .fill(GOLD)
-                    .corner_radius(4)
-                    .inner_margin(egui::Margin::symmetric(5, 2))
-                    .show(ui, |ui| {
-                        if key == "mouse-left" || key == "mouse-middle" {
-                            let (rect, response) = ui
-                                .allocate_exact_size(egui::vec2(16.0, 20.0), egui::Sense::hover());
-                            let label = if key == "mouse-left" {
-                                "Levé tlačítko myši"
-                            } else {
-                                "Prostřední tlačítko myši"
-                            };
-                            response.widget_info(|| {
-                                egui::WidgetInfo::labeled(egui::Role::Label, true, label)
-                            });
-                            response.on_hover_text(label);
-                            let ink = Color32::from_rgb(25, 25, 25);
-                            let body = rect.shrink2(egui::vec2(2.0, 1.0));
-                            ui.painter().rect_stroke(
-                                body,
-                                5,
-                                egui::Stroke::new(1.2, ink),
-                                egui::StrokeKind::Inside,
-                            );
-                            ui.painter().line_segment(
-                                [
-                                    egui::pos2(body.left(), body.top() + 7.0),
-                                    egui::pos2(body.right(), body.top() + 7.0),
-                                ],
-                                egui::Stroke::new(1.0, ink),
-                            );
-                            if key == "mouse-left" {
-                                ui.painter().rect_filled(
-                                    egui::Rect::from_min_max(
-                                        body.min + egui::vec2(1.5, 1.5),
-                                        body.min + egui::vec2(5.5, 6.0),
-                                    ),
-                                    1,
-                                    ink,
+fn crop_help_row_width(ui: &egui::Ui, key: &str, text: &str) -> f32 {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let text_width = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE)
+        .size()
+        .x;
+    let key_width = if key.is_empty() {
+        0.0
+    } else if key.starts_with("mouse-") {
+        26.0 + ui.spacing().item_spacing.x
+    } else {
+        ui.painter()
+            .layout_no_wrap(key.to_owned(), font, Color32::WHITE)
+            .size()
+            .x
+            + 10.0
+            + ui.spacing().item_spacing.x
+    };
+    text_width + key_width
+}
+
+fn crop_help_row(ui: &mut egui::Ui, key: &str, text: &str, inset: f32) {
+    let width = (ui.available_width() - inset).max(1.0);
+    let key_width = crop_help_row_width(ui, key, "");
+    let text_width = (width - key_width).max(1.0);
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let text_height = ui
+        .painter()
+        .layout(text.to_owned(), font, Color32::WHITE, text_width)
+        .size()
+        .y;
+    let row_height = ui
+        .spacing()
+        .interact_size
+        .y
+        .max(text_height)
+        .max(if inset > 0.0 { 32.0 } else { 0.0 });
+    let spacing = ui.spacing().item_spacing.x;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(inset);
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, row_height),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = spacing;
+                if !key.is_empty() {
+                    egui::Frame::new()
+                        .fill(GOLD)
+                        .corner_radius(4)
+                        .inner_margin(egui::Margin::symmetric(5, 2))
+                        .show(ui, |ui| {
+                            if key == "mouse-left" || key == "mouse-middle" {
+                                let (rect, response) = ui.allocate_exact_size(
+                                    egui::vec2(16.0, 20.0),
+                                    egui::Sense::hover(),
                                 );
+                                let label = if key == "mouse-left" {
+                                    "Levé tlačítko myši"
+                                } else {
+                                    "Prostřední tlačítko myši"
+                                };
+                                response.widget_info(|| {
+                                    egui::WidgetInfo::labeled(egui::Role::Label, true, label)
+                                });
+                                response.on_hover_text(label);
+                                let ink = Color32::from_rgb(25, 25, 25);
+                                let body = rect.shrink2(egui::vec2(2.0, 1.0));
+                                ui.painter().rect_stroke(
+                                    body,
+                                    5,
+                                    egui::Stroke::new(1.2, ink),
+                                    egui::StrokeKind::Inside,
+                                );
+                                ui.painter().line_segment(
+                                    [
+                                        egui::pos2(body.left(), body.top() + 7.0),
+                                        egui::pos2(body.right(), body.top() + 7.0),
+                                    ],
+                                    egui::Stroke::new(1.0, ink),
+                                );
+                                if key == "mouse-left" {
+                                    ui.painter().rect_filled(
+                                        egui::Rect::from_min_max(
+                                            body.min + egui::vec2(1.5, 1.5),
+                                            body.min + egui::vec2(5.5, 6.0),
+                                        ),
+                                        1,
+                                        ink,
+                                    );
+                                } else {
+                                    ui.painter().rect_filled(
+                                        egui::Rect::from_center_size(
+                                            egui::pos2(body.center().x, body.top() + 5.0),
+                                            egui::vec2(2.5, 5.0),
+                                        ),
+                                        1,
+                                        ink,
+                                    );
+                                }
                             } else {
-                                ui.painter().rect_filled(
-                                    egui::Rect::from_center_size(
-                                        egui::pos2(body.center().x, body.top() + 5.0),
-                                        egui::vec2(2.5, 5.0),
-                                    ),
-                                    1,
-                                    ink,
+                                ui.label(
+                                    RichText::new(key)
+                                        .strong()
+                                        .color(Color32::from_rgb(25, 25, 25)),
                                 );
                             }
-                        } else {
-                            ui.label(
-                                RichText::new(key)
-                                    .strong()
-                                    .color(Color32::from_rgb(25, 25, 25)),
-                            );
-                        }
-                    });
-            }
-            ui.add(egui::Label::new(text).wrap());
-        },
-    );
+                        });
+                }
+                ui.add(egui::Label::new(text).wrap());
+            },
+        );
+    });
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Dialog {
@@ -375,6 +419,7 @@ struct CropSession {
     token: u64,
     cancel: Arc<AtomicBool>,
     saving: bool,
+    checking_overwrite: bool,
     message: Option<String>,
     help_visible: bool,
 }
@@ -407,6 +452,7 @@ struct MoveSession {
     collision: Option<move_panel::Collision>,
 }
 enum CropCompletion {
+    OverwriteChecked,
     Saved,
     Reset,
     Exported(PathBuf, Vec<String>),
@@ -2651,8 +2697,42 @@ impl Viewer {
         let available_width =
             title_slot.map_or((viewport.width() - 24.0).max(1.0), |slot| slot.width());
         let panel_height = title_slot.map_or(panel_height, |slot| slot.height());
-        let help_width = (340.0 * crate::theme::font_size(ui.ctx(), 14.0) / 14.0)
-            .min((viewport.width() - 24.0).max(1.0));
+        let help_rows = if session.help_visible {
+            session
+                .state
+                .as_ref()
+                .map(|state| crop_help_rows(&state.interaction()))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let preview_details = if session.help_visible {
+            session.state.as_ref().and_then(|_| {
+                self.photo.as_ref().and_then(|photo| {
+                    crate::crop_ui::State::preview_details(session.original, photo.pixels.size)
+                })
+            })
+        } else {
+            None
+        };
+        let close_reserve = 32.0 + ui.spacing().item_spacing.x;
+        let mut help_content_width: f32 = close_reserve;
+        for (index, (key, text)) in help_rows.iter().enumerate() {
+            help_content_width = help_content_width.max(
+                crop_help_row_width(ui, key, text) + if index == 0 { close_reserve } else { 0.0 },
+            );
+        }
+        if let Some(text) = &preview_details {
+            help_content_width = help_content_width.max(
+                crop_help_row_width(ui, "", text)
+                    + if help_rows.is_empty() {
+                        close_reserve
+                    } else {
+                        0.0
+                    },
+            );
+        }
+        let help_width = (help_content_width + 20.0).min((viewport.width() - 24.0).max(1.0));
         let toolbar_width = available_width;
         let width_id = egui::Id::unique("crop-controls-content-width");
         let panel_width = ui
@@ -2775,30 +2855,30 @@ impl Viewer {
                         .inner_margin(10)
                         .show(ui, |ui| {
                             ui.set_width((help_width - 20.0).max(1.0));
-                            ui.allocate_space(egui::vec2(ui.available_width(), 32.0));
-                            if let (Some(state), Some(photo)) = (&session.state, &self.photo) {
-                                let interaction = state.interaction();
-                                for (key, text) in crop_help_rows(&interaction) {
-                                    crop_help_row(ui, key, text);
-                                }
-                                if photo.pixels.size[0] < session.original[0] as usize
-                                    || photo.pixels.size[1] < session.original[1] as usize
-                                {
-                                    ui.allocate_ui_with_layout(
-                                        egui::vec2(
-                                            ui.available_width(),
-                                            ui.spacing().interact_size.y,
-                                        ),
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| state.details(ui, session.original, photo.pixels.size),
-                                    );
-                                }
+                            for (index, (key, text)) in help_rows.iter().enumerate() {
+                                crop_help_row(
+                                    ui,
+                                    key,
+                                    text,
+                                    if index == 0 { close_reserve } else { 0.0 },
+                                );
+                            }
+                            if let Some(text) = &preview_details {
+                                let inset = if help_rows.is_empty() {
+                                    close_reserve
+                                } else {
+                                    0.0
+                                };
+                                crop_help_row(ui, "", text, inset);
+                            }
+                            if help_rows.is_empty() && preview_details.is_none() {
+                                ui.allocate_space(egui::vec2(ui.available_width(), 32.0));
                             }
                         });
                 });
             egui::Area::new(egui::Id::unique("crop-help-close"))
                 .order(egui::Order::Foreground)
-                .fixed_pos(help.response.rect.right_top() + egui::vec2(-42.0, 10.0))
+                .fixed_pos(help.response.rect.left_top() + egui::vec2(10.0, 10.0))
                 .constrain(false)
                 .show(ui.ctx(), |ui| {
                     let close = crate::folder_tree::FolderTree::close_button(ui);
@@ -2821,7 +2901,14 @@ impl Viewer {
                     if session.saving {
                         ui.horizontal(|ui| {
                             ui.spinner();
-                            ui.label(egui::RichText::new("Ukládám…").color(Color32::LIGHT_GRAY));
+                            ui.label(
+                                egui::RichText::new(if session.checking_overwrite {
+                                    "Kontroluji možnost přepsání…"
+                                } else {
+                                    "Ukládám…"
+                                })
+                                .color(Color32::LIGHT_GRAY),
+                            );
                             if ui.button("Zrušit ukládání").clicked() {
                                 action = crate::crop_ui::Action::Cancel;
                             }
@@ -2892,6 +2979,7 @@ impl Viewer {
             token: self.crop_serial,
             cancel: Arc::new(AtomicBool::new(false)),
             saving: false,
+            checking_overwrite: false,
             message: None,
             help_visible: true,
         });
@@ -3007,6 +3095,7 @@ impl Viewer {
             return;
         };
         session.saving = true;
+        session.checking_overwrite = matches!(action, Action::CheckOverwrite(_));
         session.message = None;
         let (path, identity, original, orientation, token, cancel) = (
             session.path.clone(),
@@ -3020,6 +3109,12 @@ impl Viewer {
         std::thread::spawn(move || {
             let result = (|| -> anyhow::Result<CropCompletion> {
                 match action {
+                    Action::CheckOverwrite(bounds) => {
+                        crate::crop::validate_overwrite(
+                            &path, bounds, original, &identity, &policy, &cancel,
+                        )?;
+                        Ok(CropCompletion::OverwriteChecked)
+                    }
                     Action::Save(bounds) => {
                         crate::crop_edits::save(
                             &path,
@@ -4116,6 +4211,15 @@ impl Viewer {
                         continue;
                     }
                     match result {
+                        Ok(CropCompletion::OverwriteChecked) => {
+                            if let Some(session) = &mut self.crop_session {
+                                session.saving = false;
+                                session.checking_overwrite = false;
+                                if let Some(state) = &mut session.state {
+                                    state.open_confirmation();
+                                }
+                            }
+                        }
                         Ok(completion @ (CropCompletion::Saved | CropCompletion::Reset)) => {
                             self.cancel_crop(true);
                             self.fit = true;
@@ -4143,12 +4247,20 @@ impl Viewer {
                         Ok(CropCompletion::Cancelled) => {
                             if let Some(session) = &mut self.crop_session {
                                 session.saving = false;
+                                session.checking_overwrite = false;
                             }
                         }
                         Err(error) => {
                             if let Some(session) = &mut self.crop_session {
                                 session.saving = false;
-                                session.message = Some(error);
+                                session.message = Some(if session.checking_overwrite {
+                                    format!(
+                                        "Tento soubor nelze trvale oříznout: {error}. Můžete použít nedestruktivní Uložit ořez; originál zůstane zachován."
+                                    )
+                                } else {
+                                    error
+                                });
+                                session.checking_overwrite = false;
                             }
                         }
                     }
@@ -9689,6 +9801,81 @@ mod tests {
                 );
                 released.textures_delta.clear();
             }
+        }
+    }
+
+    #[test]
+    fn overwrite_validation_precedes_confirmation_and_keeps_original() {
+        for supported in [true, false] {
+            let (temp, mut viewer, _, _) = quality_fixture();
+            let source = temp.path().join("photo.jpg");
+            let mut bytes = Vec::new();
+            jpeg_encoder::Encoder::new(&mut bytes, 87)
+                .encode(&[100u8; 4 * 4 * 3], 4, 4, jpeg_encoder::ColorType::Rgb)
+                .unwrap();
+            if !supported {
+                bytes.extend_from_slice(b"unrecognised trailer");
+            }
+            std::fs::write(&source, &bytes).unwrap();
+            set_fixture_photo(&mut viewer, source.clone());
+            let photo = Arc::get_mut(viewer.photo.as_mut().unwrap()).unwrap();
+            photo.original = [4, 4];
+            photo.source_original = [4, 4];
+            photo.source_identity = crate::crop::source_identity(&source).unwrap();
+            viewer.begin_crop();
+            viewer.photo_in_flight = false;
+            viewer.busy = false;
+            viewer.crop_session.as_mut().unwrap().state = Some(crate::crop_ui::State::new());
+            viewer.crop_action(crate::crop_ui::Action::CheckOverwrite(
+                crate::crop::Bounds {
+                    x: 0,
+                    y: 0,
+                    width: 2,
+                    height: 2,
+                },
+            ));
+            let session = viewer.crop_session.as_ref().unwrap();
+            assert!(session.saving && session.checking_overwrite);
+            assert!(!session.state.as_ref().unwrap().confirmation_open());
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while viewer.crop_session.as_ref().unwrap().saving {
+                viewer.drain();
+                assert!(Instant::now() < deadline, "overwrite validation timed out");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let session = viewer.crop_session.as_ref().unwrap();
+            assert!(!session.checking_overwrite);
+            assert_eq!(
+                session.state.as_ref().unwrap().confirmation_open(),
+                supported
+            );
+            if !supported {
+                assert!(session.message.as_ref().unwrap().contains("nedestruktivní"));
+            }
+            assert_eq!(std::fs::read(&source).unwrap(), bytes);
+            let token = session.token;
+            viewer.cancel_crop(false);
+            viewer.begin_crop();
+            viewer.crop_session.as_mut().unwrap().state = Some(crate::crop_ui::State::new());
+            viewer
+                .send
+                .send(Event::CropFinished(
+                    token,
+                    Ok(CropCompletion::OverwriteChecked),
+                ))
+                .unwrap();
+            viewer.drain();
+            assert!(
+                !viewer
+                    .crop_session
+                    .as_ref()
+                    .unwrap()
+                    .state
+                    .as_ref()
+                    .unwrap()
+                    .confirmation_open()
+            );
+            assert_eq!(std::fs::read(&source).unwrap(), bytes);
         }
     }
 

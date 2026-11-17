@@ -51,6 +51,8 @@ Podrobná zadání a změny rozhodnutí jsou ve `specification.html`, návrhy v 
 - Otevření dílčího dialogu nesmí bez důvodu skrýt filmový pás nebo měnit aktivní složku/fotografii. Rozmazání patří jen pod skutečný obdélník dílčího panelu a při vypnuté průhlednosti se nepoužije. Nepřidávejte skokovou změnu rozmazaného pozadí toolbaru během přechodů.
 - Vstupy mají stabilní šířku, vertikálně centrovaný text, viditelný focus a správný kurzor; nad ikonou vymazání je ukazatel, ne textový kurzor. Nabídnutý název se zaměří a Enter potvrdí. Dlouhé cesty zkracujte uprostřed podle skutečně naměřené šířky a zpřístupněte celé v tooltipu. Nikdy uživateli nezobrazujte technické prefixy `\\?\`/`\\?\UNC\`.
 
+- Výjimka pro kompaktní kontextovou nápovědu ořezu: křížek je vlevo nahoře bez samostatného řádku. Šířku určuje nejdelší aktuální obsah, nikoli pevný rozměr. První řádek ponechá prostor křížku, další využijí celou šířku; texty i klávesové bubliny zůstávají zarovnané doprava.
+
 ### Myš, klávesnice a nabídky
 
 - Každý ovládací prvek má rozlišitelný hover, aktivní stav, disabled stav a klávesnicový focus. Focus používá souvislý bílý obrys, který se neořezává a zůstává viditelný i ve světlém tématu; případný tmavý podklad obrysu zajistí kontrast. Hover a výběr nejsou totéž.

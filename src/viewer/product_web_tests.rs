@@ -482,6 +482,7 @@ fn render_product_web_screenshots() {
                 token: 1,
                 cancel: Arc::new(AtomicBool::new(false)),
                 saving: false,
+                checking_overwrite: false,
                 message: None,
                 help_visible: true,
             });

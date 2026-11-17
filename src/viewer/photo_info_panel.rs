@@ -29,8 +29,11 @@ impl Viewer {
                 ui.label(format!("Informace nelze načíst: {error}"));
             }
             Some(Ok(info)) => {
+                // Keep the label/value split stable across the basic and EXIF
+                // blocks, even when one block contains a longer wrapped label.
+                let row_layout = info_row_layout(ui.available_width());
                 ui.heading("Soubor");
-                info_rows(ui, "photo-info-basic", &info.basic);
+                info_rows(ui, "photo-info-basic", &info.basic, row_layout);
                 ui.add_space(12.0);
                 ui.separator();
                 ui.heading("EXIF");
@@ -48,7 +51,7 @@ impl Viewer {
                             ui.add_space(8.0);
                             ui.label(egui::RichText::new(heading).strong());
                             ui.push_id(section.ifd, |ui| {
-                                info_rows(ui, "photo-info-exif", &section.fields)
+                                info_rows(ui, "photo-info-exif", &section.fields, row_layout)
                             });
                         }
                     }
@@ -61,31 +64,98 @@ impl Viewer {
     }
 }
 
-fn info_rows(ui: &mut egui::Ui, id: &'static str, fields: &[(String, String)]) {
-    let label_width = (ui.available_width() * 0.32).clamp(90.0, 180.0);
-    let value_width = (ui.available_width() - label_width - 12.0).max(40.0);
-    egui::Grid::new(id)
-        .striped(true)
-        .spacing(egui::vec2(12.0, 6.0))
-        .show(ui, |ui| {
-            for (name, value) in fields {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(label_width, 0.0),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        ui.add(egui::Label::new(RichText::new(name).strong()).wrap());
-                    },
-                );
-                ui.allocate_ui_with_layout(
-                    egui::vec2(value_width, 0.0),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        ui.add(egui::Label::new(value).wrap().selectable(true));
-                    },
-                );
-                ui.end_row();
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct InfoRowLayout {
+    row_width: f32,
+    label_width: f32,
+    value_width: f32,
+}
+
+fn info_row_layout(row_width: f32) -> InfoRowLayout {
+    const HORIZONTAL_PADDING: f32 = 8.0;
+    const COLUMN_GAP: f32 = 12.0;
+
+    let content_width = (row_width - 2.0 * HORIZONTAL_PADDING).max(0.0);
+    let label_width = (content_width * 0.32)
+        .clamp(90.0, 180.0)
+        .min((content_width - COLUMN_GAP).max(0.0));
+    let value_width = (content_width - label_width - COLUMN_GAP).max(0.0);
+    InfoRowLayout {
+        row_width,
+        label_width,
+        value_width,
+    }
+}
+
+fn info_row_galley(ui: &egui::Ui, text: egui::WidgetText, width: f32) -> Arc<egui::Galley> {
+    let mut job = text.into_layout_job(ui.style(), egui::FontSelection::Default, egui::Align::Min);
+    let job = Arc::make_mut(&mut job);
+    job.halign = egui::Align::Min;
+    job.wrap.max_width = width;
+    ui.fonts_mut(|fonts| fonts.layout_job(job.clone()))
+}
+
+fn info_rows(
+    ui: &mut egui::Ui,
+    id: &'static str,
+    fields: &[(String, String)],
+    layout: InfoRowLayout,
+) {
+    const HORIZONTAL_PADDING: f32 = 8.0;
+    const VERTICAL_PADDING: f32 = 6.0;
+    const COLUMN_GAP: f32 = 12.0;
+
+    ui.push_id(id, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for (index, (name, value)) in fields.iter().enumerate() {
+            let name_galley = info_row_galley(
+                ui,
+                egui::WidgetText::from(RichText::new(name).strong()),
+                layout.label_width,
+            );
+            let value_galley = info_row_galley(
+                ui,
+                egui::WidgetText::from(value.as_str()),
+                layout.value_width,
+            );
+            let content_height = name_galley.size().y.max(value_galley.size().y);
+            let row_height = content_height + 2.0 * VERTICAL_PADDING;
+            let (row, _) = ui.allocate_exact_size(
+                egui::vec2(layout.row_width, row_height),
+                egui::Sense::hover(),
+            );
+            if index % 2 == 1 {
+                ui.painter()
+                    .rect_filled(row, 0.0, ui.visuals().faint_bg_color);
             }
-        });
+            let name_rect = egui::Rect::from_min_size(
+                egui::pos2(
+                    row.left() + HORIZONTAL_PADDING,
+                    row.center().y - name_galley.size().y / 2.0,
+                ),
+                egui::vec2(layout.label_width, name_galley.size().y),
+            );
+            let value_rect = egui::Rect::from_min_size(
+                egui::pos2(
+                    name_rect.right() + COLUMN_GAP,
+                    row.center().y - value_galley.size().y / 2.0,
+                ),
+                egui::vec2(layout.value_width, value_galley.size().y),
+            );
+            let mut name_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(name_rect)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            name_ui.add(egui::Label::new(name_galley));
+            let mut value_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(value_rect)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            value_ui.add(egui::Label::new(value_galley).selectable(true));
+        }
+    });
 }
 
 #[cfg(test)]

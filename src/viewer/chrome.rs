@@ -1718,13 +1718,14 @@ impl Viewer {
                 let metadata = egui::Area::new(egui::Id::unique("photo-full-path"))
                     .fade_in(false)
                     .order(egui::Order::Middle)
-                    .interactable(false)
+                    .movable(false)
+                    .sense(egui::Sense::hover())
                     .pivot(egui::Align2::RIGHT_TOP)
                     .fixed_pos(egui::pos2(rect.right() - 18.0, y))
                     .show(ctx, |ui| {
                         ui.multiply_opacity(alpha);
                         ui.set_max_width(metadata_width);
-                        egui::Frame::new()
+                        let bubble = egui::Frame::new()
                             .fill(if self.config.glass_panels {
                                 crate::theme::glass_tint(ui.ctx())
                             } else {
@@ -1740,23 +1741,39 @@ impl Viewer {
                                             RichText::new(&path_text)
                                                 .size(crate::theme::font_size(ui.ctx(), 15.0)),
                                         )
-                                        .wrap(),
+                                        .wrap()
+                                        .selectable(false),
                                     );
                                     if let Some(details) = &details {
-                                        ui.label(
-                                            RichText::new(details)
-                                                .size(crate::theme::font_size(ui.ctx(), 12.0))
-                                                .color(ui.visuals().weak_text_color()),
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(details)
+                                                    .size(crate::theme::font_size(ui.ctx(), 12.0))
+                                                    .color(ui.visuals().weak_text_color()),
+                                            )
+                                            .selectable(false),
                                         );
                                     }
                                 });
                             });
+                        ui.interact(
+                            bubble.response.rect,
+                            ui.scope_id().with("copy-photo-path"),
+                            egui::Sense::click(),
+                        )
                     });
+                let response = metadata
+                    .inner
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text("Kopírovat cestu");
+                if response.clicked() {
+                    ctx.copy_text(path_text);
+                }
                 let pass = ctx.cumulative_pass_nr();
                 ctx.data_mut(|d| {
                     d.insert_temp(
                         egui::Id::unique("settings-metadata-rect"),
-                        (pass, metadata.response.rect),
+                        (pass, response.rect),
                     )
                 });
             }
@@ -2352,6 +2369,79 @@ impl Viewer {
 #[cfg(test)]
 mod shortcut_hint_tests {
     use super::*;
+
+    #[test]
+    fn photo_info_click_copies_displayed_path_from_both_rows() {
+        let temp = tempfile::tempdir().unwrap();
+        let settings = Settings {
+            auto_reveal_panels: false,
+            reduce_motion: true,
+            ..Settings::default()
+        };
+        let (ctx, mut app) = hint_viewer(settings, temp.path().join("settings.json"));
+        let displayed = temp.path().join("displayed.jpg");
+        app.displayed_path = Some(displayed.clone());
+        app.path = Some(temp.path().join("loading.jpg"));
+        app.overlay = true;
+        app.hover_panels.info_alpha = 1.0;
+        app.photo = Some(Arc::new(media::Photo {
+            pixels: Arc::new(egui::ColorImage::filled([1, 1], Color32::WHITE)),
+            crop_supported: true,
+            rotate_supported: true,
+            reduced_preview: false,
+            original: [1920, 1080],
+            source_original: [1920, 1080],
+            source_orientation: 1,
+            source_identity: crate::crop::SourceIdentity {
+                len: 0,
+                modified_ns: None,
+            },
+            applied_crop: None,
+            sidecar_warning: None,
+            sidecar_present: false,
+            metadata: Default::default(),
+            elapsed_ms: 0.0,
+        }));
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut run = |events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ui| eframe::App::ui(&mut app, ui, &mut frame),
+            );
+            output.textures_delta.clear();
+            output
+        };
+        run(vec![]);
+        run(vec![]);
+        let rect = ctx
+            .memory(|memory| memory.area_rect(egui::Id::unique("photo-full-path")))
+            .unwrap();
+        for y in [rect.top() + 15.0, rect.bottom() - 15.0] {
+            let pos = egui::pos2(rect.center().x, y);
+            let event = |pressed| {
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ]
+            };
+            run(event(true));
+            let out = run(event(false));
+            assert!(out.platform_output.commands.iter().any(|command| matches!(command, egui::OutputCommand::CopyText(text) if text == &display_path(&displayed))));
+        }
+        assert_eq!(app.path, Some(temp.path().join("loading.jpg")));
+        assert_eq!(app.displayed_path, Some(displayed));
+        assert_eq!(app.pan, Vec2::ZERO);
+    }
 
     #[test]
     fn detail_line_uses_camera_date_then_local_modified_and_matching_source_position() {

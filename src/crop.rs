@@ -103,12 +103,69 @@ const ZIG: [usize; 64] = [
     13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59,
     52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
 ];
+#[cfg(test)]
+const SAMSUNG_SCREENSHOT_TRAILER: &[u8] = &[
+    0x00, 0x00, 0x51, 0x0c, 0x14, 0x00, 0x00, 0x00, 0x53, 0x61, 0x6d, 0x73, 0x75, 0x6e, 0x67, 0x5f,
+    0x43, 0x61, 0x70, 0x74, 0x75, 0x72, 0x65, 0x5f, 0x49, 0x6e, 0x66, 0x6f, 0x53, 0x63, 0x72, 0x65,
+    0x65, 0x6e, 0x73, 0x68, 0x6f, 0x74, 0x53, 0x45, 0x46, 0x48, 0x6b, 0x00, 0x00, 0x00, 0x01, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x51, 0x0c, 0x26, 0x00, 0x00, 0x00, 0x26, 0x00, 0x00, 0x00, 0x18, 0x00,
+    0x00, 0x00, 0x53, 0x45, 0x46, 0x54,
+];
+// SEF directory offsets are relative to SEFH, as described by ExifTool's
+// Samsung format reader: https://github.com/exiftool/exiftool/blob/master/lib/Image/ExifTool/Samsung.pm
+// Only the single, fully covered Screenshot capture-info record is supported.
+fn samsung_screenshot_trailer(bytes: &[u8]) -> bool {
+    fn u32le(bytes: &[u8]) -> Option<u32> {
+        Some(u32::from_le_bytes(bytes.try_into().ok()?))
+    }
+    let Some(footer) = bytes.len().checked_sub(8) else {
+        return false;
+    };
+    if &bytes[footer + 4..] != b"SEFT" || u32le(&bytes[footer..footer + 4]) != Some(24) {
+        return false;
+    }
+    let Some(directory) = footer.checked_sub(24) else {
+        return false;
+    };
+    let dir = &bytes[directory..footer];
+    if &dir[..4] != b"SEFH"
+        || !matches!(u32le(&dir[4..8]), Some(101 | 107))
+        || u32le(&dir[8..12]) != Some(1)
+        || dir[12..16] != [0, 0, 0x51, 0x0c]
+    {
+        return false;
+    }
+    let Some(offset) = u32le(&dir[16..20]).map(|n| n as usize) else {
+        return false;
+    };
+    let Some(size) = u32le(&dir[20..24]).map(|n| n as usize) else {
+        return false;
+    };
+    if offset != directory || size != directory {
+        return false;
+    }
+    let block = &bytes[..directory];
+    if block.len() < 8 || block[..4] != [0, 0, 0x51, 0x0c] {
+        return false;
+    }
+    let Some(name_len) = u32le(&block[4..8]).map(|n| n as usize) else {
+        return false;
+    };
+    let Some(name_end) = 8usize.checked_add(name_len) else {
+        return false;
+    };
+    name_end <= block.len()
+        && &block[8..name_end] == b"Samsung_Capture_Info"
+        && &block[name_end..] == b"Screenshot"
+}
+#[derive(Debug)]
 struct JpegInfo {
     tables: [Option<[u16; 64]>; 4],
     sampling: u8,
     components: u8,
     jfif: Option<Vec<u8>>,
     apps: Vec<(u8, Vec<u8>)>,
+    trailer: Vec<u8>,
 }
 fn jpeg_info(bytes: &[u8], width: u32, height: u32) -> Result<JpegInfo> {
     ensure!(bytes.starts_with(&[255, 216]), "Poškozený JPEG");
@@ -119,6 +176,7 @@ fn jpeg_info(bytes: &[u8], width: u32, height: u32) -> Result<JpegInfo> {
         components: 0,
         jfif: None,
         apps: vec![],
+        trailer: vec![],
     };
     let mut exif = false;
     while i < bytes.len() {
@@ -153,7 +211,13 @@ fn jpeg_info(bytes: &[u8], width: u32, height: u32) -> Result<JpegInfo> {
                     _ => bail!("Nepodporovaný vícesnímkový JPEG"),
                 }
             }
-            ensure!(ended && i == bytes.len(), "JPEG obsahuje další data");
+            ensure!(ended, "JPEG nemá ukončovací značku");
+            let trailer = &bytes[i..];
+            ensure!(
+                trailer.is_empty() || samsung_screenshot_trailer(trailer),
+                "JPEG obsahuje nepodporovaná další data"
+            );
+            info.trailer = trailer.to_vec();
             break;
         }
         ensure!(marker != 0xd9 && i + 2 <= bytes.len(), "Poškozený JPEG");
@@ -411,6 +475,105 @@ pub fn overwrite(
     )
 }
 
+/// Validate compatibility without writing. The final save repeats these checks.
+pub fn validate_overwrite(
+    source: &Path,
+    bounds: Bounds,
+    expected_dimensions: [u32; 2],
+    expected_identity: &SourceIdentity,
+    policy: &RwLock<PrivacySnapshot>,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    let parent = source
+        .parent()
+        .filter(|x| !x.as_os_str().is_empty())
+        .context("Chybí cílová složka")?;
+    permitted(policy, source, source, parent, cancel)?;
+    let initial = source_identity(source)?;
+    ensure!(
+        &initial == expected_identity,
+        "Zdrojový soubor se od načtení změnil"
+    );
+    ensure!(
+        initial.len <= 384 * 1024 * 1024,
+        "Zdrojový soubor je příliš velký"
+    );
+    let mut bytes = Vec::new();
+    fs::File::open(source)?
+        .take(384 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 == initial.len && source_identity(source)? == initial,
+        "Zdrojový soubor se změnil"
+    );
+    permitted(policy, source, source, parent, cancel)?;
+    let format = image::guess_format(&bytes)?;
+    let ext = source
+        .extension()
+        .context("Chybí přípona")?
+        .to_string_lossy()
+        .to_lowercase();
+    ensure!(
+        (format == image::ImageFormat::Jpeg && matches!(ext.as_str(), "jpg" | "jpeg" | "jpe"))
+            || (format == image::ImageFormat::Png && ext == "png"),
+        "Formát neodpovídá příponě"
+    );
+    let mut reader = ImageReader::with_format(BufReader::new(Cursor::new(&bytes)), format);
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(384 * 1024 * 1024);
+    limits.max_image_width = Some(32768);
+    limits.max_image_height = Some(32768);
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder()?;
+    ensure!(
+        decoder
+            .total_bytes()
+            .checked_mul(3)
+            .and_then(|v| v.checked_add(bytes.len() as u64))
+            .is_some_and(|v| v <= 384 * 1024 * 1024),
+        "Obrázek je příliš velký pro bezpečné uložení výřezu"
+    );
+    let orientation = decoder.orientation()?;
+    let (w, h) = decoder.dimensions();
+    let dimensions = if matches!(orientation.to_exif(), 5..=8) {
+        [h, w]
+    } else {
+        [w, h]
+    };
+    ensure!(
+        dimensions == expected_dimensions,
+        "Rozměry zdroje se změnily"
+    );
+    ensure!(
+        bounds.width > 0
+            && bounds.height > 0
+            && bounds
+                .x
+                .checked_add(bounds.width)
+                .is_some_and(|v| v <= dimensions[0])
+            && bounds
+                .y
+                .checked_add(bounds.height)
+                .is_some_and(|v| v <= dimensions[1]),
+        "Výřez leží mimo obrázek"
+    );
+    match format {
+        image::ImageFormat::Jpeg => {
+            jpeg_info(&bytes, bounds.width, bounds.height)?;
+        }
+        image::ImageFormat::Png => {
+            chunks(&bytes, bounds.width, bounds.height)?;
+        }
+        _ => unreachable!(),
+    }
+    permitted(policy, source, source, parent, cancel)?;
+    ensure!(
+        source_identity(source)? == initial,
+        "Zdrojový soubor se změnil"
+    );
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn save_impl(
     source: &Path,
@@ -518,6 +681,7 @@ fn save_impl(
     let mut encoded = Vec::new();
     if let Some(info) = metadata {
         let jfif = info.jfif.clone();
+        let trailer = info.trailer.clone();
         let mut enc = jpeg_encoder::Encoder::new(&mut encoded, 100);
         enc.set_quantization_tables(
             jpeg_encoder::QuantizationTableType::Custom(Box::new(info.tables[0].unwrap())),
@@ -554,6 +718,7 @@ fn save_impl(
             );
             encoded[6..20].copy_from_slice(&jfif);
         }
+        encoded.extend_from_slice(&trailer);
     } else {
         let color = cropped.color();
         image::codecs::png::PngEncoder::new(&mut encoded).write_image(
@@ -659,6 +824,139 @@ mod tests {
             jpeg_info(&output, 2, 2).unwrap().tables
         );
     }
+    #[test]
+    fn samsung_trailer_corruption_is_rejected_without_modifying_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        let mut jpeg = Vec::new();
+        jpeg_encoder::Encoder::new(&mut jpeg, 87)
+            .encode(&[100u8; 4 * 4 * 3], 4, 4, jpeg_encoder::ColorType::Rgb)
+            .unwrap();
+        for index in [0, 2, 4, 8, 28, 38, 42, 46, 50, 54, 58, 62, 66] {
+            let mut bytes = jpeg.clone();
+            bytes.extend_from_slice(SAMSUNG_SCREENSHOT_TRAILER);
+            let n = jpeg.len() + index;
+            bytes[n] ^= 1;
+            fs::write(&path, &bytes).unwrap();
+            let id = source_identity(&path).unwrap();
+            assert!(
+                validate_overwrite(&path, b(), [4, 4], &id, &policy(), &AtomicBool::new(false))
+                    .is_err()
+            );
+            assert!(
+                overwrite(&path, b(), [4, 4], &id, &policy(), &AtomicBool::new(false)).is_err()
+            );
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+        }
+        let mut bytes = jpeg;
+        bytes.extend_from_slice(SAMSUNG_SCREENSHOT_TRAILER);
+        bytes.push(0);
+        assert!(jpeg_info(&bytes, 2, 2).is_err());
+    }
+
+    #[test]
+    fn samsung_sef_versions_and_invalid_layouts() {
+        let mut valid = SAMSUNG_SCREENSHOT_TRAILER.to_vec();
+        valid[42..46].copy_from_slice(&101u32.to_le_bytes());
+        assert!(samsung_screenshot_trailer(&valid));
+        for (index, value) in [(42, 102), (46, 2), (54, 37), (58, 37), (62, 23)] {
+            let mut bad = valid.clone();
+            bad[index] = value;
+            assert!(!samsung_screenshot_trailer(&bad));
+        }
+        assert!(!samsung_screenshot_trailer(&valid[1..]));
+        let mut extra = valid.clone();
+        extra.insert(0, 0);
+        assert!(!samsung_screenshot_trailer(&extra));
+
+        let mut jpeg = Vec::new();
+        jpeg_encoder::Encoder::new(&mut jpeg, 87)
+            .encode(&[100u8; 4 * 4 * 3], 4, 4, jpeg_encoder::ColorType::Rgb)
+            .unwrap();
+        jpeg.extend_from_slice(&valid);
+        assert_eq!(jpeg_info(&jpeg, 2, 2).unwrap().trailer, valid);
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.jpg");
+        let destination = dir.path().join("output.jpg");
+        fs::write(&source, &jpeg).unwrap();
+        save_copy(
+            &source,
+            &destination,
+            b(),
+            [4, 4],
+            &source_identity(&source).unwrap(),
+            &policy(),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert!(fs::read(destination).unwrap().ends_with(&valid));
+        let mut missing = jpeg[..jpeg.len() - valid.len() - 2].to_vec();
+        assert!(
+            jpeg_info(&missing, 2, 2)
+                .unwrap_err()
+                .to_string()
+                .contains("ukončovací")
+        );
+        missing.extend_from_slice(&[0xff, 0xd9, 0]);
+        assert!(
+            jpeg_info(&missing, 2, 2)
+                .unwrap_err()
+                .to_string()
+                .contains("další data")
+        );
+    }
+
+    #[test]
+    #[ignore = "requires a private JPEG path in ATOM_CROP_JPEG_FIXTURE"]
+    fn private_samsung_screenshot_preflight() {
+        let original = std::path::PathBuf::from(
+            std::env::var_os("ATOM_CROP_JPEG_FIXTURE").expect("fixture path"),
+        );
+        let before = fs::read(&original).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        fs::write(&path, &before).unwrap();
+        let bounds = Bounds {
+            x: 0,
+            y: 515,
+            width: 1440,
+            height: 1992,
+        };
+        let id = source_identity(&path).unwrap();
+        let expected = jpeg_info(&before, bounds.width, bounds.height).unwrap();
+        validate_overwrite(
+            &path,
+            bounds,
+            [1440, 3200],
+            &id,
+            &policy(),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        overwrite(
+            &path,
+            bounds,
+            [1440, 3200],
+            &id,
+            &policy(),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        let output = fs::read(&path).unwrap();
+        let image = image::load_from_memory(&output).unwrap();
+        assert_eq!([image.width(), image.height()], [1440, 1992]);
+        let actual = jpeg_info(&output, bounds.width, bounds.height).unwrap();
+        assert_eq!(actual.tables, expected.tables);
+        assert_eq!(actual.apps, expected.apps);
+        assert_eq!(actual.trailer, expected.trailer);
+        assert_eq!(actual.trailer.len(), 70);
+        assert_eq!(fs::read(original).unwrap(), before);
+        println!(
+            "Private JPEG copy overwrite passed ({} bytes).",
+            output.len()
+        );
+    }
+
     #[test]
     fn jpeg_tables_and_sampling_roundtrip() {
         let d = tempfile::tempdir().unwrap();
@@ -820,6 +1118,7 @@ mod tests {
         file.extend(((payload.len() + 2) as u16).to_be_bytes());
         file.extend(payload);
         file.extend_from_slice(&raw[2..]);
+        file.extend_from_slice(SAMSUNG_SCREENSHOT_TRAILER);
         fs::write(&src, &file).unwrap();
         save_copy(
             &src,
@@ -838,6 +1137,8 @@ mod tests {
         .unwrap();
         let output = fs::read(&dst).unwrap();
         let info = jpeg_info(&output, 1, 2).unwrap();
+        assert!(output.ends_with(SAMSUNG_SCREENSHOT_TRAILER));
+        assert_eq!(info.tables, jpeg_info(&file, 1, 2).unwrap().tables);
         let t = &info.apps[0].1[6..];
         assert_eq!(t[18], 1);
         assert_eq!(t[30], 1);

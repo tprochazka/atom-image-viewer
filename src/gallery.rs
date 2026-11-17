@@ -4551,13 +4551,23 @@ impl State {
                         }
                         if let Some(target) = self.strip_target_offset {
                             let dt = ctx.input(|i| i.stable_dt).clamp(0.0, 0.05);
-                            let (offset, velocity) = spring_step(
-                                self.strip_offset,
-                                self.strip_velocity,
-                                target,
-                                dt,
-                                reduce_motion,
-                            );
+                            // At large offsets, f32 cannot represent the spring's small
+                            // final steps. Feeding the rounded position back each frame
+                            // otherwise keeps velocity alive indefinitely.
+                            let precision = target.next_up() - target;
+                            let (offset, velocity) = if precision > 0.1
+                                && (target - self.strip_offset).abs() <= precision
+                            {
+                                (target, 0.0)
+                            } else {
+                                spring_step(
+                                    self.strip_offset,
+                                    self.strip_velocity,
+                                    target,
+                                    dt,
+                                    reduce_motion,
+                                )
+                            };
                             self.strip_velocity = velocity;
                             let done = offset == target && velocity == 0.0;
                             reset_strip_motion(ctx, self.strip_id);
@@ -8924,6 +8934,105 @@ mod tests {
                         "bar needs clearance below thumbnails: bars={bars:?}, thumbnail={thumbnail:?}"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn large_strip_scroll_settles_without_idle_oscillation() {
+        let temp = tempfile::tempdir().unwrap();
+        for dpi in [1.0, 1.5] {
+            for selected in [0_u64, 65_710, 131_420] {
+                let ctx = egui::Context::default();
+                ctx.set_pixels_per_point(dpi);
+                let policy = Arc::new(unlocked());
+                let mut state =
+                    State::visual_fixture(&ctx, policy.clone(), temp.path().to_path_buf());
+                let total = 131_421;
+                let first = selected.saturating_sub(40);
+                let items: Vec<Item> = (first..(selected + 41).min(total))
+                    .map(|index| Item {
+                        index,
+                        path: temp.path().join(format!("photo-{index}.jpg")),
+                        root: None,
+                        source_position: index,
+                        playback: None,
+                    })
+                    .collect();
+                let current = temp.path().join(format!("photo-{selected}.jpg"));
+                state.expanded = false;
+                state.was_expanded = false;
+                state.page = Some(Page {
+                    groups: None,
+                    generation: 0,
+                    start: first,
+                    total,
+                    current: Some(selected),
+                    items,
+                    unavailable: 0,
+                });
+                state.selection = Some(selected);
+                state.strip_snap = false;
+                state.center = false;
+                let target = strip_target(
+                    0.0,
+                    Some(selected),
+                    total,
+                    122.0,
+                    112.0,
+                    2560.0,
+                    false,
+                    true,
+                );
+                state.strip_offset = (target - 300.0).max(0.0);
+                state.strip_target_offset = Some(target);
+                let bounds =
+                    egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(2560.0, 1440.0));
+                let mut offsets = Vec::new();
+                let mut frames = Vec::new();
+                for frame in 0..300 {
+                    let mut out = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(bounds),
+                            time: Some(frame as f64 / 60.0),
+                            ..Default::default()
+                        },
+                        |ui| {
+                            state.show(
+                                ui.ctx(),
+                                &policy,
+                                Some(current.clone()),
+                                false,
+                                false,
+                                bounds,
+                                false,
+                            );
+                        },
+                    );
+                    out.textures_delta.clear();
+                    if frame >= 200 {
+                        offsets.push(state.strip_offset);
+                        if let Some(rect) = state.selection_frame {
+                            frames.push(rect.center().x);
+                        }
+                    }
+                }
+                let spread = |v: &[f32]| {
+                    v.iter().copied().fold(f32::NEG_INFINITY, f32::max)
+                        - v.iter().copied().fold(f32::INFINITY, f32::min)
+                };
+                assert!(!frames.is_empty(), "selection frame missing for {selected}");
+                assert!(
+                    spread(&offsets) < 0.5
+                        && spread(&frames) < 0.5
+                        && state.strip_target_offset.is_none(),
+                    "dpi={dpi} selection={selected} offsets={} frames={} offset={} target={:?} velocity={}",
+                    spread(&offsets),
+                    spread(&frames),
+                    state.strip_offset,
+                    state.strip_target_offset,
+                    state.strip_velocity
+                );
             }
         }
     }

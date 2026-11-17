@@ -225,7 +225,9 @@ fn render_controls_hint_offscreen() {
 #[test]
 #[ignore = "offscreen crop controls in dark/light themes and small/large windows"]
 fn render_crop_controls_offscreen() {
-    let out = PathBuf::from(".local/input-count-crop-visual");
+    let out = std::env::var_os("ATOMIMAGEVIEWER_CROP_HELP_VISUAL_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(".local/compact-crop-help-visual"));
     std::fs::create_dir_all(&out).unwrap();
     let mut config = WgpuConfiguration::default();
     let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup else {
@@ -319,6 +321,7 @@ fn render_crop_controls_offscreen() {
                         token: 1,
                         cancel: Arc::new(AtomicBool::new(false)),
                         saving: false,
+                        checking_overwrite: false,
                         message: None,
                         help_visible: true,
                     });
@@ -694,6 +697,7 @@ fn render_crop_overwrite_confirmation_offscreen() {
             token: 1,
             cancel: Arc::new(AtomicBool::new(false)),
             saving: false,
+            checking_overwrite: false,
             message: None,
             help_visible: false,
         });
@@ -3608,4 +3612,127 @@ fn render_settings_ux_audit_offscreen() {
         }
     }
     std::fs::write(out.join("manifest.json"), serde_json::to_vec_pretty(&serde_json::json!({"renderer":format!("{:?}",renderer.adapter.get_info()),"provenance":"Actual Viewer::side_panel and settings_panel_body Rust code rendered by egui/wgpu offscreen DX12. Isolated temporary settings; no desktop/native-window capture. Tall complete views show all controls, desktop/narrow/zoom views retain real scrolling. No performance measurement.","captures":report})).unwrap()).unwrap();
+}
+
+#[test]
+#[ignore = "offscreen photo information rows; dark/light, 14/24 pt, narrow/standard widths"]
+fn render_photo_info_rows_offscreen() {
+    let out = PathBuf::from(".local/photo-info-rows-visual");
+    std::fs::create_dir_all(&out).unwrap();
+    let config = WgpuConfiguration::default();
+    let WgpuSetup::CreateNew(setup) = config.wgpu_setup.clone() else {
+        unreachable!()
+    };
+    let instance = wgpu::Instance::new(setup.instance_descriptor);
+    let renderer = pollster::block_on(RenderState::create(
+        &config,
+        &instance,
+        None,
+        RendererOptions::default(),
+    ))
+    .unwrap();
+    let mut captures = Vec::new();
+    for (width, height) in [(520, 900), (800, 900)] {
+        for font_size in [14.0_f32, 24.0] {
+            for dark in [true, false] {
+                let ctx = egui::Context::default();
+                let settings = Settings {
+                    font_size,
+                    reduce_motion: true,
+                    theme_mode: if dark {
+                        crate::settings::ThemeMode::Dark
+                    } else {
+                        crate::settings::ThemeMode::Light
+                    },
+                    ..Settings::default()
+                };
+                crate::theme::ThemeState::default().update(&ctx, &settings, true);
+                let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
+                let media = media::Worker::start(policy.clone());
+                let temp = tempfile::tempdir().unwrap();
+                let photo_path = temp.path().join(
+                    "2025-06-18 - Zvířata - velmi dlouhý název souboru pro zalomení informačního panelu.jpg",
+                );
+                let mut app = Viewer::new_in_context(
+                    ctx.clone(),
+                    0,
+                    "Offscreen photo information".into(),
+                    None,
+                    false,
+                    settings,
+                    policy,
+                    media,
+                    temp.path().join("settings.json"),
+                );
+                app.path = Some(photo_path.clone());
+                app.dialog = Dialog::PhotoInfo;
+                let mut loader = crate::photo_info::Loader::default();
+                loader.select(Some(photo_path.clone()), &ctx);
+                let displayed_path = r"C:\Users\Demo\Pictures\2025-06-18 - Zvířata - velmi dlouhý název souboru pro zalomení informačního panelu.jpg";
+                loader.result = Some(Ok(crate::photo_info::Info {
+                    basic: vec![
+                        ("Název".into(), displayed_path.to_owned()),
+                        ("Rozměry".into(), "6000 × 4000 px".into()),
+                        ("Datum změny".into(), "18. 06. 2025 14:32:11".into()),
+                        (
+                            "Barevný prostor / profil".into(),
+                            "Adobe RGB (1998), 16bitový kanál, vložený ICC profil".into(),
+                        ),
+                    ],
+                    exif: Ok(vec![crate::photo_info::ExifSection {
+                        ifd: 0,
+                        fields: vec![
+                            (
+                                "Výrobce / model fotoaparátu".into(),
+                                "Demo Camera Systems, Model XZ-700; firmware 2.4.1".into(),
+                            ),
+                            ("Datum pořízení".into(), "2025:06:18 12:31:08".into()),
+                            ("Expoziční čas".into(), "1/250 s".into()),
+                            (
+                                "Ohnisková vzdálenost".into(),
+                                "70 mm (ekvivalent 105 mm)".into(),
+                            ),
+                            (
+                                "GPS – zeměpisná šířka a délka".into(),
+                                "50° 05′ 12.4″ N, 14° 25′ 17.8″ E".into(),
+                            ),
+                        ],
+                    }]),
+                }));
+                app.photo_info = Some(loader);
+                let theme = if dark { "dark" } else { "light" };
+                let filename = format!("photo-info-{width}-{theme}-{font_size:.0}pt.png");
+                render_visual_frame(
+                    &ctx,
+                    &renderer,
+                    width,
+                    height,
+                    &out.join(&filename),
+                    |ctx, ui| {
+                        ui.painter()
+                            .rect_filled(ctx.content_rect(), 0.0, ui.visuals().panel_fill);
+                        app.dialogs(ctx);
+                    },
+                );
+                captures.push(serde_json::json!({
+                    "file": filename,
+                    "width": width,
+                    "height": height,
+                    "font_size": font_size,
+                    "theme": theme,
+                    "fixture": "seeded basic metadata and EXIF; long path and labels wrap; isolated temporary profile",
+                    "capture": "offscreen egui/wgpu; not native GUI or performance evidence"
+                }));
+            }
+        }
+    }
+    std::fs::write(
+        out.join("manifest.json"),
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "renderer": format!("{:?}", renderer.adapter.get_info()),
+            "captures": captures
+        }))
+        .unwrap(),
+    )
+    .unwrap();
 }

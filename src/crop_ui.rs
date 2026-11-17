@@ -4,6 +4,7 @@ pub enum Action {
     None,
     Cancel,
     Save(crate::crop::Bounds),
+    CheckOverwrite(crate::crop::Bounds),
     Overwrite(crate::crop::Bounds),
     Export(crate::crop::Bounds),
     Reset,
@@ -160,6 +161,9 @@ impl State {
     }
     pub(crate) fn dismiss_confirmation(&mut self) -> bool {
         std::mem::take(&mut self.confirm_overwrite)
+    }
+    pub(crate) fn open_confirmation(&mut self) {
+        self.confirm_overwrite = true;
     }
     #[cfg(test)]
     pub(crate) fn test_open_confirmation(&mut self) {
@@ -613,7 +617,7 @@ impl State {
                     action = Action::Save(b);
                 }
                 if ui.button("Přepsat originál…").clicked() {
-                    self.confirm_overwrite = true;
+                    action = Action::CheckOverwrite(b);
                 }
                 if ui.button("Uložit oříznutou kopii…").on_hover_text("Vytvoří druhý obrázek; původní soubor nepřepíše.").clicked() {
                     action = Action::Export(b);
@@ -688,14 +692,14 @@ impl State {
             crate::number_format::integer(u64::from(b.height))
         )
     }
-    pub fn details(&self, ui: &mut egui::Ui, original: [u32; 2], preview: [usize; 2]) {
-        if preview[0] < original[0] as usize || preview[1] < original[1] as usize {
-            ui.label(format!(
+    pub fn preview_details(original: [u32; 2], preview: [usize; 2]) -> Option<String> {
+        (preview[0] < original[0] as usize || preview[1] < original[1] as usize).then(|| {
+            format!(
                 "Náhled {} × {}; ukládá se z originálu",
                 crate::number_format::integer(preview[0] as u64),
                 crate::number_format::integer(preview[1] as u64)
-            ));
-        }
+            )
+        })
     }
     fn adjust(&mut self, h: Handle, d: Vec2, image: Rect, original: [u32; 2]) {
         self.snap_x = None;
