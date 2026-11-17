@@ -429,6 +429,7 @@ enum MoveOrigin {
     Grid { generation: u64, index: u64 },
     Strip { generation: u64, index: u64 },
 }
+#[derive(Clone)]
 struct RenameSession {
     id: u64,
     source: PathBuf,
@@ -4652,6 +4653,11 @@ impl Viewer {
                     let pending = self.rename_pending == Some(rename_id);
                     if pending {
                         self.rename_pending = None;
+                        self.ctx.data_mut(|data| {
+                            data.remove::<Instant>(
+                                egui::Id::unique("rename-panel").with(("started", rename_id)),
+                            )
+                        });
                     }
                     let same_album = operation == self.operation_generation
                         && origin_session == self.collection_session
@@ -4670,6 +4676,16 @@ impl Viewer {
                         && self.displayed_path.as_ref() == Some(&source);
                     if current || (pending && same_album && !self.photo_in_flight) {
                         self.busy = false;
+                    }
+                    let active_rename = pending
+                        && same_album
+                        && self.dialog == Dialog::Rename
+                        && self.rename_session.as_ref().is_some_and(|session| {
+                            session.id == rename_id && session.source == source
+                        });
+                    if active_rename && result.is_ok() {
+                        self.dialog = Dialog::None;
+                        self.rename_session = None;
                     }
                     match result {
                         Ok(destination) if destination == source => {}
@@ -4697,7 +4713,14 @@ impl Viewer {
                                 ));
                             }
                         }
-                        Err(error) if current || same_album => self.status = error,
+                        Err(error) if active_rename => {
+                            self.ctx.data_mut(|data| {
+                                data.insert_temp(
+                                    egui::Id::unique("rename-panel").with(("error", rename_id)),
+                                    error,
+                                )
+                            });
+                        }
                         Err(_) => {}
                     }
                 }
@@ -5517,9 +5540,14 @@ impl Viewer {
         if !self.rename_session_current() || self.rename.trim().is_empty() {
             return;
         }
-        let session = self.rename_session.take().unwrap();
+        let session = self.rename_session.as_ref().unwrap().clone();
         if !self.allowed(&session.source) {
-            self.status = "Fotografie není dostupná".into();
+            self.ctx.data_mut(|data| {
+                data.insert_temp(
+                    egui::Id::unique("rename-panel").with(("error", session.id)),
+                    "Fotografie není dostupná".to_owned(),
+                )
+            });
             return;
         }
         let name = self.rename.clone();
@@ -5542,8 +5570,12 @@ impl Viewer {
         let ctx = self.ctx.clone();
         let policy = self.policy.clone();
         self.rename_pending = Some(session.id);
+        self.ctx.data_mut(|data| {
+            let id = egui::Id::unique("rename-panel");
+            data.remove::<String>(id.with(("error", session.id)));
+            data.insert_temp(id.with(("started", session.id)), Instant::now());
+        });
         self.busy = true;
-        self.dialog = Dialog::None;
         std::thread::spawn(move || {
             let result = crate::files::rename_photo_authorized_expected(
                 &session.source,
@@ -8003,6 +8035,83 @@ mod tests {
         };
         viewer.apply_grid_prepared(stale_proof);
         assert!(!viewer.config.favorites.contains(&target));
+    }
+
+    #[test]
+    fn rename_conflict_stays_inline_and_retry_can_succeed() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        let source = temp.path().join("source.jpg");
+        let existing = temp.path().join("existing.jpg");
+        let target = temp.path().join("renamed.jpg");
+        std::fs::write(&source, b"source").unwrap();
+        std::fs::write(&existing, b"existing").unwrap();
+        set_fixture_photo(&mut viewer, source.clone());
+        Arc::get_mut(viewer.photo.as_mut().unwrap())
+            .unwrap()
+            .source_identity = crate::crop::source_identity(&source).unwrap();
+        viewer.rename_dialog();
+        let id = viewer.rename_session.as_ref().unwrap().id;
+        viewer.rename = "existing.jpg".into();
+        viewer.submit_rename();
+        assert!(viewer.dialog == Dialog::Rename && viewer.rename_pending == Some(id));
+        let event = viewer.events.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(matches!(&event, Event::PhotoRenamed { result: Err(_), .. }));
+        viewer.send.send(event).unwrap();
+        viewer.drain();
+        assert!(viewer.dialog == Dialog::Rename && viewer.rename_session.is_some() && !viewer.busy);
+        assert!(viewer.ctx.data(|d| {
+            d.get_temp::<String>(egui::Id::unique("rename-panel").with(("error", id)))
+                .is_some()
+        }));
+        assert_eq!(std::fs::read(&source).unwrap(), b"source");
+        assert_eq!(std::fs::read(&existing).unwrap(), b"existing");
+        viewer.rename = "renamed.jpg".into();
+        viewer.submit_rename();
+        let event = viewer.events.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(matches!(&event, Event::PhotoRenamed { result: Ok(_), .. }));
+        viewer.send.send(event).unwrap();
+        viewer.drain();
+        assert!(viewer.dialog == Dialog::None && viewer.rename_session.is_none());
+        assert_eq!(std::fs::read(target).unwrap(), b"source");
+    }
+    #[test]
+    fn rename_error_after_escape_does_not_reopen_dialog() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        let source = temp.path().join("source.jpg");
+        std::fs::write(&source, b"source").unwrap();
+        std::fs::write(temp.path().join("existing.jpg"), b"existing").unwrap();
+        set_fixture_photo(&mut viewer, source.clone());
+        Arc::get_mut(viewer.photo.as_mut().unwrap())
+            .unwrap()
+            .source_identity = crate::crop::source_identity(&source).unwrap();
+        viewer.rename_dialog();
+        viewer.rename = "existing.jpg".into();
+        viewer.submit_rename();
+        let event = viewer.events.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(matches!(&event, Event::PhotoRenamed { result: Err(_), .. }));
+        let ctx = viewer.ctx.clone();
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            },
+            |ui| viewer.keyboard(ui.ctx()),
+        );
+        out.textures_delta.clear();
+        assert!(viewer.dialog == Dialog::None && viewer.rename_session.is_none());
+        viewer.send.send(event).unwrap();
+        viewer.drain();
+        assert!(viewer.dialog == Dialog::None && viewer.rename_session.is_none() && !viewer.busy);
+        viewer.rename_dialog();
+        assert!(viewer.dialog == Dialog::Rename && viewer.rename_session.is_some());
+        assert_eq!(viewer.rename, "source.jpg");
+        assert_eq!(std::fs::read(source).unwrap(), b"source");
     }
 
     #[test]

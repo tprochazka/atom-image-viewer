@@ -882,12 +882,14 @@ impl Viewer {
                 close = crate::widgets::dialog_header(ui, id, "Přejmenovat fotografii").clicked();
                 ui.add_space(8.0);
                 ui.label("Název souboru");
-                let input = ui.add(
+                let pending = self.rename_pending.is_some();
+                let input = ui.add_enabled(
+                    !pending,
                     egui::TextEdit::singleline(&mut self.rename)
                         .id(id.with("input"))
                         .desired_width(ui.available_width()),
                 );
-                if !ctx.data(|d| d.get_temp::<bool>(focus_key).unwrap_or(false)) {
+                if !pending && !ctx.data(|d| d.get_temp::<bool>(focus_key).unwrap_or(false)) {
                     input.request_focus();
                     ctx.data_mut(|d| d.insert_temp(focus_key, true));
                 }
@@ -896,7 +898,19 @@ impl Viewer {
                 }
                 let error = ctx.data(|d| d.get_temp::<String>(error_key));
                 privacy_field_error(ui, &input, &error);
-                if (input.has_focus() || input.lost_focus())
+                if pending
+                    && let Some(started) =
+                        ctx.data(|d| d.get_temp::<Instant>(id.with(("started", session_id))))
+                {
+                    let delay = std::time::Duration::from_millis(150);
+                    if let Some(remaining) = delay.checked_sub(started.elapsed()) {
+                        ctx.request_repaint_after(remaining);
+                    } else {
+                        ui.label("Přejmenovávám…");
+                    }
+                }
+                if !pending
+                    && (input.has_focus() || input.lost_focus())
                     && ui.input(|i| i.key_pressed(egui::Key::Enter))
                 {
                     submit = true;
