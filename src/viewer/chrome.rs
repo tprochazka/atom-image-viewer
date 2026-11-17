@@ -995,7 +995,7 @@ impl Viewer {
             .ceil()
     }
     pub(super) fn acknowledge_controls_hint(&mut self) {
-        if !self.config.controls_hint_learned {
+        if !self.config.controls_hint_learned && !self.association_onboarding_visible() {
             self.config.controls_hint_learned = true;
             self.save();
         }

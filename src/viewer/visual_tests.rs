@@ -3046,7 +3046,9 @@ fn render_wrap_feedback_notice_offscreen() {
 #[test]
 #[ignore = "offscreen first-run setup and empty association onboarding; no native window"]
 fn render_install_onboarding_offscreen() {
-    let out = PathBuf::from(".local/install-wizard-visual");
+    let out = std::env::var_os("ATOMIMAGEVIEWER_FIRST_RUN_VISUAL_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(".local/first-run-redesign-visual"));
     std::fs::create_dir_all(&out).unwrap();
     let config = WgpuConfiguration::default();
     let WgpuSetup::CreateNew(setup) = config.wgpu_setup.clone() else {
@@ -3060,14 +3062,27 @@ fn render_install_onboarding_offscreen() {
         RendererOptions::default(),
     ))
     .unwrap();
-    for (width, height, zoom) in [(760, 560, 1.0), (1400, 1000, 2.0)] {
+    for (width, height, dark) in [
+        (1500, 1000, true),
+        (1500, 1000, false),
+        (900, 900, true),
+        (900, 900, false),
+    ] {
+        let zoom = 2.0;
         let ctx = egui::Context::default();
         let settings = Settings {
-            theme_mode: crate::settings::ThemeMode::Dark,
+            font_size: 14.0,
+            theme_mode: if dark {
+                crate::settings::ThemeMode::Dark
+            } else {
+                crate::settings::ThemeMode::Light
+            },
             ..Default::default()
         };
-        crate::theme::ThemeState::default().update(&ctx, &settings, false);
+        crate::theme::ThemeState::default().update(&ctx, &settings, true);
         ctx.set_zoom_factor(zoom);
+        let theme = if dark { "dark" } else { "light" };
+        let viewport = if width < 1000 { "narrow" } else { "normal" };
         let mut app = crate::install_ui::Setup::new(Vec::new());
         app.set_visual_paths(
             crate::installation::InstallPaths {
@@ -3086,11 +3101,94 @@ fn render_install_onboarding_offscreen() {
             &renderer,
             width,
             height,
-            &out.join(format!("wizard-{width}x{height}-zoom{zoom}.png")),
+            &out.join(format!("wizard-{viewport}-{theme}-14pt-zoom2x.png")),
             |_, ui| {
                 let _ = app.ui(ui);
             },
         );
+        if viewport == "narrow" {
+            for _ in 0..8 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(
+                                width as f32 / ctx.zoom_factor(),
+                                height as f32 / ctx.zoom_factor(),
+                            ),
+                        )),
+                        events: vec![
+                            egui::Event::PointerMoved(egui::pos2(
+                                width as f32 / ctx.zoom_factor() * 0.5,
+                                height as f32 / ctx.zoom_factor() * 0.5,
+                            )),
+                            egui::Event::MouseWheel {
+                                unit: egui::MouseWheelUnit::Point,
+                                delta: egui::vec2(0.0, -480.0),
+                                modifiers: egui::Modifiers::NONE,
+                                phase: egui::TouchPhase::Move,
+                                source: egui::MouseWheelSource::Unknown,
+                            },
+                        ],
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let _ = app.ui(ui);
+                    },
+                );
+                output.textures_delta.clear();
+            }
+            render_visual_frame(
+                &ctx,
+                &renderer,
+                width,
+                height,
+                &out.join(format!("wizard-narrow-{theme}-14pt-zoom2x-scrolled.png")),
+                |_, ui| {
+                    let _ = app.ui(ui);
+                },
+            );
+            for _ in 0..6 {
+                for pressed in [true, false] {
+                    let mut output = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(
+                                    width as f32 / ctx.zoom_factor(),
+                                    height as f32 / ctx.zoom_factor(),
+                                ),
+                            )),
+                            events: vec![egui::Event::Key {
+                                key: egui::Key::Tab,
+                                physical_key: Some(egui::Key::Tab),
+                                pressed,
+                                repeat: false,
+                                modifiers: egui::Modifiers::NONE,
+                            }],
+                            ..Default::default()
+                        },
+                        |ui| {
+                            let _ = app.ui(ui);
+                        },
+                    );
+                    output.textures_delta.clear();
+                }
+            }
+            assert!(ctx.memory(|memory| memory.focused()).is_some());
+            render_visual_frame(
+                &ctx,
+                &renderer,
+                width,
+                height,
+                &out.join(format!(
+                    "wizard-narrow-{theme}-14pt-zoom2x-keyboard-focus.png"
+                )),
+                |_, ui| {
+                    let _ = app.ui(ui);
+                },
+            );
+        }
         let ctx = egui::Context::default();
         let temp = tempfile::tempdir().unwrap();
         let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
@@ -3113,7 +3211,7 @@ fn render_install_onboarding_offscreen() {
             &renderer,
             width,
             height,
-            &out.join(format!("association-{width}x{height}-zoom{zoom}.png")),
+            &out.join(format!("first-start-{viewport}-{theme}-14pt-zoom2x.png")),
             |_, ui| {
                 eframe::App::ui(&mut viewer, ui, &mut frame);
             },

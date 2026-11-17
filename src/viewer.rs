@@ -557,6 +557,7 @@ pub fn run() -> eframe::Result {
 }
 struct SetupApp {
     setup: crate::install_ui::Setup,
+    theme: crate::theme::ThemeState,
     viewer: Option<Viewer>,
     args: Vec<std::ffi::OsString>,
     hwnd: isize,
@@ -569,6 +570,7 @@ impl eframe::App for SetupApp {
             viewer.ui(ui, frame);
             return;
         }
+        self.theme.update(ui.ctx(), &Settings::default(), true);
         match self.setup.ui(ui) {
             crate::install_ui::Outcome::Pending => {}
             crate::install_ui::Outcome::Launched => {
@@ -641,9 +643,10 @@ fn run_setup(args: Vec<std::ffi::OsString>, started: Instant) -> eframe::Result 
                 })
                 .unwrap_or(0);
             let mut theme = crate::theme::ThemeState::default();
-            theme.update(&cc.egui_ctx, &Settings::default(), false);
+            theme.update(&cc.egui_ctx, &Settings::default(), true);
             Ok(Box::new(SetupApp {
                 setup: crate::install_ui::Setup::new(args.clone()),
+                theme,
                 viewer: None,
                 args,
                 hwnd,
@@ -5487,6 +5490,13 @@ impl Viewer {
             ctx.request_repaint_after(Duration::from_millis(16));
         }
     }
+    fn association_onboarding_visible(&self) -> bool {
+        self.association_prompt_active
+            && self.photo.is_none()
+            && !self.gallery.expanded
+            && empty_canvas_state(self.content_requested, self.busy, self.photo_in_flight)
+                == EmptyCanvas::Welcome
+    }
     fn keyboard(&mut self, ctx: &egui::Context) {
         use crate::shortcuts::{self, Action};
         shortcuts::publish(ctx, &self.config.shortcuts);
@@ -6407,21 +6417,24 @@ impl eframe::App for Viewer {
                 egui::Area::new(egui::Id::unique("association-onboarding"))
                     .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                     .show(&ctx, |ui| {
-                        egui::Frame::group(ui.style()).show(ui, |ui| {
-                            ui.set_max_width(450.0);
+                        let width = 500.0_f32.min((ctx.content_rect().width() - 32.0).max(1.0));
+                        egui::Frame::new().fill(crate::theme::surface(&ctx)).corner_radius(16).inner_margin(24).show(ui, |ui| {
+                            ui.set_width((width - 48.0).max(1.0));
                             ui.vertical_centered(|ui| {
-                                ui.heading("Otevírat obrázky v ATomImageVieweru");
-                                ui.label("Ve Windows můžete zvolit tuto aplikaci jako výchozí pro obrázky.");
-                                ui.horizontal(|ui| {
-                                    if ui.button("Nastavit ve Windows").clicked() {
+                                crate::install_ui::brand_icon(ui, 48.0);
+                                ui.add_space(12.0);
+                                ui.add(egui::Label::new(egui::RichText::new("Otevírejte obrázky v ATomImageVieweru").size(24.0).strong()).wrap());
+                                ui.add_space(8.0);
+                                ui.add(egui::Label::new(egui::RichText::new("Vyberte aplikaci jako výchozí pro obrázky v nastavení Windows.").size(14.0).color(ui.visuals().weak_text_color())).wrap());
+                                ui.add_space(20.0);
+                                ui.horizontal_wrapped(|ui| {
+                                    if ui.add(egui::Button::new(egui::RichText::new("Nastavit ve Windows").strong().color(crate::theme::on_accent(&ctx))).fill(crate::theme::accent(&ctx)).corner_radius(8).min_size(egui::vec2(178.0, 38.0))).clicked() {
                                         match crate::windows::register().and_then(|()| crate::windows::open_default_apps()) {
                                             Ok(()) => { self.association_prompt_active = false; }
                                             Err(error) => self.status = format!("Nastavení se nezdařilo: {error}"),
                                         }
                                     }
-                                    if ui.button("Přeskočit").clicked() {
-                                        self.association_prompt_active = false;
-                                    }
+                                    if ui.add(egui::Button::new("Přeskočit").corner_radius(8).min_size(egui::vec2(120.0, 38.0))).clicked() { self.association_prompt_active = false; }
                                 });
                             });
                         });
@@ -6550,7 +6563,7 @@ impl eframe::App for Viewer {
         }
         if self.crop_session.is_none() && self.controls_painting() {
             self.toolbar(&ctx, canvas_rect, snackbar)
-        } else if self.crop_session.is_none() {
+        } else if self.crop_session.is_none() && !self.association_onboarding_visible() {
             self.controls_restore_button(&ctx, below_snackbar);
         }
         if !self.config.fullscreen
@@ -7750,6 +7763,24 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn association_onboarding_does_not_consume_controls_hint() {
+        let (_temp, mut viewer, _, _) = quality_fixture();
+        viewer.config.controls_hint_learned = false;
+        viewer.association_prompt_active = true;
+        viewer.photo = None;
+        viewer.content_requested = false;
+        viewer.busy = false;
+        viewer.photo_in_flight = false;
+        viewer.gallery.expanded = false;
+        assert!(viewer.association_onboarding_visible());
+        viewer.acknowledge_controls_hint();
+        assert!(!viewer.config.controls_hint_learned);
+        viewer.association_prompt_active = false;
+        viewer.acknowledge_controls_hint();
+        assert!(viewer.config.controls_hint_learned);
     }
 
     #[test]
