@@ -17,13 +17,20 @@ fn destination_button_width(ui: &egui::Ui, label: &str) -> f32 {
         .x
         + 48.0
 }
+#[derive(Clone, Copy)]
+enum DestinationIcon {
+    Folder,
+    Move,
+    Numbered(Option<usize>),
+}
+
 fn destination_button(
     ui: &mut egui::Ui,
     label: &str,
     enabled: bool,
     primary: bool,
     width: f32,
-    moving: bool,
+    icon: DestinationIcon,
     path_tooltip: bool,
 ) -> egui::Response {
     let color = if primary {
@@ -42,7 +49,24 @@ fn destination_button(
         .add_enabled_ui(enabled, |ui| ui.add_sized([width, height], button))
         .inner;
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
-    let center = egui::pos2(response.rect.left() + 16.0, response.rect.center().y);
+    let number_width = if matches!(icon, DestinationIcon::Numbered(_)) {
+        24.0
+    } else {
+        0.0
+    };
+    if let DestinationIcon::Numbered(Some(number)) = icon {
+        ui.painter().text(
+            egui::pos2(response.rect.left() + 12.0, response.rect.center().y),
+            egui::Align2::CENTER_CENTER,
+            number.to_string(),
+            egui::TextStyle::Button.resolve(ui.style()),
+            color,
+        );
+    }
+    let center = egui::pos2(
+        response.rect.left() + number_width + 16.0,
+        response.rect.center().y,
+    );
     let stroke = egui::Stroke::new(
         1.5,
         if enabled {
@@ -51,7 +75,7 @@ fn destination_button(
             ui.visuals().weak_text_color()
         },
     );
-    if moving {
+    if matches!(icon, DestinationIcon::Move) {
         ui.painter().rect_stroke(
             egui::Rect::from_min_size(center + egui::vec2(-8.0, -4.0), egui::vec2(12.0, 11.0)),
             1.0,
@@ -93,7 +117,7 @@ fn destination_button(
         ));
     }
     let text_rect = egui::Rect::from_min_max(
-        response.rect.min + egui::vec2(32.0, 0.0),
+        response.rect.min + egui::vec2(number_width + 32.0, 0.0),
         response.rect.max - egui::vec2(8.0, 0.0),
     );
     let font = egui::TextStyle::Button.resolve(ui.style());
@@ -562,7 +586,7 @@ impl Viewer {
                                             picker_available,
                                             false,
                                             button_width,
-                                            false,
+                                            DestinationIcon::Folder,
                                             false,
                                         );
                                         if icon_only {
@@ -594,7 +618,7 @@ impl Viewer {
                                         picker_available,
                                         false,
                                         button_width.min(available),
-                                        false,
+                                        DestinationIcon::Folder,
                                         false,
                                     )
                                     .clicked();
@@ -684,21 +708,6 @@ impl Viewer {
                                         for (index, path) in visible_candidates.iter().enumerate() {
                                             ui.horizontal(|ui| {
                                                 let text = display_path(path);
-                                                let number = if index < 9 {
-                                                    (index + 1).to_string()
-                                                } else {
-                                                    String::new()
-                                                };
-                                                ui.add_sized(
-                                                    [24.0, row_height],
-                                                    egui::Label::new(
-                                                        egui::RichText::new(number).font(
-                                                            egui::TextStyle::Button
-                                                                .resolve(ui.style()),
-                                                        ),
-                                                    )
-                                                    .selectable(false),
-                                                );
                                                 let row_width = (ui.available_width()
                                                     - if favorites {
                                                         0.0
@@ -707,7 +716,15 @@ impl Viewer {
                                                     })
                                                 .max(1.0);
                                                 let destination = destination_button(
-                                                    ui, &text, true, false, row_width, false, true,
+                                                    ui,
+                                                    &text,
+                                                    true,
+                                                    false,
+                                                    row_width,
+                                                    DestinationIcon::Numbered(
+                                                        (index < 9).then_some(index + 1),
+                                                    ),
+                                                    true,
                                                 );
                                                 let destination = if index < 9 {
                                                     destination.on_hover_text(format!(
@@ -771,7 +788,7 @@ impl Viewer {
                                 valid && !normalized_target(&self.move_target).is_empty(),
                                 true,
                                 button_width,
-                                true,
+                                DestinationIcon::Move,
                                 false,
                             );
                             #[cfg(test)]

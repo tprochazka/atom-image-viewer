@@ -7874,13 +7874,14 @@ mod tests {
                 )))
             })
             .expect("favorite row");
+        let number_position = egui::pos2(rect.left() + 12.0, rect.center().y);
         for pressed in [true, false] {
             run(
                 &mut viewer,
                 vec![
-                    egui::Event::PointerMoved(rect.center()),
+                    egui::Event::PointerMoved(number_position),
                     egui::Event::PointerButton {
-                        pos: rect.center(),
+                        pos: number_position,
                         button: egui::PointerButton::Primary,
                         pressed,
                         modifiers: egui::Modifiers::NONE,
