@@ -29,6 +29,8 @@
 
 ## Design contract (platí pro nové i upravované rozhraní)
 
+Podrobná zadání a změny rozhodnutí jsou ve `specification.html`, návrhy v `ux-proposal.html` a `analysys.html`. Tento kontrakt je závazný souhrn společných pravidel; nová komponenta je musí použít i bez opakované připomínky uživatele. Novější výslovné zadání uživatele má přednost před historickou maketou.
+
 ### Společný vizuální jazyk
 
 - Používejte existující paletu `theme`, sdílené widgety, ikony a typografii. Výchozí neostylovaný egui formulář není hotový návrh. Nezavádějte pro novou funkci jiné checkboxy, křížky, tlačítka nebo povrchy.
@@ -57,11 +59,13 @@
 - Tlačítko s viditelným textem neopakuje tentýž text v tooltipu: zobrazí pouze zkratku, případně skutečně doplňující vysvětlení. Ikonové tlačítko uvádí název akce i aktuální zkratku. Zkratky čtěte z konfigurace; nikdy je natvrdo nevypisujte v nápovědě.
 - Nativní systémové dialogy používejte tam, kde dávají smysl (např. výběr složky). Standardní window controls mají jednotné chování Windows. Titulek s ikonou a názvem aplikace patří jen do režimu okna, ve fullscreenu se nezobrazuje.
 - Horní lišta vybírá Aktivní složku / Oblíbené / Prezentaci; Galerie je samostatný zamačkávací přepínač. Následují Celá obrazovka, Nastavení a nabídka …. Stejné položky současně neopakujte nad filmovým pásem nebo v nabídce, když už jsou dostupné na liště. Operace s fotografií zůstávají pohromadě v dolním toolbaru; kontextová nabídka karty zachovává jejich pořadí a seskupení.
+- Nabídka Otevřít v má ikony v jednom zarovnaném sloupci, pro chybějící ikonu jednotný fallback, naposledy použité aplikace na začátku a ostatní za oddělovačem. Nabízejte relevantní obsluhy konkrétního formátu; nerozdělujte aplikace na editory/prohlížeče bez spolehlivého podkladu.
 - Běžné ovládání se spouští skryté. Dočasné vyvolání myší rozlišuje horní levou část pro toolbar, pravou pro informace a spodní oblast pro toolbar/pás. Trvalé zobrazení a automatické vyvolávání nejsou stejný stav. Nápověda prvního použití čte skutečnou zkratku z konfigurace a po pochopení se již nenabízí.
 
 ### Galerie, filmový pás a fotografie
 
 - Galerie má stejná odsazení ve Složce, Oblíbených a Prezentaci. Hlavička je mimo scrollující grid, počet souborů je vpravo zarovnaný s kartami. Počet nemění polohu checkboxů. Čísla a data formátujte dle locale, včetně oddělení tisíců.
+- Velikost náhledů měňte po celých počtech sloupců, aby vlevo i vpravo zůstalo stejné odsazení. Zobrazení názvů a poslední velikost náhledů se pamatují; hledání okamžitě filtruje a zvýrazní shody v názvech. Neztrácejte klávesnicový focus při přepnutí galerie/detailu.
 - Hlavička a toolbar se přizpůsobují skutečné šířce obsahu: nejdříve schovat checkboxy do nabídky, podle potřeby sbalit hledání na lupu; v toolbaru nejdříve schovat popisky a ponechat ikony. Nabídka … zůstává dostupná. Další řádek nepřidávejte bez zadání. Cestu zkraťte až po využití prostoru a sbalení méně důležitého ovládání.
 - Karty mají jemně zaoblené rohy. Zachovejte odlišení klávesnicového focusu, hoveru a právě otevřené fotografie. Tooltip reaguje také na myš, je vystředěný pod kartou, nad ní pouze při nedostatku místa; stejné okraje, maximálně tři řádky a znak ….
 - Oblíbenost na kartě indikuje žlutá hvězda, u ostatních se nabídne až při hoveru. Má kontrastní obrys a průhlednou/světlou výplň bez dodatečného kruhového pozadí. Přepnutí stavu je vidět ihned pod myší, barva i objevení/zánik mají krátkou animaci. Aktivní oblíbenost v toolbaru je také žlutá.
@@ -73,10 +77,13 @@
 - U obrázků zachovejte poměr stran. Ořez náhledů nedeformuje: portrét drží horní část, krajina střed. Zobrazení mezi panely rezervuje místo jen pro trvale zapnuté UI; dočasné panely pod myší nesmějí způsobovat poskakování fotografie. Ruční zoom a posun mohou využít celou plochu.
 - Informační bublina fotografie uvádí celou cestu pouze jednou; další řádek je datum pořízení (jinak změny) · rozlišení · pozice / celkem, zarovnaný vpravo. Opakované názvy a technické EXIF identifikátory do lidských popisků nepatří.
 - Prezentace má jeden seznam zdrojů se zapnutím, celou zkrácenou cestou, pozicí, progress barem, váhou a řazením. Karty mají jednotné rozměry a padding, aktivní zdroj zřetelný boční pruh; nedostupný zdroj tlumený stav. Vedlejší akce patří pod …, spuštění má zřetelné tlačítko s play ikonou. Ručně/Automaticky je jeden přepínač; ruční režim deaktivuje interval. Dlouhý scan/míchání má lokální progress, ne černé nečinné rozhraní.
+- Pozice zobrazujte lidsky od 1 (např. 1 / 100), ne od 0; rozlišujte pozici a zbývající položky. Technický popis plánovače nebo indexu nepřidávejte do běžného UI, pokud uživateli nepomáhá rozhodnout. Filmový pás i grid prezentace musí ukazovat skutečné pořadí přehrávání, nikoli jiné řazení zdrojové složky.
+- Přesun fotografie nabízí psanou cestu, systémový výběr složky, Nedávné (výchozí tab) a Oblíbené složky. Taby mají podtržení, rychlé číslo je uvnitř cílového tlačítka před ikonou složky, odstranění nedávného cíle je samostatná ikona koše. Výška se mezi taby nemění; dlouhý seznam scrolluje. Po přesunu uživatel zůstává v původním albu. Kolize ukáže obě fotografie s rozlišením a datem a synchronním zoomem; nesmí potichu přepsat cíl.
 
 ### Animace, načítání a vizuální přejímka
 
 - Animace mají rychlý rozjezd a tlumený dojezd, bez skoků, blikání, vracení staré fotky nebo nesynchronních vrstev. Fade-in i fade-out používejte symetricky. Volba animací rozhraní je nezávislá na přechodech fotografií.
+- Tlačítka při běžném přechodu mezi fotkami zbytečně neblikají mezi enabled/disabled. Skutečně nepodporovanou akci (např. ořez animovaného GIF) zřetelně deaktivujte; neprezentujte nefunkční aktivní tlačítko.
 - Fotografie má při startu prioritu před UI, skeny a dekoracemi. Zástupné obrázky ani text Načítání nesmějí jen problikávat; indikátor použijte se zpožděním pro skutečně delší práci. Prázdná uvítací obrazovka se neukazuje při probíhajícím načítání fotografie.
 - Snackbar je samostatná čitelná vrstva, nezastavuje ovládání a neskrývá se spolu s UI; text a tlačítka jsou vertikálně centrované. Použijte jednotnou animaci a již existující komponentu zpětné vazby.
 - Mazání/přesun vizuálně odhodí fotografii a odebere i její náhled; návazný výběr respektuje poslední směr procházení. Oblíbenost a play/pause používají jednotnou zřetelnou animovanou odezvu uprostřed. Ikony mají kontrast k fotografii, přednostně bílé a černé až na velmi světlém místě. Hranice/opakování seznamu musí být poznat i bez UI.

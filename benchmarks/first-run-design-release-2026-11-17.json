@@ -1,0 +1,204 @@
+{
+  "status": "deployed",
+  "completed_at": "2026-11-17T21:55:58.375170+01:00",
+  "source_commit": "1503983547c5ed1fee23ec381a5359cde3833463",
+  "exe": {
+    "sha256": "c90ef17fa61d55bf3a27524e5b868574027ef1fb612eccfdb650367bafe773f4",
+    "bytes": 18904064,
+    "built_package_installed_match": true,
+    "path": "%LOCALAPPDATA%/Programs/ATomSoft/ImageViewer/ATomImageViewer.exe"
+  },
+  "pipeline": {
+    "status": "passed",
+    "rust_passed": 596,
+    "rust_ignored": 39,
+    "python_tests_passed": 38,
+    "powershell_offline_checks": "passed",
+    "rustfmt": "passed",
+    "strict_clippy": "passed",
+    "executions": [
+      {
+        "rust_passed": 596,
+        "rust_ignored": 39
+      },
+      {
+        "rust_passed": 596,
+        "rust_ignored": 39
+      }
+    ],
+    "counts_are_per_execution_not_sum": true
+  },
+  "offscreen": {
+    "first_run_screenshots": 12,
+    "crop_confirmation_screenshots": 4,
+    "dark_light_normal_narrow_and_scroll_focus": "passed",
+    "installation_or_UAC_performed": false
+  },
+  "browser": {
+    "results": [
+      {
+        "name": "Five thumbnails render with all actual assets loaded",
+        "pass": true,
+        "details": {
+          "cards": 5,
+          "images": [
+            {
+              "src": "install.png?v=first-run-final-20261117",
+              "loaded": true,
+              "naturalWidth": 1500
+            },
+            {
+              "src": "first-start.png?v=first-run-final-20261117",
+              "loaded": true,
+              "naturalWidth": 1500
+            },
+            {
+              "src": "compare.png",
+              "loaded": true,
+              "naturalWidth": 1600
+            },
+            {
+              "src": "rename.png",
+              "loaded": true,
+              "naturalWidth": 1600
+            },
+            {
+              "src": "crop-overwrite.png",
+              "loaded": true,
+              "naturalWidth": 1280
+            }
+          ],
+          "scrollWidth": 731,
+          "innerWidth": 746
+        }
+      },
+      {
+        "name": "Fifth thumbnail opens matching crop-overwrite dialog",
+        "pass": true,
+        "details": {
+          "open": true,
+          "src": "crop-overwrite.png",
+          "alt": "PotvrzenĂ­ pĹ™epsĂˇnĂ­ po oĹ™ezu",
+          "caption": "PotvrzenĂ­ pĹ™epsĂˇnĂ­ po oĹ™ezu"
+        }
+      },
+      {
+        "name": "Dialog buttons wrap between fifth and first images",
+        "pass": true,
+        "details": {
+          "next": "install.png",
+          "prev": "crop-overwrite.png"
+        }
+      },
+      {
+        "name": "Keyboard arrows wrap between fifth and first images",
+        "pass": true,
+        "details": {
+          "right": "install.png",
+          "left": "crop-overwrite.png"
+        }
+      },
+      {
+        "name": "Escape closes dialog",
+        "pass": true
+      },
+      {
+        "name": "390 px mobile layout has no horizontal overflow",
+        "pass": true,
+        "details": {
+          "width": 390,
+          "scrollWidth": 390,
+          "bodyScrollWidth": 390,
+          "cardRects": [
+            {
+              "left": 20,
+              "right": 370,
+              "width": 350
+            },
+            {
+              "left": 20,
+              "right": 370,
+              "width": 350
+            },
+            {
+              "left": 20,
+              "right": 370,
+              "width": 350
+            },
+            {
+              "left": 20,
+              "right": 370,
+              "width": 350
+            },
+            {
+              "left": 20,
+              "right": 370,
+              "width": 350
+            }
+          ]
+        }
+      },
+      {
+        "name": "Mobile fifth-image dialog remains within viewport",
+        "pass": true,
+        "details": {
+          "open": true,
+          "src": "crop-overwrite.png",
+          "width": 390,
+          "scrollWidth": 390,
+          "innerWidth": 390
+        }
+      },
+      {
+        "name": "No JavaScript runtime or console errors",
+        "pass": true,
+        "details": []
+      }
+    ],
+    "passed": 8,
+    "total": 8,
+    "assets": "All five current production PNGs copied into the isolated serving directory.",
+    "javascriptErrors": [],
+    "screenshot": ".local/preview-page-check/mobile-390.png"
+  },
+  "publication": {
+    "time": "2026-11-17T21:47:33.228817+01:00",
+    "files": [
+      {
+        "file": "compare.png",
+        "sha256": "da9927df442e2ef94caef5e34355d00454e6da6af49f1f4ec775be52d08d05e8",
+        "bytes": 2303178
+      },
+      {
+        "file": "crop-overwrite.png",
+        "sha256": "153ce8c4f578ffa73b422d99de5c511ba8fc8a546c9a324ebf9a21ca214e9a67",
+        "bytes": 166767
+      },
+      {
+        "file": "first-start.png",
+        "sha256": "10f4dedad20a4ab8a7ca2cb35fbae7fe773be01da0607628b46d55969be6f392",
+        "bytes": 118702
+      },
+      {
+        "file": "install.png",
+        "sha256": "ba6f6e6b3b43975b7cdbdf963a8b04235cb609f69e1fff58cf819e392769d31b",
+        "bytes": 236887
+      },
+      {
+        "file": "rename.png",
+        "sha256": "c546e96d1e9002728c83cdf74ed69e884c9a219cc7d66a168a27b3dd9ad731d6",
+        "bytes": 2720183
+      },
+      {
+        "file": "index.html",
+        "sha256": "7f8963c86f4b0d1dd23e693d4b6fb1ea9e78e33707cc3cf9f5d5e744823e8402",
+        "bytes": 4144
+      }
+    ]
+  },
+  "performance": "unmeasured",
+  "native_keyboard_and_windows_installation_acceptance": "not performed",
+  "viewer_started": false,
+  "worktree": "merged and removed; branch and archive retained",
+  "design_contract": "AGENTS.md; shared widgets::dialog_frame/dialog_footer"
+}
