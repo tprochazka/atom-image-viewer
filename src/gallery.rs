@@ -6535,7 +6535,39 @@ mod tests {
         let mut req = request(Source::Prepared(specs.clone(), true), None, 0, 4);
         req.origin = 128;
         let mut opened = OpenGallery::open(&req, &policy, &|| false).unwrap();
-        let before = opened.page(&req, &policy).unwrap();
+        // A single worker request is deliberately bounded by the planner's
+        // foreground budget. Under load it may return a partial page; complete
+        // it through the same follow-up requests the virtual gallery uses.
+        // This verifies ordering/cursor persistence, not a wall-clock deadline.
+        let completed_page = |opened: &mut OpenGallery, req: &Request| {
+            let mut page = opened.page(req, &policy).unwrap();
+            for _ in 0..512 {
+                if page.items.len() == 512 {
+                    break;
+                }
+                let next = opened.page(req, &policy).unwrap();
+                assert!(next.items.len() >= page.items.len());
+                for old in &page.items {
+                    let retained = next
+                        .items
+                        .iter()
+                        .find(|item| item.index == old.index)
+                        .expect("partial page must retain known items");
+                    assert_eq!(
+                        (&retained.path, retained.source_position),
+                        (&old.path, old.source_position)
+                    );
+                }
+                page = next;
+            }
+            assert_eq!(
+                page.items.len(),
+                512,
+                "bounded follow-up requests must complete the page"
+            );
+            page
+        };
+        let before = completed_page(&mut opened, &req);
         assert_eq!(before.current, Some(128));
         assert_eq!(before.items.len(), 512);
         let identities: Vec<_> = before
@@ -6544,11 +6576,11 @@ mod tests {
             .map(|i| (i.index, i.path.clone(), i.source_position))
             .collect();
         req.start = 512;
-        let future = opened.page(&req, &policy).unwrap();
+        let future = completed_page(&mut opened, &req);
         assert_eq!(future.items.len(), 512);
         assert_eq!(future.items.first().unwrap().index, 512);
         req.start = 0;
-        let again = opened.page(&req, &policy).unwrap();
+        let again = completed_page(&mut opened, &req);
         assert_eq!(
             again
                 .items

@@ -5438,7 +5438,7 @@ impl Viewer {
         }
         // Backspace opens the grid from photo detail only. Explicit user bindings
         // own the key, including an explicit ParentFolder assignment.
-        if self.dialog == Dialog::None
+        if matches!(self.dialog, Dialog::None | Dialog::PhotoInfo)
             && !self.gallery.expanded
             && self.path.is_some()
             && !shortcuts::explicitly_claims(&self.config.shortcuts, "Backspace")
@@ -8978,6 +8978,20 @@ mod tests {
         );
         key(&mut app, egui::Key::G);
         assert!(!app.gallery.expanded, "G remains a toggle");
+        app.dialog = Dialog::PhotoInfo;
+        key(&mut app, egui::Key::Backspace);
+        assert!(
+            app.gallery.expanded,
+            "Backspace opens the grid while Info remains open"
+        );
+        assert!(app.dialog == Dialog::PhotoInfo);
+        key(&mut app, egui::Key::Backspace);
+        assert!(
+            app.gallery.expanded,
+            "Backspace remains one-way with Info open"
+        );
+        key(&mut app, egui::Key::G);
+        assert!(!app.gallery.expanded && app.dialog == Dialog::PhotoInfo);
         app.config.shortcuts.insert(
             Action::Overlay,
             vec![Binding {

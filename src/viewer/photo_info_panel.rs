@@ -20,8 +20,10 @@ impl Viewer {
         }
         match &loader.result {
             None => {
-                ui.spinner();
-                ui.label("Načítám informace o fotografii…");
+                if loader.loading_visible() {
+                    ui.spinner();
+                    ui.label("Načítám informace o fotografii…");
+                }
             }
             Some(Err(error)) => {
                 ui.label(format!("Informace nelze načíst: {error}"));
@@ -134,6 +136,37 @@ mod tests {
     }
 
     #[test]
+    fn backspace_in_text_field_does_not_open_grid_with_info() {
+        let (temp, mut viewer) = fixture();
+        viewer.dialog = Dialog::PhotoInfo;
+        viewer.path = Some(temp.path().join("photo.jpg"));
+        let ctx = viewer.ctx.clone();
+        let id = egui::Id::unique("info-backspace-text-fixture");
+        let mut text = String::from("ab");
+        ctx.memory_mut(|memory| memory.request_focus(id));
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Backspace,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            },
+            |ui| {
+                ui.add(egui::TextEdit::singleline(&mut text).id(id));
+                viewer.keyboard(ui.ctx());
+            },
+        );
+        output.textures_delta.clear();
+        assert!(!viewer.gallery.expanded);
+        assert!(viewer.dialog == Dialog::PhotoInfo);
+        assert_eq!(text, "a");
+    }
+
+    #[test]
     fn lock_clears_info_immediately() {
         let (_temp, mut viewer) = fixture();
         let path = PathBuf::from(r"C:\private\photo.jpg");
@@ -238,7 +271,7 @@ mod tracking_tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(metadata_name(&app), Some("a.jpg"));
-        frame(&mut app, Some(egui::Key::G));
+        frame(&mut app, Some(egui::Key::Backspace));
         while (!app.gallery.has_item_focus() || !app.gallery.test_grid_page_ready())
             && Instant::now() < deadline
         {

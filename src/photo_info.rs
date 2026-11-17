@@ -38,6 +38,7 @@ pub struct Loader {
     path: Option<PathBuf>,
     policy_identity: Option<PolicyIdentity>,
     pub result: Option<Result<Info, String>>,
+    loading_started: Option<std::time::Instant>,
 }
 impl Default for Loader {
     fn default() -> Self {
@@ -56,6 +57,7 @@ impl Loader {
             path: None,
             policy_identity: None,
             result: None,
+            loading_started: None,
         }
     }
     fn lane(&mut self, index: usize, ctx: &egui::Context) -> &std::sync::Arc<Lane> {
@@ -113,6 +115,15 @@ impl Loader {
             self.result = Some(result);
         }
     }
+    fn loading_visible_at(&self, now: std::time::Instant) -> bool {
+        self.result.is_none()
+            && self.loading_started.is_some_and(|started| {
+                now.saturating_duration_since(started) >= std::time::Duration::from_millis(200)
+            })
+    }
+    pub fn loading_visible(&self) -> bool {
+        self.loading_visible_at(std::time::Instant::now())
+    }
     pub fn has_path(&self) -> bool {
         self.path.is_some()
     }
@@ -146,6 +157,10 @@ impl Loader {
             self.path = path.clone();
             self.policy_identity = identity;
             self.result = None;
+            self.loading_started = path.as_ref().map(|_| std::time::Instant::now());
+            if path.is_some() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(200));
+            }
             for lane in self.lanes.iter().flatten() {
                 lane.state.lock().unwrap().pending = None;
             }
@@ -284,6 +299,23 @@ mod tests {
                 .iter()
                 .any(|(name, _)| name.contains("Orientation"))
         );
+    }
+    #[test]
+    fn loading_indicator_waits_for_current_request_and_stops_after_result() {
+        let ctx = egui::Context::default();
+        let mut loader = Loader::with_reader(std::sync::Arc::new(|_| Err("done".into())));
+        loader.select(Some(PathBuf::from("first")), &ctx);
+        let start = loader.loading_started.unwrap();
+        assert!(!loader.loading_visible_at(start + std::time::Duration::from_millis(199)));
+        assert!(loader.loading_visible_at(start + std::time::Duration::from_millis(200)));
+        let generation = loader.generation;
+        loader.accept((generation, PathBuf::from("first"), Err("done".into())));
+        assert!(!loader.loading_visible_at(start + std::time::Duration::from_secs(1)));
+        loader.select(Some(PathBuf::from("second")), &ctx);
+        let next = loader.loading_started.unwrap();
+        assert!(!loader.loading_visible_at(next));
+        loader.select(None, &ctx);
+        assert!(!loader.loading_visible_at(next + std::time::Duration::from_secs(1)));
     }
     #[test]
     fn selection_change_clears_result_immediately() {
