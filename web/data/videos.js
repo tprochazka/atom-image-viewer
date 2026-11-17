@@ -17,9 +17,9 @@ window.ATOM_VIDEOS = [
       "cs": "Ilustrační kliknutí na ikonu a zobrazení aplikace; nejde o měření rychlosti spuštění.",
       "en": "Illustrative icon click and app reveal; this is not a startup performance measurement."
     },
-    "sha256": "2e85500a6ecd35587431a42da509a2a40a21dd2e90bbc8f2649a815df0bc00ad",
+    "sha256": "e6d824e8f1085776a0f6880877f5e52e22d5f5de9b1a2375790ce1d9d191aec4",
     "posterSha256": "805d084411f0281ad67de884135918343dbe238f43a80487b53314d842298e83",
-    "bytes": 1156730,
+    "bytes": 1156988,
     "captureMethod": "illustrative icon and simulated click, followed by scripted offscreen production egui/wgpu",
     "actions": [
       "illustrative icon and simulated click",
@@ -65,8 +65,8 @@ window.ATOM_VIDEOS = [
     ],
     "photoCreditsUrl": "data/photo-credits.html",
     "provenance": {
-      "gitHeadAtCapture": "e4a2a2525563d2df4e5a1c7ddc34c4e566edd336",
-      "rustSourceSha256AtCapture": "a7c0ae7224dadee34c0a8f690b7047c63ac1d816f54065096edb28541f299b73",
+      "gitHeadAtCapture": "a75101f093e0cf89603fbfe5e0fd862815f03415",
+      "rustSourceSha256AtCapture": "0c8f0e7f5d70c2b271f149bdc9af0f592870e4ca5a23e3a204990bde6b2ce38b",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -1764,7 +1764,7 @@ window.ATOM_VIDEOS = [
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-16T15:58:19.070433+00:00",
+      "capturedAtUtc": "2026-11-17T16:31:59.192883+00:00",
       "rawManifestSha256": "c30f59f1d7c2ccde0b2d96cc0cde1f8baa8204962d50bfac3f54176f4ff54abb",
       "captureSourceVerified": true,
       "renderer": {
@@ -1793,9 +1793,9 @@ window.ATOM_VIDEOS = [
       "cs": "Prolnutí, prolnutí s přiblížením a posun mezi fotografií na šířku a portrétem.",
       "en": "Crossfade, fade with zoom and slide between landscape and portrait photos."
     },
-    "sha256": "eddc52567957ed04f1a5bb28b58adfc76be56011be08ccd799c1af3c745704d3",
-    "posterSha256": "9e6b6d6a02ec14117c9017255db4dfb404c9f4e78b6184e59f11c569719f1af0",
-    "bytes": 2635103,
+    "sha256": "a86f0f22d108b5e5d1053c83f8ef51c5237ed0f1eaaf86b09417ab690be8df89",
+    "posterSha256": "f1461c1b93c84789ea50ed76230d1a32faaa8fcabe28577f72a36e200bad30fb",
+    "bytes": 2644574,
     "captureMethod": "scripted offscreen production egui/wgpu",
     "actions": [
       "crossfade",
@@ -1842,8 +1842,8 @@ window.ATOM_VIDEOS = [
     ],
     "photoCreditsUrl": "data/photo-credits.html",
     "provenance": {
-      "gitHeadAtCapture": "e4a2a2525563d2df4e5a1c7ddc34c4e566edd336",
-      "rustSourceSha256AtCapture": "a7c0ae7224dadee34c0a8f690b7047c63ac1d816f54065096edb28541f299b73",
+      "gitHeadAtCapture": "a75101f093e0cf89603fbfe5e0fd862815f03415",
+      "rustSourceSha256AtCapture": "0c8f0e7f5d70c2b271f149bdc9af0f592870e4ca5a23e3a204990bde6b2ce38b",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -3541,7 +3541,7 @@ window.ATOM_VIDEOS = [
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-16T15:58:19.070433+00:00",
+      "capturedAtUtc": "2026-11-17T16:31:59.192883+00:00",
       "rawManifestSha256": "c30f59f1d7c2ccde0b2d96cc0cde1f8baa8204962d50bfac3f54176f4ff54abb",
       "captureSourceVerified": true,
       "renderer": {
@@ -3570,9 +3570,9 @@ window.ATOM_VIDEOS = [
       "cs": "Vybraná fotografie se zvětší z karty galerie do detailu s filmovým pásem.",
       "en": "The selected gallery card expands into the photo view with its filmstrip."
     },
-    "sha256": "4802a75fa20b962b7504d7b26922b74a4989d18bc8bc5187cfdefd31f3c676ff",
-    "posterSha256": "2732ea72f5490be3024d5e8cc9ce4e0c645478bbf311cbb6f9017cf97d9dd7dc",
-    "bytes": 1775799,
+    "sha256": "6870dad08137bfa8f9d4f2aead37588df41e3f86f6afeb537f6797fac2932d8d",
+    "posterSha256": "6711a8e79c023c7cbed01436b85a72b807aff77ac6b6c78a70b9fa6b16d79af4",
+    "bytes": 1730881,
     "captureMethod": "scripted offscreen production egui/wgpu",
     "actions": [
       "gallery selection",
@@ -3619,8 +3619,8 @@ window.ATOM_VIDEOS = [
     ],
     "photoCreditsUrl": "data/photo-credits.html",
     "provenance": {
-      "gitHeadAtCapture": "e4a2a2525563d2df4e5a1c7ddc34c4e566edd336",
-      "rustSourceSha256AtCapture": "a7c0ae7224dadee34c0a8f690b7047c63ac1d816f54065096edb28541f299b73",
+      "gitHeadAtCapture": "a75101f093e0cf89603fbfe5e0fd862815f03415",
+      "rustSourceSha256AtCapture": "0c8f0e7f5d70c2b271f149bdc9af0f592870e4ca5a23e3a204990bde6b2ce38b",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -5318,7 +5318,7 @@ window.ATOM_VIDEOS = [
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-16T15:58:19.070433+00:00",
+      "capturedAtUtc": "2026-11-17T16:31:59.192883+00:00",
       "rawManifestSha256": "c30f59f1d7c2ccde0b2d96cc0cde1f8baa8204962d50bfac3f54176f4ff54abb",
       "captureSourceVerified": true,
       "renderer": {
@@ -5347,9 +5347,9 @@ window.ATOM_VIDEOS = [
       "cs": "Vizuální odezva při přidání do oblíbených, spuštění a pozastavení přehrávání.",
       "en": "Visual feedback for adding a favourite, starting and pausing playback."
     },
-    "sha256": "d0fae7ebfa9647d5159a7993ea4d6f03861ac69de4a9a78eb423929be119e68d",
-    "posterSha256": "102e75f1ee000b2011438422d48ac6ad3ac32eddb8bfb07032b97ec554afe196",
-    "bytes": 646425,
+    "sha256": "ed52a3639cf5c051dcc2ff2f988970eb7bda770c3caf6bd7652299fa558c28c7",
+    "posterSha256": "71fcf837566eb93543ea7b4d6107bd8a174ed9ed89a101f979d59dacb160085d",
+    "bytes": 644456,
     "captureMethod": "scripted offscreen production egui/wgpu",
     "actions": [
       "favorite",
@@ -5396,8 +5396,8 @@ window.ATOM_VIDEOS = [
     ],
     "photoCreditsUrl": "data/photo-credits.html",
     "provenance": {
-      "gitHeadAtCapture": "e4a2a2525563d2df4e5a1c7ddc34c4e566edd336",
-      "rustSourceSha256AtCapture": "a7c0ae7224dadee34c0a8f690b7047c63ac1d816f54065096edb28541f299b73",
+      "gitHeadAtCapture": "a75101f093e0cf89603fbfe5e0fd862815f03415",
+      "rustSourceSha256AtCapture": "0c8f0e7f5d70c2b271f149bdc9af0f592870e4ca5a23e3a204990bde6b2ce38b",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -7095,7 +7095,7 @@ window.ATOM_VIDEOS = [
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-16T15:58:19.070433+00:00",
+      "capturedAtUtc": "2026-11-17T16:31:59.192883+00:00",
       "rawManifestSha256": "c30f59f1d7c2ccde0b2d96cc0cde1f8baa8204962d50bfac3f54176f4ff54abb",
       "captureSourceVerified": true,
       "renderer": {
@@ -7124,9 +7124,9 @@ window.ATOM_VIDEOS = [
       "cs": "Animované otevření panelu složek v galerii.",
       "en": "Animated opening of the folder sidebar in the gallery."
     },
-    "sha256": "47b46da268f9de6cc14dd8c4c35f1c5d08ae3069d6d75df6cde00ccfb2f8673d",
-    "posterSha256": "377ae6dbaa3f8984767bb83f80119b2878f463119f3a98bd2dd72417ebe595d3",
-    "bytes": 1081315,
+    "sha256": "521cb4f47293adb8a7d5e07fb51b36f9dca2347ee4122992fc6b41ff95533563",
+    "posterSha256": "1d1d6f03c8655e1ea29ed70ff688b86887050af1583b72be3a3776d5bf0bf85e",
+    "bytes": 1125277,
     "captureMethod": "scripted offscreen production egui/wgpu",
     "actions": [
       "open folder sidebar"
@@ -7171,8 +7171,8 @@ window.ATOM_VIDEOS = [
     ],
     "photoCreditsUrl": "data/photo-credits.html",
     "provenance": {
-      "gitHeadAtCapture": "e4a2a2525563d2df4e5a1c7ddc34c4e566edd336",
-      "rustSourceSha256AtCapture": "a7c0ae7224dadee34c0a8f690b7047c63ac1d816f54065096edb28541f299b73",
+      "gitHeadAtCapture": "a75101f093e0cf89603fbfe5e0fd862815f03415",
+      "rustSourceSha256AtCapture": "0c8f0e7f5d70c2b271f149bdc9af0f592870e4ca5a23e3a204990bde6b2ce38b",
       "photoIdentitiesAtCapture": [
         {
           "demoPath": "Lide/1880-tintype-portrait.jpg",
@@ -8870,7 +8870,7 @@ window.ATOM_VIDEOS = [
           "sha256": "4ce2c9ad1abbad6e33e917bc555bd91f7d7f4b7767acbfc6e36cb53dcdcce73b"
         }
       ],
-      "capturedAtUtc": "2026-11-16T15:58:19.070433+00:00",
+      "capturedAtUtc": "2026-11-17T16:31:59.192883+00:00",
       "rawManifestSha256": "c30f59f1d7c2ccde0b2d96cc0cde1f8baa8204962d50bfac3f54176f4ff54abb",
       "captureSourceVerified": true,
       "renderer": {
