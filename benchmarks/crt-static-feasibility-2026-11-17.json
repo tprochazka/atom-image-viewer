@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-17T15:05:23.769571+00:00",
+  "status": "verified_experiment",
+  "source_commit": "bf63650ba1a0813d1afcd73521898945d99121de",
+  "scope": "Feasibility check only; no production build settings, installer UI, app code, installed files or distribution files changed.",
+  "command": "cargo build --release --locked --target x86_64-pc-windows-msvc --bin ATomImageViewer -j 1",
+  "process_environment": {
+    "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS": "-C target-feature=+crt-static",
+    "CARGO_TARGET_DIR": ".local/crt-static-target-20261117"
+  },
+  "compiler": "rustc 1.99.1 (58cf8f9c3 2026-10-13), x86_64-pc-windows-msvc",
+  "build_status": "pass",
+  "baseline": {
+    "exe_bytes": 18492416,
+    "exe_sha256": "dac9223147e0d0d5b1014b361dc4fcf76dd1b8bd4703a5781001925618183dd3",
+    "sidecar_vcruntime_bytes": 124544,
+    "target_dist_installed_unchanged": true
+  },
+  "static": {
+    "exe_bytes": 18730496,
+    "exe_sha256": "d47da51e70e8152e9d6983a374e113d9a4f625a8b1c8da02f525c2272ce9ca10",
+    "exe_growth_bytes": 238080,
+    "application_sidecar_crt_required_by_pe": false,
+    "pe_dependencies": [
+      "advapi32.dll",
+      "api-ms-win-core-synch-l1-2-0.dll",
+      "api-ms-win-core-winrt-l1-1-0.dll",
+      "bcryptprimitives.dll",
+      "combase.dll",
+      "comctl32.dll",
+      "dwmapi.dll",
+      "dxgi.dll",
+      "gdi32.dll",
+      "imm32.dll",
+      "kernel32.dll",
+      "ntdll.dll",
+      "ole32.dll",
+      "oleaut32.dll",
+      "opengl32.dll",
+      "setupapi.dll",
+      "shell32.dll",
+      "uiautomationcore.dll",
+      "user32.dll",
+      "uxtheme.dll"
+    ]
+  },
+  "verification": {
+    "tool": "Microsoft dumpbin 14.44.35230.0 /DEPENDENTS and /IMPORTS",
+    "no_vcruntime140_or140_1": true,
+    "no_msvcp140": true,
+    "no_api_ms_win_crt": true,
+    "logs": [
+      ".local/crt-static-build.log",
+      ".local/crt-static-dependents-static.log",
+      ".local/crt-static-imports-static.log",
+      ".local/crt-static-baseline-20261117.txt"
+    ]
+  },
+  "limitations": [
+    "No GUI launch or functional runtime test of the static variant.",
+    "No clean Windows VM test.",
+    "No startup/performance benchmark; executable size and import graph are not latency measurements."
+  ],
+  "next_scope": "Actual distribution/self-install UX awaits user design; production build/package scripts still require/copy the DLL until explicitly changed.",
+  "sources": [
+    "https://doc.rust-lang.org/reference/linkage.html#static-and-dynamic-c-runtimes",
+    "https://learn.microsoft.com/en-us/cpp/build/reference/md-mt-ld-use-run-time-library?view=msvc-170"
+  ]
+}
