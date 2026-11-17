@@ -14,7 +14,8 @@ fn eased(value: f32) -> f32 {
 }
 
 fn morph_rect(from: egui::Rect, to: egui::Rect, progress: f32) -> egui::Rect {
-    let t = eased(progress);
+    let t = progress.clamp(0.0, 1.0);
+    let t = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
     egui::Rect::from_min_max(from.min.lerp(to.min, t), from.max.lerp(to.max, t))
 }
 
@@ -457,6 +458,14 @@ mod tests {
             let end = egui::Rect::from_center_size(egui::pos2(640.0, 450.0), target);
             assert_eq!(morph_rect(origin, end, 0.0), origin);
             assert_eq!(morph_rect(origin, end, 1.0), end);
+            let near = morph_rect(origin, end, 0.9);
+            assert!(
+                (near.width() - end.width()).abs() < (origin.width() - end.width()).abs() * 0.01
+            );
+            let closer = morph_rect(origin, end, 0.99);
+            assert!(
+                (closer.width() - end.width()).abs() < (near.width() - end.width()).abs() * 0.01
+            );
             let middle = morph_rect(origin, end, 0.5);
             assert!(middle.width() > origin.width() && middle.width() < end.width());
             assert!(middle.height() > origin.height() && middle.height() < end.height());

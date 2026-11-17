@@ -1789,7 +1789,10 @@ fn render_move_panel_with_filmstrip_offscreen() {
         };
         if populated {
             settings.favorite_folders.push(favorite.clone());
-            settings.move_folders.push(favorite);
+            settings.favorite_folders.push(root.join("Další oblíbená"));
+            settings.move_folders = (0..12)
+                .map(|n| root.join(format!("Nedávná složka {n:02}")))
+                .collect();
         }
         let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, true)));
         let mut app = Viewer::new_in_context(
@@ -1848,18 +1851,34 @@ fn render_move_panel_with_filmstrip_offscreen() {
             app.gallery.visual_geometry().0.is_some(),
             "filmstrip must remain painted"
         );
-        app.move_session.as_mut().unwrap().show_favorites = false;
+        let (tabs, clip) = ctx.data(|data| (
+            data.get_temp::<egui::Rect>(egui::Id::unique("test-move-tabs-rect")).unwrap(),
+            data.get_temp::<egui::Rect>(egui::Id::unique("test-move-body-clip")).unwrap(),
+        ));
+        assert!(clip.contains_rect(tabs), "category tabs must remain visible within body: {tabs:?} / {clip:?}");
+        let recent_rect = ctx
+            .data(|data| data.get_temp::<egui::Rect>(egui::Id::unique("test-move-panel-rect")))
+            .unwrap();
+        app.move_session.as_mut().unwrap().show_favorites = true;
         render_visual_frame(
             &ctx,
             &renderer,
             width,
             height,
             &out.join(format!(
-                "move-{width}x{height}-{font}-{}-{}-recent.png",
+                "move-{width}x{height}-{font}-{}-{}-favorites.png",
                 if dark { "dark" } else { "light" },
                 if populated { "populated" } else { "empty" }
             )),
             |_ctx, ui| eframe::App::ui(&mut app, ui, &mut frame),
+        );
+        let favorite_rect = ctx
+            .data(|data| data.get_temp::<egui::Rect>(egui::Id::unique("test-move-panel-rect")))
+            .unwrap();
+        assert!(
+            (recent_rect.width() - favorite_rect.width()).abs() < 1.0
+                && (recent_rect.height() - favorite_rect.height()).abs() < 1.0,
+            "tab switch must keep panel size: {recent_rect:?} / {favorite_rect:?}"
         );
         let selection = app.gallery.selection;
         let offset = app.gallery.test_strip_offset();

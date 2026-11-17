@@ -621,7 +621,14 @@ fn needs_photo_request(
 ) -> bool {
     current.is_none_or(|path| !same_folder(path, requested)) || (!has_photo && !in_flight)
 }
+struct ScaleAnimation {
+    from: egui::Rect,
+    started: Instant,
+    path: PathBuf,
+}
+
 struct Viewer {
+    scale_animation: Option<ScaleAnimation>,
     rotation: Option<RotationAnimation>,
     config: Settings,
     theme: crate::theme::ThemeState,
@@ -886,6 +893,7 @@ impl Viewer {
             backdrop: backdrop::Backdrop::default(),
             photo_viewport: egui::Rect::NOTHING,
             fit_viewport: egui::Rect::NOTHING,
+            scale_animation: None,
             fit_between_visible_panels: initial_scale
                 == crate::settings::InitialScaleMode::BetweenPanels,
             keyboard_pan: None,
@@ -1513,36 +1521,83 @@ impl Viewer {
         )
     }
     fn fit_area_for_visible_panels(&self, canvas: egui::Rect, dock_height: f32) -> egui::Rect {
-        if !self.fit_between_visible_panels || self.crop_session.is_some() {
-            return canvas;
-        }
-        let top_visible = self.config.fullscreen && self.top_controls_visible();
-        let dock_visible = self.bottom_controls_visible();
-        let strip_visible = self.strip_controls_visible();
-        if top_visible && dock_visible && strip_visible {
-            return Self::fit_area(canvas, true, true, dock_height);
-        }
-        let top = if top_visible {
-            chrome::HEADER + 24.0
-        } else {
-            0.0
-        };
-        let bottom = if dock_visible {
-            crate::gallery::STRIP_HEIGHT + 5.0 + dock_height
-        } else if strip_visible {
-            crate::gallery::STRIP_HEIGHT
-        } else {
-            0.0
-        };
-        let available = (canvas.height() - 1.0).max(0.0);
-        let top = top.min(available);
-        let bottom = bottom.min((available - top).max(0.0));
-        egui::Rect::from_min_max(
-            canvas.min + egui::vec2(0.0, top),
-            canvas.max - egui::vec2(0.0, bottom),
+        Self::fit_area(
+            canvas,
+            self.fit_between_visible_panels && self.overlay && self.crop_session.is_none(),
+            self.config.fullscreen,
+            dock_height,
         )
     }
+    fn scale_rect(&self, target: egui::Rect, now: Instant) -> egui::Rect {
+        let Some(animation) = self.scale_animation.as_ref().filter(|a| {
+            !self.config.reduce_motion && self.displayed_path.as_ref() == Some(&a.path)
+        }) else {
+            return target;
+        };
+        let t = (now
+            .saturating_duration_since(animation.started)
+            .as_secs_f32()
+            / 0.18)
+            .clamp(0.0, 1.0);
+        let t = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+        egui::Rect::from_min_max(
+            animation.from.min.lerp(target.min, t),
+            animation.from.max.lerp(target.max, t),
+        )
+    }
+    fn current_scale_rect(&self, now: Instant) -> Option<egui::Rect> {
+        let photo = self.photo.as_ref()?;
+        if !self.photo_viewport.is_positive() || self.texture.is_none() {
+            return None;
+        }
+        let target = Self::photo_rect(
+            self.geometry_viewport(self.photo_viewport, self.fit),
+            photo.original,
+            self.ctx.pixels_per_point(),
+            self.fit,
+            self.zoom,
+            self.pan,
+        );
+        Some(self.scale_rect(target, now))
+    }
+    fn begin_scale_animation(&mut self) {
+        let now = Instant::now();
+        let from = self.current_scale_rect(now);
+        self.scale_animation = if self.config.reduce_motion || self.crop_session.is_some() {
+            None
+        } else {
+            from.zip(self.displayed_path.clone())
+                .map(|(from, path)| ScaleAnimation {
+                    from,
+                    started: now,
+                    path,
+                })
+        };
+        if self.scale_animation.is_some() {
+            self.ctx.request_repaint();
+        }
+    }
+    // Convert the currently displayed rectangle to manual geometry before a
+    // direct manipulation, so interrupted animation does not jump to its target.
+    fn interrupt_scale_animation(&mut self) {
+        if self.scale_animation.is_none() {
+            return;
+        }
+        let current = self.current_scale_rect(Instant::now());
+        self.scale_animation = None;
+        if let (Some(rect), Some(photo)) = (current, self.photo.as_ref()) {
+            let native = Vec2::new(photo.original[0] as f32, photo.original[1] as f32)
+                / self.ctx.pixels_per_point();
+            if native.x > 0.0 && rect.is_positive() {
+                self.zoom = rect.width() / native.x;
+                self.pan = rect.center() - self.photo_viewport.center();
+                self.fit = false;
+            }
+        }
+    }
+
     fn cycle_image_scale(&mut self) {
+        self.begin_scale_animation();
         self.keyboard_pan = None;
         self.finish_transition();
         if self.fit {
@@ -1568,6 +1623,7 @@ impl Viewer {
         }
     }
     fn leave_fit(&mut self, dpi: f32) {
+        self.interrupt_scale_animation();
         if !self.fit {
             return;
         }
@@ -1902,6 +1958,11 @@ impl Viewer {
                 self.pan,
             )
         };
+        let rect = if self.motion_workload.is_none() {
+            self.scale_rect(rect, Instant::now())
+        } else {
+            rect
+        };
         Self::paint_layer(
             ui.painter(),
             viewport,
@@ -1989,6 +2050,7 @@ impl Viewer {
             self.zoom,
             self.pan,
         );
+        let rect = self.scale_rect(rect, Instant::now());
         Self::paint_layer(
             ui.painter(),
             viewport,
@@ -2948,6 +3010,7 @@ impl Viewer {
         }
     }
     fn clear(&mut self) {
+        self.scale_animation = None;
         self.move_capture = None;
         self.keyboard_pan = None;
         self.pending_wrap = None;
@@ -4560,6 +4623,7 @@ impl Viewer {
         self.ctx.request_repaint();
     }
     fn navigate(&mut self, d: i64) {
+        self.scale_animation = None;
         self.ready_wrap = None;
         self.restore_feedback_path = None;
         self.navigation_direction = if d < 0 { -1 } else { 1 };
@@ -5020,7 +5084,7 @@ impl Viewer {
             photo_request: self.photo_request,
             operation: self.operation_generation,
             picker_pending: false,
-            show_favorites: true,
+            show_favorites: false,
             notice: None,
             origin,
             gallery_context: self.gallery.context,
@@ -5131,6 +5195,7 @@ impl Viewer {
             }
         }
         if !pressed.is_empty() || !native_steps.is_empty() {
+            self.interrupt_scale_animation();
             let consumed: Vec<_> = pressed
                 .iter()
                 .map(|(held, _)| (held.key, held.modifiers))
@@ -5478,6 +5543,9 @@ impl Viewer {
             self.hide_cursor_for_detail();
         }
         if key!(Overlay) {
+            if self.fit && self.fit_between_visible_panels {
+                self.begin_scale_animation();
+            }
             self.overlay = !self.overlay;
             if self.overlay {
                 self.acknowledge_controls_hint();
@@ -5518,6 +5586,7 @@ impl Viewer {
             self.fit = false;
         }
         if key!(Fit) {
+            self.begin_scale_animation();
             self.keyboard_pan = None;
             self.finish_transition();
             self.fit = true;
@@ -5525,6 +5594,7 @@ impl Viewer {
             self.pan = Vec2::ZERO;
         }
         if key!(ActualSize) {
+            self.begin_scale_animation();
             self.keyboard_pan = None;
             self.finish_transition();
             self.fit = false;
@@ -5976,6 +6046,21 @@ impl eframe::App for Viewer {
             ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y,
         ) + 12.0;
         self.fit_viewport = self.fit_area_for_visible_panels(rect, dock_height);
+        if let Some(animation) = &self.scale_animation {
+            if self.config.reduce_motion
+                || self.crop_session.is_some()
+                || self.gallery.expanded
+                || !ctx.input(|input| input.focused)
+                || self.dialog != Dialog::None
+                || self.path != self.displayed_path
+                || self.displayed_path.as_ref() != Some(&animation.path)
+                || animation.started.elapsed() >= Duration::from_millis(180)
+            {
+                self.scale_animation = None;
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(16));
+            }
+        }
         if self.crop_session.is_some() {
             self.crop_navigation(ui, photo_viewport);
         }
@@ -6051,6 +6136,7 @@ impl eframe::App for Viewer {
                 && self.crop_session.is_none()
             {
                 self.keyboard_pan = None;
+                self.interrupt_scale_animation();
                 self.pan += photo_drag_delta(&r);
             }
             self.request_high_quality_if_needed();
@@ -7321,6 +7407,168 @@ mod tests {
     }
 
     #[test]
+    fn move_recent_remove_and_digit_quick_move() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        let source = temp.path().join("photo.png");
+        let first = temp.path().join("first");
+        let second = temp.path().join("second");
+        std::fs::create_dir(&first).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([20, 30, 40, 255]))
+            .save(&source)
+            .unwrap();
+        set_fixture_photo(&mut viewer, source.clone());
+        Arc::get_mut(viewer.photo.as_mut().unwrap())
+            .unwrap()
+            .source_identity = crate::crop::source_identity(&source).unwrap();
+        viewer.config.move_folders = vec![first.clone(), second.clone()];
+        viewer.move_dialog();
+        assert!(!viewer.move_session.as_ref().unwrap().show_favorites);
+        let ctx = viewer.ctx.clone();
+        let run = |viewer: &mut Viewer, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000.0, 700.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| viewer.move_panel(ui.ctx()),
+            );
+            output.textures_delta.clear();
+        };
+        run(&mut viewer, vec![]);
+        run(&mut viewer, vec![]);
+        let target_id = egui::Id::unique("move-target-input");
+        ctx.memory_mut(|memory| memory.request_focus(target_id));
+        for key in [egui::Key::F, egui::Key::R] {
+            run(
+                &mut viewer,
+                vec![
+                    egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                    egui::Event::Text(if key == egui::Key::F { "f" } else { "r" }.into()),
+                ],
+            );
+            assert!(!viewer.move_session.as_ref().unwrap().show_favorites);
+            run(
+                &mut viewer,
+                vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: false,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+        assert_eq!(viewer.move_target, "fr");
+        let row = ctx
+            .data(|data| {
+                data.get_temp::<egui::Rect>(egui::Id::unique(("test-move-destination", &first)))
+            })
+            .unwrap();
+        for pressed in [true, false] {
+            run(
+                &mut viewer,
+                vec![
+                    egui::Event::PointerMoved(row.center()),
+                    egui::Event::PointerButton {
+                        pos: row.center(),
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        assert_ne!(ctx.memory(|memory| memory.focused()), Some(target_id));
+        for (key, favorites) in [(egui::Key::F, true), (egui::Key::R, false)] {
+            run(
+                &mut viewer,
+                vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+            assert_eq!(
+                viewer.move_session.as_ref().unwrap().show_favorites,
+                favorites
+            );
+            run(
+                &mut viewer,
+                vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: false,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+        run(&mut viewer, vec![]);
+        let rect = ctx
+            .data(|data| {
+                data.get_temp::<egui::Rect>(egui::Id::unique(("test-remove-recent", &first)))
+            })
+            .unwrap();
+        for pressed in [true, false] {
+            run(
+                &mut viewer,
+                vec![
+                    egui::Event::PointerMoved(rect.center()),
+                    egui::Event::PointerButton {
+                        pos: rect.center(),
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        assert!(!viewer.config.move_folders.contains(&first));
+        assert!(first.exists() && source.exists() && !viewer.busy);
+        run(
+            &mut viewer,
+            vec![egui::Event::Key {
+                key: egui::Key::Num1,
+                physical_key: Some(egui::Key::Num1),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(
+            viewer.busy,
+            "digit invokes the same move worker as confirmation"
+        );
+        let event = viewer.events.recv_timeout(Duration::from_secs(5)).unwrap();
+        let result = match event {
+            Event::MoveDestinationUsed(path) => {
+                assert_eq!(path, second);
+                match viewer.events.recv_timeout(Duration::from_secs(5)).unwrap() {
+                    Event::PhotoMovedAway { result, .. } => result,
+                    _ => panic!("expected PhotoMovedAway after MoveDestinationUsed"),
+                }
+            }
+            Event::PhotoMovedAway { result, .. } => result,
+            _ => panic!("unexpected event before PhotoMovedAway"),
+        };
+        assert_eq!(result.unwrap(), second.join("photo.png"));
+        assert!(second.join("photo.png").exists());
+    }
+
+    #[test]
     fn move_favorite_prefills_and_only_confirm_starts_move() {
         let (temp, mut viewer, _, _) = quality_fixture();
         let source = temp.path().join("photo.png");
@@ -7335,6 +7583,11 @@ mod tests {
             .source_identity = crate::crop::source_identity(&source).unwrap();
         viewer.config.favorite_folders.push(destination.clone());
         viewer.move_dialog();
+        assert!(
+            !viewer.move_session.as_ref().unwrap().show_favorites,
+            "recent destinations are the default"
+        );
+        viewer.move_session.as_mut().unwrap().show_favorites = true;
         let ctx = viewer.ctx.clone();
         let run = |viewer: &mut Viewer, events| {
             let mut output = ctx.run_ui(
@@ -10605,6 +10858,50 @@ mod tests {
         }
     }
     #[test]
+    fn scale_animation_interpolates_and_interrupts_at_displayed_geometry() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        set_fixture_photo(&mut viewer, temp.path().join("photo.jpg"));
+        viewer.config.reduce_motion = false;
+        viewer.photo_viewport =
+            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
+        viewer.fit_viewport = viewer.photo_viewport;
+        viewer.fit = true;
+        viewer.begin_scale_animation();
+        let start = viewer.scale_animation.as_ref().unwrap().started;
+        let from = viewer.scale_animation.as_ref().unwrap().from;
+        viewer.fit = false;
+        viewer.zoom = 1.0;
+        let target = Viewer::photo_rect(
+            viewer.photo_viewport,
+            viewer.photo.as_ref().unwrap().original,
+            viewer.ctx.pixels_per_point(),
+            false,
+            1.0,
+            Vec2::ZERO,
+        );
+        assert_eq!(viewer.scale_rect(target, start), from);
+        assert_eq!(
+            viewer.scale_rect(target, start + Duration::from_millis(180)),
+            target
+        );
+        let near = viewer.scale_rect(target, start + Duration::from_millis(162));
+        assert!(
+            (near.width() - target.width()).abs() < (from.width() - target.width()).abs() * 0.01
+        );
+        viewer.scale_animation.as_mut().unwrap().started =
+            Instant::now() - Duration::from_millis(90);
+        let before = viewer.current_scale_rect(Instant::now()).unwrap();
+        viewer.interrupt_scale_animation();
+        let after = viewer.current_scale_rect(Instant::now()).unwrap();
+        assert!((before.center() - after.center()).length() < 1.0);
+        assert!((before.size() - after.size()).length() < 1.0);
+        assert!(!viewer.fit && viewer.scale_animation.is_none());
+        viewer.config.reduce_motion = true;
+        viewer.begin_scale_animation();
+        assert!(viewer.scale_animation.is_none());
+    }
+
+    #[test]
     fn scale_cycle_is_session_only_and_skips_custom_zoom_to_actual() {
         let (_temp, mut viewer, _, _) = quality_fixture();
         viewer.fit = false;
@@ -10683,7 +10980,7 @@ mod tests {
     }
 
     #[test]
-    fn fit_between_panels_keeps_space_below_dock_when_strip_is_hidden() {
+    fn fit_between_panels_ignores_hovered_dock() {
         let (_temp, mut viewer, _, _) = quality_fixture();
         viewer.config.fullscreen = true;
         viewer.config.auto_reveal_panels = true;
@@ -10705,11 +11002,7 @@ mod tests {
         assert!(viewer.bottom_controls_visible());
         assert!(!viewer.strip_controls_visible());
         let area = viewer.fit_area_for_visible_panels(canvas, 48.0);
-        // The dock remains anchored above the strip's slot even when the strip is hidden.
-        assert_eq!(
-            area.bottom(),
-            canvas.bottom() - crate::gallery::STRIP_HEIGHT - 5.0 - 48.0
-        );
+        assert_eq!(area, canvas, "hovered dock overlays the photo");
     }
 
     #[test]
