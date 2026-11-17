@@ -1976,12 +1976,16 @@ fn render_move_collision_offscreen() {
     .unwrap();
 
     for (dark, font, width, height) in [
+        (true, 14.0, 1600, 1000),
         (true, 14.0, 1100, 700),
         (false, 14.0, 1100, 700),
         (true, 24.0, 360, 320),
         (false, 24.0, 360, 320),
     ] {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = tempfile::Builder::new()
+            .prefix("demo-")
+            .tempdir_in(&out)
+            .unwrap();
         let root = temp.path();
         let source = root.join("brown-bear.jpg");
         let target_dir = root.join("Cíl");
@@ -2101,6 +2105,30 @@ fn render_move_collision_offscreen() {
                 .is_some_and(|session| session.collision.is_some()),
             "collision preview worker did not finish"
         );
+        for _ in 0..500 {
+            app.drain();
+            let status = &app
+                .move_session
+                .as_ref()
+                .unwrap()
+                .collision
+                .as_ref()
+                .unwrap()
+                .originals_status;
+            if status != "Načítání originálů…" {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let collision = app
+            .move_session
+            .as_ref()
+            .unwrap()
+            .collision
+            .as_ref()
+            .unwrap();
+        assert_eq!(collision.originals_status, "Originály načteny");
+        assert!(collision.originals_full_ready);
         app.dialog = Dialog::Move;
         {
             let collision = app
@@ -3041,6 +3069,18 @@ fn render_install_onboarding_offscreen() {
         crate::theme::ThemeState::default().update(&ctx, &settings, false);
         ctx.set_zoom_factor(zoom);
         let mut app = crate::install_ui::Setup::new(Vec::new());
+        app.set_visual_paths(
+            crate::installation::InstallPaths {
+                current_user: PathBuf::from(
+                    r"C:\Users\Demo\AppData\Local\Programs\ATomSoft\ImageViewer\ATomImageViewer.exe",
+                ),
+                all_users: PathBuf::from(
+                    r"C:\Program Files\ATomSoft\ImageViewer\ATomImageViewer.exe",
+                ),
+                portable: PathBuf::from(r"D:\ATomImageViewer\ATomImageViewer.exe"),
+            },
+            PathBuf::from(r"C:\Users\Demo\AppData\Roaming\ATomSoft\ImageViewer\config"),
+        );
         render_visual_frame(
             &ctx,
             &renderer,

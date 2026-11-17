@@ -19,11 +19,11 @@ pub(super) struct Collision {
     pub(super) rename: bool,
     name: String,
     focus: bool,
-    originals_status: String,
+    pub(super) originals_status: String,
     pub(super) zoom: f32,
     pub(super) pan: egui::Vec2,
     one_to_one: bool,
-    originals_full_ready: bool,
+    pub(super) originals_full_ready: bool,
 }
 fn collision_image(
     path: &Path,
@@ -898,7 +898,7 @@ impl Viewer {
                     let body = ui.text_style_height(&egui::TextStyle::Body);
                     let heading = ui.text_style_height(&egui::TextStyle::Heading);
                     let preview_height =
-                        (height - heading - body * 5.0 - if width < 500.0 { 168.0 } else { 145.0 })
+                        (height - heading - body * 5.0 - if width < 500.0 { 168.0 } else { 95.0 })
                             .max(20.0);
                     let mut zoom_delta = 0.0;
                     let mut drag_delta = egui::Vec2::ZERO;

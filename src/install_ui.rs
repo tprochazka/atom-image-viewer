@@ -1,6 +1,10 @@
 use crate::installation::{self, InstallMode, InstallRequest};
 use eframe::egui;
-use std::{ffi::OsString, path::Path, sync::mpsc};
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+    sync::mpsc,
+};
 
 pub(crate) fn should_show() -> bool {
     let Ok(exe) = std::env::current_exe() else {
@@ -69,6 +73,8 @@ pub(crate) struct Setup {
     paths: Result<installation::InstallPaths, String>,
     pending: Option<mpsc::Receiver<Result<Outcome, String>>>,
     error: Option<String>,
+    #[cfg(test)]
+    visual_data_dir: Option<PathBuf>,
 }
 impl Setup {
     pub(crate) fn new(args: Vec<OsString>) -> Self {
@@ -80,7 +86,18 @@ impl Setup {
             paths: installation::paths(),
             pending: None,
             error: None,
+            #[cfg(test)]
+            visual_data_dir: None,
         }
+    }
+    #[cfg(test)]
+    pub(crate) fn set_visual_paths(
+        &mut self,
+        paths: installation::InstallPaths,
+        data_dir: PathBuf,
+    ) {
+        self.paths = Ok(paths);
+        self.visual_data_dir = Some(data_dir);
     }
     pub(crate) fn ui(&mut self, ui: &mut egui::Ui) -> Outcome {
         if self.pending.is_some() && ui.ctx().input(|i| i.viewport().close_requested()) {
@@ -159,7 +176,16 @@ impl Setup {
                         let data = if self.mode == InstallMode::Portable {
                             exe.parent().unwrap_or(Path::new(".")).join("config")
                         } else {
-                            crate::settings::default_dirs().1
+                            #[cfg(test)]
+                            {
+                                self.visual_data_dir
+                                    .clone()
+                                    .unwrap_or_else(|| crate::settings::default_dirs().1)
+                            }
+                            #[cfg(not(test))]
+                            {
+                                crate::settings::default_dirs().1
+                            }
                         };
                         ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                             ui.set_max_width(580.0);
@@ -249,6 +275,7 @@ mod tests {
             paths: Ok(paths),
             pending: Some(rx),
             error: None,
+            visual_data_dir: None,
         };
         let ctx = egui::Context::default();
         let mut input = egui::RawInput::default();
