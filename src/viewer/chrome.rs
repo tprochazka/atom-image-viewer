@@ -2859,7 +2859,9 @@ mod shortcut_hint_tests {
         }
     }
 
-    fn hint_viewer(config: Settings, path: PathBuf) -> (egui::Context, Viewer) {
+    fn hint_viewer(mut config: Settings, path: PathBuf) -> (egui::Context, Viewer) {
+        // These shortcut-hint tests exercise the ordinary viewer after first run.
+        config.association_prompt_seen = true;
         let ctx = egui::Context::default();
         let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
         let media = media::Worker::start(policy.clone());

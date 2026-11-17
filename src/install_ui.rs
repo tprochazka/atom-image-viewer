@@ -528,10 +528,7 @@ impl Setup {
                                     ui.colored_label(ui.visuals().error_fg_color, error);
                                 }
                             });
-                        ui.add_space(10.0);
-                        ui.separator();
-                        ui.add_space(8.0);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        crate::widgets::dialog_footer(ui, |ui| {
                             if self.pending.is_some() {
                                 ui.label("Probíhá příprava…");
                                 ui.spinner();

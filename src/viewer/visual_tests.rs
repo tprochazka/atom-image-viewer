@@ -597,6 +597,136 @@ fn render_crop_controls_offscreen() {
 }
 
 #[test]
+#[ignore = "offscreen crop overwrite confirmation in dark/light and normal/small windows"]
+fn render_crop_overwrite_confirmation_offscreen() {
+    let out = std::env::var_os("ATOMIMAGEVIEWER_CROP_CONFIRM_VISUAL_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(".local/crop-overwrite-visual"));
+    std::fs::create_dir_all(&out).unwrap();
+    let mut config = WgpuConfiguration::default();
+    let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup else {
+        unreachable!()
+    };
+    setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    let WgpuSetup::CreateNew(setup) = config.wgpu_setup.clone() else {
+        unreachable!()
+    };
+    let instance = wgpu::Instance::new(setup.instance_descriptor);
+    let renderer = pollster::block_on(RenderState::create(
+        &config,
+        &instance,
+        None,
+        RendererOptions::default(),
+    ))
+    .unwrap();
+
+    for (dark, width, height) in [
+        (true, 1280, 800),
+        (false, 1280, 800),
+        (true, 640, 420),
+        (false, 640, 420),
+    ] {
+        let ctx = egui::Context::default();
+        let settings = Settings {
+            fullscreen: true,
+            font_size: 14.0,
+            theme_mode: if dark {
+                crate::settings::ThemeMode::Dark
+            } else {
+                crate::settings::ThemeMode::Light
+            },
+            ..Default::default()
+        };
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
+        let temp = tempfile::tempdir().unwrap();
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            "Crop overwrite fixture".into(),
+            None,
+            false,
+            settings,
+            policy.clone(),
+            media::Worker::start(policy),
+            temp.path().join("settings.json"),
+        );
+        let pixels = Arc::new(egui::ColorImage::filled(
+            [320, 200],
+            Color32::from_rgb(54, 111, 146),
+        ));
+        let path = PathBuf::from("Synthetic/Crop-overwrite-demo.png");
+        let identity = crate::crop::SourceIdentity {
+            len: 0,
+            modified_ns: None,
+        };
+        app.texture =
+            Some(ctx.load_texture("crop-overwrite-photo", pixels.clone(), Default::default()));
+        app.photo = Some(Arc::new(crate::media::Photo {
+            pixels: pixels.clone(),
+            reduced_preview: false,
+            original: [320, 200],
+            source_original: [320, 200],
+            source_orientation: 1,
+            crop_supported: true,
+            rotate_supported: true,
+            source_identity: identity.clone(),
+            applied_crop: None,
+            sidecar_warning: None,
+            sidecar_present: false,
+            metadata: Default::default(),
+            elapsed_ms: 0.0,
+        }));
+        app.displayed_pixels = Some(pixels);
+        app.path = Some(path.clone());
+        app.displayed_path = Some(path.clone());
+        app.first_drawn = true;
+        app.content_requested = true;
+        let mut crop = crate::crop_ui::State::new();
+        crop.test_open_confirmation();
+        app.crop_session = Some(CropSession {
+            path,
+            identity,
+            original: [320, 200],
+            orientation: 1,
+            existing: None,
+            state: Some(crop),
+            old_view: (true, 1.0, Vec2::ZERO, false),
+            token: 1,
+            cancel: Arc::new(AtomicBool::new(false)),
+            saving: false,
+            message: None,
+            help_visible: false,
+        });
+        let mut frame = eframe::Frame::_new_kittest();
+        let theme = if dark { "dark" } else { "light" };
+        let size = if width < 700 { "small" } else { "normal" };
+        let image_path = out.join(format!("crop-overwrite-{size}-{theme}.png"));
+        render_visual_frame(&ctx, &renderer, width, height, &image_path, |_, ui| {
+            eframe::App::ui(&mut app, ui, &mut frame)
+        });
+        let modal = ctx
+            .memory(|memory| memory.area_rect(egui::Id::unique("crop-overwrite-confirmation")))
+            .expect("overwrite confirmation modal area");
+        assert!(
+            ctx.content_rect().contains_rect(modal),
+            "overwrite confirmation escaped content: {modal:?} / {:?}",
+            ctx.content_rect()
+        );
+        assert!(
+            (modal.center().x - ctx.content_rect().center().x).abs() < 2.0
+                && (modal.center().y - ctx.content_rect().center().y).abs() < 2.0,
+            "overwrite confirmation must be centered: {modal:?}"
+        );
+        let rendered = image::open(image_path).unwrap().to_rgba8();
+        let foreground = rendered.get_pixel(width / 2, height / 2);
+        assert!(
+            foreground[0] < 245 || foreground[1] < 245 || foreground[2] < 245,
+            "confirmation frame must cover its center"
+        );
+    }
+}
+
+#[test]
 #[ignore = "offscreen GPU snapshot of pending shuffle card and unobscured gallery progress"]
 fn render_pending_shuffle_offscreen() {
     let out = PathBuf::from(".local/panel-navigation-shuffle");
