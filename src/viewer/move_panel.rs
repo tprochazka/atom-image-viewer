@@ -1,5 +1,65 @@
 use super::*;
 
+pub(super) struct CollisionImage {
+    pixels: Option<egui::ColorImage>,
+    dimensions: Option<(u32, u32)>,
+    modified: String,
+}
+pub(super) struct CollisionData {
+    source: CollisionImage,
+    target: CollisionImage,
+    target_identity: crate::crop::SourceIdentity,
+    target_path: PathBuf,
+    suggested_name: String,
+}
+pub(super) struct Collision {
+    data: CollisionData,
+    source_texture: Option<egui::TextureHandle>,
+    target_texture: Option<egui::TextureHandle>,
+    pub(super) rename: bool,
+    name: String,
+    focus: bool,
+    originals_status: String,
+    pub(super) zoom: f32,
+    pub(super) pan: egui::Vec2,
+    one_to_one: bool,
+    originals_full_ready: bool,
+}
+fn collision_image(
+    path: &Path,
+    policy: &std::sync::RwLock<privacy::PrivacySnapshot>,
+) -> Result<CollisionImage, String> {
+    let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.file_type().is_symlink() {
+        return Err("Cílová fotografie není běžný soubor".into());
+    }
+    let dimensions = image::image_dimensions(path).ok();
+    let modified = meta
+        .modified()
+        .ok()
+        .map(|time| {
+            let date: chrono::DateTime<chrono::Local> = time.into();
+            crate::date_format::wall_clock(date.naive_local())
+        })
+        .unwrap_or_else(|| "Neznámé".into());
+    // Match the gallery's privacy-aware thumbnail path, including Shell cache
+    // avoidance for protected folders and the bounded fallback decoder.
+    let private = policy
+        .read()
+        .map(|snapshot| {
+            let mut locked = snapshot.clone();
+            locked.unlocked = false;
+            !locked.allows(path)
+        })
+        .unwrap_or(true);
+    let pixels = crate::thumbnails::comparison_thumbnail(path, 512, private, policy).ok();
+    Ok(CollisionImage {
+        pixels,
+        dimensions,
+        modified,
+    })
+}
+
 fn normalized_target(text: &str) -> &str {
     let text = text.trim();
     if text.len() >= 2 && text.starts_with('"') && text.ends_with('"') {
@@ -372,6 +432,12 @@ impl Viewer {
         }
     }
     pub(super) fn execute_move(&mut self) {
+        self.execute_move_choice(None);
+    }
+    fn execute_move_choice(
+        &mut self,
+        choice: Option<(Option<String>, crate::crop::SourceIdentity)>,
+    ) {
         if !self.move_session_current() || normalized_target(&self.move_target).is_empty() {
             return;
         }
@@ -436,11 +502,88 @@ impl Viewer {
         self.move_pending = Some(move_id);
         self.busy = true;
         self.dialog = Dialog::None;
-        self.move_session = None;
         std::thread::spawn(move || {
-            let result =
-                crate::files::move_photo_authorized_expected(&source, &folder, &policy, &expected)
-                    .map_err(|error| error.to_string());
+            let destination = folder.join(source.file_name().unwrap_or_default());
+            if choice.is_none()
+                && destination.exists()
+                && source.canonicalize().ok() != destination.canonicalize().ok()
+            {
+                let prepare = || -> Result<CollisionData, String> {
+                    let source_proof = privacy::authorize_worker(&policy, &source)
+                        .ok_or("Fotografie není dostupná")?;
+                    let target_proof = privacy::authorize_worker(&policy, &destination)
+                        .ok_or("Cílová fotografie není dostupná")?;
+                    let target_identity =
+                        crate::crop::source_identity(&destination).map_err(|e| e.to_string())?;
+                    if crate::crop::source_identity(&source).map_err(|e| e.to_string())? != expected
+                    {
+                        return Err("Zdrojová fotografie se změnila".into());
+                    }
+                    let source_image = collision_image(&source, &policy)?;
+                    let target_image = collision_image(&destination, &policy)?;
+                    let suggested_name = crate::files::first_available_move_name(&source, &folder)
+                        .map_err(|e| e.to_string())?;
+                    if !privacy::accept_authorized(&policy, &source_proof, &source)
+                        || !privacy::accept_authorized(&policy, &target_proof, &destination)
+                        || crate::crop::source_identity(&source).ok().as_ref() != Some(&expected)
+                        || crate::crop::source_identity(&destination).ok().as_ref()
+                            != Some(&target_identity)
+                    {
+                        return Err("Fotografie nebo nastavení soukromí se změnilo".into());
+                    }
+                    Ok(CollisionData {
+                        source: source_image,
+                        target: target_image,
+                        target_identity,
+                        target_path: destination.clone(),
+                        suggested_name,
+                    })
+                };
+                let prepared = prepare();
+                let can_load = prepared.is_ok();
+                let _ = send.send(Event::MoveCollisionPrepared(move_id, prepared));
+                ctx.request_repaint();
+                if can_load {
+                    let originals = (|| -> Result<_, String> {
+                        let source_proof = privacy::authorize_worker(&policy, &source)
+                            .ok_or("Fotografie není dostupná")?;
+                        let target_proof = privacy::authorize_worker(&policy, &destination)
+                            .ok_or("Cílová fotografie není dostupná")?;
+                        let a = crate::media::comparison_original(&source, &policy)
+                            .map_err(|e| e.to_string())?;
+                        let b = crate::media::comparison_original(&destination, &policy)
+                            .map_err(|e| e.to_string())?;
+                        if !privacy::accept_authorized(&policy, &source_proof, &source)
+                            || !privacy::accept_authorized(&policy, &target_proof, &destination)
+                        {
+                            return Err("Nastavení soukromí se změnilo".into());
+                        }
+                        Ok((Arc::new(a), Arc::new(b)))
+                    })();
+                    let _ = send.send(Event::MoveCollisionOriginals(move_id, originals));
+                    ctx.request_repaint();
+                }
+                return;
+            }
+            let same_file = choice.is_none()
+                && source
+                    .canonicalize()
+                    .ok()
+                    .zip(destination.canonicalize().ok())
+                    .is_some_and(|(a, b)| a == b);
+            let result = match choice {
+                None if same_file => Ok(source.clone()),
+                None => crate::files::move_photo_authorized_expected(
+                    &source, &folder, &policy, &expected,
+                ),
+                Some((Some(name), _)) => crate::files::move_photo_named_authorized_expected(
+                    &source, &folder, &name, &policy, &expected,
+                ),
+                Some((None, target)) => crate::files::move_photo_replace_authorized_expected(
+                    &source, &folder, &policy, &expected, &target,
+                ),
+            }
+            .map_err(|error| error.to_string());
             if result
                 .as_ref()
                 .is_ok_and(|destination| destination != &source)
@@ -463,7 +606,491 @@ impl Viewer {
             ctx.request_repaint();
         });
     }
+    pub(super) fn apply_move_collision(&mut self, id: u64, result: Result<CollisionData, String>) {
+        if self.move_pending != Some(id) || !self.move_session.as_ref().is_some_and(|s| s.id == id)
+        {
+            return;
+        }
+        self.move_pending = None;
+        self.busy = false;
+        self.dialog = Dialog::Move;
+        if !self.move_session_current() {
+            self.move_session = None;
+            self.dialog = Dialog::None;
+            return;
+        }
+        let result = result.and_then(|data| {
+            let source = &self.move_session.as_ref().unwrap().source;
+            if self.allowed(source) && self.allowed(&data.target_path) {
+                Ok(data)
+            } else {
+                Err("Fotografie není dostupná".to_owned())
+            }
+        });
+        let session = self.move_session.as_mut().unwrap();
+        match result {
+            Ok(mut data) => {
+                let source_texture = data.source.pixels.take().map(|pixels| {
+                    self.ctx.load_texture(
+                        "move-collision-source",
+                        pixels,
+                        egui::TextureOptions::LINEAR,
+                    )
+                });
+                let target_texture = data.target.pixels.take().map(|pixels| {
+                    self.ctx.load_texture(
+                        "move-collision-target",
+                        pixels,
+                        egui::TextureOptions::LINEAR,
+                    )
+                });
+                session.collision = Some(Collision {
+                    name: data.suggested_name.clone(),
+                    data,
+                    source_texture,
+                    target_texture,
+                    rename: false,
+                    focus: false,
+                    originals_status: "Načítání originálů…".into(),
+                    zoom: 1.0,
+                    pan: egui::Vec2::ZERO,
+                    one_to_one: false,
+                    originals_full_ready: false,
+                });
+            }
+            Err(error) => session.notice = Some(error),
+        }
+    }
+    pub(super) fn apply_move_collision_originals(
+        &mut self,
+        id: u64,
+        result: Result<(Arc<media::Photo>, Arc<media::Photo>), String>,
+    ) {
+        let valid = self
+            .move_session
+            .as_ref()
+            .and_then(|s| {
+                s.collision.as_ref().map(|c| {
+                    s.id == id && self.allowed(&s.source) && self.allowed(&c.data.target_path)
+                })
+            })
+            .unwrap_or(false);
+        if !valid {
+            return;
+        }
+        let session = self.move_session.as_mut().unwrap();
+        let collision = session.collision.as_mut().unwrap();
+        match result {
+            Ok((source, target))
+                if source.source_identity == session.identity
+                    && target.source_identity == collision.data.target_identity =>
+            {
+                let reduced = source.pixels.size != source.original.map(|n| n as usize)
+                    || target.pixels.size != target.original.map(|n| n as usize);
+                collision.source_texture = Some(self.ctx.load_texture(
+                    "move-collision-source-original",
+                    (*source.pixels).clone(),
+                    egui::TextureOptions::LINEAR,
+                ));
+                collision.target_texture = Some(self.ctx.load_texture(
+                    "move-collision-target-original",
+                    (*target.pixels).clone(),
+                    egui::TextureOptions::LINEAR,
+                ));
+                collision.originals_full_ready = !reduced;
+                collision.originals_status = if reduced {
+                    "Originál přesahuje limit textury; náhled je zmenšen"
+                } else {
+                    "Originály načteny"
+                }
+                .into();
+            }
+            Ok(_) => collision.originals_status = "Fotografie se při načítání změnila".into(),
+            Err(error) => collision.originals_status = format!("Originály nelze načíst: {error}"),
+        }
+    }
+    pub(super) fn collision_zoom_keys(&mut self, ctx: &egui::Context) -> bool {
+        let Some(collision) = self
+            .move_session
+            .as_mut()
+            .and_then(|s| s.collision.as_mut())
+        else {
+            return false;
+        };
+        if collision.rename {
+            return false;
+        }
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Plus)) {
+            collision.zoom = (collision.zoom * 1.25).min(32.0);
+            return true;
+        }
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Minus)) {
+            collision.zoom = (collision.zoom / 1.25).max(0.05);
+            return true;
+        }
+        false
+    }
+    pub(super) fn cancel_move_collision(&mut self) -> bool {
+        let Some(session) = self.move_session.as_mut() else {
+            return false;
+        };
+        let Some(collision) = session.collision.as_mut() else {
+            return false;
+        };
+        if collision.rename {
+            collision.rename = false;
+            session.notice = None;
+        } else {
+            session.collision = None;
+        }
+        true
+    }
+    fn collision_panel(&mut self, ctx: &egui::Context) {
+        let allowed = self
+            .move_session
+            .as_ref()
+            .and_then(|s| {
+                s.collision
+                    .as_ref()
+                    .map(|c| self.allowed(&s.source) && self.allowed(&c.data.target_path))
+            })
+            .unwrap_or(false);
+        if !allowed {
+            self.move_session = None;
+            self.dialog = Dialog::None;
+            return;
+        }
+        let bounds = ctx.content_rect();
+        let metadata = Some(super::panels::stable_panel_metadata_anchor(
+            ctx,
+            bounds,
+            self.config.fullscreen,
+            true,
+            super::panels::current_panel_anchor(ctx, "settings-metadata-rect"),
+        ));
+        let strip = super::panels::current_panel_anchor(ctx, "settings-filmstrip-rect");
+        // The action toolbar sits immediately above the filmstrip and must remain visible too.
+        let strip = if self.bottom_controls_visible() {
+            let toolbar_height = 52.0 * (crate::theme::font_size(ctx, 14.0) / 14.0).max(1.0);
+            Some(strip.map_or_else(
+                || {
+                    egui::Rect::from_min_max(
+                        egui::pos2(bounds.left(), bounds.bottom() - toolbar_height),
+                        bounds.max,
+                    )
+                },
+                |mut rect| {
+                    rect.min.y -= toolbar_height;
+                    rect
+                },
+            ))
+        } else {
+            strip
+        };
+        let comfort = 260.0 * (crate::theme::font_size(ctx, 14.0) / 14.0).max(1.0);
+        let (top, bottom) = super::panels::panel_vertical_band(
+            bounds,
+            true,
+            self.config.fullscreen,
+            metadata,
+            strip,
+            comfort,
+            self.window_header_height(ctx),
+        );
+        let is_rename = self
+            .move_session
+            .as_ref()
+            .and_then(|s| s.collision.as_ref())
+            .is_some_and(|c| c.rename);
+        let width =
+            (if is_rename { 540.0_f32 } else { 1400.0_f32 }).min((bounds.width() - 32.0).max(1.0));
+        let available_height =
+            (bottom - top - if bounds.width() < 500.0 { 64.0 } else { 16.0 }).max(1.0);
+        let height = if is_rename {
+            (190.0 * (crate::theme::font_size(ctx, 14.0) / 14.0).max(1.0)).min(available_height)
+        } else {
+            available_height
+        };
+        let mut action = 0;
+        let session = self.move_session.as_mut().unwrap();
+        let collision = session.collision.as_mut().unwrap();
+        let id = egui::Id::unique("move-collision-panel");
+        let center_offset = egui::vec2(0.0, (top + bottom) * 0.5 - bounds.center().y);
+        let modal = egui::Modal::new(id)
+            .area(egui::Modal::default_area(id).anchor(egui::Align2::CENTER_CENTER, center_offset))
+            .frame(
+                egui::Frame::new()
+                    .fill(crate::theme::surface(ctx))
+                    .corner_radius(12)
+                    .inner_margin(14),
+            )
+            .backdrop_color(egui::Color32::TRANSPARENT)
+            .show(ctx, |ui| {
+                ui.set_width((width - 28.0).max(1.0));
+                ui.set_max_height((height - 28.0).max(1.0));
+                ui.set_min_height((height - 28.0).max(1.0));
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(if collision.rename {
+                            "Přejmenovat přesouvanou fotografii"
+                        } else {
+                            "Soubor v cílové složce již existuje"
+                        })
+                        .heading(),
+                    )
+                    .truncate(),
+                );
+                ui.separator();
+                if collision.rename {
+                    ui.label("Nový název fotografie");
+                    let input = ui.add(
+                        egui::TextEdit::singleline(&mut collision.name)
+                            .id(egui::Id::unique("move-collision-name"))
+                            .desired_width(f32::INFINITY),
+                    );
+                    if collision.focus {
+                        input.request_focus();
+                        collision.focus = false;
+                    }
+                    #[cfg(test)]
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(egui::Id::unique("test-move-collision-name"), input.rect)
+                    });
+                    if input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        action = 3;
+                    }
+                } else {
+                    ui.horizontal(|ui| {
+                        let compact = width < 420.0;
+                        let small = |text| {
+                            let text = egui::RichText::new(text);
+                            if compact { text.size(14.0) } else { text }
+                        };
+                        if ui.small_button(small("−")).clicked() {
+                            collision.zoom = (collision.zoom / 1.25).max(0.05);
+                        }
+                        if ui.small_button(small("+")).clicked() {
+                            collision.zoom = (collision.zoom * 1.25).min(32.0);
+                        }
+                        if ui
+                            .small_button(small(if compact { "Fit" } else { "Přizpůsobit" }))
+                            .clicked()
+                        {
+                            collision.zoom = 1.0;
+                            collision.pan = egui::Vec2::ZERO;
+                            collision.one_to_one = false;
+                        }
+                        if ui
+                            .add_enabled(
+                                collision.originals_full_ready,
+                                egui::Button::new(small("1:1")).small(),
+                            )
+                            .on_hover_text("Jeden obrazový bod na jeden bod obrazovky")
+                            .clicked()
+                        {
+                            collision.zoom = 1.0;
+                            collision.pan = egui::Vec2::ZERO;
+                            collision.one_to_one = true;
+                        }
+                        ui.label(small(&format!("{:.0} %", collision.zoom * 100.0)));
+                    });
+                    ui.add(egui::Label::new(&collision.originals_status).truncate());
+                    let body = ui.text_style_height(&egui::TextStyle::Body);
+                    let heading = ui.text_style_height(&egui::TextStyle::Heading);
+                    let preview_height =
+                        (height - heading - body * 5.0 - if width < 500.0 { 168.0 } else { 145.0 })
+                            .max(20.0);
+                    let mut zoom_delta = 0.0;
+                    let mut drag_delta = egui::Vec2::ZERO;
+                    ui.columns(2, |columns| {
+                        let (left, right) = columns.split_at_mut(1);
+                        for (ui, title, image, texture) in [
+                            (
+                                &mut left[0],
+                                "Přesouvaná",
+                                &collision.data.source,
+                                &collision.source_texture,
+                            ),
+                            (
+                                &mut right[0],
+                                "V cílové složce",
+                                &collision.data.target,
+                                &collision.target_texture,
+                            ),
+                        ] {
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(title).strong()).truncate(),
+                            );
+                            let available =
+                                egui::vec2(ui.available_width().max(1.0), preview_height);
+                            let (rect, response) =
+                                ui.allocate_exact_size(available, egui::Sense::drag());
+                            #[cfg(test)]
+                            ui.ctx().data_mut(|d| {
+                                d.insert_temp(
+                                    egui::Id::unique(if title == "Přesouvaná" {
+                                        "test-move-collision-source-image"
+                                    } else {
+                                        "test-move-collision-target-image"
+                                    }),
+                                    rect,
+                                )
+                            });
+                            if response.hovered() {
+                                zoom_delta = ui.input(|input| input.smooth_scroll_delta.y);
+                            }
+                            if response.dragged() {
+                                drag_delta = response.drag_delta() / rect.size();
+                            }
+                            if let Some(texture) = texture {
+                                let size = texture.size_vec2();
+                                let fit = (rect.width() / size.x).min(rect.height() / size.y);
+                                let scale = if collision.one_to_one {
+                                    collision.zoom / ctx.pixels_per_point()
+                                } else {
+                                    fit * collision.zoom
+                                };
+                                let image_rect = egui::Rect::from_center_size(
+                                    rect.center() + collision.pan * rect.size(),
+                                    size * scale,
+                                );
+                                ui.painter().with_clip_rect(rect).image(
+                                    texture.id(),
+                                    image_rect,
+                                    egui::Rect::from_min_max(
+                                        egui::Pos2::ZERO,
+                                        egui::pos2(1.0, 1.0),
+                                    ),
+                                    egui::Color32::WHITE,
+                                );
+                            } else {
+                                ui.painter().text(
+                                    rect.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    "Náhled není dostupný",
+                                    egui::TextStyle::Body.resolve(ui.style()),
+                                    ui.visuals().weak_text_color(),
+                                );
+                            }
+                            let resolution = image.dimensions.map_or_else(
+                                || "Rozlišení: neznámé".to_owned(),
+                                |(w, h)| format!("Rozlišení: {w} × {h}"),
+                            );
+                            ui.add(egui::Label::new(&resolution).truncate())
+                                .on_hover_text(&resolution);
+                            let modified = format!("Změněno: {}", image.modified);
+                            ui.add(egui::Label::new(&modified).truncate())
+                                .on_hover_text(&modified);
+                        }
+                    });
+                    if zoom_delta != 0.0 {
+                        collision.zoom =
+                            (collision.zoom * (zoom_delta * 0.002).exp()).clamp(0.05, 32.0);
+                    }
+                    collision.pan = (collision.pan + drag_delta)
+                        .clamp(egui::vec2(-1.0, -1.0), egui::vec2(1.0, 1.0));
+                }
+                if let Some(notice) = &session.notice {
+                    ui.colored_label(ui.visuals().error_fg_color, notice);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let button_font = if width < 420.0 { Some(16.0) } else { None };
+                    let label = |text| {
+                        let text = egui::RichText::new(text);
+                        if let Some(size) = button_font {
+                            text.size(size)
+                        } else {
+                            text
+                        }
+                    };
+                    let cancel = ui.add(egui::Button::new(label("Zrušit")));
+                    #[cfg(test)]
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(egui::Id::unique("test-move-collision-cancel"), cancel.rect)
+                    });
+                    if cancel.clicked() {
+                        action = 1;
+                    }
+                    if collision.rename {
+                        if ui.add(egui::Button::new(label("Přejmenovat"))).clicked() {
+                            action = 3;
+                        }
+                    } else {
+                        let rename = ui.add(egui::Button::new(label("Přejmenovat")));
+                        #[cfg(test)]
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(
+                                egui::Id::unique("test-move-collision-rename"),
+                                rename.rect,
+                            )
+                        });
+                        if rename.clicked() {
+                            action = 2;
+                        }
+                        let overwrite = ui.add(egui::Button::new(label("Přepsat")));
+                        #[cfg(test)]
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(
+                                egui::Id::unique("test-move-collision-overwrite"),
+                                overwrite.rect,
+                            )
+                        });
+                        if overwrite.clicked() {
+                            action = 4;
+                        }
+                    }
+                });
+            });
+        #[cfg(test)]
+        ctx.data_mut(|d| {
+            d.insert_temp(
+                egui::Id::unique("test-move-collision-panel"),
+                modal.response.rect,
+            )
+        });
+        #[cfg(not(test))]
+        let _ = modal;
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            action = 1;
+        }
+        match action {
+            1 => {
+                if collision.rename {
+                    collision.rename = false;
+                    session.notice = None;
+                } else {
+                    session.collision = None;
+                }
+            }
+            2 => {
+                collision.rename = true;
+                collision.focus = true;
+                session.notice = None;
+            }
+            3 => match crate::files::renamed_path(&session.source, &collision.name) {
+                Ok(_) => {
+                    let name = collision.name.clone();
+                    let target = collision.data.target_identity.clone();
+                    self.execute_move_choice(Some((Some(name), target)));
+                }
+                Err(error) => session.notice = Some(error.to_string()),
+            },
+            4 => {
+                let target = collision.data.target_identity.clone();
+                self.execute_move_choice(Some((None, target)));
+            }
+            _ => {}
+        }
+    }
     pub(super) fn move_panel(&mut self, ctx: &egui::Context) {
+        if self
+            .move_session
+            .as_ref()
+            .is_some_and(|s| s.collision.is_some())
+        {
+            self.collision_panel(ctx);
+            return;
+        }
         let bounds = ctx.content_rect();
         let width = 540.0_f32.min((bounds.width() - 24.0).max(1.0));
         let mut close = false;
@@ -544,7 +1171,6 @@ impl Viewer {
                         let panel_budget = (bounds.height() * 0.75)
                             .max(fixed_minimum)
                             .min((bounds.height() - 16.0).max(1.0));
-                        let compact = panel_budget > bounds.height() * 0.75;
                         let list_height = ((max_count as f32
                             * (row_height + ui.spacing().item_spacing.y))
                             .max(160.0))
@@ -767,12 +1393,6 @@ impl Viewer {
                                             });
                                         }
                                     });
-                                if !compact {
-                                    ui.label(
-                                        egui::RichText::new("Existující soubor se nepřepíše.")
-                                            .color(ui.visuals().weak_text_color()),
-                                    );
-                                }
                             });
                         ui.separator();
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

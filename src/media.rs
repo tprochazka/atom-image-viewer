@@ -80,6 +80,13 @@ fn source_capabilities(
         });
     (crop, rotate)
 }
+/// Full-quality, orientation- and edit-aware decode for the collision comparison.
+pub(crate) fn comparison_original(
+    path: &Path,
+    policy: &RwLock<crate::privacy::PrivacySnapshot>,
+) -> anyhow::Result<Photo> {
+    load(path, 0, false, false, true, policy)
+}
 fn load(
     path: &Path,
     id: u64,

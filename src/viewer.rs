@@ -392,6 +392,7 @@ struct MoveSession {
     notice: Option<String>,
     origin: MoveOrigin,
     gallery_context: crate::gallery::Context,
+    collision: Option<move_panel::Collision>,
 }
 enum CropCompletion {
     Saved,
@@ -410,6 +411,8 @@ enum Event {
     SourceOrders(Vec<(PathBuf, SlideshowOrder, bool)>),
     Listing(u64, BrowseResult),
     FolderPicked(u64, u64, bool, Result<Option<PathBuf>, String>),
+    MoveCollisionPrepared(u64, Result<move_panel::CollisionData, String>),
+    MoveCollisionOriginals(u64, Result<(Arc<media::Photo>, Arc<media::Photo>), String>),
     MoveFolderPicked(
         u64,
         Result<Option<(PathBuf, privacy::Authorization)>, String>,
@@ -4170,6 +4173,12 @@ impl Viewer {
                         Err(e) => self.status = e,
                     }
                 }
+                Event::MoveCollisionPrepared(id, result) => {
+                    self.apply_move_collision(id, result);
+                }
+                Event::MoveCollisionOriginals(id, result) => {
+                    self.apply_move_collision_originals(id, result);
+                }
                 Event::MoveFolderPicked(id, result) => {
                     self.apply_move_picker_result(id, result);
                 }
@@ -4217,6 +4226,7 @@ impl Viewer {
                     let pending_move = self.move_pending == Some(move_id);
                     if pending_move {
                         self.move_pending = None;
+                        self.move_session = None;
                     }
                     let same_album = operation == self.operation_generation
                         && origin_session == self.collection_session
@@ -5277,6 +5287,7 @@ impl Viewer {
             notice: None,
             origin,
             gallery_context: self.gallery.context,
+            collision: None,
         });
         self.dialog = Dialog::Move;
     }
@@ -5493,12 +5504,18 @@ impl Viewer {
             Dialog::Settings | Dialog::Slideshow | Dialog::PhotoInfo | Dialog::Move
         ) && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
+            if self.dialog == Dialog::Move && self.cancel_move_collision() {
+                return;
+            }
             if self.dialog == Dialog::PhotoInfo {
                 self.close_photo_info();
             } else {
                 self.dialog = Dialog::None;
                 self.move_session = None;
             }
+            return;
+        }
+        if self.dialog == Dialog::Move && self.collision_zoom_keys(ctx) {
             return;
         }
         if panels::route_panel_keys(ctx, self.dialog) {
@@ -7736,6 +7753,136 @@ mod tests {
     }
 
     #[test]
+    fn collision_rename_enter_moves_to_suggested_name_and_escape_is_layered() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        let source = temp.path().join("photo.png");
+        let destination = temp.path().join("destination");
+        std::fs::create_dir(&destination).unwrap();
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([10, 20, 30, 255]))
+            .save(&source)
+            .unwrap();
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([40, 50, 60, 255]))
+            .save(destination.join("photo.png"))
+            .unwrap();
+        set_fixture_photo(&mut viewer, source.clone());
+        Arc::get_mut(viewer.photo.as_mut().unwrap())
+            .unwrap()
+            .source_identity = crate::crop::source_identity(&source).unwrap();
+        viewer.move_dialog();
+        viewer.move_target = display_path(&destination);
+        viewer.execute_move();
+        let event = viewer.events.recv_timeout(Duration::from_secs(5)).unwrap();
+        let Event::MoveCollisionPrepared(id, result) = event else {
+            panic!("collision expected")
+        };
+        viewer.apply_move_collision(id, result);
+        let ctx = viewer.ctx.clone();
+        let frame = |viewer: &mut Viewer, key: Option<egui::Key>| {
+            let events = key
+                .into_iter()
+                .map(|key| egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                })
+                .collect();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000.0, 700.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    viewer.keyboard(ui.ctx());
+                    if viewer.dialog == Dialog::Move {
+                        viewer.move_panel(ui.ctx());
+                    }
+                },
+            );
+            output.textures_delta.clear();
+        };
+        frame(&mut viewer, Some(egui::Key::Plus));
+        assert_eq!(
+            viewer
+                .move_session
+                .as_ref()
+                .unwrap()
+                .collision
+                .as_ref()
+                .unwrap()
+                .zoom,
+            1.25
+        );
+        frame(&mut viewer, Some(egui::Key::Minus));
+        assert_eq!(
+            viewer
+                .move_session
+                .as_ref()
+                .unwrap()
+                .collision
+                .as_ref()
+                .unwrap()
+                .zoom,
+            1.0
+        );
+        viewer
+            .move_session
+            .as_mut()
+            .unwrap()
+            .collision
+            .as_mut()
+            .unwrap()
+            .rename = true;
+        frame(&mut viewer, Some(egui::Key::Escape));
+        assert!(viewer.move_session.as_ref().unwrap().collision.is_some());
+        frame(&mut viewer, Some(egui::Key::Escape));
+        assert!(viewer.move_session.as_ref().unwrap().collision.is_none());
+        assert!(viewer.dialog == Dialog::Move);
+        // Reopen comparison and submit its prefilled name via focused Enter.
+        viewer.execute_move();
+        loop {
+            match viewer.events.recv_timeout(Duration::from_secs(5)).unwrap() {
+                Event::MoveCollisionPrepared(id, result) => {
+                    viewer.apply_move_collision(id, result);
+                    break;
+                }
+                Event::MoveCollisionOriginals(_, _) => {}
+                _ => panic!("unexpected event"),
+            }
+        }
+        viewer
+            .move_session
+            .as_mut()
+            .unwrap()
+            .collision
+            .as_mut()
+            .unwrap()
+            .rename = true;
+        frame(&mut viewer, None);
+        ctx.memory_mut(|m| m.request_focus(egui::Id::unique("move-collision-name")));
+        frame(&mut viewer, None);
+        frame(&mut viewer, Some(egui::Key::Enter));
+        loop {
+            match viewer.events.recv_timeout(Duration::from_secs(5)).unwrap() {
+                Event::PhotoMovedAway { result, .. } => {
+                    assert_eq!(result.unwrap(), destination.join("photo(1).png"));
+                    break;
+                }
+                Event::MoveCollisionOriginals(_, _) | Event::MoveDestinationUsed(_) => {}
+                _ => panic!("unexpected event"),
+            }
+        }
+        assert!(!source.exists());
+        assert!(destination.join("photo.png").exists());
+        assert!(destination.join("photo(1).png").exists());
+    }
+
+    #[test]
     fn failed_move_keeps_photo_and_album_without_discard() {
         let (temp, mut viewer, _, _) = quality_fixture();
         let source = temp.path().join("photo.png");
@@ -7753,12 +7900,15 @@ mod tests {
         viewer.move_target = display_path(&destination);
         viewer.execute_move();
         let event = viewer.events.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert!(matches!(
-            &event,
-            Event::PhotoMovedAway { result: Err(_), .. }
-        ));
+        assert!(matches!(&event, Event::MoveCollisionPrepared(_, Ok(_))));
         viewer.send.send(event).unwrap();
         viewer.drain();
+        assert!(
+            viewer
+                .move_session
+                .as_ref()
+                .is_some_and(|s| s.collision.is_some())
+        );
         assert_eq!(viewer.path.as_ref(), Some(&source));
         assert!(viewer.photo.is_some() && source.exists());
         assert!(

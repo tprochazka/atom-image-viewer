@@ -1952,6 +1952,232 @@ fn render_move_panel_with_filmstrip_offscreen() {
 }
 
 #[test]
+#[ignore = "offscreen move collision preview in both themes and layouts"]
+fn render_move_collision_offscreen() {
+    let out = std::env::var_os("ATOMIMAGEVIEWER_MOVE_VISUAL_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(".local/move-collision-visual"));
+    std::fs::create_dir_all(&out).unwrap();
+    let mut config = WgpuConfiguration::default();
+    let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup else {
+        unreachable!()
+    };
+    setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    let WgpuSetup::CreateNew(setup) = config.wgpu_setup.clone() else {
+        unreachable!()
+    };
+    let instance = wgpu::Instance::new(setup.instance_descriptor);
+    let renderer = pollster::block_on(RenderState::create(
+        &config,
+        &instance,
+        None,
+        RendererOptions::default(),
+    ))
+    .unwrap();
+
+    for (dark, font, width, height) in [
+        (true, 14.0, 1100, 700),
+        (false, 14.0, 1100, 700),
+        (true, 24.0, 360, 320),
+        (false, 24.0, 360, 320),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let source = root.join("brown-bear.jpg");
+        let target_dir = root.join("Cíl");
+        std::fs::create_dir(&target_dir).unwrap();
+        let target = target_dir.join("brown-bear.jpg");
+        let demo_dir = PathBuf::from(r"D:\FotoDemo\Zvirata");
+        let demo_bear = demo_dir.join("brown-bear.jpg");
+        let demo_eagle = demo_dir.join(
+            "bulk-011-015-wild-golden-eagle-in-flight-at-pfyn-finges-switzerland-photo-by.jpg",
+        );
+        let demo_gallery = [
+            "bulk-012-019-european-bee-eater-in-flight-in-in-pfyn-finges-photo-by-giles-la.jpg",
+            "bulk-013-012-great-egret-fishing-during-a-foggy-day-at-champ-pittet-photo-by.jpg",
+            "bulk-014-009-greater-flamingos-male-and-female-in-the-camargue-during-mating.jpg",
+        ];
+        let has_demo_photos = demo_bear.is_file() && demo_eagle.is_file();
+        if has_demo_photos {
+            std::fs::copy(&demo_bear, &source).unwrap();
+            std::fs::copy(&demo_eagle, &target).unwrap();
+            for name in demo_gallery {
+                let from = demo_dir.join(name);
+                if from.is_file() {
+                    std::fs::copy(&from, root.join(name)).unwrap();
+                }
+            }
+        } else {
+            let mut source_image = image::RgbaImage::new(360, 220);
+            for (x, y, pixel) in source_image.enumerate_pixels_mut() {
+                *pixel = image::Rgba([(x % 256) as u8, (y % 256) as u8, 180, 255]);
+            }
+            source_image.save(&source).unwrap();
+            let mut target_image = image::RgbaImage::new(220, 360);
+            for (x, y, pixel) in target_image.enumerate_pixels_mut() {
+                *pixel = image::Rgba([190, (x % 256) as u8, (y % 256) as u8, 255]);
+            }
+            target_image.save(&target).unwrap();
+        }
+
+        let ctx = egui::Context::default();
+        let settings = Settings {
+            fullscreen: true,
+            font_size: font,
+            theme_mode: if dark {
+                crate::settings::ThemeMode::Dark
+            } else {
+                crate::settings::ThemeMode::Light
+            },
+            ..Default::default()
+        };
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, true)));
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            "offscreen collision".into(),
+            None,
+            false,
+            settings,
+            policy.clone(),
+            media::Worker::start(policy),
+            root.join("settings.json"),
+        );
+        super::product_web_tests::set_photo(&mut app, &ctx, &source);
+        if has_demo_photos {
+            let mut gallery_paths = vec![source.clone()];
+            gallery_paths.extend(
+                demo_gallery
+                    .iter()
+                    .map(|name| root.join(name))
+                    .filter(|path| path.is_file()),
+            );
+            let cache = super::product_web_tests::thumbnail_cache(&gallery_paths);
+            let gallery_policy =
+                Arc::new(RwLock::new(privacy::snapshot(&app.config.privacy, true)));
+            app.overlay = true;
+            app.gallery_current = Some(source.clone());
+            app.gallery = crate::gallery::State::product_fixture(
+                &ctx,
+                gallery_policy.clone(),
+                root.to_path_buf(),
+                gallery_paths.clone(),
+                &cache,
+                false,
+                false,
+            );
+            app.view = Some(crate::library::View {
+                playback_warning: None,
+                source_progress: vec![],
+                path: Some(source.clone()),
+                next: vec![],
+                total: gallery_paths.len() as u64,
+                collection_total: None,
+                position: 0,
+                root: root.to_path_buf(),
+                catalog: false,
+                mixed: false,
+                forward_end: false,
+                backward_end: false,
+            });
+        }
+        app.move_dialog();
+        app.move_target = display_path(&target_dir);
+        app.execute_move();
+        for _ in 0..200 {
+            app.drain();
+            if app
+                .move_session
+                .as_ref()
+                .is_some_and(|session| session.collision.is_some())
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            app.move_session
+                .as_ref()
+                .is_some_and(|session| session.collision.is_some()),
+            "collision preview worker did not finish"
+        );
+        app.dialog = Dialog::Move;
+        {
+            let collision = app
+                .move_session
+                .as_mut()
+                .unwrap()
+                .collision
+                .as_mut()
+                .unwrap();
+            collision.zoom = 2.0;
+            collision.pan = egui::vec2(0.0, 0.0);
+        }
+        let mut frame = eframe::Frame::_new_kittest();
+        let theme = if dark { "dark" } else { "light" };
+        render_visual_frame(
+            &ctx,
+            &renderer,
+            width,
+            height,
+            &out.join(format!("collision-{width}x{height}-{theme}-preview.png")),
+            |_ctx, ui| eframe::App::ui(&mut app, ui, &mut frame),
+        );
+        let panel = ctx
+            .data(|data| data.get_temp::<egui::Rect>(egui::Id::unique("test-move-collision-panel")))
+            .expect("collision dialog panel rect");
+        assert!(panel.width() > 0.0 && panel.height() > 0.0);
+        assert!(
+            ctx.content_rect().contains_rect(panel),
+            "collision panel escaped content: {panel:?} / {:?}",
+            ctx.content_rect()
+        );
+        for id in [
+            "test-move-collision-cancel",
+            "test-move-collision-rename",
+            "test-move-collision-overwrite",
+        ] {
+            let rect = ctx
+                .data(|data| data.get_temp::<egui::Rect>(egui::Id::unique(id)))
+                .unwrap_or_else(|| panic!("missing collision control {id}"));
+            assert!(
+                panel.contains_rect(rect),
+                "collision control {id} escaped panel: {rect:?} / {panel:?}"
+            );
+        }
+
+        app.move_session
+            .as_mut()
+            .unwrap()
+            .collision
+            .as_mut()
+            .unwrap()
+            .rename = true;
+        render_visual_frame(
+            &ctx,
+            &renderer,
+            width,
+            height,
+            &out.join(format!("collision-{width}x{height}-{theme}-rename.png")),
+            |_ctx, ui| eframe::App::ui(&mut app, ui, &mut frame),
+        );
+        assert!(
+            ctx.data(|data| {
+                data.get_temp::<egui::Rect>(egui::Id::unique("test-move-collision-name"))
+            })
+            .is_some(),
+            "rename entry must be visible"
+        );
+        let rename_button = ctx
+            .data(|data| {
+                data.get_temp::<egui::Rect>(egui::Id::unique("test-move-collision-rename"))
+            })
+            .unwrap();
+        assert!(panel.contains_rect(rename_button));
+    }
+}
+
+#[test]
 #[ignore = "offscreen GPU render writes gallery artifacts"]
 fn render_gallery_with_drawer_offscreen() {
     let out = std::env::var_os("ATOMIMAGEVIEWER_VISUAL_DIR")

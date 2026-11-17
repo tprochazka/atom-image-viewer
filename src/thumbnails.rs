@@ -411,6 +411,17 @@ fn load(
         rgba.as_raw(),
     ))
 }
+/// Load a comparison thumbnail on a standalone worker with its own COM apartment.
+pub(crate) fn comparison_thumbnail(
+    path: &Path,
+    size: u32,
+    private: bool,
+    policy: &RwLock<PrivacySnapshot>,
+) -> anyhow::Result<ColorImage> {
+    #[cfg(windows)]
+    let _apartment = shell::Apartment::new();
+    load(path, size, private, policy)
+}
 #[cfg(windows)]
 mod shell {
     use super::*;

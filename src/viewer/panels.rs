@@ -589,7 +589,7 @@ fn settings_vertical_band(
     let top = (center - wanted * 0.5).clamp(safe_top, safe_bottom - wanted);
     (top, top + wanted)
 }
-fn panel_vertical_band(
+pub(super) fn panel_vertical_band(
     bounds: egui::Rect,
     _settings: bool,
     fullscreen: bool,
@@ -612,7 +612,7 @@ fn panel_vertical_band(
 pub(super) fn visual_panel_required_height(ctx: &egui::Context) -> Option<f32> {
     ctx.data(|data| data.get_temp::<f32>(egui::Id::unique("side-panel-content-measure")))
 }
-fn current_panel_anchor(ctx: &egui::Context, key: &str) -> Option<egui::Rect> {
+pub(super) fn current_panel_anchor(ctx: &egui::Context, key: &str) -> Option<egui::Rect> {
     ctx.data(|d| d.get_temp::<(u64, egui::Rect)>(egui::Id::unique(key)))
         .filter(|(pass, _)| *pass == ctx.cumulative_pass_nr())
         .map(|(_, rect)| rect)
@@ -632,7 +632,7 @@ struct PanelMetadataAnchor {
 // Freeze the metadata reservation while the panel remains open. Transitions can
 // temporarily omit the path bubble and a new photo can have a different path
 // length; neither should make the panel jump. Layout changes start a new anchor.
-fn stable_panel_metadata_anchor(
+pub(super) fn stable_panel_metadata_anchor(
     ctx: &egui::Context,
     bounds: egui::Rect,
     fullscreen: bool,
