@@ -37,7 +37,11 @@
     "visual_acceptance": "not completed",
     "reason": "Computer-use launch/window-binding failures followed by a persistent tool-reported Escape stop. The user explicitly confirmed no Escape was pressed. Both user-authorized retries, including another computer-use interface, returned the stopped status before window selection; no current physical keypress was independently observed",
     "uac_all_users_install": "not exercised",
-    "clean_windows_vm": "not exercised"
+    "clean_windows_vm": "not exercised",
+    "subsequent_user_report": {
+      "date": "2026-11-17",
+      "result": "User confirms the interface now works correctly on the 4K TV; separate from the unsuccessful agent computer-use attempt"
+    }
   },
   "performance": {
     "status": "unmeasured",

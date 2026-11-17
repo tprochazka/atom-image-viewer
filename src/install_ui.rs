@@ -163,8 +163,20 @@ impl Setup {
                         };
                         ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                             ui.set_max_width(580.0);
-                            ui.add(egui::Label::new(format!("Aplikace: {}", exe.display())).wrap());
-                            ui.add(egui::Label::new(format!("Data: {}", data.display())).wrap());
+                            ui.add(
+                                egui::Label::new(format!(
+                                    "Aplikace: {}",
+                                    crate::path_display::display_path(exe)
+                                ))
+                                .wrap(),
+                            );
+                            ui.add(
+                                egui::Label::new(format!(
+                                    "Data: {}",
+                                    crate::path_display::display_path(&data)
+                                ))
+                                .wrap(),
+                            );
                         });
                     }
                     Err(error) => {

@@ -31,6 +31,8 @@ mod tests {
     #[test]
     fn formats_only_standard_verbatim_paths() {
         for (input, expected) in [
+            (r"\\?\D:\", r"D:\"),
+            (r"\\?\UNC\NAS\share\", r"\\NAS\share\"),
             (r"\\?\D:\ExampleArchive\B\pic", r"D:\ExampleArchive\B\pic"),
             (r"\\?\UNC\NAS\share\pic", r"\\NAS\share\pic"),
             (r"\\?\Volume{123}\pic", r"\\?\Volume{123}\pic"),

@@ -12,3 +12,5 @@
 @media(prefers-reduced-motion:no-preference){.video-lightbox[open]{animation:video-dialog-enter 200ms ease-out}}
 
 .download-copy,.download-mark{min-width:0}@media(max-width:800px){.download{grid-template-columns:minmax(0,1fr)}.download h2{overflow-wrap:anywhere}}
+
+.header-cta:disabled,.hero-actions .primary:disabled,.download-button:disabled{background:#858b87;color:#fff;opacity:1;cursor:not-allowed;filter:none}

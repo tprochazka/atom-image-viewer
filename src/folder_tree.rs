@@ -157,6 +157,7 @@ pub struct FolderTree {
     expanded: HashSet<PathBuf>,
     children: HashMap<PathBuf, Arc<Vec<PathBuf>>>,
     pending: HashSet<PathBuf>,
+    confirmed_leaves: HashSet<PathBuf>,
     generation: u64,
     identity: Option<(u64, bool, Vec<PathBuf>)>,
     slots: Vec<Option<ListingSlot>>,
@@ -220,6 +221,7 @@ impl FolderTree {
             expanded: HashSet::new(),
             children: HashMap::new(),
             pending: HashSet::new(),
+            confirmed_leaves: HashSet::new(),
             generation: 0,
             identity: None,
             slots: vec![None; 27],
@@ -265,9 +267,12 @@ impl FolderTree {
     fn request(&mut self, path: PathBuf) {
         #[cfg(test)]
         if let Some(children) = &self.product_children {
-            self.children
-                .entry(path.clone())
-                .or_insert_with(|| Arc::new(children.get(&path).cloned().unwrap_or_default()));
+            let list = children.get(&path).cloned().unwrap_or_default();
+            if list.is_empty() {
+                self.confirmed_leaves.insert(path.clone());
+                self.expanded.remove(&path);
+            }
+            self.children.entry(path).or_insert_with(|| Arc::new(list));
             return;
         }
         if self.children.contains_key(&path)
@@ -375,17 +380,28 @@ impl FolderTree {
                     let mut last_publish = Instant::now();
                     let mut published_len = 0;
                     if let Some(entries) = entries {
-                        for entry in entries.flatten() {
+                        for entry in entries {
+                            let entry = match entry {
+                                Ok(entry) => entry,
+                                Err(_) => {
+                                    failed = true;
+                                    continue;
+                                }
+                            };
                             if current.load(Ordering::Acquire) != generation {
                                 break;
                             }
                             let child = entry.path();
-                            if entry
-                                .file_type()
-                                .is_ok_and(|t| t.is_dir() && !t.is_symlink())
-                                && snapshot.as_ref().is_some_and(|p| p.allows(&child))
-                            {
-                                children.push(child);
+                            match entry.file_type() {
+                                Ok(t)
+                                    if t.is_dir()
+                                        && !t.is_symlink()
+                                        && snapshot.as_ref().is_some_and(|p| p.allows(&child)) =>
+                                {
+                                    children.push(child)
+                                }
+                                Ok(_) => {}
+                                Err(_) => failed = true,
                             }
                             let due = last_publish.elapsed() >= Duration::from_millis(75);
                             #[cfg(test)]
@@ -501,6 +517,10 @@ impl FolderTree {
                 if reply.failed {
                     self.failed.insert(reply.path);
                 } else if reply.allowed {
+                    if reply.complete && reply.children.is_empty() {
+                        self.confirmed_leaves.insert(reply.path.clone());
+                        self.expanded.remove(&reply.path);
+                    }
                     self.children.insert(reply.path, reply.children);
                 } else {
                     self.denied.insert(reply.path);
@@ -551,6 +571,7 @@ impl FolderTree {
         self.generation = self.generation.wrapping_add(1);
         self.children.clear();
         self.pending.clear();
+        self.confirmed_leaves.clear();
         self.denied.clear();
         self.failed.clear();
         self.valid_favorites.clear();
@@ -1081,12 +1102,18 @@ impl FolderTree {
                 egui::Key::ArrowDown => {
                     self.keyboard_cursor = Some(visible[(index + 1).min(visible.len() - 1)].clone())
                 }
-                egui::Key::ArrowRight if self.show_favorites || self.expanded.contains(&path) => {
+                egui::Key::ArrowRight
+                    if self.show_favorites
+                        || self.expanded.contains(&path)
+                        || self.confirmed_leaves.contains(&path) =>
+                {
                     if let Some((_, rect)) = self.navigation_rows.iter().find(|(p, _)| *p == path) {
                         self.spatial_exit = Some((key, *rect));
                     }
                 }
-                egui::Key::ArrowRight | egui::Key::Plus if !self.show_favorites => {
+                egui::Key::ArrowRight | egui::Key::Plus
+                    if !self.show_favorites && !self.confirmed_leaves.contains(&path) =>
+                {
                     self.expanded.insert(path.clone());
                     self.request(path);
                 }
@@ -1878,14 +1905,7 @@ impl FolderTree {
             ui.painter().rect_stroke(
                 rect.shrink(1.0),
                 5.0,
-                egui::Stroke::new(
-                    2.0,
-                    if selected {
-                        crate::theme::on_accent(ui.ctx())
-                    } else {
-                        crate::theme::accent_text(ui.ctx())
-                    },
-                ),
+                egui::Stroke::new(2.0, egui::Color32::WHITE),
                 egui::StrokeKind::Inside,
             );
         }
@@ -1895,7 +1915,7 @@ impl FolderTree {
             egui::vec2(20.0, row_height),
         );
         let mut arrow_clicked = false;
-        if tree {
+        if tree && !self.confirmed_leaves.contains(path) {
             let ar = ui.interact(
                 arrow,
                 ui.scope_id().with(("tree-arrow", path)),
@@ -1940,10 +1960,10 @@ impl FolderTree {
             1.0,
             color,
         );
-        let name = path
-            .file_name()
-            .unwrap_or(path.as_os_str())
-            .to_string_lossy();
+        let name = path.file_name().map_or_else(
+            || crate::path_display::display_path(path),
+            |name| name.to_string_lossy().into_owned(),
+        );
         ui.painter().with_clip_rect(rect).text(
             egui::pos2(c.x + 13.0, c.y),
             egui::Align2::LEFT_CENTER,
@@ -1961,7 +1981,11 @@ impl FolderTree {
             response.scroll_to_me(Some(egui::Align::Center));
             self.search_scroll = None;
         }
-        if response.on_hover_text(path.display().to_string()).clicked() && !arrow_clicked {
+        if response
+            .on_hover_text(crate::path_display::display_path(path))
+            .clicked()
+            && !arrow_clicked
+        {
             self.keyboard_cursor = Some(path.to_path_buf());
             ui.memory_mut(|memory| memory.request_focus(Self::keyboard_id()));
             self.choice = Some(path.to_path_buf());
@@ -2459,6 +2483,15 @@ mod tests {
         frame(&mut tree, Some(egui::Key::ArrowDown));
         assert_eq!(tree.keyboard_cursor.as_ref(), Some(&second));
         assert!(!tree.visible_folders().contains(&private));
+        tree.request(second.clone());
+        assert!(tree.confirmed_leaves.contains(&second));
+        frame(&mut tree, Some(egui::Key::Plus));
+        frame(&mut tree, Some(egui::Key::ArrowRight));
+        assert!(!tree.expanded.contains(&second));
+        assert!(matches!(
+            tree.take_spatial_exit(),
+            Some((egui::Key::ArrowRight, _))
+        ));
         frame(&mut tree, Some(egui::Key::Enter));
         assert_eq!(tree.take_choice(), Some(second));
 
@@ -2960,6 +2993,39 @@ mod tests {
         tree.apply_reply(stale);
         assert!(tree.take_choice().is_none());
         assert!(tree.valid_favorites.is_empty());
+    }
+    #[test]
+    fn only_successful_complete_empty_listings_confirm_leaves() {
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
+            unlocked: true,
+            folders: vec![],
+        }));
+        let mut tree = FolderTree::new(egui::Context::default(), policy);
+        let path = PathBuf::from("folder");
+        tree.expanded.insert(path.clone());
+        tree.pending.insert(path.clone());
+        let reply = |complete, failed, allowed| Reply {
+            generation: 0,
+            path: path.clone(),
+            kind: JobKind::Listing,
+            children: Arc::new(vec![]),
+            allowed,
+            complete,
+            failed,
+        };
+        tree.apply_reply(reply(false, false, true));
+        assert!(!tree.confirmed_leaves.contains(&path));
+        assert!(tree.expanded.contains(&path));
+        tree.apply_reply(reply(true, true, true));
+        assert!(!tree.confirmed_leaves.contains(&path));
+        tree.apply_reply(reply(true, false, false));
+        assert!(!tree.confirmed_leaves.contains(&path));
+        tree.apply_reply(reply(true, false, true));
+        assert!(tree.confirmed_leaves.contains(&path));
+        assert!(!tree.expanded.contains(&path));
+        tree.reset();
+        assert!(!tree.confirmed_leaves.contains(&path));
     }
     #[test]
     fn latest_path_request_wins() {

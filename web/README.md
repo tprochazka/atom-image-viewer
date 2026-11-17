@@ -6,7 +6,7 @@ Use `scripts/Update-ProductWeb.ps1` to refresh generated screenshots and the loc
 
 Language and appearance choices are stored in browser local storage. Appearance cycles through system, light, and dark. The website's English translation does not imply an English application interface.
 
-`data/release.js` supplies `window.ATOM_RELEASE` with `available`, `version`, `filename`, `bytes` and `sha256`. The ignored `data/release.js` and `data/release.json` are generated from the current local `dist` ZIP. They are deliberately excluded from source packages to avoid a cyclic hash when the ZIP contains `SOURCE.zip`. If the manifest or package is unavailable, the download button is disabled. A fresh checkout without the generated script may show a missing-resource message in browser developer tools; run the update script to create the local metadata.
+`data/release.js` supplies `window.ATOM_RELEASE` with `available`, `version`, `filename`, `bytes` and `sha256`. The ignored `data/release.js` and `data/release.json` are generated from the current local `dist` ZIP. They are deliberately excluded from source packages to avoid a cyclic hash when the ZIP contains `SOURCE.zip`. The site currently keeps all download controls disabled regardless of this local metadata; no release manifest is loaded by the page.
 
 For repeatable headless QA, start the local server and a dedicated Edge instance with remote debugging on `127.0.0.1:8782`, then run `node web/test-browser.mjs` from the repository root. The script opens and closes its own target, writes results and previews to `.local/product-web-qa`, and leaves the browser running. Pass `--close` only when that dedicated browser should also close.
 

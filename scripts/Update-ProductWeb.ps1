@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$DemoRoot = 'D:\FotoDemo',
+    [string]$RawDir = '',
     [switch]$SkipPhotoDownload,
     [switch]$SkipScreenshots,
     [switch]$SkipDownload,
@@ -10,7 +11,9 @@ param(
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$rawDir = Join-Path $root '.local\product-web-raw'
+if (-not $RawDir) { $RawDir = Join-Path $root '.local\product-web-raw' }
+elseif (-not [IO.Path]::IsPathRooted($RawDir)) { $RawDir = Join-Path $root $RawDir }
+$rawDir = [IO.Path]::GetFullPath($RawDir)
 $profileDir = Join-Path $root '.local\product-web-profile'
 function Invoke-Checked([string]$Command, [string[]]$CommandArgs) {
     & $Command @CommandArgs
