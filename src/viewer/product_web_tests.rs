@@ -75,6 +75,28 @@ pub(super) fn demo_images(root: &Path) -> Vec<PathBuf> {
     result
 }
 
+fn demo_photo(root: &Path, id: &str) -> PathBuf {
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(repo.join("web/data/demo-photos.json")).unwrap())
+            .unwrap();
+    let relative = manifest["categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|category| category["photos"].as_array().unwrap())
+        .find(|photo| photo["id"] == id && photo["status"] == "active")
+        .and_then(|photo| photo["demoPath"].as_str())
+        .unwrap_or_else(|| panic!("active demo photo {id} is missing"));
+    let path = root
+        .join(relative)
+        .canonicalize()
+        .expect("demo photo missing");
+    let canonical_root = root.canonicalize().expect("demo root");
+    assert!(path.starts_with(canonical_root), "demo photo escapes root");
+    path
+}
+
 pub(super) fn thumbnail_cache(
     paths: &[PathBuf],
 ) -> std::collections::HashMap<PathBuf, Arc<egui::ColorImage>> {
@@ -160,25 +182,6 @@ fn render_product_web_screenshots() {
         "demo collection must contain at least three folders"
     );
     std::fs::create_dir_all(&out).unwrap();
-    let landscape = photos
-        .iter()
-        .find(|p| image::image_dimensions(p).is_ok_and(|(w, h)| w > h))
-        .expect("landscape photo")
-        .clone();
-    let portrait = photos
-        .iter()
-        .find(|p| {
-            p.strip_prefix(&root)
-                .is_ok_and(|relative| relative.starts_with("Modeling"))
-                && image::image_dimensions(p).is_ok_and(|(w, h)| h > w)
-        })
-        .or_else(|| {
-            photos
-                .iter()
-                .find(|p| image::image_dimensions(p).is_ok_and(|(w, h)| h > w))
-        })
-        .expect("portrait photo")
-        .clone();
     let mut config = WgpuConfiguration::default();
     let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup else {
         unreachable!()
@@ -196,6 +199,7 @@ fn render_product_web_screenshots() {
     ))
     .expect("offscreen GPU");
     let mut manifest = Vec::new();
+    let mut published_photo_ids = std::collections::HashSet::new();
     for (scene, dark) in [
         ("photo-strip", true),
         ("folder-grid", true),
@@ -206,13 +210,133 @@ fn render_product_web_screenshots() {
         ("settings-light", false),
         ("fullscreen-landscape", true),
         ("fullscreen-portrait", true),
+        ("installer", true),
+        ("moving", true),
+        ("compare", true),
         ("title-window-small", true),
         ("title-window-wide", true),
     ] {
+        let photo_ids: &[&str] = match scene {
+            "photo-strip" => &[
+                "nepal-chola-valley",
+                "zagedan-lakes",
+                "blue-mountains-three-sisters",
+                "raftsundet-frost",
+            ],
+            "folder-grid" => &[
+                "crow-closeup",
+                "cardinal-closeup",
+                "wild-horses-merfeld",
+                "brown-bear",
+            ],
+            "favorites-grid" => &[
+                "fishmonger-market",
+                "street-portrait",
+                "lisbon-portrait",
+                "1880-tintype-portrait",
+            ],
+            "slideshow-mix" => &[
+                "modeling-unsplash-002-brunette-woman-portrait",
+                "double-shaft-mixer",
+                "horsehead-nebula",
+            ],
+            "crop" => &["vermeer-art-of-painting"],
+            "settings-dark" => &["industrial-robot"],
+            "settings-light" => &["milky-way-spitzer"],
+            "fullscreen-landscape" => &["bierstadt-sierra-nevada"],
+            "fullscreen-portrait" => &["new-002-2021-urban-summer-fashion-andrea-martinez-portra"],
+            "moving" => &["automated-machinery"],
+            "compare" => &["tarantula-nebula", "cygnus-loop-nebula"],
+            // Title-bar captures are diagnostic only and are omitted from the published manifest.
+            "title-window-small" => &["church-aurora-borealis"],
+            "title-window-wide" => &["pasta-machines"],
+            "installer" => &[],
+            _ => panic!("missing photo assignment for {scene}"),
+        };
+        if !scene.starts_with("title-window-") {
+            for id in photo_ids {
+                assert!(
+                    published_photo_ids.insert(*id),
+                    "photo reused in web captures: {id}"
+                );
+            }
+        }
+        let scene_paths: Vec<PathBuf> = photo_ids.iter().map(|id| demo_photo(&root, id)).collect();
+        let filename = format!("{scene}.png");
+        let (width, height) = match scene {
+            "title-window-small" => (807, 600),
+            "title-window-wide" => (1600, 1000),
+            "folder-grid" => (900, 700),
+            "favorites-grid" => (900, 1000),
+            "compare" => (1600, 1000),
+            _ => (1440, 900),
+        };
+        if scene == "installer" {
+            let ctx = egui::Context::default();
+            let settings = Settings {
+                theme_mode: crate::settings::ThemeMode::Dark,
+                font_size: 14.0,
+                ..Default::default()
+            };
+            crate::theme::ThemeState::default().update(&ctx, &settings, true);
+            let mut app = crate::install_ui::Setup::new(Vec::new());
+            app.set_visual_paths(
+                crate::installation::InstallPaths {
+                    current_user: PathBuf::from(
+                        r"C:\Users\Demo\AppData\Local\Programs\ATomSoft\ImageViewer\ATomImageViewer.exe",
+                    ),
+                    all_users: PathBuf::from(
+                        r"C:\Program Files\ATomSoft\ImageViewer\ATomImageViewer.exe",
+                    ),
+                    portable: PathBuf::from(r"D:\ATomImageViewer\ATomImageViewer.exe"),
+                },
+                PathBuf::from(r"C:\Users\Demo\AppData\Roaming\ATomSoft\ImageViewer\config"),
+            );
+            render_visual_frame(
+                &ctx,
+                &renderer,
+                width,
+                height,
+                &out.join(&filename),
+                |_, ui| {
+                    let _ = app.ui(ui);
+                },
+            );
+            manifest.push(serde_json::json!({
+                "file": filename,
+                "scene": scene,
+                "theme": "dark",
+                "width": width,
+                "height": height,
+                "photo": null,
+                "photoIds": [],
+                "glass": false,
+                "toolbarBackdrop": "none",
+                "gpuBlurVerified": false
+            }));
+            continue;
+        }
         let temp = tempfile::tempdir().unwrap();
         let ctx = egui::Context::default();
         let max_texture_side = renderer.device.limits().max_texture_dimension_2d as usize;
         ctx.input_mut(|input| input.max_texture_side = max_texture_side);
+        let recent_dirs = ["Krajina", "Zvirata", "Technika"]
+            .map(|folder| root.join(folder))
+            .to_vec();
+        let mut slideshow_dirs = Vec::new();
+        if scene == "slideshow-mix" {
+            for path in &scene_paths {
+                let dir = path.parent().unwrap().to_path_buf();
+                if !slideshow_dirs.contains(&dir) {
+                    slideshow_dirs.push(dir);
+                }
+            }
+            assert_eq!(
+                slideshow_dirs.len(),
+                3,
+                "slideshow needs three distinct folders"
+            );
+        }
         let settings = Settings {
             fullscreen: scene.starts_with("fullscreen"),
             glass_panels: true,
@@ -227,9 +351,18 @@ fn render_product_web_screenshots() {
             },
             palette_source: crate::settings::PaletteSource::Original,
             folder_recursive: true,
-            favorites: photos.iter().take(24).cloned().collect(),
-            favorite_folders: dirs.iter().take(3).cloned().collect(),
-            slideshow_sources: dirs
+            favorites: if scene == "favorites-grid" {
+                scene_paths.clone()
+            } else {
+                Vec::new()
+            },
+            favorite_folders: recent_dirs.iter().take(2).cloned().collect(),
+            move_folders: if scene == "moving" {
+                recent_dirs.to_vec()
+            } else {
+                Vec::new()
+            },
+            slideshow_sources: slideshow_dirs
                 .iter()
                 .take(3)
                 .enumerate()
@@ -256,28 +389,8 @@ fn render_product_web_screenshots() {
         );
         app.backdrop.set_state(Some(renderer.clone()));
         ctx.all_styles_mut(|style| style.animation_time = 0.0);
-        let scene_paths: Vec<PathBuf> = match scene {
-            "favorites-grid" => app.config.favorites.clone(),
-            "slideshow-mix" => photos
-                .iter()
-                .filter(|path| {
-                    app.config
-                        .slideshow_sources
-                        .iter()
-                        .any(|source| path.starts_with(&source.root))
-                })
-                .cloned()
-                .collect(),
-            _ => photos.clone(),
-        };
         assert!(!scene_paths.is_empty(), "scene has no photos: {scene}");
-        let photo = if scene == "fullscreen-portrait" {
-            &portrait
-        } else if matches!(scene, "favorites-grid" | "slideshow-mix") {
-            &scene_paths[0]
-        } else {
-            &landscape
-        };
+        let photo = &scene_paths[0];
         set_photo(&mut app, &ctx, photo);
         app.view = Some(crate::library::View {
             playback_warning: None,
@@ -304,6 +417,9 @@ fn render_product_web_screenshots() {
             expanded,
             scene == "folder-grid",
         );
+        if matches!(scene, "folder-grid" | "favorites-grid") {
+            app.gallery.restore_grid_thumbnail_scale(2.2);
+        }
         app.gallery.restore_show_names(app.config.grid_show_names);
         app.gallery_current = Some(photo.clone());
         if scene == "favorites-grid" {
@@ -326,13 +442,13 @@ fn render_product_web_screenshots() {
                     .any(|source| path.starts_with(&source.root))
             }));
             app.progress_dialog_open = true;
-            app.source_progress = dirs
+            app.source_progress = slideshow_dirs
                 .iter()
                 .take(3)
                 .map(|dir| {
                     SourceProgress::new(
                         dir.clone(),
-                        Some(photos.iter().filter(|p| p.starts_with(dir)).count() as u64),
+                        Some(scene_paths.iter().filter(|p| p.starts_with(dir)).count() as u64),
                         None,
                     )
                 })
@@ -370,11 +486,66 @@ fn render_product_web_screenshots() {
                 help_visible: true,
             });
         }
-        let filename = format!("{scene}.png");
-        let (width, height) = match scene {
-            "title-window-small" => (807, 600),
-            "title-window-wide" => (1600, 1000),
-            _ => (1440, 900),
+        let _comparison_fixture = if scene == "compare" {
+            let fixture = tempfile::Builder::new()
+                .prefix("demo-compare-")
+                .tempdir_in(&out)
+                .unwrap();
+            let target_dir = fixture.path().join("target");
+            std::fs::create_dir(&target_dir).unwrap();
+            let target_path = target_dir.join(scene_paths[0].file_name().unwrap());
+            std::fs::copy(&scene_paths[1], &target_path).unwrap();
+            app.move_dialog();
+            app.move_target = display_path(&target_dir);
+            app.execute_move();
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                app.drain();
+                if app
+                    .move_session
+                    .as_ref()
+                    .is_some_and(|session| session.collision.is_some())
+                {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "comparison collision did not load"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            loop {
+                app.drain();
+                let collision = app
+                    .move_session
+                    .as_ref()
+                    .unwrap()
+                    .collision
+                    .as_ref()
+                    .unwrap();
+                if collision.originals_full_ready {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "comparison originals did not load"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            app.move_session
+                .as_mut()
+                .unwrap()
+                .collision
+                .as_mut()
+                .unwrap()
+                .zoom = 2.0;
+            Some(fixture)
+        } else {
+            if scene == "moving" {
+                app.move_dialog();
+                assert_eq!(app.config.move_folders, recent_dirs);
+            }
+            None
         };
         let mut frame = eframe::Frame::_new_kittest();
         let requires_gpu = matches!(scene, "slideshow-mix" | "settings-dark" | "settings-light");
@@ -442,7 +613,7 @@ fn render_product_web_screenshots() {
         if scene.starts_with("title-window-") {
             continue;
         }
-        manifest.push(serde_json::json!({ "file": filename, "scene": scene, "theme": if dark {"dark"} else {"light"}, "width": width, "height": height, "photo": photo.strip_prefix(&root).unwrap().to_string_lossy(), "glass": true, "toolbarBackdrop": "translucent", "gpuBlurVerified": app.backdrop.texture().is_some() }));
+        manifest.push(serde_json::json!({ "file": filename, "scene": scene, "theme": if dark {"dark"} else {"light"}, "width": width, "height": height, "photo": photo.strip_prefix(&root).unwrap().to_string_lossy(), "photoIds": photo_ids, "glass": true, "toolbarBackdrop": "translucent", "gpuBlurVerified": app.backdrop.texture().is_some() }));
     }
     std::fs::write(
         out.join("manifest.json"),

@@ -5,7 +5,9 @@ $root = Split-Path -Parent $PSScriptRoot
 $identity = Get-Content -Raw -Encoding UTF8 (Join-Path $root 'app-identity.json') | ConvertFrom-Json
 $target = 'x86_64-pc-windows-msvc'
 $previous = $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS
+$previousEpoch = $env:SOURCE_DATE_EPOCH
 try {
+    if (-not $previousEpoch) { $env:SOURCE_DATE_EPOCH = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds().ToString() }
     # Target-specific flags leave build scripts and proc macros on the host CRT.
     $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = '-C target-feature=+crt-static'
     Push-Location $root
@@ -21,4 +23,7 @@ try {
         Copy-Item -LiteralPath $built -Destination $canonical -Force
         if ((Get-FileHash $built).Hash -ne (Get-FileHash $canonical).Hash) { throw 'Release staging hash mismatch.' }
     } finally { Pop-Location }
-} finally { $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = $previous }
+} finally {
+    $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = $previous
+    $env:SOURCE_DATE_EPOCH = $previousEpoch
+}

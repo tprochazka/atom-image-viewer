@@ -1588,6 +1588,10 @@ impl Viewer {
                                                 if menu.item(header_menu_item(ui, "Skrýt ovládání", crate::shortcuts::Action::Overlay)).clicked() {
                                                     self.set_pinned_controls(false); ui.close();
                                                 }
+                                                ui.separator();
+                                                if menu.item(ui.button("O aplikaci")).clicked() {
+                                                    self.dialog = Dialog::About; ui.close();
+                                                }
                                             },
                                         );
                                         header_buttons.push(overflow_response);
@@ -1900,8 +1904,7 @@ impl Viewer {
                                     )
                                     .clicked()
                                     {
-                                        self.leave_fit(ctx.pixels_per_point());
-                                        self.zoom = (self.zoom / 1.18).max(0.01);
+                                        self.adjust_detail_zoom(1.0 / 1.18, ctx.pixels_per_point());
                                     }
                                     if icon_button(
                                         ui,
@@ -1912,8 +1915,7 @@ impl Viewer {
                                     )
                                     .clicked()
                                     {
-                                        self.leave_fit(ctx.pixels_per_point());
-                                        self.zoom = (self.zoom * 1.18).min(64.0);
+                                        self.adjust_detail_zoom(1.18, ctx.pixels_per_point());
                                     }
                                     ui.add_space(4.0);
                                     ui.separator();

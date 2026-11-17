@@ -45,6 +45,17 @@ class ProductWebTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'each expected scene'):
                 product.screenshot_data(root)
 
+    def test_product_screenshots_must_not_reuse_photos(self):
+        rows = [
+            {'id': 'installer', 'photoIds': []},
+            {'id': 'photo-strip', 'photoIds': ['nepal-chola-valley']},
+            {'id': 'moving', 'photoIds': ['automated-machinery']},
+        ]
+        product.validate_photo_ids(rows)
+        rows[-1]['photoIds'] = ['nepal-chola-valley']
+        with self.assertRaisesRegex(ValueError, 'reused'):
+            product.validate_photo_ids(rows)
+
     def test_only_active_curated_photos_export_and_unknowns_are_untouched(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -115,7 +126,7 @@ class ProductWebTests(unittest.TestCase):
                               'photoIdentitiesAtCapture': product.photo_identities()}
                 digest = hashlib.sha256(b'image').hexdigest()
                 rows = [{'id': scene, 'provenance': provenance, 'photoCreditsUrl': 'data/photo-credits.html',
-                         'src': 'image.webp', 'thumbnail': 'image.webp', 'sha256': digest,
+                         'src': 'image.webp', 'thumbnail': 'image.webp', 'photoIds': [], 'sha256': digest,
                          'thumbnailSha256': digest} for scene in product.SCENES]
                 product.emit('demo-photos-flat', curated, 'ATOM_DEMO_PHOTOS')
                 product.emit('screenshots', rows, 'ATOM_SCREENSHOTS')

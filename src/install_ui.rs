@@ -121,6 +121,14 @@ fn option_card(
         .stroke(border)
         .corner_radius(10)
         .inner_margin(egui::Margin::symmetric(14, 5));
+    let badge_text = "Doporučeno";
+    let badge_galley = ui.painter().layout_no_wrap(
+        badge_text.to_owned(),
+        egui::FontId::proportional(14.0),
+        crate::theme::accent_text(ui.ctx()),
+    );
+    let badge_size = badge_galley.size() + egui::vec2(12.0, 4.0);
+    let mut badge_on_own_row = false;
     let shown = frame.show(ui, |ui| {
         ui.set_min_width(ui.available_width().max(1.0));
         ui.set_min_height(38.0);
@@ -184,32 +192,73 @@ fn option_card(
                 }
             }
             ui.add_space(8.0);
-            ui.vertical(|ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new(title).size(15.0).strong());
-                    if recommended {
-                        egui::Frame::new()
-                            .fill(tint(base, accent, 0.20))
-                            .corner_radius(4)
-                            .inner_margin(egui::Margin::symmetric(6, 2))
-                            .show(ui, |ui| {
-                                ui.label(
-                                    egui::RichText::new("Doporučeno")
-                                        .size(14.0)
-                                        .strong()
-                                        .color(crate::theme::accent_text(ui.ctx())),
-                                );
-                            });
-                    }
-                });
-                ui.label(
-                    egui::RichText::new(description)
-                        .size(14.0)
-                        .color(ui.visuals().weak_text_color()),
-                );
-            });
+            let remaining = ui.available_width();
+            badge_on_own_row = recommended && remaining < badge_size.x + 100.0;
+            let text_width = if recommended && !badge_on_own_row {
+                (remaining - badge_size.x - 12.0).max(1.0)
+            } else {
+                remaining.max(1.0)
+            };
+            let text_height = ui
+                .painter()
+                .layout(
+                    title.to_owned(),
+                    egui::FontId::proportional(15.0),
+                    ui.visuals().text_color(),
+                    text_width,
+                )
+                .size()
+                .y
+                + ui.spacing().item_spacing.y
+                + ui.painter()
+                    .layout(
+                        description.to_owned(),
+                        egui::FontId::proportional(14.0),
+                        ui.visuals().weak_text_color(),
+                        text_width,
+                    )
+                    .size()
+                    .y;
+            ui.allocate_ui_with_layout(
+                egui::vec2(text_width, text_height),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_max_width(text_width);
+                    ui.add(egui::Label::new(egui::RichText::new(title).size(15.0).strong()).wrap());
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(description)
+                                .size(14.0)
+                                .color(ui.visuals().weak_text_color()),
+                        )
+                        .wrap(),
+                    );
+                },
+            );
         });
+        if badge_on_own_row {
+            ui.add_space(badge_size.y + 3.0);
+        }
     });
+    if recommended {
+        let card = shown.response.rect;
+        let badge_center_y = if badge_on_own_row {
+            card.bottom() - 5.0 - badge_size.y / 2.0
+        } else {
+            card.center().y
+        };
+        let badge_rect = egui::Rect::from_center_size(
+            egui::pos2(card.right() - 14.0 - badge_size.x / 2.0, badge_center_y),
+            badge_size,
+        );
+        let painter = ui.painter().with_clip_rect(card);
+        painter.rect_filled(badge_rect, 4, tint(base, accent, 0.20));
+        painter.galley(
+            badge_rect.min + egui::vec2(6.0, 2.0),
+            badge_galley,
+            crate::theme::accent_text(ui.ctx()),
+        );
+    }
     let response = ui.interact(
         shown.response.rect,
         ui.make_persistent_id(("install-mode", icon)),
@@ -378,14 +427,12 @@ impl Setup {
                                         ui,
                                         &mut self.mode,
                                         InstallMode::Portable,
-                                        "Přenosná verze",
+                                        "Přenosná verze (aktuální složka)",
                                         "Aplikace a nastavení zůstanou ve stejné složce",
                                         2,
                                         false,
                                     );
-                                    ui.add_space(8.0);
-                                    ui.separator();
-                                    ui.add_space(3.0);
+                                    ui.add_space(11.0);
                                     ui.label(egui::RichText::new("Zástupci").size(15.0).strong());
                                     if ui.available_width() >= 440.0 {
                                         ui.horizontal(|ui| {
@@ -410,7 +457,7 @@ impl Setup {
                                         crate::widgets::checkbox(ui, &mut self.desktop, "Plocha");
                                     }
                                 });
-                                ui.add_space(8.0);
+                                ui.add_space(14.0);
                                 match &self.paths {
                                     Ok(paths) => {
                                         let exe = match self.mode {

@@ -25,6 +25,9 @@ SCENES = {
     'settings-light': ('customize', 'Světlý vzhled', 'Light appearance', 'Vyberte vzhled podle svých potřeb.', 'Choose the appearance that suits you.'),
     'fullscreen-landscape': ('browse', 'Fotografie na celé obrazovce', 'Full-screen landscape', 'Prohlížejte fotografii bez rušivých prvků.', 'View a photo without distractions.'),
     'fullscreen-portrait': ('browse', 'Portrét na celé obrazovce', 'Full-screen portrait', 'Prohlížejte snímky na výšku.', 'View portrait photos.'),
+    'installer': ('customize', 'Instalace aplikace', 'Install the application', 'Zvolte umístění a nastavení instalace.', 'Choose the installation location and options.'),
+    'moving': ('organize', 'Přesun fotografie', 'Move a photo', 'Vyberte cílovou složku z posledních umístění.', 'Choose a destination from recent folders.'),
+    'compare': ('organize', 'Porovnání při kolizi', 'Compare before replacing', 'Prohlédněte zdrojovou i cílovou fotografii před rozhodnutím.', 'Review both photos before choosing what to do.'),
 }
 
 def sha(path: Path) -> str:
@@ -131,6 +134,17 @@ def record_capture(raw_dir, expected_file):
               'rawManifestSha256': sha(manifest), 'rawCaptureSha256': captures}
     (raw_dir / 'capture-provenance.json').write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
 
+def validate_photo_ids(rows):
+    used = set()
+    for row in rows:
+        scene = row['scene'] if 'scene' in row else row['id']
+        photo_ids = row.get('photoIds')
+        if not isinstance(photo_ids, list) or any(not isinstance(photo_id, str) for photo_id in photo_ids):
+            raise ValueError(f'capture photoIds must be a string array: {scene}')
+        if len(photo_ids) != len(set(photo_ids)) or used.intersection(photo_ids):
+            raise ValueError(f'photo is reused across product screenshots: {scene}')
+        used.update(photo_ids)
+
 def provenance(raw_manifest):
     git = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
     result = {'gitHeadAtProcessing': git, 'rustSourceSha256AtProcessing': source_hash(),
@@ -163,8 +177,10 @@ def screenshot_data(raw_dir: Path):
     prov = provenance(raw_manifest)
     if not prov['captureSourceVerified']:
         raise ValueError('capture lacks source and photo provenance; recapture required')
+    validate_photo_ids(rows)
     for row in rows:
         scene = row['scene']
+        photo_ids = row.get('photoIds')
         src = inside(raw_dir, row['file'])
         category, cs, en, dcs, den = SCENES[scene]
         output = WEB / 'assets' / 'screenshots' / f'{scene}.webp'
@@ -182,7 +198,7 @@ def screenshot_data(raw_dir: Path):
                          'sha256': sha(output), 'thumbnailSha256': sha(thumb), 'category': category,
                          'title': {'cs': cs, 'en': en}, 'description': {'cs': dcs, 'en': den},
                          'alt': {'cs': cs, 'en': en}, 'theme': row['theme'], 'width': row['width'], 'height': row['height'],
-                         'photo': row.get('photo'), 'photoCreditsUrl': 'data/photo-credits.html',
+                         'photo': row.get('photo'), 'photoIds': photo_ids, 'photoCreditsUrl': 'data/photo-credits.html',
                          'captureMethod': 'offscreen production egui/wgpu', 'provenance': prov})
     return captures
 
@@ -219,6 +235,7 @@ def verify_data(demo_root: Path):
         raise ValueError('screenshot data is incomplete')
     expected_identities = photo_identities()
     current_source = source_hash()
+    validate_photo_ids(rows)
     capture_provenance = rows[0].get('provenance', {})
     for row in rows:
         provenance_data = row.get('provenance', {})

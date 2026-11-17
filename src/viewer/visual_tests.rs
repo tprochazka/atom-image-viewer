@@ -3351,6 +3351,118 @@ fn render_install_onboarding_offscreen() {
 }
 
 #[test]
+#[ignore = "offscreen returning-user welcome, view statistics and About dialog"]
+fn render_returning_welcome_and_about_offscreen() {
+    let out = std::env::var_os("ATOMIMAGEVIEWER_WELCOME_ABOUT_VISUAL_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(".local/welcome-about-final-visual"));
+    std::fs::create_dir_all(&out).unwrap();
+    let mut config = WgpuConfiguration::default();
+    let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup else {
+        unreachable!()
+    };
+    setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    let WgpuSetup::CreateNew(setup) = config.wgpu_setup.clone() else {
+        unreachable!()
+    };
+    let instance = wgpu::Instance::new(setup.instance_descriptor);
+    let renderer = pollster::block_on(RenderState::create(
+        &config,
+        &instance,
+        None,
+        RendererOptions::default(),
+    ))
+    .unwrap();
+
+    for (kind, dark, width, height, font) in [
+        ("welcome", true, 1280, 800, 14.0),
+        ("welcome", false, 1280, 800, 14.0),
+        ("welcome", true, 420, 520, 24.0),
+        ("welcome", false, 420, 520, 24.0),
+        ("about", true, 1280, 800, 14.0),
+        ("about", false, 1280, 800, 14.0),
+        ("about", true, 420, 520, 24.0),
+        ("about", false, 420, 520, 24.0),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            temp.path().join("view-statistics.json"),
+            br#"{"version":1,"total":12345}"#,
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        let settings = Settings {
+            fullscreen: true,
+            font_size: font,
+            association_prompt_seen: true,
+            controls_hint_learned: true,
+            theme_mode: if dark {
+                crate::settings::ThemeMode::Dark
+            } else {
+                crate::settings::ThemeMode::Light
+            },
+            ..Default::default()
+        };
+        crate::theme::ThemeState::default().update(&ctx, &settings, true);
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            "Offscreen returning user".into(),
+            None,
+            false,
+            settings,
+            policy.clone(),
+            media::Worker::start(policy),
+            temp.path().join("settings.json"),
+        );
+        assert!(app.path.is_none() && app.displayed_path.is_none());
+        assert!(!app.association_prompt_active && app.config.association_prompt_seen);
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if app.view_stats.total() == Some(12_345) {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "isolated view-statistics fixture did not load"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // Match the deferred first-paint window without touching a user profile.
+        std::thread::sleep(Duration::from_millis(300));
+        if kind == "about" {
+            app.dialog = Dialog::About;
+        }
+        let mut frame = eframe::Frame::_new_kittest();
+        render_visual_frame(
+            &ctx,
+            &renderer,
+            width,
+            height,
+            &out.join(format!(
+                "{kind}-{}-{font:.0}pt.png",
+                if dark { "dark" } else { "light" }
+            )),
+            |_, ui| eframe::App::ui(&mut app, ui, &mut frame),
+        );
+        assert_eq!(app.view_stats.total(), Some(12_345));
+        assert!(!app.association_prompt_active);
+        if kind == "about" {
+            let about = ctx
+                .memory(|memory| memory.area_rect(egui::Id::unique("about-panel")))
+                .expect("About dialog area");
+            assert!(
+                ctx.content_rect().contains_rect(about),
+                "About dialog escaped content at {width}x{height}/{font}pt: {about:?} / {:?}",
+                ctx.content_rect()
+            );
+        }
+    }
+}
+
+#[test]
 #[ignore = "complete Settings UX audit: actual Rust egui/wgpu offscreen UI, no native window"]
 fn render_settings_ux_audit_offscreen() {
     let out = std::env::var_os("ATOMIMAGEVIEWER_SETTINGS_AUDIT_DIR")

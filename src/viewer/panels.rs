@@ -694,6 +694,10 @@ impl Viewer {
             self.move_panel(ctx);
             return;
         }
+        if self.dialog == Dialog::About {
+            self.about_panel(ctx);
+            return;
+        }
         let mut open = true;
         let title = match self.dialog {
             Dialog::Settings => "Nastavení",

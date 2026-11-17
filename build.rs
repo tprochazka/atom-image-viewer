@@ -1,4 +1,15 @@
 fn main() {
+    println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
+    let timestamp = std::env::var("SOURCE_DATE_EPOCH")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or_else(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("system clock before Unix epoch")
+                .as_secs()
+        });
+    println!("cargo:rustc-env=ATOM_BUILD_TIMESTAMP={timestamp}");
     println!("cargo:rerun-if-changed=app-identity.json");
     println!("cargo:rerun-if-changed=assets/icons/app.ico");
     println!("cargo:rerun-if-changed=assets/icons/file.ico");

@@ -1,3 +1,4 @@
+mod about_panel;
 mod backdrop;
 mod chrome;
 mod crop_navigation;
@@ -8,6 +9,8 @@ mod grid_dispatch;
 mod move_panel;
 mod panels;
 mod photo_info_panel;
+mod welcome;
+mod zoom;
 use crate::{
     library::{self, Command, Sort},
     media,
@@ -30,6 +33,14 @@ use std::{
     time::{Duration, Instant},
 };
 const GOLD: Color32 = Color32::from_rgb(225, 190, 116);
+
+fn first_usable_drop(paths: Vec<PathBuf>) -> Option<(PathBuf, bool)> {
+    paths.into_iter().find_map(|path| {
+        let metadata = std::fs::metadata(&path).ok()?;
+        (metadata.is_dir() || (metadata.is_file() && crate::files::is_image(&path)))
+            .then_some((path, metadata.is_dir()))
+    })
+}
 
 fn photo_click_direction(response: &egui::Response) -> Option<i64> {
     if response.clicked_by(egui::PointerButton::Primary)
@@ -157,6 +168,7 @@ enum Dialog {
     PhotoInfo,
     Unlock,
     Help,
+    About,
     Browse,
 }
 struct BrowseEntry {
@@ -402,6 +414,7 @@ enum CropCompletion {
     Cancelled,
 }
 enum Event {
+    DroppedPaths(u64, u64, u64, u64, u64, Option<(PathBuf, bool)>),
     PrivateFolderValidated(u64, u64, usize, String, Result<PathBuf, String>),
     CropHints(u64, crate::crop_edges::Hints),
     CropFinished(u64, Result<CropCompletion, String>),
@@ -740,7 +753,12 @@ struct ScaleAnimation {
 
 struct Viewer {
     association_prompt_active: bool,
+    view_stats: crate::view_stats::ViewStats,
+    last_counted_photo: Option<PathBuf>,
+    pending_views: u64,
+    view_stats_error: Option<String>,
     scale_animation: Option<ScaleAnimation>,
+    smooth_zoom: Option<zoom::SmoothZoom>,
     rotation: Option<RotationAnimation>,
     config: Settings,
     theme: crate::theme::ThemeState,
@@ -1003,11 +1021,22 @@ impl Viewer {
         let association_prompt_active = !config.association_prompt_seen;
         let mut app = Self {
             association_prompt_active,
+            view_stats: crate::view_stats::ViewStats::new(
+                settings_path
+                    .parent()
+                    .unwrap_or(Path::new("."))
+                    .to_path_buf(),
+                ctx.clone(),
+            ),
+            last_counted_photo: None,
+            pending_views: 0,
+            view_stats_error: None,
             rotation: None,
             backdrop: backdrop::Backdrop::default(),
             photo_viewport: egui::Rect::NOTHING,
             fit_viewport: egui::Rect::NOTHING,
             scale_animation: None,
+            smooth_zoom: None,
             fit_between_visible_panels: initial_scale
                 == crate::settings::InitialScaleMode::BetweenPanels,
             keyboard_pan: None,
@@ -1698,6 +1727,7 @@ impl Viewer {
         Some(self.scale_rect(target, now))
     }
     fn begin_scale_animation(&mut self) {
+        self.smooth_zoom = None;
         let now = Instant::now();
         let from = self.current_scale_rect(now);
         self.scale_animation = if self.config.reduce_motion || self.crop_session.is_some() {
@@ -2820,6 +2850,7 @@ impl Viewer {
             })
     }
     fn begin_crop(&mut self) {
+        self.smooth_zoom = None;
         Self::reset_crop_pan(&self.ctx);
         self.feedback = None;
         self.delete_capture = None;
@@ -3077,6 +3108,7 @@ impl Viewer {
         self.photo_request += 1;
         self.finish_transition();
         if self.displayed_path.as_ref() != Some(&p) {
+            self.smooth_zoom = None;
             if let Some(photo) = &self.photo {
                 self.last_photo_capabilities = (photo.crop_supported, photo.rotate_supported);
             }
@@ -3157,7 +3189,33 @@ impl Viewer {
             self.status = "Načítání obrázku není dostupné".into();
         }
     }
+    fn note_photo_view(&mut self) {
+        if self.gallery.expanded
+            || self.crop_session.is_some()
+            || self.path != self.displayed_path
+            || self.photo.is_none()
+        {
+            return;
+        }
+        if let Some(path) = &self.displayed_path
+            && self.last_counted_photo.as_ref() != Some(path)
+        {
+            self.last_counted_photo = Some(path.clone());
+            self.pending_views = self.pending_views.saturating_add(1);
+        }
+    }
+
+    fn flush_view_statistics(&mut self) {
+        match std::mem::take(&mut self.pending_views) {
+            0 => {}
+            1 => self.view_stats.record_view(),
+            count => self.view_stats.record_views(count),
+        }
+    }
+
     fn clear(&mut self) {
+        self.smooth_zoom = None;
+        self.last_counted_photo = None;
         self.scale_animation = None;
         self.move_capture = None;
         self.keyboard_pan = None;
@@ -3188,6 +3246,7 @@ impl Viewer {
         self.pan = Vec2::ZERO;
     }
     fn open(&mut self, p: PathBuf) {
+        self.smooth_zoom = None;
         self.content_requested = true;
         self.ui_collection = crate::gallery::Context::Folder;
         self.gallery.invalidate();
@@ -4011,6 +4070,32 @@ impl Viewer {
         }
         while let Ok(e) = self.events.try_recv() {
             match e {
+                Event::DroppedPaths(id, generation, operation, collection, crop_serial, path) => {
+                    let current_id = self.ctx.data(|data| {
+                        data.get_temp::<u64>(egui::Id::unique("drop-generation"))
+                            .unwrap_or(0)
+                    });
+                    if id == current_id
+                        && generation == self.generation
+                        && operation == self.operation_generation
+                        && collection == self.collection_session
+                        && crop_serial == self.crop_serial
+                        && self.dialog == Dialog::None
+                        && self.crop_session.is_none()
+                    {
+                        if let Some((path, folder)) = path {
+                            if folder {
+                                self.content_requested = true;
+                                self.open_folder_from_tree(path);
+                            } else {
+                                self.open(path);
+                            }
+                        } else {
+                            self.status =
+                                "Přetažený soubor není podporovaný obrázek ani složka".into();
+                        }
+                    }
+                }
                 Event::CropHints(token, hints) => {
                     if self
                         .crop_session
@@ -4825,6 +4910,7 @@ impl Viewer {
         self.ctx.request_repaint();
     }
     fn navigate(&mut self, d: i64) {
+        self.smooth_zoom = None;
         self.scale_animation = None;
         self.ready_wrap = None;
         self.restore_feedback_path = None;
@@ -5398,6 +5484,7 @@ impl Viewer {
             }
         }
         if !pressed.is_empty() || !native_steps.is_empty() {
+            self.smooth_zoom = None;
             self.interrupt_scale_animation();
             let consumed: Vec<_> = pressed
                 .iter()
@@ -5511,7 +5598,7 @@ impl Viewer {
         // The two side panels close before the viewer, even while their text fields have focus.
         if matches!(
             self.dialog,
-            Dialog::Settings | Dialog::Slideshow | Dialog::PhotoInfo | Dialog::Move
+            Dialog::Settings | Dialog::Slideshow | Dialog::PhotoInfo | Dialog::Move | Dialog::About
         ) && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
             if self.dialog == Dialog::Move && self.cancel_move_collision() {
@@ -5607,7 +5694,11 @@ impl Viewer {
         if key!(Close) {
             if matches!(
                 self.dialog,
-                Dialog::Settings | Dialog::Slideshow | Dialog::PhotoInfo | Dialog::Move
+                Dialog::Settings
+                    | Dialog::Slideshow
+                    | Dialog::PhotoInfo
+                    | Dialog::Move
+                    | Dialog::About
             ) {
                 self.dialog = Dialog::None;
                 self.move_session = None;
@@ -5826,11 +5917,13 @@ impl Viewer {
         while repeated!(ZoomOut) {
             zoom_steps.push(1.0 / 1.2);
         }
-        if !zoom_steps.is_empty() && self.texture.is_some() && self.photo.is_some() {
-            self.keyboard_pan = None;
-            self.leave_fit(ctx.pixels_per_point());
+        if !zoom_steps.is_empty()
+            && self.dialog == Dialog::None
+            && self.texture.is_some()
+            && self.photo.is_some()
+        {
             for step in zoom_steps {
-                self.zoom = (self.zoom * step).clamp(0.01, 32.0);
+                self.adjust_detail_zoom(step, ctx.pixels_per_point());
             }
             self.finish_transition();
             self.fit = false;
@@ -6252,10 +6345,41 @@ impl eframe::App for Viewer {
                 .dropped_files
                 .iter()
                 .map(|f| f.path().to_owned())
-                .next()
+                .collect::<Vec<_>>()
         });
-        if let Some(p) = dropped {
-            self.open(p);
+        if !dropped.is_empty() {
+            let id = ctx.data_mut(|data| {
+                let key = egui::Id::unique("drop-generation");
+                let id = data.get_temp::<u64>(key).unwrap_or(0).wrapping_add(1);
+                data.insert_temp(key, id);
+                id
+            });
+            if self.dialog == Dialog::None && self.crop_session.is_none() {
+                let send = self.send.clone();
+                let repaint = ctx.clone();
+                let generation = self.generation;
+                let operation = self.operation_generation;
+                let collection = self.collection_session;
+                let crop_serial = self.crop_serial;
+                std::thread::spawn(move || {
+                    let path = first_usable_drop(dropped);
+                    let _ = send.send(Event::DroppedPaths(
+                        id,
+                        generation,
+                        operation,
+                        collection,
+                        crop_serial,
+                        path,
+                    ));
+                    repaint.request_repaint();
+                });
+            } else {
+                let message = "Nejprve dokončete nebo zavřete aktuální dialog či ořez";
+                self.status = message.into();
+                if let Some(crop) = self.crop_session.as_mut() {
+                    crop.message = Some(message.into());
+                }
+            }
         }
         let canvas_rect = ui.max_rect();
         self.update_hover_panels(&ctx, canvas_rect);
@@ -6367,16 +6491,10 @@ impl eframe::App for Viewer {
             self.finish_transition();
         }
         if !self.gallery.expanded && self.texture.is_some() && self.photo.is_some() {
-            if r.hovered()
-                && self.dialog == Dialog::None
-                && !self.gallery.expanded
-                && self.crop_session.is_none()
-            {
+            if wheel_eligible {
                 let scroll = ctx.input(|i| i.smooth_scroll_delta.y);
                 if scroll != 0.0 {
-                    self.keyboard_pan = None;
-                    self.leave_fit(ctx.pixels_per_point());
-                    self.zoom = (self.zoom * (scroll * 0.002).exp()).clamp(0.01, 32.0);
+                    self.adjust_detail_zoom((scroll * 0.002).exp(), ctx.pixels_per_point());
                 }
             }
             if (r.dragged_by(egui::PointerButton::Primary)
@@ -6386,9 +6504,11 @@ impl eframe::App for Viewer {
                 && self.crop_session.is_none()
             {
                 self.keyboard_pan = None;
+                self.smooth_zoom = None;
                 self.interrupt_scale_animation();
                 self.pan += photo_drag_delta(&r);
             }
+            self.tick_detail_zoom();
             self.request_high_quality_if_needed();
             let restoring = self.feedback.as_ref().is_some_and(|f| {
                 f.kind == motion::FeedbackKind::Restore
@@ -6413,6 +6533,9 @@ impl eframe::App for Viewer {
                     let _=std::fs::write(path,serde_json::json!({"first_drawable_ms":self.started.elapsed().as_secs_f64()*1000.0,"position":self.view.as_ref().map(|v|v.position),"total":self.view.as_ref().map(|v|v.total)}).to_string());
                 }
             }
+            if visible {
+                self.note_photo_view();
+            }
         } else if !self.gallery.expanded && self.paint_pending_photo(ui, photo_viewport) {
             // A gallery pick explicitly clears this pending frame, so it still
             // opens from black. Slow loads stop holding it after 150 ms.
@@ -6432,7 +6555,6 @@ impl eframe::App for Viewer {
                 == EmptyCanvas::Welcome
         {
             self.loading_started = None;
-            let c = rect.center();
             if self.association_prompt_active {
                 if !self.config.association_prompt_seen {
                     self.config.association_prompt_seen = true;
@@ -6463,35 +6585,7 @@ impl eframe::App for Viewer {
                         });
                     });
             } else {
-                let p = ui.painter();
-                p.text(
-                    c - Vec2::new(0.0, 94.0),
-                    egui::Align2::CENTER_CENTER,
-                    "AT",
-                    egui::FontId::proportional(68.0),
-                    GOLD,
-                );
-                p.text(
-                    c - Vec2::new(0.0, 10.0),
-                    egui::Align2::CENTER_CENTER,
-                    "Fotografie v hlavní roli.",
-                    egui::FontId::proportional(30.0),
-                    Color32::from_rgb(237, 236, 229),
-                );
-                p.text(
-                    c + Vec2::new(0.0, 36.0),
-                    egui::Align2::CENTER_CENTER,
-                    "Otevřete obrázek nebo jej přetáhněte sem.  Ctrl+O",
-                    egui::FontId::proportional(crate::theme::font_size(&ctx, 16.0)),
-                    Color32::from_gray(150),
-                );
-                p.text(
-                    c + Vec2::new(0.0, 78.0),
-                    egui::Align2::CENTER_CENTER,
-                    "Rychlé prohlížení  ·  Uložené prezentace  ·  Vaše soukromí",
-                    egui::FontId::proportional(crate::theme::font_size(&ctx, 13.0)),
-                    Color32::from_gray(100),
-                );
+                self.welcome_content(&ctx);
             }
         }
         if self.gallery.expanded
@@ -6833,6 +6927,17 @@ impl eframe::App for Viewer {
             self.navigate(1);
             self.slideshow_at = Instant::now();
         }
+        if self.pending_views > 0 {
+            let delay = Duration::from_millis(250);
+            let elapsed = self
+                .first_photo_at
+                .map_or(Duration::ZERO, |at| at.elapsed());
+            if elapsed >= delay {
+                self.flush_view_statistics();
+            } else {
+                ctx.request_repaint_after(delay.saturating_sub(elapsed));
+            }
+        }
         if self.playing || self.busy {
             ctx.request_repaint_after(Duration::from_millis(30));
         }
@@ -6876,6 +6981,7 @@ impl Drop for Viewer {
             // Hide only this viewer before waiting for its background workers.
             let _ = unsafe { ShowWindow(HWND(self.hwnd as *mut _), SW_HIDE) };
         }
+        self.flush_view_statistics();
         if let Some(session) = &self.crop_session {
             session.cancel.store(true, Ordering::Release);
         }
@@ -6943,6 +7049,83 @@ pub(crate) mod visual_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn drop_selects_first_supported_photo_or_folder_without_opening_other_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let unsupported = temp.path().join("notes.txt");
+        let photo = temp.path().join("photo.jpg");
+        let folder = temp.path().join("album");
+        std::fs::write(&unsupported, b"text").unwrap();
+        std::fs::write(&photo, b"test").unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        assert_eq!(
+            super::first_usable_drop(vec![unsupported.clone(), photo.clone(), folder.clone()]),
+            Some((photo, false))
+        );
+        assert_eq!(
+            super::first_usable_drop(vec![unsupported.clone(), folder.clone()]),
+            Some((folder, true))
+        );
+        assert_eq!(super::first_usable_drop(vec![unsupported]), None);
+    }
+
+    #[test]
+    fn dropped_photo_and_folder_reach_open_and_stale_results_are_ignored() {
+        for folder in [false, true] {
+            let (temp, mut viewer, commands, _) = quality_fixture();
+            let path = if folder {
+                temp.path().join("album.jpg")
+            } else {
+                temp.path().join("photo.jpg")
+            };
+            if folder {
+                std::fs::create_dir(&path).unwrap();
+            } else {
+                std::fs::write(&path, b"test").unwrap();
+            }
+            viewer
+                .ctx
+                .data_mut(|data| data.insert_temp(egui::Id::unique("drop-generation"), 1_u64));
+            let event = Event::DroppedPaths(
+                1,
+                viewer.generation,
+                viewer.operation_generation,
+                viewer.collection_session,
+                viewer.crop_serial,
+                super::first_usable_drop(vec![path.clone()]),
+            );
+            viewer.send.send(event).unwrap();
+            viewer.drain();
+            assert!(viewer.content_requested);
+            if folder {
+                assert!(commands.try_recv().is_err());
+                assert!(viewer.gallery.context == crate::gallery::Context::Folder);
+            } else {
+                assert!(
+                    matches!(commands.try_recv(), Ok(media::Command::Load(request)) if request.path == path)
+                );
+            }
+        }
+        let (_temp, mut viewer, commands, _) = quality_fixture();
+        viewer
+            .ctx
+            .data_mut(|data| data.insert_temp(egui::Id::unique("drop-generation"), 2_u64));
+        viewer
+            .send
+            .send(Event::DroppedPaths(
+                1,
+                viewer.generation,
+                viewer.operation_generation,
+                viewer.collection_session,
+                viewer.crop_serial,
+                Some((PathBuf::from("old.jpg"), false)),
+            ))
+            .unwrap();
+        viewer.drain();
+        assert!(!viewer.content_requested);
+        assert!(commands.try_recv().is_err());
+    }
+
     #[test]
     fn repeated_boundary_notice_keeps_entrance_and_renews_visible_hold() {
         let (_temp, mut viewer, _commands, _ready) = quality_fixture();
@@ -7188,6 +7371,51 @@ mod tests {
         assert!(!keys(&state).contains(&"mouse-left"));
         assert!(!keys(&state).contains(&"mouse-middle"));
     }
+    #[test]
+    fn viewing_statistics_ignore_repaints_gallery_and_quality_upgrades() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        let first = temp.path().join("first.jpg");
+        let second = temp.path().join("second.jpg");
+        set_fixture_photo(&mut viewer, first.clone());
+        viewer.note_photo_view();
+        viewer.note_photo_view();
+        viewer.photo_request += 1;
+        viewer.note_photo_view();
+        assert_eq!(
+            viewer.pending_views, 1,
+            "repaints and HQ upgrades are one view"
+        );
+        viewer.gallery.expanded = true;
+        set_fixture_photo(&mut viewer, second.clone());
+        viewer.note_photo_view();
+        assert_eq!(viewer.pending_views, 1, "gallery previews do not count");
+        viewer.gallery.expanded = false;
+        viewer.note_photo_view();
+        set_fixture_photo(&mut viewer, first);
+        viewer.note_photo_view();
+        assert_eq!(
+            viewer.pending_views, 3,
+            "returning to a photo is a new view"
+        );
+        let main_settings = temp.path().join("settings.json");
+        std::fs::write(&main_settings, b"main settings sentinel").unwrap();
+        viewer.flush_view_statistics();
+        let writer = std::mem::replace(
+            &mut viewer.view_stats,
+            crate::view_stats::ViewStats::new(temp.path().join("unused"), viewer.ctx.clone()),
+        );
+        drop(writer);
+        let stats: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(temp.path().join("view-statistics.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(stats["total"], 3);
+        assert_eq!(
+            std::fs::read(main_settings).unwrap(),
+            b"main settings sentinel"
+        );
+    }
+
     fn quality_fixture() -> (
         tempfile::TempDir,
         Viewer,
@@ -11827,10 +12055,44 @@ mod tests {
     }
 
     #[test]
+    fn reduced_motion_detail_zoom_is_immediate() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        set_fixture_photo(&mut viewer, temp.path().join("photo.jpg"));
+        viewer.fit = false;
+        viewer.zoom = 1.0;
+        viewer.config.reduce_motion = true;
+        viewer.adjust_detail_zoom(1.2, 1.0);
+        assert!((viewer.zoom - 1.2).abs() < 0.0001);
+        assert!(viewer.smooth_zoom.is_none());
+    }
+
+    #[test]
+    fn animated_detail_zoom_keeps_displayed_scale_and_accumulates_targets() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        set_fixture_photo(&mut viewer, temp.path().join("photo.jpg"));
+        viewer.config.reduce_motion = false;
+        viewer.fit = false;
+        viewer.zoom = 1.0;
+        viewer.adjust_detail_zoom(1.2, 1.0);
+        viewer.adjust_detail_zoom(1.2, 1.0);
+        assert_eq!(
+            viewer.zoom, 1.0,
+            "input changes the target, not the displayed scale"
+        );
+        assert!(viewer.smooth_zoom.is_some());
+        viewer.config.reduce_motion = true;
+        viewer.tick_detail_zoom();
+        assert!((viewer.zoom - 1.44).abs() < 0.0001);
+        assert!(viewer.smooth_zoom.is_none());
+    }
+
+    #[test]
     fn first_frame_zoom_has_finite_geometry_before_viewport_is_stored() {
         for fullscreen in [false, true] {
             for between_panels in [false, true] {
                 let (temp, mut viewer, _, _) = quality_fixture();
+                // Isolate the first-frame fit conversion from the zoom timeline.
+                viewer.config.reduce_motion = true;
                 set_fixture_photo(&mut viewer, temp.path().join("photo.jpg"));
                 viewer.config.fullscreen = fullscreen;
                 viewer.fit_between_visible_panels = between_panels;

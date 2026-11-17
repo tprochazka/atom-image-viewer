@@ -72,6 +72,8 @@ pub mod startup_profile;
 #[cfg(feature = "gui")]
 pub mod theme;
 #[cfg(feature = "gui")]
+pub mod view_stats;
+#[cfg(feature = "gui")]
 pub mod viewer;
 #[cfg(feature = "gui")]
 mod window_chrome;

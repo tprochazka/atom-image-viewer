@@ -12,80 +12,75 @@ const detailItems=[
 [['Ořez a otočení','Crop and rotation'],['Ořez JPEG a PNG se sidecar souborem a resetem, přepsáním originálu po potvrzení nebo exportem kopie. Přichytávání hran, lupa, zámek poměru stran a body ovládané myší i klávesnicí po pixelech. Orientace EXIF a otočení JPEG po 90°.','JPEG and PNG crop with a sidecar and reset, confirmed original overwrite or export to a copy. Edge snapping, magnifier, aspect ratio lock and handles controlled pixel by pixel with the mouse or keyboard. EXIF orientation and 90° JPEG rotation.']],
 [['Správa souborů','File management'],['Přesun s posledními cíli, přejmenování a mazání do koše s okamžitým vrácením (10 s); pro síťové cesty náhradní postup (30 s). Kopírování obrázku do schránky a Otevřít v s doporučenými aplikacemi.','Move with recent destinations, rename and delete to the recycle bin with immediate undo (10 s); network paths use a fallback (30 s). Copy the image to the clipboard and use Open with recommended applications.']],
 [['Ovládání, vzhled a soukromí','Controls, appearance and privacy'],['Více zkratek pro akci, multimediální klávesy, vodorovné kolečko a gesta. F4 otevře strom složek, Tab přepíná oblasti a šipky vybírají prvky. Motivy, barva Windows nebo vlastní barva, písmo, měřítko a průhlednost. PIN nebo Windows Hello, je-li dostupné; nejde o šifrování souborů.','Multiple shortcuts per action, media keys, horizontal wheel and gestures. F4 opens the folder tree, Tab moves between regions and arrow keys navigate controls. Themes, Windows accent or custom colour, font, UI scale and transparency. PIN or Windows Hello when available; this does not encrypt files.']]];
-let detailActive = 0;
-const detailScreens = ['folder-grid', 'photo-strip', 'slideshow-mix', 'crop', 'favorites-grid', 'settings-dark'];
-function renderDetails() {
-  const list = $('#detailsList');
-  list.replaceChildren();
-  list.className = 'details-layout';
-  const choices = document.createElement('div');
-  choices.className = 'details-choices';
-  const preview = document.createElement('div');
-  preview.className = 'details-preview';
-  const index = document.createElement('span');
-  index.className = 'details-preview-index';
-  const title = document.createElement('h3');
-  const description = document.createElement('p');
-  const imageButton = document.createElement('button');
-  imageButton.className = 'details-preview-image';
-  const image = document.createElement('img');
-  imageButton.append(image);
-  preview.append(index, title, description, imageButton);
-  const buttons = detailItems.map(([heading], i) => {
-    const button = document.createElement('button');
-    button.className = 'details-choice';
-    button.type = 'button';
-    const number = document.createElement('span');
-    number.textContent = String(i + 1).padStart(2, '0');
-    const label = document.createElement('span');
-    label.textContent = heading[lang === 'cs' ? 0 : 1];
-    const arrow = document.createElement('span');
-    arrow.textContent = '↗';
-    arrow.setAttribute('aria-hidden', 'true');
-    button.append(number, label, arrow);
-    button.addEventListener('pointerenter', event => { if (event.pointerType === 'mouse') select(i); });
-    button.addEventListener('focus', () => select(i));
-    button.addEventListener('click', () => select(i));
-    choices.append(button);
-    return button;
-  });
-  function select(i) {
-    detailActive = i;
-    const [heading, body] = detailItems[i];
-    const shot = shots.find(item => item.id === detailScreens[i]);
-    buttons.forEach((button, n) => button.setAttribute('aria-pressed', String(n === i)));
-    index.textContent = String(i + 1).padStart(2, '0') + ' / 06';
-    title.textContent = heading[lang === 'cs' ? 0 : 1];
-    description.textContent = body[lang === 'cs' ? 0 : 1];
-    if (shot) {
-      image.src = shot.thumbnail || shot.src;
-      image.alt = localized(shot.alt) || localized(shot.title);
-      imageButton.hidden = false;
-      imageButton.setAttribute('aria-label', (lang === 'cs' ? 'Zvětšit snímek: ' : 'Enlarge screenshot: ') + localized(shot.title));
-    } else {
-      imageButton.hidden = true;
-    }
-  }
-  imageButton.addEventListener('click', () => {
-    galleryFilter = 'all';
-    renderGallery();
-    const i = visible.findIndex(item => item.id === detailScreens[detailActive]);
-    if (i >= 0) openImage(i);
-  });
-  list.append(choices, preview);
-  select(detailActive);
-  $('#heroPhoto').setAttribute('aria-label', tr('zoomHero'));
-  document.title = lang === 'cs' ? 'ATomImageViewer — prohlížeč fotografií pro Windows' : 'ATomImageViewer — photo viewer for Windows';
-  document.querySelector('meta[name="description"]').content = lang === 'cs' ? 'Prohlížeč fotografií pro Windows: složky, prezentace a ořez.' : 'A Windows photo viewer with folder browsing, slideshows and cropping.';
+Object.assign(translations.cs,{explorerLabel:'FUNKCE',explorerTitle:'Prohlédněte si funkce aplikace',explorerHint:'Vyberte položku pro náhled',explorerZoom:'Zvětšit snímek',navFeatures:'Funkce',navGallery:'Ukázky',photosTitle:'Ukázkové fotografie',downloadTitle:'Stáhnout ATomImageViewer',footerText:'ATomSoft · Prohlížeč obrázků pro Windows'});
+Object.assign(translations.en,{explorerLabel:'FEATURES',explorerTitle:'Explore the app’s features',explorerHint:'Select an item to preview',explorerZoom:'Enlarge screenshot',navFeatures:'Features',navGallery:'Screenshots',photosTitle:'Sample photographs',downloadTitle:'Download ATomImageViewer',footerText:'ATomSoft · Image viewer for Windows'});
+// Each leaf retains the detailed feature facts while the overview stays compact.
+const explorerCategories = [
+ {title:['Prohlížení','Viewing'], summary:['Fotografie, formáty a ovládání zobrazení','Photos, formats and viewing controls'], preview:['Přibližujte, posouvejte a prohlížejte snímky v okně nebo na celé obrazovce.','Zoom, pan and view images in a window or full screen.'], shot:['fullscreen-landscape','folder-grid'], leaves:[
+  {title:['Formáty a řazení','Formats and sorting'], body:detailItems[0][1], shot:['fullscreen-landscape','folder-grid']},
+  {title:['Zobrazení a výkon','Viewing and performance'], body:detailItems[1][1], shot:['fullscreen-portrait','folder-grid']}]},
+ {title:['Galerie a složky','Gallery and folders'], summary:['Mřížka, filmový pás a oblíbené','Grid, filmstrip and favourites'], preview:['Procházejte složky a podsložky a vraťte se k oblíbeným fotografiím.','Browse folders and subfolders and return to your favourite photos.'], shot:['folder-grid'], leaves:[
+  {title:['Složky a oblíbené','Folders and favourites'], body:[features[0][3],features[0][4]], shot:['favorites-grid','folder-grid']}]},
+ {title:['Prezentace','Slideshow'], summary:['Více složek, váhy a pokračování','Multiple folders, weights and resume'], preview:['Spusťte ruční nebo automatickou prezentaci a později na ni navažte.','Start a manual or automatic slideshow and resume it later.'], shot:['slideshow-mix'], leaves:[
+  {title:['Prezentace a oblíbené','Slideshows and favourites'], body:detailItems[2][1], shot:['slideshow-mix']}]},
+ {title:['Úpravy a třídění','Editing and organising'], summary:['Ořez, otočení a práce se soubory','Crop, rotate and manage files'], preview:['Dolaďte ořez nebo uspořádejte soubory přímo při prohlížení.','Refine a crop or organise files while browsing.'], shot:['crop'], leaves:[
+  {title:['Ořez a otočení','Crop and rotation'], body:detailItems[3][1], shot:['crop']},
+  {title:['Správa souborů','File management'], body:detailItems[4][1], shot:['moving','move','favorites-grid']},
+  {title:['Kolize při přesunu','Move conflicts'], body:['Při kolizi se zobrazí obě fotografie s rozlišením a datem a synchronním přiblížením. Cíl se nepřepíše potichu.','When a move conflicts, compare both photos with dimensions, dates and synchronized zoom. The destination is not silently overwritten.'], shot:['compare','moving','favorites-grid']}]},
+ {title:['Soukromí a přizpůsobení','Privacy and customisation'], summary:['Motivy, ovládání a ochrana přístupu','Themes, controls and access protection'], preview:['Přizpůsobte vzhled, zkratky a způsob ovládání svému prostředí.','Adjust appearance, shortcuts and controls to suit your setup.'], shot:['settings-dark'], leaves:[
+  {title:['Ovládání, vzhled a soukromí','Controls, appearance and privacy'], body:detailItems[5][1], shot:['settings-dark']}]},
+ {title:['Instalace','Installation'], summary:['Pro uživatele, všechny uživatele nebo přenosně','Current user, all users or portable'], preview:['Zvolte způsob instalace a vytvoření zástupců v nabídce Start nebo na ploše.','Choose an installation mode and shortcuts in the Start menu or on the desktop.'], shot:['installer','install','welcome','about','settings-light'], leaves:[
+  {title:['Možnosti instalace','Installation options'], body:['Instalujte pro aktuálního uživatele, pro všechny uživatele nebo přenosně. Lze vytvořit zástupce v nabídce Start a na ploše; po prvním spuštění lze nastavit přiřazení souborů.','Install for the current user, all users or as a portable application. Create Start menu and desktop shortcuts, then configure file associations after the first launch.'], shot:['installer','install','welcome','about','settings-light']}]}
+];
+let explorerActive = {category:0, leaf:null}, explorerOpen = null;
+function screenshotUrl(item, thumbnail=false){const path=thumbnail && item.thumbnail ? item.thumbnail : item.src;const hash=thumbnail && item.thumbnail ? item.thumbnailSha256 : item.sha256;return hash ? path+(path.includes('?')?'&':'?')+'v='+encodeURIComponent(hash) : path}
+function renderExplorer(){
+ const root=$('#featureExplorer'); root.replaceChildren();
+ const choices=document.createElement('div'); choices.className='explorer-choices';
+ const stage=document.createElement('div'); stage.className='explorer-stage';
+ const kicker=document.createElement('span'); kicker.className='explorer-kicker';
+ const heading=document.createElement('h3'); const description=document.createElement('p');
+ const imageButton=document.createElement('button'); imageButton.type='button'; imageButton.className='explorer-image';
+ const image=document.createElement('img'); imageButton.append(image);
+ const hint=document.createElement('span'); hint.className='explorer-image-hint'; hint.textContent=tr('explorerZoom')+' ↗'; imageButton.append(hint);
+ stage.append(kicker,heading,description,imageButton);
+ const buttons=[]; let activeShot=null;
+ const local=pair=>pair[lang==='cs'?0:1];
+ function preview(category,leaf=null){
+  explorerActive={category,leaf}; const c=explorerCategories[category], item=leaf===null?c:c.leaves[leaf];
+  const body=item.body || c.preview || c.summary; heading.textContent=local(item.title); description.textContent=local(body);
+  kicker.textContent=String(category+1).padStart(2,'0')+' / '+String(explorerCategories.length).padStart(2,'0')+' · '+local(c.title);
+  activeShot=(item.shot||c.shot).map(id=>shots.find(x=>x.id===id)).find(Boolean) || shots.find(x=>x.id==='folder-grid');
+  imageButton.hidden=!activeShot;
+  if(activeShot){image.src=screenshotUrl(activeShot); image.alt=localized(activeShot.alt)||localized(activeShot.title); imageButton.setAttribute('aria-label',tr('explorerZoom')+': '+localized(activeShot.title));}
+  buttons.forEach(({button,cIndex,lIndex})=>button.classList.toggle('is-preview',cIndex===category && lIndex===leaf));
+ }
+ explorerCategories.forEach((c,cIndex)=>{
+  const group=document.createElement('div'); group.className='explorer-group';
+  const button=document.createElement('button'); button.type='button'; button.className='explorer-category';
+  button.setAttribute('aria-expanded',String(explorerOpen===cIndex)); button.setAttribute('aria-controls','explorer-panel-'+cIndex);
+  const number=document.createElement('span'); number.className='explorer-number'; number.textContent=String(cIndex+1).padStart(2,'0');
+  const copy=document.createElement('span'); copy.className='explorer-category-copy'; const title=document.createElement('strong'); title.textContent=local(c.title); const summary=document.createElement('small'); summary.textContent=local(c.summary); copy.append(title,summary);
+  const icon=document.createElement('span'); icon.className='explorer-toggle'; icon.setAttribute('aria-hidden','true'); icon.textContent=explorerOpen===cIndex?'−':'+';
+  button.append(number,copy,icon); buttons.push({button,cIndex,lIndex:null});
+  button.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse')preview(cIndex)}); button.addEventListener('focus',()=>preview(cIndex));
+  const panel=document.createElement('div'); panel.id='explorer-panel-'+cIndex; panel.className='explorer-leaves'; panel.hidden=explorerOpen!==cIndex;
+  button.addEventListener('click',()=>{const willOpen=panel.hidden; choices.querySelectorAll('.explorer-leaves').forEach(p=>p.hidden=true); choices.querySelectorAll('.explorer-category').forEach(b=>{b.setAttribute('aria-expanded','false');b.querySelector('.explorer-toggle').textContent='+'}); explorerOpen=willOpen?cIndex:null;panel.hidden=!willOpen;button.setAttribute('aria-expanded',String(willOpen));icon.textContent=willOpen?'−':'+';preview(cIndex)});
+  c.leaves.forEach((leaf,lIndex)=>{const child=document.createElement('button');child.type='button';child.className='explorer-leaf';child.textContent=local(leaf.title);buttons.push({button:child,cIndex,lIndex});child.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse')preview(cIndex,lIndex)});child.addEventListener('focus',()=>preview(cIndex,lIndex));child.addEventListener('click',()=>preview(cIndex,lIndex));panel.append(child)});
+  group.append(button,panel);choices.append(group);
+ });
+ imageButton.addEventListener('click',()=>{if(!activeShot)return;galleryFilter='all';renderGallery();const i=visible.findIndex(x=>x.id===activeShot.id);if(i>=0)openImage(i)});
+ root.append(choices,stage); preview(explorerActive.category,explorerActive.leaf);
+ $('#heroPhoto').setAttribute('aria-label',tr('zoomHero'));
+ document.title=lang==='cs'?'ATomImageViewer — prohlížeč fotografií pro Windows':'ATomImageViewer — photo viewer for Windows';
+ document.querySelector('meta[name="description"]').content=lang==='cs'?'Prohlížeč fotografií pro Windows: složky, prezentace a ořez.':'A Windows photo viewer with folder browsing, slideshows and cropping.';
 }
-
-
 
 const $=s=>document.querySelector(s); let lang=localStorage.getItem('atom-web-lang')||'cs', theme=localStorage.getItem('atom-web-theme')||'system', featureFilter='all', galleryFilter='all', current=0, visible=[]; const shots=Array.isArray(window.ATOM_SCREENSHOTS)?window.ATOM_SCREENSHOTS:[]; const photos=Array.isArray(window.ATOM_DEMO_PHOTOS)?window.ATOM_DEMO_PHOTOS:[]; const tr=k=>translations[lang][k]||k; const localized=v=>typeof v==='object'&&v?(v[lang]||v.cs||v.en||''):(v||'');
 function applyTheme(){document.body.classList.toggle('dark',theme==='dark'||(theme==='system'&&matchMedia('(prefers-color-scheme: dark)').matches));$('#theme').title=tr('theme')+' ('+({system:lang==='cs'?'systém':'system',light:lang==='cs'?'světlý':'light',dark:lang==='cs'?'tmavý':'dark'}[theme])+')';$('#theme').setAttribute('aria-label',$('#theme').title)}
 function renderFilters(container,keys,active,select){container.replaceChildren();keys.forEach(k=>{let b=document.createElement('button');b.textContent=tr(k);b.className=k===active?'active':'';b.setAttribute('aria-pressed',String(k===active));b.onclick=()=>select(k);container.append(b)})}
 function renderFeatures(){renderFilters($('#featureFilters'),['all','browse','edit','manage','privacy'],featureFilter,k=>{featureFilter=k;renderFeatures()});let grid=$('#featureGrid');grid.replaceChildren();features.filter(x=>featureFilter==='all'||x[0]===featureFilter).forEach((x,i)=>{let a=document.createElement('article');a.className='feature-item';let n=document.createElement('span');n.className='feature-index';n.textContent=String(i+1).padStart(2,'0')+' /';let h=document.createElement('h3');h.textContent=x[lang==='cs'?1:2];let p=document.createElement('p');p.textContent=x[lang==='cs'?3:4];a.append(n,h,p);grid.append(a)})}
-function renderGallery(){let categories=[...new Set(shots.map(x=>x.category).filter(Boolean))];renderFilters($('#galleryFilters'),['all',...categories],galleryFilter,k=>{galleryFilter=k;renderGallery()});visible=shots.filter(x=>galleryFilter==='all'||x.category===galleryFilter);let grid=$('#galleryGrid');grid.replaceChildren();$('#galleryEmpty').hidden=shots.length>0;visible.forEach((x,i)=>{let b=document.createElement('button');b.className='gallery-card';let wrap=document.createElement('div');wrap.className='thumb';let img=document.createElement('img');img.src=x.thumbnail||x.src;img.alt=localized(x.alt)||localized(x.title);img.loading='lazy';wrap.append(img);let title=document.createElement('strong');title.textContent=localized(x.title);let caption=document.createElement('small');caption.textContent=localized(x.description);b.append(wrap,title,caption);b.onclick=()=>openImage(i);grid.append(b)})}
+function renderGallery(){let galleryShots=shots.filter(x=>x.id!=='photo-strip');let categories=[...new Set(galleryShots.map(x=>x.category).filter(Boolean))];renderFilters($('#galleryFilters'),['all',...categories],galleryFilter,k=>{galleryFilter=k;renderGallery()});visible=galleryShots.filter(x=>galleryFilter==='all'||x.category===galleryFilter);let grid=$('#galleryGrid');grid.replaceChildren();$('#galleryEmpty').hidden=galleryShots.length>0;visible.forEach((x,i)=>{let b=document.createElement('button');b.className='gallery-card';let wrap=document.createElement('div');wrap.className='thumb';let img=document.createElement('img');img.src=screenshotUrl(x,true);img.alt=localized(x.alt)||localized(x.title);img.loading='lazy';wrap.append(img);let title=document.createElement('strong');title.textContent=localized(x.title);let caption=document.createElement('small');caption.textContent=localized(x.description);b.append(wrap,title,caption);b.onclick=()=>openImage(i);grid.append(b)})}
 function renderPhotos(){let strip=$('#photoStrip');strip.replaceChildren();photos.forEach(x=>{let f=document.createElement('figure'),img=document.createElement('img'),cap=document.createElement('figcaption');img.src=x.thumbnail||x.src;img.alt=localized(x.alt)||localized(x.title);img.loading='lazy';cap.textContent=[localized(x.title),x.creator].filter(Boolean).join(' · ');if(x.licenseUrl){let l=document.createElement('a');l.href=x.licenseUrl;l.target='_blank';l.rel='noopener noreferrer';l.textContent=' · '+x.license;cap.append(l)}else if(x.license){cap.append(' · '+x.license)}if(x.sourcePage){let a=document.createElement('a');a.href=x.sourcePage;a.target='_blank';a.rel='noopener noreferrer';a.textContent=lang==='cs'?' Zdroj':' Source';cap.append(a)}f.append(img,cap);strip.append(f)});}
 const videos = Array.isArray(window.ATOM_VIDEOS) ? window.ATOM_VIDEOS.filter(video => video && video.src && video.poster) : [];
 const videoCards = [];
@@ -169,7 +164,6 @@ function renderVideos() {
   $('#nextVideo').setAttribute('aria-label', tr('videoNext'));
   if ($('#videoLightbox').open) renderVideoCaption();
 }
-function renderShowcase(){if(shots[0]){let img=document.createElement('img');img.src=shots[0].src;img.alt=localized(shots[0].alt)||localized(shots[0].title);$('#showcaseImage').replaceChildren(img)}}
-function render(){document.documentElement.lang=lang;document.querySelectorAll('[data-i18n]').forEach(el=>el.innerHTML=tr(el.dataset.i18n));$('#language').textContent=lang==='cs'?'EN':'CZ';$('#language').setAttribute('aria-label',lang==='cs'?'Switch to English':'Přepnout do češtiny');[['#closeLightbox','close'],['#prevImage','prev'],['#nextImage','next'],['#featureFilters','filterFeatures'],['#galleryFilters','filterGallery'],['#lightbox','lightbox']].forEach(([s,k])=>$(s).setAttribute('aria-label',tr(k)));document.querySelector('nav').setAttribute('aria-label',lang==='cs'?'Hlavní navigace':'Main navigation');applyTheme();renderFeatures();renderGallery();renderPhotos();renderShowcase();renderDetails();renderVideos();if($('#lightbox').open)updateImage()}
-function updateImage(){if(!visible.length)return;current=(current+visible.length)%visible.length;let x=visible[current];$('#lightboxImage').src=x.src;$('#lightboxImage').alt=localized(x.alt)||localized(x.title);$('#lightboxTitle').textContent=localized(x.title);$('#lightboxDescription').textContent=localized(x.description);$('#lightboxCount').textContent=String(current+1).padStart(2,'0')+' / '+String(visible.length).padStart(2,'0')}
-function openImage(i){current=i;updateImage();$('#lightbox').showModal()}$('#closeLightbox').onclick=()=>$('#lightbox').close();$('#prevImage').onclick=()=>{current--;updateImage()};$('#nextImage').onclick=()=>{current++;updateImage()};document.addEventListener('keydown',e=>{if(!$('#lightbox').open)return;if(e.key==='ArrowLeft'){$('#prevImage').click();e.preventDefault()}if(e.key==='ArrowRight'){$('#nextImage').click();e.preventDefault()}});let startX=0;$('#lightbox').addEventListener('touchstart',e=>{startX=e.changedTouches[0].clientX},{passive:true});$('#lightbox').addEventListener('touchend',e=>{let dx=e.changedTouches[0].clientX-startX;if(Math.abs(dx)>50){current+=dx<0?1:-1;updateImage()}},{passive:true});$('#language').onclick=()=>{lang=lang==='cs'?'en':'cs';localStorage.setItem('atom-web-lang',lang);render()};$('#theme').onclick=()=>{theme=theme==='system'?'light':theme==='light'?'dark':'system';localStorage.setItem('atom-web-theme',theme);applyTheme()};$('#heroPhoto').onclick=()=>{galleryFilter='all';renderGallery();let i=visible.findIndex(x=>x.id==='photo-strip');if(i>=0)openImage(i)};matchMedia('(prefers-color-scheme: dark)').addEventListener('change',applyTheme);initVideos();render();
+function render(){document.documentElement.lang=lang;document.querySelectorAll('[data-i18n]').forEach(el=>el.innerHTML=tr(el.dataset.i18n));$('#language').textContent=lang==='cs'?'EN':'CZ';$('#language').setAttribute('aria-label',lang==='cs'?'Switch to English':'Přepnout do češtiny');[['#closeLightbox','close'],['#prevImage','prev'],['#nextImage','next'],['#galleryFilters','filterGallery'],['#lightbox','lightbox']].forEach(([s,k])=>$(s).setAttribute('aria-label',tr(k)));document.querySelector('nav').setAttribute('aria-label',lang==='cs'?'Hlavní navigace':'Main navigation');applyTheme();renderGallery();renderPhotos();renderExplorer();renderVideos();if($('#lightbox').open)updateImage()}
+function updateImage(){if(!visible.length)return;current=(current+visible.length)%visible.length;let x=visible[current];$('#lightboxImage').src=screenshotUrl(x);$('#lightboxImage').alt=localized(x.alt)||localized(x.title);$('#lightboxTitle').textContent=localized(x.title);$('#lightboxDescription').textContent=localized(x.description);$('#lightboxCount').textContent=String(current+1).padStart(2,'0')+' / '+String(visible.length).padStart(2,'0')}
+function openImage(i){current=i;updateImage();$('#lightbox').showModal()}$('#closeLightbox').onclick=()=>$('#lightbox').close();$('#prevImage').onclick=()=>{current--;updateImage()};$('#nextImage').onclick=()=>{current++;updateImage()};document.addEventListener('keydown',e=>{if(!$('#lightbox').open)return;if(e.key==='ArrowLeft'){$('#prevImage').click();e.preventDefault()}if(e.key==='ArrowRight'){$('#nextImage').click();e.preventDefault()}});let startX=0;$('#lightbox').addEventListener('touchstart',e=>{startX=e.changedTouches[0].clientX},{passive:true});$('#lightbox').addEventListener('touchend',e=>{let dx=e.changedTouches[0].clientX-startX;if(Math.abs(dx)>50){current+=dx<0?1:-1;updateImage()}},{passive:true});$('#language').onclick=()=>{lang=lang==='cs'?'en':'cs';localStorage.setItem('atom-web-lang',lang);render()};$('#theme').onclick=()=>{theme=theme==='system'?'light':theme==='light'?'dark':'system';localStorage.setItem('atom-web-theme',theme);applyTheme()};$('#heroPhoto').onclick=()=>{visible=shots;let i=visible.findIndex(x=>x.id==='photo-strip');if(i>=0)openImage(i)};matchMedia('(prefers-color-scheme: dark)').addEventListener('change',applyTheme);initVideos();render();
