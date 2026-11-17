@@ -1,5 +1,5 @@
 {
-  "summary": "Ověřeno: scripts/Test.ps1 (fmt, strict Clippy, Rust testy a offline PowerShell/Python kontroly), samostatný GPU screenshot test a 74 PNG (31 původní + 43 návrh). Úplné snímky všech sekcí se vešly bez ořezu. Izolovaný headless Edge načetl 98 obrazů v 49 kombinacích a ověřil navigaci, přepínače i zvětšení. Native GUI a výkon nebyly měřeny.",
+  "summary": "Po změně pořadí karet prošel scripts/Test.ps1 a samostatný offscreen GPU test. Šest snímků Soubory je nově vykresleno; ostatní zachovávají původní záznam. Dřívější headless Edge kontrola 98 obrazů v 49 kombinacích předcházela této změně. Native GUI a výkon nebyly měřeny.",
   "quality_pipeline": {
     "command": "scripts/Test.ps1",
     "exit_code": 0,
@@ -40,6 +40,12 @@
   "native_gui": "unverified",
   "performance": "unmeasured",
   "windows_hello": "not exercised",
-  "windows_registration": "not exercised",
-  "screen_reader": "not exercised"
+  "windows_registration": "První neúspěšný běh testu mohl vyvolat registraci a otevření Nastavení Windows; aktuální registrační cesty směřují na stabilní instalaci, UserChoice kód nemění. Následné testovací sestavení má platformové akce vypnuté.",
+  "screen_reader": "not exercised",
+  "files_order_revision": {
+    "change": "Výchozí aplikace ve Windows před Mazáním fotografií",
+    "pipeline": "scripts/Test.ps1 prošel po úpravě testu focusu",
+    "capture": "offscreen test prošel; nahrazeno šest PNG kategorie Soubory",
+    "browser_validation": "předchozí úplná kontrola proběhla před touto změnou"
+  }
 }

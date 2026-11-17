@@ -1575,23 +1575,11 @@ impl Viewer {
         }
         if category == 2 {
             Self::settings_card(ui, |ui| {
-                ui.heading("Mazání fotografií");
-                if settings_checkbox(
-                    ui,
-                    &mut self.config.delete_permanently,
-                    "Mazat trvale (bez koše)",
-                )
-                .changed()
-                {
-                    self.save();
-                }
-                ui.add(egui::Label::new("Smazání odstraní fotku bez dotazu. Po dobu 10 sekund ji lze vrátit tlačítkem Zpět; pak se přesune do koše, nebo smaže trvale podle této volby. Pokud koš není dostupný, trvalé smazání čeká 30 sekund.").wrap());
-            });
-            Self::settings_card(ui, |ui| {
                 ui.heading("Výchozí aplikace ve Windows");
                 ui.label("Zaregistrujte podporované formáty; výchozí aplikaci vyberete v nastavení Windows.");
                 let defaults = ui.button("Nastavit jako výchozí prohlížeč obrázků…");
                 panel_focus_item(ui, &defaults, false);
+                #[cfg(not(test))]
                 if defaults.clicked() {
                     self.status = match crate::windows::register()
                         .and_then(|()| crate::windows::open_default_apps())
@@ -1600,6 +1588,25 @@ impl Viewer {
                         Err(e) => e.to_string(),
                     };
                 }
+            });
+            Self::settings_card(ui, |ui| {
+                ui.heading("Mazání fotografií");
+                let delete_checkbox = settings_checkbox(
+                    ui,
+                    &mut self.config.delete_permanently,
+                    "Mazat trvale (bez koše)",
+                );
+                #[cfg(test)]
+                ui.ctx().data_mut(|data| {
+                    data.insert_temp(
+                        egui::Id::unique("delete-permanently-checkbox"),
+                        delete_checkbox.id,
+                    );
+                });
+                if delete_checkbox.changed() {
+                    self.save();
+                }
+                ui.add(egui::Label::new("Smazání odstraní fotku bez dotazu. Po dobu 10 sekund ji lze vrátit tlačítkem Zpět; pak se přesune do koše, nebo smaže trvale podle této volby. Pokud koš není dostupný, trvalé smazání čeká 30 sekund.").wrap());
             });
         }
         if category == 4 {
@@ -2951,7 +2958,12 @@ mod panel_geometry_tests {
                 run(None);
                 let files: PanelFocusGroups =
                     ctx.data(|data| data.get_temp(panel_focus_id()).unwrap());
-                ctx.memory_mut(|memory| memory.request_focus(files.groups[1][0].id));
+                let checkbox = ctx.data(|data| {
+                    data.get_temp::<egui::Id>(egui::Id::unique("delete-permanently-checkbox"))
+                        .expect("deletion checkbox response")
+                });
+                assert!(files.groups[1].iter().any(|item| item.id == checkbox));
+                ctx.memory_mut(|memory| memory.request_focus(checkbox));
                 run(None);
                 run(Some(key(egui::Key::Space, false)));
                 let saved: Settings = serde_json::from_slice(
