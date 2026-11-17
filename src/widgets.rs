@@ -142,6 +142,25 @@ pub fn dialog_header(ui: &mut Ui, id: egui::Id, title: &str) -> Response {
     header.inner
 }
 
+/// Shared remove action for folder lists; the caller decides what is removed.
+pub fn remove_button(ui: &mut Ui, label: &str) -> Response {
+    let response = ui.add_sized([32.0, 32.0], egui::Button::new(""));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
+    let c = response.rect.center();
+    let stroke = egui::Stroke::new(1.5, ui.visuals().text_color());
+    ui.painter().rect_stroke(
+        egui::Rect::from_min_max(c + egui::vec2(-5.0, -4.0), c + egui::vec2(5.0, 6.0)),
+        1.0,
+        stroke,
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().line_segment(
+        [c + egui::vec2(-7.0, -6.0), c + egui::vec2(7.0, -6.0)],
+        stroke,
+    );
+    response.on_hover_text(label)
+}
+
 /// Common frame for focused confirmation dialogs.
 pub fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
     egui::Frame::new()

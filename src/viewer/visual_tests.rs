@@ -3644,6 +3644,58 @@ fn render_settings_ux_audit_offscreen() {
                     body.height()
                 );
             }
+            if category == 3 && variant == "complete-options" {
+                let rows = [0, 1].map(|index| {
+                    ctx.data(|data| {
+                        data.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::unique((
+                            "test-private-folder-row",
+                            index,
+                        )))
+                    })
+                    .expect("protected folder row")
+                });
+                let (picker, _) = ctx
+                    .data(|data| {
+                        data.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::unique(
+                            "test-private-picker-row",
+                        ))
+                    })
+                    .expect("private picker row");
+                assert!(
+                    rows[0].0.top() > picker.bottom(),
+                    "folder list must follow picker"
+                );
+                for (path, trash) in rows {
+                    assert!(
+                        (path.center().y - trash.center().y).abs() < 1.0,
+                        "folder row not centered: {path:?} / {trash:?}"
+                    );
+                    assert!(
+                        path.right() <= trash.left() + 1.0,
+                        "folder path overlaps trash: {path:?} / {trash:?}"
+                    );
+                }
+                assert!(
+                    (rows[0].1.right() - rows[1].1.right()).abs() < 1.0,
+                    "trash buttons are not right-aligned: {rows:?}"
+                );
+                assert!(
+                    rows[0].0.top() < rows[1].0.top(),
+                    "folder order changed: {rows:?}"
+                );
+            }
+            if category == 3 && variant == "privacy-locked" {
+                assert!(
+                    ctx.data(
+                        |data| data.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::unique((
+                            "test-private-folder-row",
+                            0
+                        )),)
+                    )
+                    .is_none(),
+                    "locked settings exposed folder rows"
+                );
+            }
             report.push(serde_json::json!({"file": name,"category": category,"variant":variant,"width":width,"height":height,"zoom":zoom,"dark":dark,"required_content_height":required,"visible_content_height":body.height(),"fully_visible":required <= body.height()+1.0}));
         }
     }
@@ -3801,6 +3853,8 @@ fn render_standard_dialogs_offscreen() {
         for (width, height) in [(1000_u32, 700_u32), (480, 360)] {
             for kind in [
                 "unlock",
+                "unlock-error",
+                "unlock-cooldown",
                 "help",
                 "browse",
                 "rename",
@@ -3810,10 +3864,17 @@ fn render_standard_dialogs_offscreen() {
                 cases.push((kind, dark, width, height, 14.0_f32, 1.0_f32));
             }
         }
-        for kind in ["unlock", "rename", "rename-error"] {
+        for kind in [
+            "unlock",
+            "unlock-error",
+            "unlock-cooldown",
+            "rename",
+            "rename-error",
+        ] {
             cases.push((kind, dark, 1000, 700, 24.0, 2.0));
         }
     }
+    let mut unlock_rects = std::collections::HashMap::new();
     for (kind, dark, width, height, font, zoom) in cases {
         let temp = tempfile::tempdir().unwrap();
         let source = temp.path().join("Demo.jpg");
@@ -3853,9 +3914,12 @@ fn render_standard_dialogs_offscreen() {
         crate::theme::ThemeState::default().update(&ctx, &app.config, true);
         ctx.set_zoom_factor(zoom);
         match kind {
-            "unlock" => {
+            "unlock" | "unlock-error" | "unlock-cooldown" => {
                 app.dialog = Dialog::Unlock;
                 app.pin.clear();
+                if kind == "unlock-cooldown" {
+                    app.retry_at = Instant::now() + Duration::from_secs(120);
+                }
             }
             "help" => app.dialog = Dialog::Help,
             "browse" => {
@@ -3894,6 +3958,7 @@ fn render_standard_dialogs_offscreen() {
             "{kind}-{}-{width}x{height}-{font:.0}pt-{zoom:.0}x.png",
             if dark { "dark" } else { "light" }
         );
+        let mut rendered_frames = 0;
         render_visual_frame(
             &ctx,
             &renderer,
@@ -3903,11 +3968,33 @@ fn render_standard_dialogs_offscreen() {
             |ctx, ui| {
                 ui.painter()
                     .rect_filled(ctx.content_rect(), 0.0, ui.visuals().panel_fill);
+                if kind == "unlock-error" && rendered_frames > 0 {
+                    ctx.data_mut(|data| {
+                        data.insert_temp(
+                            egui::Id::unique("unlock-dialog-error"),
+                            "Nesprávný PIN.".to_owned(),
+                        )
+                    });
+                }
+                rendered_frames += 1;
                 app.dialogs(ctx);
             },
         );
         let modal = ctx.memory(|m| m.area_rect(id)).expect("dialog area");
         let bounds = ctx.content_rect();
+        if kind.starts_with("unlock") {
+            let key = format!("{dark}-{width}-{height}-{font}-{zoom}");
+            if kind == "unlock" {
+                unlock_rects.insert(key, modal);
+            } else {
+                let normal = unlock_rects[&key];
+                assert!(
+                    (modal.width() - normal.width()).abs() < 1.0
+                        && (modal.height() - normal.height()).abs() < 1.0,
+                    "{kind}: dialog {modal:?} changed from {normal:?}"
+                );
+            }
+        }
         assert!(
             bounds.contains_rect(modal),
             "{kind}: dialog {modal:?} outside {bounds:?}"

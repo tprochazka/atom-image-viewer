@@ -244,22 +244,7 @@ fn move_tab(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Response {
 }
 
 fn recent_remove(ui: &mut egui::Ui) -> egui::Response {
-    let response = ui.add_sized([32.0, 32.0], egui::Button::new(""));
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Odebrat z nedávných"));
-    let c = response.rect.center();
-    let stroke = egui::Stroke::new(1.5, ui.visuals().text_color());
-    ui.painter().rect_stroke(
-        egui::Rect::from_min_max(c + egui::vec2(-5.0, -4.0), c + egui::vec2(5.0, 6.0)),
-        1.0,
-        stroke,
-        egui::StrokeKind::Inside,
-    );
-    ui.painter().line_segment(
-        [c + egui::vec2(-7.0, -6.0), c + egui::vec2(7.0, -6.0)],
-        stroke,
-    );
-    response.on_hover_text("Odebrat z nedávných")
+    crate::widgets::remove_button(ui, "Odebrat z nedávných")
 }
 
 fn quick_move_index(event: &egui::Event, text_focused: bool) -> Option<usize> {

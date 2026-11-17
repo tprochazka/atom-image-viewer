@@ -40,6 +40,43 @@ fn privacy_field_error(ui: &mut egui::Ui, response: &egui::Response, error: &Opt
     }
 }
 
+fn unlock_error_space(
+    ui: &mut egui::Ui,
+    input: &egui::Response,
+    error: Option<String>,
+    waiting: bool,
+) {
+    let height = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
+    let width = ui.available_width();
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, height),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            ui.set_min_height(height);
+            if let Some(message) = error
+                .as_deref()
+                .or(waiting.then_some("Před dalším pokusem chvíli vyčkejte."))
+            {
+                let color = if error.is_some() {
+                    ui.visuals().error_fg_color
+                } else {
+                    ui.visuals().weak_text_color()
+                };
+                if error.is_some() {
+                    ui.painter().rect_stroke(
+                        input.rect,
+                        4.0,
+                        egui::Stroke::new(1.5, color),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                ui.add(egui::Label::new(egui::RichText::new(message).color(color)).truncate())
+                    .on_hover_text(message);
+            }
+        },
+    );
+}
+
 fn panel_focus_item(ui: &egui::Ui, response: &egui::Response, edits_arrows: bool) {
     if !response.enabled() || !response.sense.is_focusable() {
         return;
@@ -755,22 +792,22 @@ impl Viewer {
                                 if ui.button("Nastavit").clicked() { open_settings = true; }
                             });
                         } else {
-                            ui.label("Odemčení platí pouze pro tuto relaci.");
                             ui.label("PIN");
                             let input = ui.add(egui::TextEdit::singleline(&mut self.pin)
                                 .id(id.with("pin"))
                                 .password(true).desired_width(ui.available_width()).hint_text("PIN"));
                             if unlock_first { input.request_focus(); }
                             if input.changed() { ctx.data_mut(|d| d.remove::<String>(egui::Id::unique("unlock-dialog-error"))); }
-                            if let Some(error) = ctx.data(|d| d.get_temp::<String>(egui::Id::unique("unlock-dialog-error"))) {
-                                privacy_field_error(ui, &input, &Some(error));
-                            }
+                            let error = ctx.data(|d| d.get_temp::<String>(egui::Id::unique("unlock-dialog-error")));
+                            unlock_error_space(ui, &input, error, Instant::now() < self.retry_at);
                             if (input.has_focus() || input.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !self.busy && Instant::now() >= self.retry_at { unlock = true; }
-                            if Instant::now() < self.retry_at { ui.label("Před dalším pokusem chvíli vyčkejte."); }
                             crate::widgets::dialog_footer(ui, |ui| {
                                 if ui.button("Zrušit").clicked() { close = true; }
-                                if ui.add_enabled(!self.busy && Instant::now() >= self.retry_at, egui::Button::new("Odemknout PINem")).clicked() { unlock = true; }
+                                if ui.add_enabled(!self.busy && Instant::now() >= self.retry_at, egui::Button::new("Odemknout")).clicked() { unlock = true; }
                                 if self.config.privacy.use_windows_hello && ui.add_enabled(!self.busy, egui::Button::new("Windows Hello")).clicked() { hello = true; }
+                                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                    ui.add(egui::Label::new(egui::RichText::new("Jen pro tuto relaci.").color(ui.visuals().weak_text_color())).wrap());
+                                });
                             });
                         }
                     }
@@ -1807,23 +1844,6 @@ impl Viewer {
                 if self.config.privacy.pin_hash.is_none() {
                     ui.label("Pro přidání chráněných složek nejprve nastavte PIN.");
                 } else if self.unlocked {
-                    ui.label("Chráněné složky včetně všech podsložek:");
-                    let mut remove = None;
-                    for (i, p) in self.config.privacy.protected_folders.iter().enumerate() {
-                        ui.horizontal(|ui| {
-                            ui.label(display_path(p));
-                            let response = ui.small_button("Odebrat");
-                            panel_focus_item(ui, &response, false);
-                            if response.clicked() {
-                                remove = Some(i);
-                            }
-                        });
-                    }
-                    if let Some(i) = remove {
-                        self.config.privacy.protected_folders.remove(i);
-                        self.save();
-                    }
-                    ui.add_space(8.0);
                     ui.label("Úplná cesta ke složce");
                     let private_path = ui
                         .horizontal(|ui| {
@@ -1872,6 +1892,56 @@ impl Viewer {
                     if pending {
                         ui.spinner();
                         ui.label("Ověřování složky…");
+                    }
+                    if !self.config.privacy.protected_folders.is_empty() {
+                        ui.add_space(8.0);
+                        ui.separator();
+                        ui.add_space(8.0);
+                    }
+                    let mut remove = None;
+                    for (i, path) in self.config.privacy.protected_folders.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            let width = (ui.available_width() - 32.0 - ui.spacing().item_spacing.x)
+                                .max(1.0);
+                            let row = egui::Frame::new()
+                                .fill(ui.visuals().widgets.inactive.weak_bg_fill)
+                                .corner_radius(8)
+                                .inner_margin(egui::Margin::symmetric(10, 6))
+                                .show(ui, |ui| {
+                                    ui.set_width((width - 20.0).max(1.0));
+                                    ui.set_min_height(20.0);
+                                    ui.with_layout(
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            ui.add(
+                                                egui::Label::new(display_path(path))
+                                                    .truncate()
+                                                    .selectable(false),
+                                            )
+                                            .on_hover_text(display_path(path));
+                                        },
+                                    );
+                                });
+                            let response =
+                                crate::widgets::remove_button(ui, "Odebrat z chráněných složek");
+                            panel_focus_item(ui, &response, false);
+                            #[cfg(test)]
+                            ui.ctx().data_mut(|data| {
+                                data.insert_temp(
+                                    egui::Id::unique(("test-private-folder-row", i)),
+                                    (row.response.rect, response.rect),
+                                )
+                            });
+                            #[cfg(not(test))]
+                            let _ = row;
+                            if response.clicked() {
+                                remove = Some(i);
+                            }
+                        });
+                    }
+                    if let Some(i) = remove {
+                        self.config.privacy.protected_folders.remove(i);
+                        self.save();
                     }
                     self.sync_unlocked_privacy_policy();
                 } else {
