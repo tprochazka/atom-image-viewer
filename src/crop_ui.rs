@@ -155,6 +155,16 @@ impl Default for State {
     }
 }
 impl State {
+    pub(crate) fn confirmation_open(&self) -> bool {
+        self.confirm_overwrite
+    }
+    pub(crate) fn dismiss_confirmation(&mut self) -> bool {
+        std::mem::take(&mut self.confirm_overwrite)
+    }
+    #[cfg(test)]
+    pub(crate) fn test_open_confirmation(&mut self) {
+        self.confirm_overwrite = true;
+    }
     pub(crate) fn handle_at(&self, image: Rect, pointer: Pos2) -> bool {
         handle_positions(to_screen(self.rect, image))
             .iter()
@@ -270,6 +280,7 @@ impl State {
         preview: [usize; 2],
         saving: bool,
     ) {
+        let saving = saving || self.confirm_overwrite;
         if original.contains(&0) || image_rect.width() <= 0.0 || image_rect.height() <= 0.0 {
             return;
         }
@@ -634,18 +645,32 @@ impl State {
             });
         });
         if self.confirm_overwrite {
-            egui::Window::new("Přepsat originál?")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            egui::Modal::new(egui::Id::unique("crop-overwrite-confirmation"))
+                .frame(crate::widgets::dialog_frame(ui.ctx()))
                 .show(ui.ctx(), |ui| {
-                    ui.label("Originální soubor bude trvale nahrazen oříznutým obrázkem.");
-                    ui.horizontal(|ui| {
-                        if ui.button("Přepsat originál").clicked() {
-                            action = Action::Overwrite(b);
+                    ui.set_width(420.0_f32.min((ui.ctx().content_rect().width() - 56.0).max(1.0)));
+                    ui.heading("Přepsat originál?");
+                    ui.add_space(12.0);
+                    ui.label(
+                        egui::RichText::new(
+                            "Originální soubor bude trvale nahrazen oříznutým obrázkem.",
+                        )
+                        .size(crate::theme::font_size(ui.ctx(), 14.0)),
+                    );
+                    crate::widgets::dialog_footer(ui, |ui| {
+                        if ui.button("Zrušit").clicked() {
                             self.confirm_overwrite = false;
                         }
-                        if ui.button("Zrušit").clicked() {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    egui::RichText::new("Přepsat originál").color(Color32::WHITE),
+                                )
+                                .fill(Color32::from_rgb(170, 48, 42)),
+                            )
+                            .clicked()
+                        {
+                            action = Action::Overwrite(b);
                             self.confirm_overwrite = false;
                         }
                     });
@@ -1138,6 +1163,51 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn confirmation_blocks_crop_drag() {
+        let ctx = egui::Context::default();
+        let mut state = State::new();
+        state.rect = Rect::from_min_max(Pos2::new(0.2, 0.2), Pos2::new(0.6, 0.6));
+        state.confirm_overwrite = true;
+        let before = state.rect;
+        let image = Rect::from_min_size(Pos2::new(100.0, 100.0), Vec2::new(600.0, 400.0));
+        let start = to_screen(state.rect, image).center();
+        let end = start + Vec2::new(60.0, 40.0);
+        let click = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for events in [
+            vec![],
+            vec![egui::Event::PointerMoved(start), click(start, true)],
+            vec![egui::Event::PointerMoved(end)],
+            vec![click(end, false)],
+        ] {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 800.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    state.show(
+                        ui,
+                        egui::TextureId::User(1),
+                        image,
+                        [900, 600],
+                        [900, 600],
+                        false,
+                    );
+                },
+            );
+            output.textures_delta.clear();
+        }
+        assert_eq!(state.rect, before);
+        assert!(state.active.is_none());
     }
 
     #[test]

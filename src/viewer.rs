@@ -5537,6 +5537,20 @@ impl Viewer {
                 return;
             }
         }
+        // The overwrite confirmation owns keyboard input until it is dismissed.
+        if let Some(state) = self
+            .crop_session
+            .as_mut()
+            .and_then(|session| session.state.as_mut())
+            && state.confirmation_open()
+        {
+            if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+                || shortcuts::consume(ctx, &self.config.shortcuts, Action::Close, false)
+            {
+                state.dismiss_confirmation();
+            }
+            return;
+        }
         // Escape cancels cropping even if a crop control has text focus.
         if self.dialog == Dialog::None
             && self.crop_session.is_some()
@@ -9417,6 +9431,71 @@ mod tests {
                 );
                 released.textures_delta.clear();
             }
+        }
+    }
+
+    #[test]
+    fn crop_confirmation_escape_dismisses_each_layer_without_overwrite() {
+        let (temp, mut app, _, _) = quality_fixture();
+        let source = temp.path().join("photo.png");
+        let original = b"original image bytes";
+        std::fs::write(&source, original).unwrap();
+        set_fixture_photo(&mut app, source.clone());
+        app.begin_crop();
+        let mut state = crate::crop_ui::State::new();
+        state.test_open_confirmation();
+        app.crop_session.as_mut().unwrap().state = Some(state);
+        let ctx = app.ctx.clone();
+        for step in 0..3 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events: vec![egui::Event::Key {
+                        key: egui::Key::Escape,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                    ..Default::default()
+                },
+                |ui| app.keyboard(ui.ctx()),
+            );
+            let closed = output.viewport_output.values().any(|viewport| {
+                viewport
+                    .commands
+                    .iter()
+                    .any(|command| matches!(command, egui::ViewportCommand::Close))
+            });
+            assert_eq!(closed, step == 2);
+            if step == 0 {
+                assert!(
+                    !app.crop_session
+                        .as_ref()
+                        .unwrap()
+                        .state
+                        .as_ref()
+                        .unwrap()
+                        .confirmation_open()
+                );
+            } else {
+                assert!(app.crop_session.is_none());
+            }
+            assert_eq!(std::fs::read(&source).unwrap(), original);
+            output.textures_delta.clear();
+            let mut released = ctx.run_ui(
+                egui::RawInput {
+                    events: vec![egui::Event::Key {
+                        key: egui::Key::Escape,
+                        physical_key: None,
+                        pressed: false,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                    ..Default::default()
+                },
+                |_| {},
+            );
+            released.textures_delta.clear();
         }
     }
 

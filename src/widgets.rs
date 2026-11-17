@@ -1,5 +1,33 @@
 use eframe::egui::{self, IntoAtoms, Response, Ui};
 
+/// Common frame for focused confirmation dialogs.
+pub fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
+    egui::Frame::new()
+        .fill(crate::theme::surface(ctx))
+        .corner_radius(12)
+        .inner_margin(20)
+        .stroke(egui::Stroke::new(
+            1.0,
+            ctx.global_style()
+                .visuals
+                .widgets
+                .noninteractive
+                .bg_stroke
+                .color,
+        ))
+}
+
+/// Separates right-aligned dialog actions from the body.
+pub fn dialog_footer(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
+    ui.add_space(12.0);
+    ui.separator();
+    ui.add_space(12.0);
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        add_contents(ui);
+    });
+}
+
 fn checkbox_fill(ctx: &egui::Context) -> egui::Color32 {
     let card = crate::theme::card(ctx);
     if ctx.global_style().visuals.dark_mode {
