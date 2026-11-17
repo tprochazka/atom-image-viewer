@@ -1,0 +1,12 @@
+{
+  "browser": "Microsoft Edge isolated headless",
+  "sections": 7,
+  "variants": 7,
+  "comparisons": 49,
+  "imageLoads": 98,
+  "inventoryRows": 29,
+  "modeToggle": true,
+  "lightbox": true,
+  "navigation": true,
+  "noNativeWindow": true
+}
