@@ -1,0 +1,34 @@
+{
+  "recorded_at": "2026-11-18T16:59:10.8826387+01:00",
+  "source_commit": "da1428638d8269b9d17a34bde932b80d85558fdc",
+  "deployment": "installed_verified",
+  "exe_bytes": 19103232,
+  "exe_sha256": "279678bb641a68829b980005c2d9c46ac6dc70feeebfdade8468c5ec3e9bd564",
+  "matched_artifacts": [
+    "build EXE",
+    "dist EXE",
+    "ZIP EXE entry",
+    "installed EXE"
+  ],
+  "start_menu_shortcut": "verified installed target",
+  "pipeline": {
+    "rust_passed": 648.0,
+    "rust_ignored": 44.0,
+    "rustfmt": "passed",
+    "strict_clippy": "passed",
+    "offline_tests": "passed"
+  },
+  "functional": [
+    "Large loading indicator animates three dots vertically with a phase offset",
+    "Compact card indicator and 500 ms visibility delay retained",
+    "Both loading indicators animate independently of interface transitions"
+  ],
+  "visual_review": "Four offscreen GPU-rendered phases of the production widget with compact and light-background comparisons",
+  "artifacts": [
+    ".local/loading-wave-visual/loading-wave.png",
+    ".local/loading-wave-final-release.log"
+  ],
+  "native_gui": "not operated",
+  "performance": "unmeasured",
+  "baseline": ".local/loading-wave-baseline-20261118"
+}
