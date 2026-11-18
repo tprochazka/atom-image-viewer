@@ -79,3 +79,102 @@ pub(crate) fn route(ctx: &Context, scope: &str) -> bool {
     if let Some(id) = target { focus(ctx, id); return true; }
     false
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(ctx: &Context, key: Option<(egui::Key, bool)>, disable_second: bool) -> bool {
+        let events = key.into_iter().map(|(key, shift)| egui::Event::Key {
+            key, physical_key: None, pressed: true, repeat: false,
+            modifiers: if shift { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE },
+        }).collect();
+        let mut routed = false;
+        let mut output = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+            routed = route(ctx, "test-pane-scope");
+            for (pane, composite, index) in [(0, true, 0), (0, true, 1), (1, false, 2), (1, false, 3), (2, true, 4)] {
+                ui.push_id(index, |ui| {
+                    let response = ui.add_enabled(!(disable_second && pane == 1), egui::Button::new(format!("button {index}")));
+                    register(ctx, "test-pane-scope", pane, composite, &response);
+                });
+            }
+        });
+        output.textures_delta.clear();
+        routed
+    }
+
+    fn members(ctx: &Context, pane: usize) -> Vec<Id> {
+        ctx.data(|data| data.get_temp::<State>(Id::new("test-pane-scope")).unwrap().panes[&pane].members.clone())
+    }
+
+    #[test]
+    fn pane_cycle_remembers_members_wraps_and_skips_disabled() {
+        let ctx = Context::default();
+        frame(&ctx, None, false);
+        let a = members(&ctx, 0); let b = members(&ctx, 1); let c = members(&ctx, 2);
+        focus(&ctx, a[1]); frame(&ctx, None, false);
+        assert!(frame(&ctx, Some((egui::Key::F6, false)), false));
+        assert_eq!(ctx.memory(|m| m.focused()), Some(b[0]));
+        focus(&ctx, b[1]); frame(&ctx, None, false);
+        frame(&ctx, Some((egui::Key::F6, false)), false);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(c[0]));
+        frame(&ctx, Some((egui::Key::F6, false)), false);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(a[1]));
+        frame(&ctx, Some((egui::Key::F6, true)), false);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(c[0]));
+        frame(&ctx, None, true);
+        frame(&ctx, Some((egui::Key::F6, true)), true);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(a[1]));
+    }
+
+    #[test]
+    fn tab_treats_composite_as_one_stop_and_independent_items_separately() {
+        let ctx = Context::default(); frame(&ctx, None, false);
+        let a = members(&ctx, 0); let b = members(&ctx, 1);
+        focus(&ctx, a[1]); frame(&ctx, None, false);
+        frame(&ctx, Some((egui::Key::Tab, false)), false);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(b[0]));
+        frame(&ctx, Some((egui::Key::Tab, false)), false);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(b[1]));
+        frame(&ctx, Some((egui::Key::Tab, true)), false);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(b[0]));
+    }
+
+    #[test]
+    fn f6_leaves_text_field_and_shift_f6_returns_to_it() {
+        let ctx = Context::default();
+        let mut value = String::new();
+        let input_id = Id::new("pane-text-input");
+        let button_id = std::cell::Cell::new(None);
+        let mut run = |key: Option<(egui::Key, bool)>| {
+            let events = key.into_iter().map(|(key, shift)| egui::Event::Key {
+                key, physical_key: None, pressed: true, repeat: false,
+                modifiers: if shift { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE },
+            }).collect();
+            let mut output = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+                route(&ctx, "text-scope");
+                let input = ui.add(egui::TextEdit::singleline(&mut value).id(input_id));
+                register(&ctx, "text-scope", 0, false, &input);
+                let button = ui.button("Next"); button_id.set(Some(button.id));
+                register(&ctx, "text-scope", 1, false, &button);
+            });
+            output.textures_delta.clear();
+        };
+        run(None); focus(&ctx, input_id); run(None);
+        run(Some((egui::Key::F6, false)));
+        assert_eq!(ctx.memory(|m| m.focused()), button_id.get());
+        run(Some((egui::Key::F6, true)));
+        assert_eq!(ctx.memory(|m| m.focused()), Some(input_id));
+    }
+
+    #[test]
+    fn empty_or_unregistered_scope_is_safe() {
+        let ctx = Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |_| {
+            assert!(!route(&ctx, "missing"));
+            ctx.data_mut(|d| d.insert_temp(Id::new("empty"), State::default()));
+            assert!(!route(&ctx, "empty"));
+        });
+        output.textures_delta.clear();
+    }
+}

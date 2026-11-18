@@ -2498,6 +2498,7 @@ impl Viewer {
         }
     }
     fn cancel_grid_selection(&mut self) {
+        self.gallery_open_pending = false;
         self.gallery_open_queued = None;
         self.grid_inflight = None;
         self.grid_continue = None;
@@ -5892,12 +5893,20 @@ impl Viewer {
         if panels::route_panel_keys(ctx, self.dialog) {
             return;
         }
+        if self.dialog == Dialog::Move && crate::keyboard_navigation::route(ctx, crate::keyboard_navigation::MOVE) {
+            self.ui_keyboard_focus = true;
+            return;
+        }
         if matches!(self.dialog, Dialog::None | Dialog::PhotoInfo)
             && self.crop_session.is_none()
             && !egui::Popup::is_any_open(ctx)
         {
             self.gallery.handle_tree_keys(ctx);
             self.gallery.route_tree_spatial_exit(ctx);
+            if self.gallery.route_region_cycle(ctx, chrome::header_has_focus(ctx)) {
+                self.ui_keyboard_focus = true;
+                return;
+            }
             if self
                 .gallery
                 .route_region_tab(ctx, chrome::header_has_focus(ctx))
@@ -5931,6 +5940,21 @@ impl Viewer {
             return;
         }
         // The drawer handles only vertical navigation in its single-line fields.
+        if self.dialog == Dialog::None && self.crop_session.is_some()
+            && crate::keyboard_navigation::route(ctx, crate::keyboard_navigation::CROP) {
+            self.ui_keyboard_focus = true;
+            return;
+        }
+        if self.dialog == Dialog::None && self.crop_session.is_none() && !self.gallery.expanded {
+            if crate::keyboard_navigation::route(ctx, crate::keyboard_navigation::PHOTO) {
+                self.ui_keyboard_focus = true;
+                return;
+            }
+            if crate::keyboard_navigation::take_pane_cycle(ctx).is_some() {
+                self.focus_controls_from_keyboard(ctx);
+                return;
+            }
+        }
         // Text entry still owns typing (including Backspace) before global actions.
         if ctx.text_edit_focused() {
             return;
@@ -6295,7 +6319,7 @@ impl eframe::App for Viewer {
         self.update_cursor_visibility(&ctx);
         self.drain();
         self.tick_rotation();
-        if self.gallery_open_pending && !self.busy && !self.gallery_dirty {
+        if self.gallery_open_pending && self.gallery.expanded && !self.busy && !self.gallery_dirty {
             self.gallery_expand();
         }
         while let Ok((generation, source)) = self.library.gallery_folder_rx.try_recv() {
@@ -7001,6 +7025,7 @@ impl eframe::App for Viewer {
             self.gallery.set_chrome_opacity(self.strip_controls_alpha());
             self.gallery.set_sort_options(self.sort, self.descending);
             self.gallery.set_sort_enabled(!self.collection_active);
+            ctx.data_mut(|data| data.insert_temp(egui::Id::unique("gallery-scan-progress"), self.library.progress.load(Ordering::Relaxed)));
             let (item, context) = self.gallery.show(
                 &ctx,
                 &self.policy,

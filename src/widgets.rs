@@ -518,6 +518,38 @@ mod tests {
     }
 
     #[test]
+    fn text_input_keeps_native_editing_and_focus_ring_with_error_in_both_themes() {
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            for size in [14.0, 24.0] {
+                let ctx = egui::Context::default();
+                crate::theme::ThemeState::default().update(&ctx, &Settings {
+                    theme_mode: mode, font_size: size, ..Settings::default()
+                }, false);
+                let id = egui::Id::new("focus-input");
+                let mut value = String::new();
+                let mut output = ctx.run_ui(Default::default(), |ui| {
+                    ui.add(text_input(egui::TextEdit::singleline(&mut value).id(id))).request_focus();
+                });
+                output.textures_delta.clear();
+                let mut focused = false;
+                let mut output = ctx.run_ui(egui::RawInput {
+                    events: vec![egui::Event::Text("x".into())], ..Default::default()
+                }, |ui| {
+                    let response = ui.add(text_input(egui::TextEdit::singleline(&mut value).id(id)));
+                    focused = response.has_focus();
+                    ui.painter().rect_stroke(response.rect.expand(2.0), 4.0,
+                        egui::Stroke::new(1.5, egui::Color32::RED), egui::StrokeKind::Outside);
+                });
+                let white = output.shapes.iter().any(|shape| matches!(&shape.shape,
+                    egui::Shape::Rect(rect) if rect.stroke.color == egui::Color32::WHITE && rect.stroke.width == 1.5));
+                output.textures_delta.clear();
+                assert!(focused && white, "missing focus ring in {mode:?} at {size}");
+                assert_eq!(value, "x");
+            }
+        }
+    }
+
+    #[test]
     fn checkbox_mouse_and_space_toggle_native_widget() {
         let ctx = egui::Context::default();
         let mut checked = false;

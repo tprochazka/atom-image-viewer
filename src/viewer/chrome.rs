@@ -760,6 +760,9 @@ pub(super) fn icon_button_styled(
             color,
         );
     }
+    if ui.layer_id().id == egui::Id::unique("photo-dock") {
+        crate::keyboard_navigation::register(ui.ctx(), crate::keyboard_navigation::PHOTO, 1, true, &response);
+    }
     if tooltip.is_empty() {
         response
     } else {
@@ -924,6 +927,14 @@ pub(super) fn header_has_focus(ctx: &egui::Context) -> bool {
 }
 
 fn focus_header_buttons(ctx: &egui::Context, buttons: &[egui::Response]) -> bool {
+    for response in buttons {
+        crate::keyboard_navigation::register(ctx, crate::keyboard_navigation::PHOTO, 0, true, response);
+    }
+    let pending = ctx.data_mut(|data| data.remove::<bool>(egui::Id::unique("keyboard-header-focus-pending"))).unwrap_or(false);
+    if pending && let Some(first) = buttons.iter().find(|response| response.enabled()) {
+        first.request_focus();
+        ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+    }
     ctx.data_mut(|data| {
         data.insert_temp(
             egui::Id::unique("header-keyboard-buttons"),
@@ -982,6 +993,16 @@ fn focus_header_buttons(ctx: &egui::Context, buttons: &[egui::Response]) -> bool
 }
 
 impl Viewer {
+    pub(super) fn focus_controls_from_keyboard(&mut self, ctx: &egui::Context) {
+        self.ui_keyboard_focus = true;
+        let time = ctx.input(|input| input.time);
+        self.hover_panels.top = true;
+        self.hover_panels.bottom = true;
+        self.hover_panels.top_until = time + 1.0;
+        self.hover_panels.bottom_until = time + 1.0;
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique("keyboard-header-focus-pending"), true));
+        ctx.request_repaint();
+    }
     pub(super) fn window_header_height(&self, ctx: &egui::Context) -> f32 {
         if self.crop_session.is_none() || self.config.fullscreen {
             return HEADER;
@@ -1125,7 +1146,7 @@ impl Viewer {
         if ctx.input(|i| i.pointer.any_pressed()) {
             self.ui_keyboard_focus = false;
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::Tab)) {
+        if ctx.input(|i| i.key_pressed(egui::Key::Tab) || i.key_pressed(egui::Key::F6)) {
             self.ui_keyboard_focus = true;
         }
         if !self.config.auto_reveal_panels || self.crop_session.is_some() {
