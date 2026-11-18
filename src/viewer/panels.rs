@@ -1355,13 +1355,25 @@ impl Viewer {
                         .max_height(body_height)
                         .auto_shrink([false, false])
                         .show(&mut body, |ui| {
-                            ui.set_width((body_rect.width() - 20.0).max(1.0));
-                            ui.set_max_width((body_rect.width() - 20.0).max(1.0));
-                            if info {
-                                self.photo_info_body(ui);
-                            } else {
-                                self.slideshow_panel_body(ui);
-                            }
+                            egui::Frame::new()
+                                .inner_margin(egui::Margin::symmetric(10, 0))
+                                .show(ui, |ui| {
+                                    let width = ui.available_width().max(1.0);
+                                    ui.set_width(width);
+                                    ui.set_max_width(width);
+                                    #[cfg(test)]
+                                    ui.ctx().data_mut(|d| {
+                                        d.insert_temp(
+                                            egui::Id::unique("slideshow-body-test-rects"),
+                                            (body_rect, ui.max_rect()),
+                                        )
+                                    });
+                                    if info {
+                                        self.photo_info_body(ui);
+                                    } else {
+                                        self.slideshow_panel_body(ui);
+                                    }
+                                });
                         });
                     #[cfg(test)]
                     {
@@ -2503,39 +2515,63 @@ impl Viewer {
             self.progress_dialog_open = true;
             self.refresh_source_progress();
         }
-        Self::panel_card(ui, |ui| {
-            ui.heading("Přehrávání");
-            if settings_checkbox(ui, &mut self.config.slideshow_repeat, "Opakovat prezentaci")
-                .changed()
-            {
-                self.update_repeat_policy();
-            }
-            ui.add_space(10.0);
-            let old = self.config.slideshow_mode;
-            if settings_segments(
-                ui,
-                &mut self.config.slideshow_mode,
-                &[
-                    (SlideshowMode::Manual, "Ručně"),
-                    (SlideshowMode::Automatic, "Automaticky"),
-                ],
-            ) {
-                if old != self.config.slideshow_mode
-                    && self.config.slideshow_mode == SlideshowMode::Manual
+        let playback_card = egui::Frame::new()
+            .fill(panel_card_fill(ui.ctx()))
+            .stroke(egui::Stroke::new(
+                1.0,
+                ui.visuals().widgets.noninteractive.bg_stroke.color,
+            ))
+            .corner_radius(8)
+            .inner_margin(crate::ui_design::CARD_PADDING)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width().max(1.0));
+                #[cfg(test)]
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(egui::Id::unique("slideshow-playback-inner"), ui.max_rect())
+                });
+                ui.spacing_mut().item_spacing.y = crate::ui_design::SPACE_SMALL;
+                ui.heading("Přehrávání");
+                if settings_checkbox(ui, &mut self.config.slideshow_repeat, "Opakovat prezentaci")
+                    .changed()
                 {
-                    self.playing = false;
-                    self.slideshow_at = Instant::now();
+                    self.update_repeat_policy();
                 }
-                self.save();
-            }
-            ui.add_space(10.0);
-            ui.add_enabled_ui(
-                self.config.slideshow_mode == SlideshowMode::Automatic,
-                |ui| {
-                    self.interval_control(ui);
-                },
-            );
+                ui.add_space(crate::ui_design::SPACE_SMALL);
+                let old = self.config.slideshow_mode;
+                if settings_segments(
+                    ui,
+                    &mut self.config.slideshow_mode,
+                    &[
+                        (SlideshowMode::Manual, "Ručně"),
+                        (SlideshowMode::Automatic, "Automaticky"),
+                    ],
+                ) {
+                    if old != self.config.slideshow_mode
+                        && self.config.slideshow_mode == SlideshowMode::Manual
+                    {
+                        self.playing = false;
+                        self.slideshow_at = Instant::now();
+                    }
+                    self.save();
+                }
+                ui.add_space(crate::ui_design::SPACE_SMALL);
+                ui.add_enabled_ui(
+                    self.config.slideshow_mode == SlideshowMode::Automatic,
+                    |ui| {
+                        self.interval_control(ui);
+                    },
+                );
+            });
+        #[cfg(test)]
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(
+                egui::Id::unique("slideshow-playback-card"),
+                playback_card.response.rect,
+            )
         });
+        #[cfg(not(test))]
+        let _ = playback_card;
+        ui.add_space((crate::ui_design::SPACE_LARGE - ui.spacing().item_spacing.y).max(0.0));
         let rows: Vec<_> = self
             .config
             .slideshow_sources
@@ -2585,7 +2621,9 @@ impl Viewer {
         {
             ui.label(format!("Aktivní složka: {}", display_path(parent)));
         }
+        ui.add_space(crate::ui_design::SPACE_MEDIUM);
         ui.separator();
+        ui.add_space(crate::ui_design::SPACE_SMALL);
         let add_folder = ui.button("Přidat složku…");
         panel_focus_item(ui, &add_folder, false);
         if add_folder.clicked() {
@@ -2645,10 +2683,12 @@ impl Viewer {
                 .fill(panel_card_fill(ui.ctx()))
                 .stroke(egui::Stroke::new(1.0, border))
                 .corner_radius(8)
-                .inner_margin(egui::Margin { left: 24, right: 18, top: 16, bottom: 16 })
+                .inner_margin(crate::ui_design::CARD_PADDING)
                 .show(ui, |ui| {
                     ui.set_width((ui.available_width() - 1.0).max(1.0));
-                    ui.spacing_mut().item_spacing = egui::vec2(12.0, 10.0);
+                    #[cfg(test)]
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(("slideshow-source-inner", i)), ui.max_rect()));
+                    ui.spacing_mut().item_spacing = egui::vec2(crate::ui_design::SPACE_SMALL, crate::ui_design::SPACE_SMALL);
                     ui.horizontal(|ui| {
                         let header_height = source_header_height(ui);
                         ui.spacing_mut().interact_size.y = header_height;
@@ -2733,6 +2773,9 @@ impl Viewer {
                 });
             // Follow the rounded left edge without painting outside the card.
             let rect = card.response.rect;
+            #[cfg(test)]
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(egui::Id::unique(("slideshow-source-card", i)), rect));
             let x = rect.left();
             let y = rect.top();
             let bottom = rect.bottom();
@@ -2751,7 +2794,7 @@ impl Viewer {
                 stripe_color,
                 egui::Stroke::NONE,
             ));
-            ui.add_space(6.0);
+            ui.add_space((crate::ui_design::SPACE_MEDIUM - ui.spacing().item_spacing.y).max(0.0));
         }
         if let Some(i) = remove {
             let root = self.config.slideshow_sources.remove(i).root;
@@ -2918,14 +2961,6 @@ fn source_title(ui: &mut egui::Ui, full_path: &str, width: f32, height: f32) -> 
 }
 
 fn panel_footer(ui: &mut egui::Ui, status: &str, settings: bool, playing: bool) -> bool {
-    let status_rect = if status.is_empty() {
-        None
-    } else {
-        Some(
-            ui.add(egui::Label::new(RichText::new(status).weak()).truncate())
-                .rect,
-        )
-    };
     let font = egui::TextStyle::Button.resolve(ui.style());
     let height = (ui
         .painter()
@@ -2937,29 +2972,39 @@ fn panel_footer(ui: &mut egui::Ui, status: &str, settings: bool, playing: bool) 
         .max(36.0);
     let mut clicked = false;
     let mut button_rect = egui::Rect::NOTHING;
+    let mut status_rect = None;
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), height),
-        egui::Layout::left_to_right(egui::Align::Center),
+        egui::Layout::right_to_left(egui::Align::Center),
         |ui| {
             ui.set_min_height(height);
-            if settings {
-                ui.label(
-                    RichText::new("Změny se ukládají automaticky.")
-                        .weak()
-                        .small(),
-                );
-            }
             let response = if settings {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.button("Zavřít")
-                })
-                .inner
+                ui.button("Zavřít")
             } else {
                 slideshow_play_button(ui, playing)
             };
             panel_focus_item(ui, &response, false);
             clicked = response.clicked();
             button_rect = response.rect;
+            let message = if !status.is_empty() {
+                status
+            } else if settings {
+                "Změny se ukládají automaticky."
+            } else {
+                ""
+            };
+            if !message.is_empty() {
+                ui.add_space(crate::ui_design::SPACE_SMALL);
+                let width = ui.available_width().max(0.0);
+                let response = ui
+                    .allocate_ui_with_layout(
+                        egui::vec2(width, height),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| ui.add(egui::Label::new(RichText::new(message).weak()).truncate()),
+                    )
+                    .inner;
+                status_rect = Some(response.rect);
+            }
         },
     );
     #[cfg(test)]
@@ -4127,7 +4172,8 @@ mod panel_geometry_tests {
                     .unwrap();
                 let status = status.unwrap();
                 assert!(
-                    button.bottom() <= status.top(),
+                    status.right() <= button.left()
+                        && (status.center().y - button.center().y).abs() < 1.0,
                     "font {font_size}, settings {settings}: {button:?} {status:?}"
                 );
             }
