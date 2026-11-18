@@ -7,6 +7,8 @@ struct PanelFocusItem {
     id: egui::Id,
     edits_arrows: bool,
     rect: egui::Rect,
+    tab_group: Option<egui::Id>,
+    tab_preferred: bool,
 }
 #[derive(Clone, Default)]
 struct PanelFocusGroups {
@@ -78,6 +80,15 @@ fn unlock_error_space(
 }
 
 fn panel_focus_item(ui: &egui::Ui, response: &egui::Response, edits_arrows: bool) {
+    panel_focus_item_group(ui, response, edits_arrows, None, false);
+}
+fn panel_focus_item_group(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    edits_arrows: bool,
+    tab_group: Option<egui::Id>,
+    tab_preferred: bool,
+) {
     if !response.enabled() || !response.sense.is_focusable() {
         return;
     }
@@ -93,6 +104,8 @@ fn panel_focus_item(ui: &egui::Ui, response: &egui::Response, edits_arrows: bool
                 id: response.id,
                 edits_arrows,
                 rect: response.rect,
+                tab_group,
+                tab_preferred,
             });
         }
     });
@@ -130,23 +143,121 @@ pub(super) fn route_panel_keys(ctx: &egui::Context, dialog: Dialog) -> bool {
     if dialog == Dialog::PhotoInfo && location.is_none() {
         return false;
     }
+    // Spatial groups retain individual source cards; F6 treats all sources as
+    // one large pane and remembers the last focused control in each pane.
+    let panes: Vec<Vec<PanelFocusItem>> = if dialog == Dialog::Slideshow && groups.len() >= 3 {
+        vec![
+            groups[0].clone(),
+            groups[1..groups.len() - 2]
+                .iter()
+                .flat_map(|g| g.iter().copied())
+                .collect(),
+            groups[groups.len() - 2..]
+                .iter()
+                .flat_map(|g| g.iter().copied())
+                .collect(),
+        ]
+        .into_iter()
+        .filter(|p| !p.is_empty())
+        .collect()
+    } else {
+        groups.iter().map(|group| (*group).clone()).collect()
+    };
+    let memory_id = egui::Id::unique((
+        "side-panel-pane-focus",
+        match dialog {
+            Dialog::Settings => 0,
+            Dialog::Slideshow => 1,
+            _ => 2,
+        },
+    ));
+    let mut remembered = ctx
+        .data(|d| d.get_temp::<Vec<Option<egui::Id>>>(memory_id))
+        .unwrap_or_default();
+    remembered.resize(panes.len(), None);
+    let pane_location = focused.and_then(|id| {
+        panes
+            .iter()
+            .position(|pane| pane.iter().any(|item| item.id == id))
+    });
+    if let (Some(pane), Some(id)) = (pane_location, focused) {
+        remembered[pane] = Some(id);
+    }
     let shift = egui::Modifiers {
         shift: true,
         ..Default::default()
     };
-    let tab = ctx.input_mut(|input| {
-        if input.consume_key(shift, egui::Key::Tab) {
+    let pane_cycle = ctx.input_mut(|input| {
+        if input.consume_key(shift, egui::Key::F6) {
             Some(-1)
-        } else if input.consume_key(egui::Modifiers::NONE, egui::Key::Tab) {
+        } else if input.consume_key(egui::Modifiers::NONE, egui::Key::F6) {
             Some(1)
         } else {
             None
         }
     });
-    let target = if let Some(direction) = tab {
-        let group = location.map_or(if direction > 0 { groups.len() - 1 } else { 0 }, |(g, _)| g);
-        let next = (group as isize + direction).rem_euclid(groups.len() as isize) as usize;
-        Some(groups[next][0].id)
+    let tab = if pane_cycle.is_none() {
+        ctx.input_mut(|input| {
+            if input.consume_key(shift, egui::Key::Tab) {
+                Some(-1)
+            } else if input.consume_key(egui::Modifiers::NONE, egui::Key::Tab) {
+                Some(1)
+            } else {
+                None
+            }
+        })
+    } else {
+        None
+    };
+    let target = if let Some(direction) = pane_cycle {
+        let pane = pane_location.unwrap_or(if direction > 0 { panes.len() - 1 } else { 0 });
+        let next = (pane as isize + direction).rem_euclid(panes.len() as isize) as usize;
+        Some(
+            remembered[next]
+                .filter(|id| panes[next].iter().any(|item| item.id == *id))
+                .unwrap_or(panes[next][0].id),
+        )
+    } else if let Some(direction) = tab {
+        let mut stops: Vec<(egui::Id, Option<egui::Id>)> = Vec::new();
+        for (pane_index, pane) in panes.iter().enumerate() {
+            if dialog == Dialog::Settings && pane_index == 0 {
+                let id = remembered[0]
+                    .filter(|id| pane.iter().any(|item| item.id == *id))
+                    .unwrap_or(pane[0].id);
+                stops.push((id, None));
+                continue;
+            }
+            for item in pane {
+                if let Some(group_id) = item.tab_group {
+                    if let Some(stop) = stops.iter_mut().find(|(_, group)| *group == Some(group_id))
+                    {
+                        if focused == Some(item.id)
+                            || (item.tab_preferred && focused != Some(stop.0))
+                        {
+                            stop.0 = item.id;
+                        }
+                    } else {
+                        stops.push((item.id, Some(group_id)));
+                    }
+                } else {
+                    stops.push((item.id, None));
+                }
+            }
+        }
+        let index = focused
+            .and_then(|id| {
+                stops.iter().position(|(stop, group)| {
+                    *stop == id
+                        || group.is_some_and(|group| {
+                            panes
+                                .iter()
+                                .flatten()
+                                .any(|item| item.id == id && item.tab_group == Some(group))
+                        })
+                })
+            })
+            .unwrap_or(if direction > 0 { stops.len() - 1 } else { 0 });
+        Some(stops[(index as isize + direction).rem_euclid(stops.len() as isize) as usize].0)
     } else if let Some((g, i)) = location {
         let editing = groups[g][i].edits_arrows || ctx.text_edit_focused();
         let key = ctx.input_mut(|input| {
@@ -214,12 +325,20 @@ pub(super) fn route_panel_keys(ctx: &egui::Context, dialog: Dialog) -> bool {
         None
     };
     if let Some(id) = target {
+        if let Some(pane) = panes
+            .iter()
+            .position(|items| items.iter().any(|item| item.id == id))
+        {
+            remembered[pane] = Some(id);
+        }
+        ctx.data_mut(|d| d.insert_temp(memory_id, remembered));
         ctx.memory_mut(|memory| {
             memory.request_focus(id);
             memory.move_focus(egui::FocusDirection::None);
         });
         return true;
     }
+    ctx.data_mut(|d| d.insert_temp(memory_id, remembered));
     false
 }
 
@@ -585,6 +704,7 @@ fn settings_segments<T: Copy + PartialEq>(
         .corner_radius(9)
         .inner_margin(3)
         .show(ui, |ui| {
+            let tab_group = ui.id().with("settings-segments");
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 for (option, label) in options {
@@ -601,7 +721,7 @@ fn settings_segments<T: Copy + PartialEq>(
                             .corner_radius(7)
                             .wrap_mode(egui::TextWrapMode::Extend),
                     );
-                    panel_focus_item(ui, &response, false);
+                    panel_focus_item_group(ui, &response, false, Some(tab_group), selected);
                     if response.has_focus() {
                         ui.painter().rect_stroke(
                             response.rect.shrink(1.0),
@@ -3297,30 +3417,64 @@ mod panel_geometry_tests {
                     ..Default::default()
                 },
             };
-            assert!(run(Some(key(egui::Key::Tab, false))));
+            assert!(run(Some(key(egui::Key::F6, false))));
             assert_eq!(ctx.memory(|memory| memory.focused()), Some(groups[1][0].id));
-            assert!(run(Some(key(egui::Key::Tab, true))));
+            assert!(run(Some(key(egui::Key::F6, true))));
             assert_eq!(ctx.memory(|memory| memory.focused()), Some(groups[0][0].id));
-            for step in 1..=groups.len() {
-                assert!(run(Some(key(egui::Key::Tab, false))));
+            let pane_first = if dialog == Dialog::Settings {
+                vec![groups[0][0].id, groups[1][0].id, groups[2][0].id]
+            } else {
+                vec![
+                    groups[0][0].id,
+                    groups[1][0].id,
+                    groups[groups.len() - 2][0].id,
+                ]
+            };
+            for step in 1..=pane_first.len() {
+                assert!(run(Some(key(egui::Key::F6, false))));
                 assert_eq!(
                     ctx.memory(|memory| memory.focused()),
-                    Some(groups[step % groups.len()][0].id)
+                    Some(pane_first[step % pane_first.len()])
                 );
             }
             let (still_open, playing): (bool, bool) = ctx.data(|data| {
                 data.get_temp(egui::Id::unique("test-panel-tab-no-action"))
                     .unwrap()
             });
-            assert!(
-                still_open && !playing,
-                "Tab must not activate Close or Play"
-            );
+            assert!(still_open && !playing, "F6 must not activate Close or Play");
             if dialog == Dialog::Settings {
+                let form = &groups[1];
+                let segment_group = form
+                    .iter()
+                    .find_map(|item| item.tab_group)
+                    .expect("segmented control");
+                let last_segment = form
+                    .iter()
+                    .rposition(|item| item.tab_group == Some(segment_group))
+                    .unwrap();
+                let next_control = form
+                    .iter()
+                    .skip(last_segment + 1)
+                    .find(|item| item.tab_group != Some(segment_group))
+                    .expect("control after segment")
+                    .id;
+                let segment = form
+                    .iter()
+                    .find(|item| item.tab_group == Some(segment_group) && item.tab_preferred)
+                    .unwrap()
+                    .id;
+                ctx.memory_mut(|memory| memory.request_focus(segment));
+                run(None);
+                assert!(run(Some(key(egui::Key::Tab, false))));
+                assert_eq!(ctx.memory(|memory| memory.focused()), Some(next_control));
+                assert!(run(Some(key(egui::Key::Tab, true))));
+                assert_eq!(ctx.memory(|memory| memory.focused()), Some(segment));
                 ctx.memory_mut(|memory| memory.request_focus(groups[2][0].id));
                 run(None);
-                assert!(run(Some(key(egui::Key::Tab, true))));
-                assert_eq!(ctx.memory(|memory| memory.focused()), Some(groups[1][0].id));
+                assert!(run(Some(key(egui::Key::F6, true))));
+                assert_eq!(ctx.memory(|memory| memory.focused()), Some(segment));
+                ctx.memory_mut(|memory| memory.request_focus(groups[1][0].id));
+                run(None);
                 assert!(run(Some(key(egui::Key::ArrowLeft, false))));
                 assert_eq!(ctx.memory(|memory| memory.focused()), Some(groups[0][0].id));
                 let slider = groups[1]
@@ -3391,7 +3545,22 @@ mod panel_geometry_tests {
                 assert!(run(Some(key(egui::Key::Tab, false))));
                 assert_eq!(
                     ctx.memory(|memory| memory.focused()),
+                    Some(privacy.groups[1][2].id)
+                );
+                assert!(run(Some(key(egui::Key::Tab, true))));
+                assert_eq!(
+                    ctx.memory(|memory| memory.focused()),
+                    Some(privacy.groups[1][1].id)
+                );
+                assert!(run(Some(key(egui::Key::F6, false))));
+                assert_eq!(
+                    ctx.memory(|memory| memory.focused()),
                     Some(privacy.groups[2][0].id)
+                );
+                assert!(run(Some(key(egui::Key::F6, true))));
+                assert_eq!(
+                    ctx.memory(|memory| memory.focused()),
+                    Some(privacy.groups[1][1].id)
                 );
             }
         }
