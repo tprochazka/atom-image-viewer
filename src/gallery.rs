@@ -1851,12 +1851,12 @@ impl State {
             .max(GRID_HEADER_HEIGHT.max(32.0));
         let response = ui.add_sized(
             egui::vec2(width.max(40.0), height),
-            egui::TextEdit::singleline(&mut self.search_query)
+            crate::widgets::text_input(egui::TextEdit::singleline(&mut self.search_query)
                 .id(egui::Id::unique("gallery-filename-query"))
                 .hint_text("Hledat podle názvu")
                 .font(egui::TextStyle::Body)
                 .align(egui::Align2::LEFT_CENTER)
-                .margin(egui::vec2(27.0, 5.0)),
+                .margin(egui::vec2(27.0, 5.0))),
         );
         if register {
             self.register_header_control(&response, header_navigation::Kind::Text);
@@ -6301,7 +6301,7 @@ mod tests {
         let mut value = String::new();
         let id = egui::Id::unique("gallery-action-search-test");
         let mut out = ctx.run_ui(Default::default(), |ui| {
-            ui.add(egui::TextEdit::singleline(&mut value).id(id))
+            ui.add(crate::widgets::text_input(egui::TextEdit::singleline(&mut value).id(id)))
                 .request_focus();
         });
         out.textures_delta.clear();
@@ -6317,7 +6317,7 @@ mod tests {
                 ..Default::default()
             },
             |ui| {
-                ui.add(egui::TextEdit::singleline(&mut value).id(id));
+                ui.add(crate::widgets::text_input(egui::TextEdit::singleline(&mut value).id(id)));
                 state.key_with_shortcuts(ui.ctx(), &Default::default());
             },
         );

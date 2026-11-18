@@ -913,9 +913,9 @@ impl Viewer {
                             });
                         } else {
                             ui.label("PIN");
-                            let input = ui.add(egui::TextEdit::singleline(&mut self.pin)
+                            let input = ui.add(crate::widgets::text_input(egui::TextEdit::singleline(&mut self.pin)
                                 .id(id.with("pin"))
-                                .password(true).desired_width(ui.available_width()).hint_text("PIN"));
+                                .password(true).desired_width(ui.available_width()).hint_text("PIN")));
                             if unlock_first { input.request_focus(); }
                             if input.changed() { ctx.data_mut(|d| d.remove::<String>(egui::Id::unique("unlock-dialog-error"))); }
                             let error = ctx.data(|d| d.get_temp::<String>(egui::Id::unique("unlock-dialog-error")));
@@ -951,7 +951,7 @@ impl Viewer {
                     Dialog::Browse => {
                         ui.horizontal_wrapped(|ui| {
                             if ui.button("Nadřazená složka").clicked() && let Some(p) = self.browse_path.as_ref().and_then(|p| p.parent()).map(|p| p.to_owned()) { self.browse_to(p); }
-                            let response = ui.add(egui::TextEdit::singleline(&mut self.browse_input).desired_width(320.0).hint_text("Cesta ke složce nebo obrázku"));
+                            let response = ui.add(crate::widgets::text_input(egui::TextEdit::singleline(&mut self.browse_input).desired_width(320.0).hint_text("Cesta ke složce nebo obrázku")));
                             if ui.button("Přejít").clicked() || (response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
                                 let path = self.browse_path.as_ref().filter(|p| display_path(p) == self.browse_input.trim()).cloned().unwrap_or_else(|| PathBuf::from(self.browse_input.trim()));
                                 self.browse_input = self.browse_path.as_ref().map(|p| display_path(p)).unwrap_or_default();
@@ -1042,9 +1042,9 @@ impl Viewer {
                 let pending = self.rename_pending.is_some();
                 let input = ui.add_enabled(
                     !pending,
-                    egui::TextEdit::singleline(&mut self.rename)
+                    crate::widgets::text_input(egui::TextEdit::singleline(&mut self.rename)
                         .id(id.with("input"))
-                        .desired_width(ui.available_width()),
+                        .desired_width(ui.available_width())),
                 );
                 if !pending && !ctx.data(|d| d.get_temp::<bool>(focus_key).unwrap_or(false)) {
                     input.request_focus();
@@ -1866,10 +1866,10 @@ impl Viewer {
                     });
                     ui.label("Nový PIN");
                     let pin = ui.add(
-                        egui::TextEdit::singleline(&mut self.pin)
+                        crate::widgets::text_input(egui::TextEdit::singleline(&mut self.pin)
                             .desired_width(ui.available_width())
                             .password(true)
-                            .hint_text("Nový PIN"),
+                            .hint_text("Nový PIN")),
                     );
                     panel_focus_item(ui, &pin, true);
                     if pin.changed() {
@@ -1879,10 +1879,10 @@ impl Viewer {
                     privacy_field_error(ui, &pin, &self.pin_error);
                     ui.label("PIN znovu");
                     let confirmation = ui.add(
-                        egui::TextEdit::singleline(&mut self.pin_confirm)
+                        crate::widgets::text_input(egui::TextEdit::singleline(&mut self.pin_confirm)
                             .desired_width(ui.available_width())
                             .password(true)
-                            .hint_text("PIN znovu"),
+                            .hint_text("PIN znovu")),
                     );
                     panel_focus_item(ui, &confirmation, true);
                     if confirmation.changed() {
@@ -1973,8 +1973,8 @@ impl Viewer {
                                 (egui::TextStyle::Button.resolve(ui.style()).size + 10.0).max(32.0);
                             let path = ui.add_sized(
                                 [width, height],
-                                egui::TextEdit::singleline(&mut self.new_private)
-                                    .hint_text("Úplná cesta ke složce"),
+                                crate::widgets::text_input(egui::TextEdit::singleline(&mut self.new_private)
+                                    .hint_text("Úplná cesta ke složce")),
                             );
                             panel_focus_item(ui, &path, true);
                             let browse = super::move_panel::folder_picker_button(
@@ -2098,7 +2098,7 @@ impl Viewer {
             let search_width = (ui.available_width() - 42.0).max(20.0);
             let search = ui.add_sized(
                 [search_width, 32.0],
-                egui::TextEdit::singleline(&mut query).hint_text("Hledat akci nebo zkratku…"),
+                crate::widgets::text_input(egui::TextEdit::singleline(&mut query).hint_text("Hledat akci nebo zkratku…")),
             );
             panel_focus_item(ui, &search, true);
             let reset = focus_icon_button(

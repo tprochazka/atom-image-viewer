@@ -27,6 +27,10 @@ pub mod gallery;
 pub mod gpu_options;
 #[cfg(feature = "gui")]
 pub mod icons;
+#[cfg(feature = "gui")]
+mod keyboard_navigation;
+#[cfg(feature = "gui")]
+pub mod ui_design;
 pub mod identity;
 #[cfg(feature = "gui")]
 mod install_ui;

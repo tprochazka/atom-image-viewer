@@ -1513,9 +1513,9 @@ impl FolderTree {
                                 let width = (ui.available_width() - 110.0).max(20.0);
                                 let response = ui.add_sized(
                                     [width, 28.0],
-                                    egui::TextEdit::singleline(&mut self.search_query)
+                                    crate::widgets::text_input(egui::TextEdit::singleline(&mut self.search_query)
                                         .id(egui::Id::unique("folder-search-input"))
-                                        .hint_text("Hledat složku"),
+                                        .hint_text("Hledat složku")),
                                 );
                                 Self::navigation_control(&mut controls, response.clone(), true);
                                 if self.search_focus {
@@ -1563,9 +1563,9 @@ impl FolderTree {
                                 let input_width = (ui.available_width() - 34.0).max(20.0);
                                 let response = ui.add_sized(
                                     [input_width, 28.0],
-                                    egui::TextEdit::singleline(&mut self.path_input)
+                                    crate::widgets::text_input(egui::TextEdit::singleline(&mut self.path_input)
                                         .id(egui::Id::unique("folder-path-input"))
-                                        .hint_text("Cesta ke složce"),
+                                        .hint_text("Cesta ke složce")),
                                 );
                                 Self::navigation_control(&mut controls, response.clone(), true);
                                 if response.lost_focus()

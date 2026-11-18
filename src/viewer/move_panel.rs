@@ -852,9 +852,9 @@ impl Viewer {
                         if collision.rename {
                             ui.label("Nový název fotografie");
                             let input = ui.add(
-                                egui::TextEdit::singleline(&mut collision.name)
+                                crate::widgets::text_input(egui::TextEdit::singleline(&mut collision.name)
                                     .id(egui::Id::unique("move-collision-name"))
-                                    .desired_width(f32::INFINITY),
+                                    .desired_width(f32::INFINITY)),
                             );
                             if collision.focus {
                                 input.request_focus();
@@ -1187,9 +1187,9 @@ impl Viewer {
                                         .max(1.0);
                                 let response = ui.add_sized(
                                     [text_width, row_height],
-                                    egui::TextEdit::singleline(&mut self.move_target)
+                                    crate::widgets::text_input(egui::TextEdit::singleline(&mut self.move_target)
                                         .id(egui::Id::unique("move-target-input"))
-                                        .hint_text("Cesta ke složce"),
+                                        .hint_text("Cesta ke složce")),
                                 );
                                 text_focused = response.has_focus();
                                 let button = folder_picker_button(ui, picker_available);

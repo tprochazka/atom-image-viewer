@@ -1,5 +1,17 @@
 use eframe::egui::{self, IntoAtoms, Response, Ui};
 
+/// Keep TextEdit's native editing/accessibility while sharing the keyboard focus ring.
+pub fn text_input(edit: egui::TextEdit<'_>) -> impl egui::Widget + '_ {
+    move |ui: &mut Ui| {
+        let response = edit.show(ui).response;
+        if response.has_focus() {
+            ui.painter().rect_stroke(response.rect, 4.0, egui::Stroke::new(3.0, egui::Color32::BLACK), egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(response.rect, 4.0, egui::Stroke::new(1.5, egui::Color32::WHITE), egui::StrokeKind::Inside);
+        }
+        response
+    }
+}
+
 #[derive(Clone, Copy)]
 struct FloatingPosition {
     position: Option<egui::Pos2>,
