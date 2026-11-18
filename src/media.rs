@@ -522,7 +522,13 @@ impl Worker {
                             }
                             continue;
                         }
-                        let before = cache_stamp(&request.path).ok();
+                        let before = {
+                            let _span = crate::startup_profile::span_request(
+                                "media_source_metadata",
+                                request.id,
+                            );
+                            cache_stamp(&request.path).ok()
+                        };
                         let cached = if fresh {
                             None
                         } else {
@@ -551,7 +557,43 @@ impl Worker {
                                 &policy,
                             )
                             .map(Arc::new)
-                            .map_err(|e| e.to_string())
+                            .map_err(|e| {
+                                crate::support_log::record(
+                                    crate::support_log::Level::Error,
+                                    "Media",
+                                    || {
+                                        let reason =
+                                            if let Some(io) = e.downcast_ref::<std::io::Error>() {
+                                                format!("I/O ({})", io.kind())
+                                            } else if let Some(image) =
+                                                e.downcast_ref::<image::ImageError>()
+                                            {
+                                                match image {
+                                                    image::ImageError::IoError(io) => {
+                                                        format!("I/O ({})", io.kind())
+                                                    }
+                                                    image::ImageError::Decoding(_) => {
+                                                        "decoding".to_owned()
+                                                    }
+                                                    image::ImageError::Unsupported(_) => {
+                                                        "unsupported format".to_owned()
+                                                    }
+                                                    image::ImageError::Limits(_) => {
+                                                        "image limits".to_owned()
+                                                    }
+                                                    _ => "image processing".to_owned(),
+                                                }
+                                            } else {
+                                                "image processing".to_owned()
+                                            };
+                                        format!(
+                                            "Photo load failed: {reason} (request {})",
+                                            request.id
+                                        )
+                                    },
+                                );
+                                e.to_string()
+                            })
                         });
                         let authorization =
                             crate::privacy::authorize_worker(&policy, &request.path);

@@ -516,6 +516,7 @@ enum Event {
     UnlockError(u64, String),
 }
 pub fn run() -> eframe::Result {
+    use crate::support_log::{Level, record};
     crate::startup_profile::mark("viewer_run_begin");
     let started = Instant::now();
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -543,6 +544,22 @@ pub fn run() -> eframe::Result {
         let _s = crate::startup_profile::span("settings_load");
         Settings::load_with_warning()
     };
+    if let Err(error) = crate::support_log::configure(config.support_logging) {
+        eprintln!("Could not start diagnostic logging: {}", error.kind());
+    }
+    record(Level::Info, "Startup", || {
+        format!(
+            "Version {} · settings ready in {} ms · image argument: {}",
+            env!("CARGO_PKG_VERSION"),
+            started.elapsed().as_millis(),
+            path.is_some() && !slide
+        )
+    });
+    if settings_warning {
+        record(Level::Warn, "Settings", || {
+            "Primary settings could not be read".into()
+        });
+    }
     let renderer_preference = config.renderer;
     let renderer_override = std::env::var_os("ATOMIMAGEVIEWER_RENDERER").is_some();
     let fallback_marker = std::env::var_os("ATOMIMAGEVIEWER_RENDERER_FALLBACK").is_some();
@@ -587,10 +604,23 @@ pub fn run() -> eframe::Result {
     };
     drop(_options_span);
     crate::startup_profile::mark("framework_run_begin");
+    record(Level::Info, "Renderer", || {
+        "Initializing native window and renderer".into()
+    });
     let result = eframe::run_native(
         &crate::identity::app().app_id,
         options,
         Box::new(move |cc| {
+            record(Level::Info, "Renderer", || {
+                let backend = cc
+                    .wgpu_render_state
+                    .as_ref()
+                    .map(|state| state.adapter.get_info().backend);
+                format!(
+                    "Renderer ready ({backend:?}) in {} ms",
+                    started.elapsed().as_millis()
+                )
+            });
             created_in_closure.store(true, Ordering::Release);
             crate::startup_profile::mark("creation_context_ready");
             let mut app = Viewer::new(cc, path, slide, config, policy, media);
@@ -600,6 +630,11 @@ pub fn run() -> eframe::Result {
             Ok(Box::new(app))
         }),
     );
+    if result.is_err() {
+        record(Level::Error, "Renderer", || {
+            "Native window or renderer failed".into()
+        });
+    }
     if crate::gpu_options::should_fallback(
         renderer_preference,
         renderer_override,
@@ -639,6 +674,9 @@ impl eframe::App for SetupApp {
             }
             crate::install_ui::Outcome::Portable => {
                 let (config, warning) = Settings::load_with_warning();
+                if let Err(error) = crate::support_log::configure(config.support_logging) {
+                    eprintln!("Could not start diagnostic logging: {}", error.kind());
+                }
                 let slide = self.args.first().is_some_and(|s| s == "--slideshow");
                 let path = self.args.get(usize::from(slide)).map(PathBuf::from);
                 let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
@@ -4226,6 +4264,9 @@ impl Viewer {
     fn drain(&mut self) {
         while let Some(result) = self.settings_writer.poll() {
             if let Err(error) = result {
+                crate::support_log::record(crate::support_log::Level::Error, "Settings", || {
+                    "Settings write failed".into()
+                });
                 self.status = format!("Nastavení nelze uložit: {error}");
             }
         }
@@ -4312,6 +4353,9 @@ impl Viewer {
                     message,
                     restored,
                 } => {
+                    crate::support_log::record(crate::support_log::Level::Error, "Files", || {
+                        "Photo deletion or undo failed".into()
+                    });
                     self.delete_pending = false;
                     self.busy = false;
                     self.delete_capture = None;
@@ -4359,6 +4403,24 @@ impl Viewer {
             self.refresh_source_progress();
         }
         while let Ok(e) = self.events.try_recv() {
+            let failed_operation = match &e {
+                Event::CropFinished(_, Err(_)) => Some(("Editing", "Crop operation failed")),
+                Event::Rotated(_, Err(_)) | Event::GridRotated { result: Err(_), .. } => {
+                    Some(("Editing", "Rotation failed"))
+                }
+                Event::PhotoRenamed { result: Err(_), .. } => Some(("Files", "Rename failed")),
+                Event::PhotoMovedAway { result: Err(_), .. } => Some(("Files", "Move failed")),
+                Event::OpenWithInvoked(_, Err(_)) => {
+                    Some(("Files", "Opening in another app failed"))
+                }
+                Event::Copied(Err(_)) => Some(("Clipboard", "Copy failed")),
+                _ => None,
+            };
+            if let Some((area, message)) = failed_operation {
+                crate::support_log::record(crate::support_log::Level::Error, area, || {
+                    message.into()
+                });
+            }
             match e {
                 Event::DroppedPaths(id, generation, operation, collection, crop_serial, path) => {
                     let current_id = self.ctx.data(|data| {
@@ -4954,6 +5016,9 @@ impl Viewer {
                 }
                 Err(e) => {
                     self.playing = false;
+                    crate::support_log::record(crate::support_log::Level::Error, "Library", || {
+                        "Collection request failed".into()
+                    });
                     if self.gallery_dirty {
                         self.gallery_dirty = false;
                         self.gallery_reset(self.gallery.context);
@@ -4990,6 +5055,17 @@ impl Viewer {
             self.pending_private_open = None;
             self.photo_in_flight = false;
             let quality_upgrade = std::mem::take(&mut self.quality_in_flight);
+            if let Some(started) = self.loading_started
+                && started.elapsed() >= Duration::from_millis(500)
+            {
+                crate::support_log::record(crate::support_log::Level::Warn, "Media", || {
+                    format!(
+                        "Result accepted after {} ms (request {})",
+                        started.elapsed().as_millis(),
+                        r.id
+                    )
+                });
+            }
             let delayed = self
                 .loading_started
                 .is_some_and(|started| started.elapsed() >= Duration::from_millis(150));
@@ -6966,6 +7042,12 @@ impl eframe::App for Viewer {
                 !self.gallery.expanded && !restoring && self.paint_photo(ui, photo_viewport);
             if !self.first_drawn && visible {
                 crate::startup_profile::mark("first_photo_paint_enqueued");
+                crate::support_log::record(crate::support_log::Level::Info, "Startup", || {
+                    format!(
+                        "First photo queued for drawing after {} ms",
+                        self.started.elapsed().as_millis()
+                    )
+                });
                 self.first_drawn = true;
                 ctx.request_repaint();
                 self.first_photo_at = Some(Instant::now());
@@ -7489,6 +7571,9 @@ impl Drop for Viewer {
         self.settings_writer.flush();
         while let Some(result) = self.settings_writer.poll() {
             if let Err(error) = result {
+                crate::support_log::record(crate::support_log::Level::Error, "Settings", || {
+                    "Final settings write failed".into()
+                });
                 eprintln!("Nastavení nelze uložit: {error}");
             }
         }

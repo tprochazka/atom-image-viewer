@@ -110,6 +110,27 @@ try {
     return {title:stage.querySelector('.explorer-copy-stack > :not([inert]) h3').textContent,copy:stage.querySelector('.explorer-copy-stack > :not([inert]) p').textContent};
   })()`);
   check('English keyboard feature',english.title==='Keyboard controls' && english.copy.includes('F6'),english);
+  await viewport(1440, 900);
+  const appearance = await evaluate(`(async()=>{
+    const choices=[...document.querySelectorAll('.explorer-category')];
+    const stage=document.querySelector('.explorer-stage');
+    const [current,incoming]=stage.querySelectorAll('.explorer-image img');
+    const seen=new Set();
+    let fades=false;
+    choices[5].dispatchEvent(new PointerEvent('pointerenter',{pointerType:'mouse'}));
+    const until=performance.now()+18000;
+    while(seen.size<4 && performance.now()<until) {
+      seen.add(new URL(current.src).pathname.split('/').pop());
+      const opacity=Number(getComputedStyle(incoming).opacity);
+      fades ||= opacity>0 && opacity<1;
+      await new Promise(r=>setTimeout(r,100));
+    }
+    choices[4].focus();
+    await new Promise(r=>setTimeout(r,3500));
+    return {seen:[...seen],fades,stopped:current.src.includes('settings-performance') && !incoming.hasAttribute('src')};
+  })()`);
+  check('Four theme screenshots crossfade and stop when leaving Appearance',
+    appearance.seen.length===4 && appearance.seen.every(name=>['settings-light.webp','settings-dark.webp','settings-ocean.webp','settings-amber.webp'].includes(name)) && appearance.fades && appearance.stopped,appearance);
   for (const language of ['en', 'cs']) {
     await evaluate(`if (document.documentElement.lang !== '${language}') document.querySelector('#language').click()`);
     for (const width of [1440, 820, 390, 320]) {

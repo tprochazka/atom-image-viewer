@@ -29,3 +29,5 @@
 .explorer-stage .explorer-note{margin:1rem 0 0;max-height:none;overflow:visible}.explorer-related:not([hidden]){display:inline-block;margin-top:1rem}.explorer-stage{scroll-margin-top:1rem}
 
 .explorer-copy-stack{display:grid}.explorer-copy-stack>div{grid-area:1/1;min-width:0}.explorer-copy-stack>[inert]{visibility:hidden}.explorer-image[hidden]{display:none}
+
+.explorer-image-incoming{position:absolute;inset:0;opacity:0;pointer-events:none}.explorer-image-incoming:not([src]){visibility:hidden}

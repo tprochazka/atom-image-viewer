@@ -1878,6 +1878,46 @@ impl Viewer {
                 ui.add(egui::Label::new("Smazání odstraní fotku bez dotazu. Po dobu 10 sekund ji lze vrátit tlačítkem Zpět; pak se přesune do koše, nebo smaže trvale podle této volby. Pokud koš není dostupný, trvalé smazání čeká 30 sekund.").wrap());
             });
         }
+        if category == 2 {
+            Self::settings_card(ui, |ui| {
+                Self::settings_card_heading(ui, "Technická podpora");
+                if settings_checkbox(
+                    ui,
+                    &mut self.config.support_logging,
+                    "Ukládat diagnostický protokol",
+                )
+                .changed()
+                {
+                    let _ = crate::support_log::configure(self.config.support_logging);
+                    self.save();
+                }
+                settings_checkbox_description(
+                    ui,
+                    "Ukládá chyby a časování do denních souborů (UTC). Při aktivním protokolu zůstávají poslední tři dny. Soubory zůstávají v počítači a podpoře je můžete poslat ručně.",
+                );
+                if self.config.support_logging && crate::support_log::write_failed() {
+                    ui.colored_label(
+                        ui.visuals().error_fg_color,
+                        "Do složky protokolů nelze zapisovat.",
+                    );
+                }
+                #[cfg(windows)]
+                {
+                    let open = ui.button("Otevřít složku protokolů");
+                    panel_focus_item(ui, &open, false);
+                    if open.clicked() {
+                        let path = crate::support_log::directory();
+                        self.status = std::fs::create_dir_all(&path)
+                            .and_then(|()| {
+                                std::process::Command::new("explorer.exe").arg(path).spawn()
+                            })
+                            .err()
+                            .map(|error| format!("Složku protokolů nelze otevřít: {error}"))
+                            .unwrap_or_default();
+                    }
+                }
+            });
+        }
         if category == 4 {
             self.shortcut_settings(ui);
         }

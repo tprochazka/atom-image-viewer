@@ -36,11 +36,13 @@ pub fn paint(ui: &egui::Ui, center: egui::Pos2, elapsed: Duration, style: Style)
                 (elapsed - DELAY).as_secs_f64() % PERIOD.as_secs_f64() / PERIOD.as_secs_f64();
             for dot in 0..3 {
                 let phase = progress as f32 * std::f32::consts::TAU - dot as f32;
-                let vertical = -phase.sin() * 6.0;
+                let wave = phase.sin();
+                let vertical = -wave * 6.0;
+                let brightness = (155.0 + 85.0 * wave.mul_add(0.5, 0.5)) as u8;
                 ui.painter().circle(
                     center + egui::vec2((dot as f32 - 1.0) * 14.0, vertical),
                     4.0,
-                    egui::Color32::from_gray(230),
+                    egui::Color32::from_gray(brightness),
                     egui::Stroke::new(1.0, egui::Color32::from_gray(55)),
                 );
             }
@@ -87,6 +89,8 @@ mod tests {
         assert!(wave[0].center.y < wave[1].center.y);
         assert_ne!(wave[0].center.y, wave_later[0].center.y);
         assert_ne!(wave[1].center.y, wave_later[1].center.y);
+        assert_ne!(wave[0].fill, wave_later[0].fill);
+        assert!(wave[0].fill.r() > wave[1].fill.r());
         let bounds = egui::Rect::from_center_size(center, WAVE_SIZE);
         assert!(
             wave.iter()

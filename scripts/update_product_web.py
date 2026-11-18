@@ -23,6 +23,8 @@ SCENES = {
     'crop': ('edit', 'Ořez fotografie', 'Crop a photo', 'Upravte výřez přímo v prohlížeči.', 'Adjust the crop in the viewer.'),
     'settings-dark': ('customize', 'Tmavý vzhled', 'Dark appearance', 'Přizpůsobte si prostředí prohlížeče.', 'Customize the viewer.'),
     'settings-light': ('customize', 'Světlý vzhled', 'Light appearance', 'Vyberte vzhled podle svých potřeb.', 'Choose the appearance that suits you.'),
+    'settings-ocean': ('customize', 'Tmavý motiv s modrým akcentem', 'Dark theme with a blue accent', 'Nastavte barvu tmavého rozhraní.', 'Choose an accent for the dark interface.'),
+    'settings-amber': ('customize', 'Světlý motiv s jantarovým akcentem', 'Light theme with an amber accent', 'Vyberte vlastní barvu světlého rozhraní.', 'Choose a custom accent for the light interface.'),
     'settings-privacy': ('privacy', 'Soukromí', 'Privacy', 'Chráněné složky a časové odemčení.', 'Protected folders and timed unlock.'),
     'settings-performance': ('customize', 'Výkon', 'Performance', 'Nastavení grafického rozhraní a cache.', 'Graphics and cache settings.'),
     'settings-shortcuts': ('customize', 'Klávesové zkratky', 'Keyboard shortcuts', 'Vyhledejte akci a nastavte si vlastní zkratky.', 'Find an action and assign your own shortcuts.'),

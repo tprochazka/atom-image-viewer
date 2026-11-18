@@ -1,0 +1,334 @@
+use chrono::{DateTime, Days, NaiveDate, Utc};
+use std::{
+    fs::{self, OpenOptions},
+    io::{self, Write},
+    path::{Path, PathBuf},
+    sync::{
+        Mutex, Once, OnceLock,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+static ENABLED: AtomicBool = AtomicBool::new(false);
+static WRITE_FAILED: AtomicBool = AtomicBool::new(false);
+static WORKER: Mutex<Option<Worker>> = Mutex::new(None);
+static DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
+static PANIC_HOOK: Once = Once::new();
+const RETAIN_DAYS: u64 = 3;
+
+#[derive(Clone, Copy)]
+pub(crate) enum Level {
+    Info,
+    Warn,
+    Error,
+}
+
+struct Record {
+    at: DateTime<Utc>,
+    level: Level,
+    area: &'static str,
+    message: String,
+}
+
+struct Worker {
+    sender: SyncSender<Record>,
+    thread: JoinHandle<()>,
+}
+
+pub(crate) fn directory() -> PathBuf {
+    crate::settings::Settings::path().with_file_name("logs")
+}
+
+pub(crate) fn write_failed() -> bool {
+    WRITE_FAILED.load(Ordering::Relaxed)
+}
+
+pub(crate) fn configure(enabled: bool) -> io::Result<()> {
+    if !enabled {
+        if ENABLED.load(Ordering::Acquire) {
+            record(Level::Info, "Support", || {
+                "Diagnostic logging disabled".into()
+            });
+        }
+        ENABLED.store(false, Ordering::Release);
+        return Ok(());
+    }
+    let mut worker = WORKER.lock().expect("support log worker");
+    if worker.is_none() {
+        let directory = DIRECTORY.get_or_init(directory).clone();
+        let (sender, receiver) = mpsc::sync_channel(256);
+        let thread = thread::Builder::new()
+            .name("support-log".into())
+            .spawn(move || write_records(&directory, receiver));
+        WRITE_FAILED.store(thread.is_err(), Ordering::Relaxed);
+        let thread = thread?;
+        *worker = Some(Worker { sender, thread });
+    }
+    PANIC_HOOK.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |panic| {
+            if ENABLED.load(Ordering::Acquire)
+                && let Some(dir) = DIRECTORY.get()
+            {
+                let message = panic.location().map_or_else(
+                    || "Rust panic".to_owned(),
+                    |location| {
+                        // A panic payload and absolute build paths can contain private data.
+                        let source = location.file().rsplit(['/', '\\']).next().unwrap_or("?");
+                        format!("Rust panic at {source}:{}", location.line())
+                    },
+                );
+                let _ = append(dir, Record::new(Level::Error, "Crash", message));
+            }
+            previous(panic);
+        }));
+    });
+    ENABLED.store(true, Ordering::Release);
+    drop(worker);
+    record(Level::Info, "Support", || {
+        "Diagnostic logging enabled".into()
+    });
+    Ok(())
+}
+
+pub fn finish() {
+    ENABLED.store(false, Ordering::Release);
+    let worker = WORKER.lock().expect("support log worker").take();
+    if let Some(Worker { sender, thread }) = worker {
+        drop(sender);
+        let _ = thread.join();
+    } else {
+        // Preserve the no-I/O startup path for profiles with logging off.
+        let _ = prune(&directory(), Utc::now().date_naive());
+    }
+}
+
+pub(crate) fn record(level: Level, area: &'static str, message: impl FnOnce() -> String) {
+    if !ENABLED.load(Ordering::Acquire) {
+        return;
+    }
+    if let Some(worker) = WORKER.lock().expect("support log worker").as_ref() {
+        let _ = worker.sender.try_send(Record::new(level, area, message()));
+    }
+}
+
+pub(crate) fn phase_start(name: &str) -> Option<Instant> {
+    (ENABLED.load(Ordering::Relaxed)
+        && matches!(
+            name,
+            "native_options"
+                | "viewer_construct"
+                | "requested_path_resolve_and_policy"
+                | "media_load"
+                | "media_source_metadata"
+                | "reader_open_guess"
+                | "decoder_create_orientation"
+                | "jpeg_native_preview"
+                | "pixel_decode"
+                | "preview_resize"
+                | "metadata_read"
+                | "texture_register_cpu"
+        ))
+    .then(Instant::now)
+}
+
+pub(crate) fn phase_finish(name: &str, request: Option<u64>, started: Instant) {
+    let ms = started.elapsed().as_millis();
+    if ms >= 100 || matches!(name, "media_load" | "viewer_construct") {
+        record(
+            if ms >= 1_000 {
+                Level::Warn
+            } else {
+                Level::Info
+            },
+            if request.is_some() {
+                "Media"
+            } else {
+                "Startup"
+            },
+            || match request {
+                Some(id) => format!("{name}: {ms} ms (request {id})"),
+                None => format!("{name}: {ms} ms"),
+            },
+        );
+    }
+}
+
+impl Record {
+    fn new(level: Level, area: &'static str, message: String) -> Self {
+        Self {
+            at: Utc::now(),
+            level,
+            area,
+            message,
+        }
+    }
+
+    fn line(&self) -> String {
+        let level = match self.level {
+            Level::Info => "INFO",
+            Level::Warn => "WARN",
+            Level::Error => "ERROR",
+        };
+        format!(
+            "{} {level}/{} [{}] {}\n",
+            self.at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            self.area,
+            std::process::id(),
+            self.message.replace(['\r', '\n'], " "),
+        )
+    }
+}
+
+fn daily_name(date: NaiveDate) -> String {
+    format!("diagnostics-{date}.log")
+}
+
+fn append(dir: &Path, record: Record) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(daily_name(record.at.date_naive())))?;
+    file.write_all(record.line().as_bytes())
+}
+
+fn prune(dir: &Path, today: NaiveDate) -> io::Result<()> {
+    let oldest = today
+        .checked_sub_days(Days::new(RETAIN_DAYS - 1))
+        .unwrap_or(today);
+    let entries = match fs::read_dir(dir) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        result => result?,
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let expired = name
+            .to_str()
+            .and_then(|s| s.strip_prefix("diagnostics-")?.strip_suffix(".log"))
+            .filter(|s| s.len() == 10)
+            .and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok())
+            .is_some_and(|date| date < oldest);
+        if expired && entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            match fs::remove_file(entry.path()) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+fn write_records(dir: &Path, receiver: Receiver<Record>) {
+    let mut last_pruned = None;
+    loop {
+        let today = Utc::now().date_naive();
+        if last_pruned != Some(today) {
+            if let Err(error) = prune(dir, today) {
+                eprintln!("Could not prune diagnostic logs: {}", error.kind());
+            }
+            last_pruned = Some(today);
+        }
+        match receiver.recv_timeout(Duration::from_secs(60)) {
+            Ok(record) => {
+                WRITE_FAILED.store(append(dir, record).is_err(), Ordering::Relaxed);
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_and_new_settings_leave_logging_off() {
+        assert!(!crate::settings::Settings::default().support_logging);
+        let settings: crate::settings::Settings = serde_json::from_str("{}").unwrap();
+        assert!(!settings.support_logging);
+        let settings: crate::settings::Settings =
+            serde_json::from_str(r#"{"support_logging":true}"#).unwrap();
+        assert!(settings.support_logging);
+    }
+
+    #[test]
+    fn writer_flushes_queued_events_on_normal_shutdown() {
+        let temp = tempfile::tempdir().unwrap();
+        let (tx, rx) = mpsc::sync_channel(4);
+        let dir = temp.path().to_owned();
+        let worker = thread::spawn(move || write_records(&dir, rx));
+        let event = Record::new(Level::Error, "Media", "Decode failed".into());
+        let file = temp.path().join(daily_name(event.at.date_naive()));
+        tx.send(event).unwrap();
+        drop(tx);
+        worker.join().unwrap();
+        assert!(fs::read_to_string(file).unwrap().contains("ERROR/Media"));
+    }
+
+    #[test]
+    fn panic_hook_writes_location_without_private_payload() {
+        const CHILD: &str = "ATOMIMAGEVIEWER_TEST_SUPPORT_PANIC_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            configure(true).unwrap();
+            let panic = std::panic::catch_unwind(|| panic!("demo-private-payload"));
+            assert!(panic.is_err());
+            finish();
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "support_log::tests::panic_hook_writes_location_without_private_payload",
+            ])
+            .env(CHILD, "1")
+            .env("ATOMIMAGEVIEWER_CONFIG_DIR", temp.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let logs = fs::read_dir(temp.path().join("logs"))
+            .unwrap()
+            .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
+            .collect::<String>();
+        assert!(logs.contains("ERROR/Crash"));
+        assert!(logs.contains("support_log.rs:"));
+        assert!(!logs.contains("demo-private-payload"));
+    }
+
+    #[test]
+    fn rotates_by_record_date_and_retains_only_three_days_of_own_logs() {
+        let temp = tempfile::tempdir().unwrap();
+        for day in 16..=19 {
+            let at = DateTime::parse_from_rfc3339(&format!("2026-11-{day}T23:59:59Z"))
+                .unwrap()
+                .to_utc();
+            append(
+                temp.path(),
+                Record {
+                    at,
+                    level: Level::Warn,
+                    area: "Media",
+                    message: "Slow request\ncontinued".into(),
+                },
+            )
+            .unwrap();
+        }
+        fs::write(temp.path().join("manual-2026-11-15.log"), "keep").unwrap();
+        prune(temp.path(), NaiveDate::from_ymd_opt(2026, 11, 19).unwrap()).unwrap();
+        assert!(!temp.path().join("diagnostics-2026-11-16.log").exists());
+        for day in 17..=19 {
+            let line =
+                fs::read_to_string(temp.path().join(format!("diagnostics-2026-11-{day}.log")))
+                    .unwrap();
+            assert!(line.starts_with(&format!("2026-11-{day}T23:59:59.000Z WARN/Media")));
+            assert!(line.ends_with("Slow request continued\n"));
+            assert_eq!(line.lines().count(), 1);
+        }
+        assert!(temp.path().join("manual-2026-11-15.log").is_file());
+    }
+}

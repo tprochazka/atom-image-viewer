@@ -308,6 +308,20 @@
     "sha256": "9b80f9912dcdf9a3ec5c671e12f77a2bae9576f2a77c66e1f66da20dbc996e92"
   },
   {
+    "id": "sportovni-auto-na-okruhu",
+    "category": "Technika",
+    "src": "assets/photos/Technika/sportovni-auto-na-okruhu.png",
+    "title": {
+      "cs": "Sportovní auto na okruhu",
+      "en": "Sportovní auto na okruhu"
+    },
+    "creator": "ATomSoft / OpenAI ImageGen",
+    "sourcePage": "https://www.atomsoft.cz/imageviewer/assets/photos/Technika/sportovni-auto-na-okruhu.png",
+    "license": "Snímek vytvořený AI pro tuto ukázku / AI-generated demo image",
+    "licenseUrl": "https://openai.com/policies/terms-of-use/",
+    "sha256": "67b4f0808b82017b71f7bf9428b6fae52dff6601b6730f28735cfafca6d43a12"
+  },
+  {
     "id": "milky-way-spitzer",
     "category": "Vesmir",
     "src": "assets/photos/Vesmir/milky-way-spitzer.jpg",

@@ -25,16 +25,18 @@ const explorerCategories = [
   {title:['Správa souborů','File management'], body:detailItems[4][1], shot:['moving','move','favorites-grid']},
   {title:['Kolize při přesunu','Move conflicts'], body:['Při kolizi se zobrazí obě fotografie s rozlišením a datem a synchronním přiblížením. Cíl se nepřepíše potichu.','When a move conflicts, compare both photos with dimensions, dates and synchronized zoom. The destination is not silently overwritten.'], shot:['compare','moving','favorites-grid']}]},
  {title:['Výkon','Performance'], summary:['GPU akcelerace, rychlé otevření a přednačítání','GPU acceleration, fast opening and prefetching'], body:['GPU vykresluje fotografie, zoom a přechody přes OpenGL nebo DirectX 12. U velkých JPEG lze nejprve zobrazit menší náhled. Přednačítání sousedních snímků a adaptivní cache náhledů pomáhají při procházení.','The GPU renders photos, zoom and transitions using OpenGL or DirectX 12. Large JPEGs can show a smaller preview first. Neighbour prefetching and an adaptive thumbnail cache help while browsing.'], note:['Měření vývojové sestavy z 11. 11. 2026. Horní odhad mediánu času do rozpoznatelného snímku byl 360 ms pro JPEG a 352 ms pro PNG. Na i9-13900K proběhlo 15 opakovaných startů na formát bez vyprázdnění systémové cache.','Development-build benchmark, 11 November 2026. The upper estimate for the median time to a recognisable photo was 360 ms for JPEG and 352 ms for PNG. The test ran 15 launches per format on an i9-13900K without clearing the system cache.'], shot:['settings-performance','fullscreen-landscape'], link:['#video-launch','Zhlédnout ukázku spuštění ↓','Watch the launch demo ↓']},
- {title:['Vzhled a přizpůsobení','Appearance and customisation'], summary:['Motivy, barvy, písmo a měřítko','Themes, colours, typography and scaling'], body:['Používejte světlý, tmavý nebo systémový motiv. Vyberte akcent Windows nebo vlastní barvu, změňte velikost písma a měřítko celého rozhraní. Panely mohou být průhledné, zobrazovat se při najetí k okraji nebo zůstat skryté. Animace rozhraní a přechody mezi fotografiemi se nastavují samostatně.','Choose a light, dark or system theme. Pick the Windows accent or a custom colour, adjust font size and scale the entire interface. Panels can be translucent, appear when you move to an edge or stay hidden. Interface animations and photo transitions can be configured separately.'], shot:['settings-light','settings-dark']},
+ {title:['Vzhled a přizpůsobení','Appearance and customisation'], summary:['Motivy, barvy, písmo a měřítko','Themes, colours, typography and scaling'], body:['Používejte světlý, tmavý nebo systémový motiv. Vyberte akcent Windows nebo vlastní barvu, změňte velikost písma a měřítko celého rozhraní. Panely mohou být průhledné, zobrazovat se při najetí k okraji nebo zůstat skryté. Animace rozhraní a přechody mezi fotografiemi se nastavují samostatně.','Choose a light, dark or system theme. Pick the Windows accent or a custom colour, adjust font size and scale the entire interface. Panels can be translucent, appear when you move to an edge or stay hidden. Interface animations and photo transitions can be configured separately.'], shot:['settings-light','settings-dark','settings-amber','settings-ocean'], rotate:true},
  {title:['Soukromí','Privacy'], summary:['Chráněné složky a časové odemčení','Protected folders and timed unlock'], body:['Chraňte vybrané složky PINem nebo pomocí Windows Hello. Odemčení lze na 2 minuty až 24 hodin zapamatovat i mezi spuštěními. Ochrana platí uvnitř prohlížeče a fotografie zůstávají ve svých složkách.','Protect selected folders with a PIN or Windows Hello. The app can remember an unlock across launches for 2 minutes to 24 hours. Access protection applies within the viewer, and photographs stay in their original folders.'], shot:['settings-privacy','settings-dark']},
  {title:['Ovládání klávesnicí','Keyboard controls'], summary:['Navigace bez myši a vlastní zkratky','Mouse-free navigation and custom shortcuts'], body:['F6 a Shift+F6 přepínají oblasti okna, Tab prochází ovladače a šipky vybírají fotografie i položky. F4 otevře strom složek, G galerii a F1 nápovědu. Jedné akci lze přiřadit více zkratek a pro prezentaci použít multimediální klávesy.','F6 and Shift+F6 cycle through window regions, Tab moves between controls, and arrow keys navigate photos and items. F4 opens the folder tree, G opens the gallery and F1 shows help. Assign multiple shortcuts to an action and use media keys for slideshows.'], shot:['settings-shortcuts','settings-dark']},
  {title:['Instalace','Installation'], summary:['Pro uživatele, všechny uživatele nebo přenosně','Current user, all users or portable'], body:['Instalujte pro aktuálního uživatele, pro všechny uživatele nebo spusťte přenosnou verzi. Průvodce nabídne zástupce v nabídce Start i na ploše. Aplikaci lze ve Windows nastavit jako výchozí prohlížeč obrázků.','Install for the current user or all users, or run the portable version. Setup offers Start menu and desktop shortcuts. In Windows, the app can be set as the default image viewer.'], shot:['installer']}
 ];
 let explorerActive = {category:0, leaf:null}, explorerOpen = null;
 let explorerMenuObserver;
+let stopAppearancePreview;
 function screenshotUrl(item, thumbnail=false){const path=thumbnail && item.thumbnail ? item.thumbnail : item.src;const hash=thumbnail && item.thumbnail ? item.thumbnailSha256 : item.sha256;return hash ? path+(path.includes('?')?'&':'?')+'v='+encodeURIComponent(hash) : path}
 function renderExplorer(){
  explorerMenuObserver?.disconnect();
+ stopAppearancePreview?.();
  const root=$('#featureExplorer'); root.replaceChildren();
  const choices=document.createElement('div'); choices.className='explorer-choices';
  const stage=document.createElement('div'); stage.className='explorer-stage';
@@ -42,10 +44,51 @@ function renderExplorer(){
  const footer=document.createElement('div'); footer.className='explorer-copy-stack';
  const imageButton=document.createElement('button'); imageButton.type='button'; imageButton.className='explorer-image';
  const image=document.createElement('img'); imageButton.append(image);
+ const nextImage=document.createElement('img');
+ nextImage.className='explorer-image-incoming';
+ nextImage.alt='';
+ nextImage.setAttribute('aria-hidden','true');
+ imageButton.append(nextImage);
  const hint=document.createElement('span'); hint.className='explorer-image-hint'; hint.textContent=tr('explorerZoom')+' ↗'; imageButton.append(hint);
  stage.append(intro,imageButton,footer);
  const buttons=[]; let activeShot=null;
  const local=pair=>pair[lang==='cs'?0:1];
+ const appearanceMotion=matchMedia('(prefers-reduced-motion: reduce)');
+ let appearanceTimer, fade, previewGeneration=0;
+ stopAppearancePreview=()=>{
+  previewGeneration++;
+  clearTimeout(appearanceTimer);
+  fade?.cancel();
+  nextImage.removeAttribute('src');
+ };
+ function showShot(shot){
+  activeShot=shot;
+  image.src=screenshotUrl(shot);
+  image.alt=localized(shot.alt)||localized(shot.title);
+  imageButton.setAttribute('aria-label',tr('explorerZoom')+': '+localized(shot.title));
+ }
+ function rotateAppearance(variants,index,generation){
+  appearanceTimer=setTimeout(async()=>{
+   if(generation!==previewGeneration || appearanceMotion.matches) return;
+   if(document.hidden || $('#lightbox').open){rotateAppearance(variants,index,generation);return}
+   const next=(index+1)%variants.length;
+   nextImage.src=screenshotUrl(variants[next]);
+   try {
+    await nextImage.decode();
+    if(generation!==previewGeneration) return;
+    fade=nextImage.animate([{opacity:0},{opacity:1}],{duration:650,easing:'ease-in-out',fill:'both'});
+    await fade.finished;
+    if(generation!==previewGeneration) return;
+    showShot(variants[next]);
+    fade.cancel();
+    nextImage.removeAttribute('src');
+   } catch {
+    if(generation!==previewGeneration) return;
+    nextImage.removeAttribute('src');
+   }
+   rotateAppearance(variants,next,generation);
+  },2600);
+ }
  const previews=explorerCategories.map((category,index)=>[category,...(category.leaves||[])].map(item=>{
   const copy=document.createElement('div');
   const kicker=document.createElement('span'); kicker.className='explorer-kicker';
@@ -80,13 +123,16 @@ function renderExplorer(){
   }
  }
  function preview(category,leaf=null){
+  stopAppearancePreview();
   explorerActive={category,leaf}; const c=explorerCategories[category], item=c.leaves?.[leaf] ?? c;
   visibleCopy?.forEach(node=>node.inert=true);
   visibleCopy=previews[category][leaf===null?0:leaf+1];
   visibleCopy.forEach(node=>node.inert=false);
-  activeShot=(item.shot||c.shot).map(id=>shots.find(x=>x.id===id)).find(Boolean) || shots.find(x=>x.id==='folder-grid');
+  const variants=(item.shot||c.shot).map(id=>shots.find(x=>x.id===id)).filter(Boolean);
+  activeShot=variants[0] || shots.find(x=>x.id==='folder-grid');
   imageButton.hidden=!activeShot;
-  if(activeShot){image.src=screenshotUrl(activeShot); image.alt=localized(activeShot.alt)||localized(activeShot.title); imageButton.setAttribute('aria-label',tr('explorerZoom')+': '+localized(activeShot.title));}
+  if(activeShot) showShot(activeShot);
+  if(item.rotate && variants.length>1 && !appearanceMotion.matches) rotateAppearance(variants,0,previewGeneration);
   buttons.forEach(({button,cIndex,lIndex})=>button.classList.toggle('is-preview',cIndex===category && lIndex===leaf));
  }
  explorerCategories.forEach((c,cIndex)=>{

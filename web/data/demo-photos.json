@@ -6740,6 +6740,25 @@
           "sourceWidth": 4500,
           "sourceHeight": 1700,
           "description": "Quatre PC (dont Compaq Presario, Asus Barebone et Hewlett-Packard Pavilion A6421) d'occasion en vente, exposés dans la vitrine d'un ancien magasin d'informatique ; Dordogne, France."
+        },
+        {
+          "id": "sportovni-auto-na-okruhu",
+          "title": "Sportovní auto na okruhu",
+          "creator": "ATomSoft / OpenAI ImageGen",
+          "sourcePage": "https://www.atomsoft.cz/imageviewer/assets/photos/Technika/sportovni-auto-na-okruhu.png",
+          "imageUrl": "https://www.atomsoft.cz/imageviewer/assets/photos/Technika/sportovni-auto-na-okruhu.png",
+          "license": "Snímek vytvořený AI pro tuto ukázku / AI-generated demo image",
+          "licenseUrl": "https://openai.com/policies/terms-of-use/",
+          "assetPath": "web/assets/photos/Technika/sportovni-auto-na-okruhu.png",
+          "demoPath": "Technika/sportovni-auto-na-okruhu.png",
+          "sha256": "67b4f0808b82017b71f7bf9428b6fae52dff6601b6730f28735cfafca6d43a12",
+          "orientation": "landscape",
+          "description": "Sportovní auto na uzavřeném závodním okruhu",
+          "originalFilename": "sportovni-auto-na-okruhu.png",
+          "transformation": "Vytvořeno pomocí ImageGen pro ukázku Výkonu.",
+          "provisioned": true,
+          "status": "active",
+          "includeOnWeb": true
         }
       ]
     },

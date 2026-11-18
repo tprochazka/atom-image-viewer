@@ -181,6 +181,7 @@ pub struct SpanGuard {
     name: &'static str,
     scope_id: u64,
     request_id: Option<u64>,
+    diagnostic_started: Option<Instant>,
 }
 pub fn span(name: &'static str) -> SpanGuard {
     make_span(name, None)
@@ -200,10 +201,14 @@ fn make_span(name: &'static str, request_id: Option<u64>) -> SpanGuard {
         name,
         scope_id,
         request_id,
+        diagnostic_started: crate::support_log::phase_start(name),
     }
 }
 impl Drop for SpanGuard {
     fn drop(&mut self) {
+        if let Some(started) = self.diagnostic_started {
+            crate::support_log::phase_finish(self.name, self.request_id, started);
+        }
         if self.scope_id != 0
             && let Some(r) = recorder()
         {

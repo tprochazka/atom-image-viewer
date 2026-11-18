@@ -166,7 +166,6 @@ fn render_product_web_screenshots() {
         .unwrap_or_else(|| PathBuf::from(".local/product-web-raw"));
     let root = root.canonicalize().expect("demo root");
     let photos = demo_images(&root);
-    let thumbnails = thumbnail_cache(&photos);
     assert!(
         photos.len() >= 12,
         "demo collection must contain at least 12 images"
@@ -200,7 +199,7 @@ fn render_product_web_screenshots() {
     .expect("offscreen GPU");
     let mut manifest = Vec::new();
     let mut published_photo_ids = std::collections::HashSet::new();
-    for (scene, dark) in [
+    let scenes = [
         ("photo-strip", true),
         ("folder-grid", true),
         ("favorites-grid", true),
@@ -208,6 +207,8 @@ fn render_product_web_screenshots() {
         ("crop", true),
         ("settings-dark", true),
         ("settings-light", false),
+        ("settings-ocean", true),
+        ("settings-amber", false),
         ("settings-shortcuts", true),
         ("settings-privacy", true),
         ("settings-performance", true),
@@ -218,8 +219,9 @@ fn render_product_web_screenshots() {
         ("compare", true),
         ("title-window-small", true),
         ("title-window-wide", true),
-    ] {
-        let photo_ids: &[&str] = match scene {
+    ];
+    let primary_photos = |scene: &str| -> &'static [&'static str] {
+        match scene {
             "photo-strip" => &[
                 "nepal-chola-valley",
                 "zagedan-lakes",
@@ -248,7 +250,9 @@ fn render_product_web_screenshots() {
             "settings-light" => &["milky-way-spitzer"],
             "settings-shortcuts" => &["new-002-peyto-lake-in-winter"],
             "settings-privacy" => &["new-005-lake-in-dome-creek"],
-            "settings-performance" => &["new-003-nigeen-lake-pano-edited"],
+            "settings-performance" => &["sportovni-auto-na-okruhu"],
+            "settings-ocean" => &["new-001-ergaki-mountain-lake-skazka-rock-formations-saya"],
+            "settings-amber" => &["new-004-jokulsarlon-lake-iceland"],
             "fullscreen-landscape" => &["bierstadt-sierra-nevada"],
             "fullscreen-portrait" => &["new-002-2021-urban-summer-fashion-andrea-martinez-portra"],
             "moving" => &["automated-machinery"],
@@ -258,16 +262,69 @@ fn render_product_web_screenshots() {
             "title-window-wide" => &["pasta-machines"],
             "installer" => &[],
             _ => panic!("missing photo assignment for {scene}"),
+        }
+    };
+    let manifest_source: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("web/data/demo-photos.json"))
+            .unwrap(),
+    )
+    .unwrap();
+    let mut available = Vec::new();
+    for category in manifest_source["categories"].as_array().unwrap() {
+        for photo in category["photos"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["status"] == "active")
+        {
+            available.push((
+                category["id"].as_str().unwrap(),
+                photo["id"].as_str().unwrap(),
+            ));
+        }
+    }
+    let mut used: std::collections::HashSet<_> = scenes
+        .iter()
+        .flat_map(|(scene, _)| primary_photos(scene).iter().copied())
+        .collect();
+    for (scene, dark) in scenes {
+        let mut photo_ids = primary_photos(scene).to_vec();
+        let (count, groups): (usize, &[&str]) = match scene {
+            "folder-grid" => (16, &["Zvirata"]),
+            "favorites-grid" => (20, &["Lide", "Modeling"]),
+            "slideshow-mix" => (48, &["Modeling", "Technika", "Vesmir"]),
+            "settings-light" | "compare" => (14, &["Vesmir"]),
+            "settings-performance" | "moving" => (14, &["Technika"]),
+            "settings-dark" => (14, &["Zvirata", "Umeni"]),
+            "crop" => (14, &["Umeni"]),
+            "photo-strip" | "settings-shortcuts" | "settings-privacy" | "settings-ocean"
+            | "settings-amber" => (14, &["Krajina", "Umeni"]),
+            _ => (photo_ids.len(), &[]),
         };
-        if !scene.starts_with("title-window-") {
-            for id in photo_ids {
-                assert!(
-                    published_photo_ids.insert(*id),
-                    "photo reused in web captures: {id}"
-                );
-            }
+        let mut group_index = 0;
+        while photo_ids.len() < count {
+            let preferred = groups[group_index % groups.len()];
+            let (_, id) = available
+                .iter()
+                .find(|(group, id)| *group == preferred && !used.contains(id))
+                .or_else(|| {
+                    available
+                        .iter()
+                        .find(|(group, id)| groups.contains(group) && !used.contains(id))
+                })
+                .unwrap_or_else(|| panic!("not enough assigned demo photos for {scene}"));
+            used.insert(*id);
+            photo_ids.push(id);
+            group_index += 1;
+        }
+        for id in &photo_ids {
+            assert!(
+                published_photo_ids.insert(*id),
+                "photo reused in web captures: {id}"
+            );
         }
         let scene_paths: Vec<PathBuf> = photo_ids.iter().map(|id| demo_photo(&root, id)).collect();
+        let thumbnails = thumbnail_cache(&scene_paths);
         let filename = format!("{scene}.png");
         let (width, height) = match scene {
             "title-window-small" => (807, 600),
@@ -352,7 +409,20 @@ fn render_product_web_screenshots() {
             } else {
                 crate::settings::ThemeMode::Light
             },
-            palette_source: crate::settings::PaletteSource::Original,
+            palette_source: if matches!(
+                scene,
+                "settings-dark" | "settings-ocean" | "settings-amber"
+            ) {
+                crate::settings::PaletteSource::Custom
+            } else {
+                crate::settings::PaletteSource::Original
+            },
+            base_color: match scene {
+                "settings-dark" => [126, 83, 210],
+                "settings-ocean" => [34, 150, 210],
+                "settings-amber" => [192, 103, 25],
+                _ => Settings::default().base_color,
+            },
             folder_recursive: true,
             favorites: if scene == "favorites-grid" {
                 scene_paths.clone()
