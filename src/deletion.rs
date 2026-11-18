@@ -346,6 +346,10 @@ impl Actor {
                     permanent,
                     expected,
                 }) => {
+                    crate::support_log::record(crate::support_log::Level::Info, "Delete", || {
+                        "delete_worker_stage_started".into()
+                    });
+                    let _timing = crate::startup_profile::span("delete_worker_stage");
                     if let Err(error) =
                         self.try_stage_with_fallback(&path, permanent, None, Some(&expected))
                     {

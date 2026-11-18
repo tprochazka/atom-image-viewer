@@ -842,6 +842,13 @@ struct ScaleAnimation {
     path: PathBuf,
 }
 
+enum DeletePhase {
+    Staging(PathBuf),
+    Selecting(u64),
+    Loading(u64),
+    Drawing(PathBuf),
+}
+
 struct Viewer {
     association_prompt_active: bool,
     view_stats: crate::view_stats::ViewStats,
@@ -875,6 +882,7 @@ struct Viewer {
     library: library::Worker,
     deletion: crate::deletion::Worker,
     delete_pending: bool,
+    delete_timing: Option<(crate::support_log::DeleteTiming, DeletePhase)>,
     delete_capture: Option<PreviousFrame>,
     delete_direction: i64,
     move_capture: Option<(u64, PreviousFrame)>,
@@ -1160,6 +1168,7 @@ impl Viewer {
             library,
             deletion,
             delete_pending: false,
+            delete_timing: None,
             delete_capture: None,
             delete_direction: 1,
             move_capture: None,
@@ -4285,6 +4294,12 @@ impl Viewer {
                     recycle_unavailable,
                     expires,
                 } => {
+                    let mut delete_timing = self.take_delete_timing(|phase| {
+                        matches!(phase, DeletePhase::Staging(source) if same_folder(source, &path))
+                    });
+                    if let Some(timing) = &mut delete_timing {
+                        timing.mark("file_staged", format_args!("staged={id}"));
+                    }
                     self.delete_pending = false;
                     self.gallery.set_removal_direction(self.delete_direction);
                     self.gallery.stage_deleted(&path);
@@ -4321,6 +4336,18 @@ impl Viewer {
                         roots: self.deletion_roots(),
                         direction: self.delete_direction,
                     });
+                    if let Some(mut timing) = delete_timing {
+                        if self.busy {
+                            timing.mark(
+                                "selection_queued",
+                                format_args!("library={}", self.generation),
+                            );
+                            self.delete_timing =
+                                Some((timing, DeletePhase::Selecting(self.generation)));
+                        } else {
+                            timing.mark("selection_queue_failed", "");
+                        }
+                    }
                     self.refresh_source_progress();
                 }
                 DeleteEvent::Restored { id, path } => {
@@ -4347,7 +4374,18 @@ impl Viewer {
                     self.delete_notices.retain(|n| n.id != id);
                     self.config.favorites.retain(|p| !same_folder(p, &path));
                     self.save();
+                    let previous = self.generation;
                     self.command(Command::CommitDelete(path.clone(), self.deletion_roots()));
+                    if let Some(mut timing) = self.take_delete_timing(
+                        |phase| matches!(phase, DeletePhase::Selecting(generation) if *generation == previous),
+                    ) {
+                        if self.busy {
+                            timing.mark("selection_replaced_by_delete_commit", format_args!("staged={id} previous_library={previous} library={}", self.generation));
+                            self.delete_timing = Some((timing, DeletePhase::Selecting(self.generation)));
+                        } else {
+                            timing.mark("selection_queue_failed", "");
+                        }
+                    }
                     // Keep the tombstone for this session: non-active catalog
                     // maintenance may still be pending on an offline source.
                     self.refresh_source_progress();
@@ -4358,6 +4396,11 @@ impl Viewer {
                     message,
                     restored,
                 } => {
+                    if let Some(mut timing) = self.take_delete_timing(|phase| {
+                        matches!(phase, DeletePhase::Staging(source) if same_folder(source, &path))
+                    }) {
+                        timing.mark("staging_failed", "");
+                    }
                     crate::support_log::record(crate::support_log::Level::Error, "Files", || {
                         "Photo deletion or undo failed".into()
                     });
@@ -4965,6 +5008,9 @@ impl Viewer {
             if r.id != self.generation {
                 continue;
             }
+            let mut delete_timing = self.take_delete_timing(
+                |phase| matches!(phase, DeletePhase::Selecting(id) if *id == r.id),
+            );
             self.busy = false;
             if self.planned_navigation == Some(r.id) {
                 self.planned_navigation = None;
@@ -4987,6 +5033,12 @@ impl Viewer {
                     }
                     self.merge_source_progress(std::mem::take(&mut v.source_progress));
                     let path = v.path.clone();
+                    if let Some(timing) = &mut delete_timing {
+                        timing.mark(
+                            "selection_ready",
+                            format_args!("library={} replacement={}", r.id, path.is_some()),
+                        );
+                    }
                     let next = v.next.clone();
                     if self.gallery.context == crate::gallery::Context::Folder
                         && !v.catalog
@@ -5018,8 +5070,25 @@ impl Viewer {
                         self.clear();
                         self.status = "Žádné dostupné obrázky".into();
                     }
+                    if let Some(mut timing) = delete_timing {
+                        if self.photo.is_some() {
+                            timing.mark("selection_kept_existing_view", "");
+                        } else if self.photo_in_flight {
+                            timing
+                                .mark("media_queued", format_args!("media={}", self.photo_request));
+                            self.delete_timing =
+                                Some((timing, DeletePhase::Loading(self.photo_request)));
+                        } else if self.path.is_some() {
+                            timing.mark("media_queue_failed", "");
+                        } else {
+                            timing.mark("no_replacement", "");
+                        }
+                    }
                 }
                 Err(e) => {
+                    if let Some(mut timing) = delete_timing {
+                        timing.mark("selection_failed", format_args!("library={}", r.id));
+                    }
                     self.playing = false;
                     crate::support_log::record(crate::support_log::Level::Error, "Library", || {
                         "Collection request failed".into()
@@ -5036,11 +5105,23 @@ impl Viewer {
             if r.id != self.photo_request {
                 continue;
             }
+            let mut delete_timing = self.take_delete_timing(
+                |phase| matches!(phase, DeletePhase::Loading(id) if *id == r.id),
+            );
+            if let Some(timing) = &mut delete_timing {
+                timing.mark(
+                    "media_reply",
+                    format_args!("media={} decoded={}", r.id, r.photo.is_ok()),
+                );
+            }
             let authorized = r
                 .authorization
                 .as_ref()
                 .is_some_and(|proof| privacy::accept_authorized(&self.policy, proof, &r.path));
             if !authorized {
+                if let Some(mut timing) = delete_timing {
+                    timing.mark("media_not_authorized", "");
+                }
                 let pending = self.pending_private_open.take();
                 self.clear();
                 self.busy = false;
@@ -5126,6 +5207,10 @@ impl Viewer {
                             egui::TextureOptions::LINEAR,
                         )
                     });
+                    if let Some(mut timing) = delete_timing.take() {
+                        timing.mark("texture_registered", format_args!("media={}", r.id));
+                        self.delete_timing = Some((timing, DeletePhase::Drawing(r.path.clone())));
+                    }
                     self.crop_original_ready(&r.path, &p);
                     self.sidecar_notice = p
                         .sidecar_warning
@@ -5194,6 +5279,9 @@ impl Viewer {
                     }
                     self.slideshow_at = Instant::now();
                 }
+            }
+            if let Some(mut timing) = delete_timing {
+                timing.mark("media_failed", "");
             }
         }
         if let Some((path, operation, identity)) = self.grid_crop_pending.clone() {
@@ -5432,8 +5520,9 @@ impl Viewer {
         if self.photo.is_none() {
             return;
         }
-        if let Some(path) = self.path.clone().filter(|p| self.allowed(p))
-            && self
+        if let Some(path) = self.path.clone().filter(|p| self.allowed(p)) {
+            self.begin_delete_timing(&path, "detail");
+            if self
                 .deletion
                 .tx
                 .send(crate::deletion::Command::DeleteExpected {
@@ -5441,8 +5530,11 @@ impl Viewer {
                     permanent: self.config.delete_permanently,
                     expected: self.photo.as_ref().unwrap().source_identity.clone(),
                 })
-                .is_ok()
-        {
+                .is_err()
+            {
+                self.end_delete_timing("staging_queue_failed");
+                return;
+            }
             self.delete_direction = i64::from(self.navigation_direction);
             self.delete_capture =
                 self.texture
@@ -5460,6 +5552,33 @@ impl Viewer {
             self.delete_pending = true;
             self.busy = true;
         }
+    }
+
+    fn take_delete_timing(
+        &mut self,
+        matches_phase: impl FnOnce(&DeletePhase) -> bool,
+    ) -> Option<crate::support_log::DeleteTiming> {
+        if self
+            .delete_timing
+            .as_ref()
+            .is_some_and(|(_, phase)| matches_phase(phase))
+        {
+            self.delete_timing.take().map(|(timing, _)| timing)
+        } else {
+            None
+        }
+    }
+
+    fn end_delete_timing(&mut self, reason: &'static str) {
+        if let Some((mut timing, _)) = self.delete_timing.take() {
+            timing.mark(reason, "");
+        }
+    }
+
+    fn begin_delete_timing(&mut self, source: &Path, origin: &'static str) {
+        self.end_delete_timing("superseded_by_new_delete");
+        self.delete_timing = crate::support_log::DeleteTiming::start(origin)
+            .map(|timing| (timing, DeletePhase::Staging(source.to_owned())));
     }
     fn copy_photo(&mut self) {
         if self.copy_pending
@@ -6532,6 +6651,25 @@ impl eframe::App for Viewer {
         self.update_cursor_visibility(&ctx);
         self.tick_private_session();
         self.drain();
+        if let Some((_, phase)) = &self.delete_timing {
+            let departed = match phase {
+                DeletePhase::Staging(_) => None,
+                DeletePhase::Selecting(id) if *id != self.generation => {
+                    Some("selection_superseded")
+                }
+                DeletePhase::Loading(id) if *id != self.photo_request => Some("media_superseded"),
+                DeletePhase::Drawing(path) if self.displayed_path.as_ref() != Some(path) => {
+                    Some("paint_superseded")
+                }
+                DeletePhase::Drawing(_) if self.gallery.expanded => {
+                    Some("detail_hidden_by_gallery")
+                }
+                _ => None,
+            };
+            if let Some(reason) = departed {
+                self.end_delete_timing(reason);
+            }
+        }
         self.tick_rotation();
         if self.gallery_open_pending && self.gallery.expanded && !self.busy && !self.gallery_dirty {
             self.gallery_expand();
@@ -7061,6 +7199,11 @@ impl eframe::App for Viewer {
                 }
             }
             if visible {
+                if self.delete_timing.as_ref().is_some_and(|(_, phase)| {
+                    matches!(phase, DeletePhase::Drawing(path) if self.displayed_path.as_ref() == Some(path))
+                }) {
+                    self.end_delete_timing("photo_paint_enqueued");
+                }
                 self.note_photo_view();
             }
         } else if !self.gallery.expanded && self.paint_pending_photo(ui, photo_viewport) {
@@ -7514,6 +7657,7 @@ fn raise_open_popups(ctx: &egui::Context) {
 }
 impl Drop for Viewer {
     fn drop(&mut self) {
+        self.end_delete_timing("viewer_closed");
         #[cfg(windows)]
         if self.hwnd != 0 {
             use windows::Win32::{
@@ -12148,6 +12292,68 @@ mod tests {
 
     #[test]
     fn consecutive_delete_requests_advance_and_last_photo_completes() {
+        consecutive_deletes(false);
+    }
+
+    #[test]
+    fn delete_timing_follows_replacement_until_paint() {
+        const CHILD: &str = "ATOMIMAGEVIEWER_TEST_DELETE_TIMING";
+        if std::env::var_os(CHILD).is_some() {
+            crate::support_log::configure(true, false).unwrap();
+            consecutive_deletes(true);
+            crate::support_log::finish();
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "viewer::tests::delete_timing_follows_replacement_until_paint",
+            ])
+            .env(CHILD, "1")
+            .env("ATOMIMAGEVIEWER_CONFIG_DIR", dir.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let log = std::fs::read_dir(dir.path().join("logs"))
+            .unwrap()
+            .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+            .collect::<String>();
+        for deletion in 1..=3 {
+            let prefix = format!("delete={deletion} ");
+            let phases = log
+                .lines()
+                .filter_map(|line| line.split_once(&prefix)?.1.split_whitespace().next())
+                .collect::<Vec<_>>();
+            let expected: &[&str] = if deletion < 3 {
+                &[
+                    "requested",
+                    "file_staged",
+                    "selection_queued",
+                    "selection_ready",
+                    "media_queued",
+                    "media_reply",
+                    "texture_registered",
+                    "photo_paint_enqueued",
+                ]
+            } else {
+                &[
+                    "requested",
+                    "file_staged",
+                    "selection_queued",
+                    "selection_ready",
+                    "no_replacement",
+                ]
+            };
+            assert_eq!(phases, expected, "{log}");
+        }
+        assert!(log.contains("delete_worker_stage:"));
+        assert!(log.contains("delete_library_guard:"));
+        assert!(log.contains("delete_library_select:"));
+        assert!(!log.contains(".png"));
+    }
+
+    fn consecutive_deletes(record_paint: bool) {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("photos");
         std::fs::create_dir(&root).unwrap();
@@ -12165,7 +12371,7 @@ mod tests {
         }));
         let media = media::Worker::new(ctx.clone(), policy.clone());
         let mut app = Viewer::new_in_context(
-            ctx,
+            ctx.clone(),
             0,
             String::new(),
             None,
@@ -12176,6 +12382,7 @@ mod tests {
             dir.path().join("profile/settings.json"),
         );
         app.config.reduce_motion = true;
+        app.config.animate_opening = false;
         app.open(root);
         let wait = |app: &mut Viewer| {
             let deadline = Instant::now() + Duration::from_secs(8);
@@ -12203,6 +12410,15 @@ mod tests {
                 assert!(app.path.is_none() && app.photo.is_none());
             } else {
                 assert!(app.photo.is_some() && app.path.as_ref() != Some(&path));
+                if record_paint {
+                    let mut frame = eframe::Frame::_new_kittest();
+                    for _ in 0..2 {
+                        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                            eframe::App::ui(&mut app, ui, &mut frame);
+                        });
+                        output.textures_delta.clear();
+                    }
+                }
             }
         }
     }

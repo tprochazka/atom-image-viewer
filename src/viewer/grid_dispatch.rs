@@ -162,6 +162,7 @@ impl Viewer {
         if !self.foreign_grid_operation_allowed(&path) {
             return;
         }
+        self.begin_delete_timing(&path, "grid_or_strip");
         if self
             .deletion
             .tx
@@ -172,6 +173,7 @@ impl Viewer {
             })
             .is_err()
         {
+            self.end_delete_timing("staging_queue_failed");
             return;
         }
         self.delete_direction = i64::from(self.navigation_direction);

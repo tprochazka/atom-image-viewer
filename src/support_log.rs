@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Mutex, Once, OnceLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
     },
     thread::{self, JoinHandle},
@@ -25,6 +25,50 @@ pub(crate) enum Level {
     Info,
     Warn,
     Error,
+}
+
+pub(crate) struct DeleteTiming {
+    id: u64,
+    started: Instant,
+    previous: Instant,
+}
+
+impl DeleteTiming {
+    pub(crate) fn start(origin: &'static str) -> Option<Self> {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+        if !ENABLED.load(Ordering::Relaxed) {
+            return None;
+        }
+        let now = Instant::now();
+        let mut timing = Self {
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            started: now,
+            previous: now,
+        };
+        timing.mark("requested", origin);
+        Some(timing)
+    }
+
+    pub(crate) fn mark(&mut self, phase: &'static str, detail: impl std::fmt::Display) {
+        let now = Instant::now();
+        let total = (now - self.started).as_millis();
+        let step = (now - self.previous).as_millis();
+        self.previous = now;
+        record(
+            if step >= 1_000 {
+                Level::Warn
+            } else {
+                Level::Info
+            },
+            "Delete",
+            || {
+                format!(
+                    "delete={} {phase} (+{step} ms, total {total} ms) {detail}",
+                    self.id
+                )
+            },
+        );
+    }
 }
 
 struct Record {
@@ -162,25 +206,44 @@ pub(crate) fn phase_start(name: &str) -> Option<Instant> {
                 | "preview_resize"
                 | "metadata_read"
                 | "texture_register_cpu"
+                | "delete_worker_stage"
+                | "delete_library_guard"
+                | "delete_library_select"
         ))
     .then(Instant::now)
 }
 
+pub(crate) fn delete_library_phase(
+    name: &'static str,
+    id: u64,
+) -> crate::startup_profile::SpanGuard {
+    record(Level::Info, "Delete", || {
+        format!("{name}_started library={id}")
+    });
+    crate::startup_profile::span_request(name, id)
+}
+
 pub(crate) fn phase_finish(name: &str, request: Option<u64>, started: Instant) {
     let ms = started.elapsed().as_millis();
-    if ms >= 100 || matches!(name, "media_load" | "viewer_construct") {
+    if ms >= 100 || name.starts_with("delete_") || matches!(name, "media_load" | "viewer_construct")
+    {
         record(
             if ms >= 1_000 {
                 Level::Warn
             } else {
                 Level::Info
             },
-            if request.is_some() {
+            if name.starts_with("delete_") {
+                "Delete"
+            } else if request.is_some() {
                 "Media"
             } else {
                 "Startup"
             },
             || match request {
+                Some(id) if name.starts_with("delete_library_") => {
+                    format!("{name}: {ms} ms (library={id})")
+                }
                 Some(id) => format!("{name}: {ms} ms (request {id})"),
                 None => format!("{name}: {ms} ms"),
             },

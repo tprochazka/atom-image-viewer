@@ -1508,6 +1508,8 @@ impl Worker {
                     }
                     let command = match command {
                         Command::GalleryGuarded(command, ack) => {
+                            let _timing = matches!(&*command, Command::StageDeleteDirected { .. } | Command::CommitDelete(..))
+                                .then(|| crate::support_log::delete_library_phase("delete_library_guard", id));
                             if ack.into_inner().map_or(true, |ack| ack.recv().is_err()) {
                                 let _ = results.send(Reply {
                                     id,
@@ -1772,6 +1774,8 @@ impl Worker {
                         Command::CommitDelete(..) => 2,
                         _ => 3,
                     };
+                    let delete_timing = matches!(&command, Command::StageDeleteDirected { .. } | Command::CommitDelete(..))
+                        .then(|| crate::support_log::delete_library_phase("delete_library_select", id));
                     let result = (|| -> anyhow::Result<View> {
                         match command {
                             Command::StageDelete(path, roots)
@@ -2339,6 +2343,7 @@ impl Worker {
                         session.view(&policy, repeat)
                     })()
                     .map_err(|e| e.to_string());
+                    drop(delete_timing);
                     if result.is_err() && command_kind != 3 {
                         // Catalog mutation can partially succeed before cursor I/O fails;
                         // discard cached session counts rather than navigate stale rows.
