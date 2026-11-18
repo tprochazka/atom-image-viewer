@@ -2442,9 +2442,35 @@ impl Viewer {
         if (self.busy || self.gallery_dirty)
             && self.gallery.context != crate::gallery::Context::Favorites
         {
+            if !self.gallery_open_pending {
+                self.ctx.data_mut(|d| {
+                    d.insert_temp(
+                        egui::Id::unique("gallery-pending-needs-refresh"),
+                        !self.gallery_dirty,
+                    )
+                });
+                self.cancel_grid_selection();
+                self.gallery.invalidate_for_refresh(&self.ctx);
+            }
             self.gallery_open_pending = true;
-            self.gallery.expanded = false;
+            self.gallery.expanded = true;
+            self.overlay = true;
             self.playing = false;
+            return;
+        }
+        if self.gallery_open_pending && self.gallery.expanded {
+            // Dirty library commands refresh the source on reply. A pending
+            // navigation command does not, so request its source exactly once.
+            let needs_refresh = self.ctx.data_mut(|d| {
+                let id = egui::Id::unique("gallery-pending-needs-refresh");
+                let needs = d.get_temp::<bool>(id).unwrap_or(false);
+                d.remove::<bool>(id);
+                needs
+            });
+            self.gallery_open_pending = false;
+            if needs_refresh && self.gallery.source.is_none() {
+                self.gallery_reset(self.gallery.context);
+            }
             return;
         }
         self.gallery_open_pending = false;
@@ -7605,7 +7631,9 @@ mod tests {
                 ..Default::default()
             },
             |ui| {
-                ui.add(crate::widgets::text_input(egui::TextEdit::singleline(&mut text).id(id)));
+                ui.add(crate::widgets::text_input(
+                    egui::TextEdit::singleline(&mut text).id(id),
+                ));
                 viewer.keyboard(ui.ctx());
             },
         );
@@ -10743,9 +10771,29 @@ mod tests {
             assert!(matches!(commands.try_recv(), Ok((_, Command::Step(1)))));
             assert!(app.busy);
             frame(&mut app, Some(egui::Key::G), None);
-            assert!(app.gallery_open_pending && !app.gallery.expanded);
+            assert!(app.gallery_open_pending && app.gallery.expanded);
+            assert!(
+                app.gallery.source.is_none(),
+                "old thumbnails must not remain visible"
+            );
+            frame(&mut app, Some(egui::Key::G), None);
+            assert!(
+                !app.gallery.expanded && !app.gallery_open_pending,
+                "closing the loading gallery cancels its pending open"
+            );
+            app.busy = false;
+            frame(&mut app, None, None);
+            assert!(
+                !app.gallery.expanded,
+                "late completion must not reopen the gallery"
+            );
+            app.busy = true;
+            frame(&mut app, Some(egui::Key::G), None);
+            assert!(app.gallery_open_pending && app.gallery.expanded);
             app.busy = false;
             app.path = Some(paths[1].clone());
+            app.gallery
+                .set_source(crate::gallery::Source::Paths(paths.clone()));
             let deadline = Instant::now() + Duration::from_secs(5);
             loop {
                 frame(&mut app, None, Some(true));
@@ -12931,6 +12979,62 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn loading_gallery_refreshes_navigation_source_once_but_not_dirty_scan_twice() {
+        let (_temp, mut app, _, _) = quality_fixture();
+        let (send, commands) = std::sync::mpsc::channel();
+        app.library.tx = send;
+        app.busy = true;
+        app.gallery_dirty = false;
+        app.gallery_expand();
+        assert!(app.gallery.expanded && app.gallery_open_pending);
+        app.busy = false;
+        app.gallery_expand();
+        assert!(matches!(
+            commands.try_recv(),
+            Ok((_, Command::GalleryFolderSnapshot { .. }))
+        ));
+        assert!(commands.try_recv().is_err());
+        app.gallery.expanded = false;
+        app.busy = true;
+        app.gallery_dirty = true;
+        app.gallery_expand();
+        app.busy = false;
+        app.gallery_dirty = false;
+        app.gallery_expand();
+        assert!(
+            commands.try_recv().is_err(),
+            "dirty scan reply already requested its source"
+        );
+    }
+
+    #[test]
+    fn backspace_opens_loading_gallery_without_old_source() {
+        let (temp, mut app, _, _) = quality_fixture();
+        let path = temp.path().join("photo.jpg");
+        set_fixture_photo(&mut app, path.clone());
+        app.gallery
+            .set_source(crate::gallery::Source::Paths(Arc::new(vec![path])));
+        app.busy = true;
+        let ctx = app.ctx.clone();
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Backspace,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            },
+            |ui| app.keyboard(ui.ctx()),
+        );
+        out.textures_delta.clear();
+        assert!(app.gallery.expanded && app.gallery_open_pending);
+        assert!(app.gallery.source.is_none());
+    }
+
     #[test]
     fn recursive_folder_navigation_keeps_strip_source_and_neighbour_distance() {
         for overlay in [true, false] {

@@ -1851,12 +1851,14 @@ impl State {
             .max(GRID_HEADER_HEIGHT.max(32.0));
         let response = ui.add_sized(
             egui::vec2(width.max(40.0), height),
-            crate::widgets::text_input(egui::TextEdit::singleline(&mut self.search_query)
-                .id(egui::Id::unique("gallery-filename-query"))
-                .hint_text("Hledat podle názvu")
-                .font(egui::TextStyle::Body)
-                .align(egui::Align2::LEFT_CENTER)
-                .margin(egui::vec2(27.0, 5.0))),
+            crate::widgets::text_input(
+                egui::TextEdit::singleline(&mut self.search_query)
+                    .id(egui::Id::unique("gallery-filename-query"))
+                    .hint_text("Hledat podle názvu")
+                    .font(egui::TextStyle::Body)
+                    .align(egui::Align2::LEFT_CENTER)
+                    .margin(egui::vec2(27.0, 5.0)),
+            ),
         );
         if register {
             self.register_header_control(&response, header_navigation::Kind::Text);
@@ -4288,17 +4290,51 @@ impl State {
                     }
                 }
             }
-            if self.expanded && self.context == Context::Playback {
-                egui::Area::new(egui::Id::unique("playback-grid-loading"))
-                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            if self.expanded {
+                let progress = ctx
+                    .data(|d| d.get_temp::<u64>(egui::Id::unique("gallery-scan-progress")))
+                    .unwrap_or(0);
+                let message = if self.context == Context::Playback {
+                    "Načítání pořadí přehrávání…".to_owned()
+                } else if folder_mode && self.folder_recursive {
+                    format!(
+                        "Načítání podsložek… · {} fotografií",
+                        crate::number_format::integer(progress)
+                    )
+                } else {
+                    "Načítání fotografií…".to_owned()
+                };
+                egui::Area::new(egui::Id::unique("gallery-grid-loading"))
+                    .order(egui::Order::Foreground)
+                    .pivot(egui::Align2::CENTER_CENTER)
+                    .fixed_pos(bounds.center())
                     .show(ctx, |ui| {
-                        egui::Frame::popup(ui.style()).show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.spinner();
-                                ui.label("Načítám pořadí přehrávání…");
+                        ui.set_opacity(self.chrome_opacity);
+                        egui::Frame::new()
+                            .fill(crate::theme::surface(ui.ctx()))
+                            .corner_radius(12)
+                            .inner_margin(12)
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    let (dots, _) = ui.allocate_exact_size(
+                                        egui::vec2(28.0, ui.spacing().interact_size.y),
+                                        egui::Sense::hover(),
+                                    );
+                                    let elapsed = self
+                                        .grid_opened
+                                        .map_or(std::time::Duration::ZERO, |start| start.elapsed());
+                                    crate::loading_indicator::paint(
+                                        ui,
+                                        dots.center(),
+                                        elapsed,
+                                        reduce_motion,
+                                    );
+                                    ui.label(&message);
+                                });
                             });
-                        });
                     });
+                #[cfg(test)]
+                ctx.data_mut(|d| d.insert_temp(egui::Id::unique("gallery-loading-test"), message));
             }
             return (None, None);
         }
@@ -5571,6 +5607,53 @@ mod tests {
     use super::*;
 
     #[test]
+    fn loading_grid_keeps_header_and_shows_recursive_progress() {
+        let ctx = egui::Context::default();
+        let policy = Arc::new(unlocked());
+        let mut state = State {
+            expanded: true,
+            context: Context::Folder,
+            folder_recursive: true,
+            folder_root: Some(PathBuf::from("demo")),
+            ..Default::default()
+        };
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("gallery-scan-progress"), 1234_u64));
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    ..Default::default()
+                },
+                |ui| {
+                    state.show(ui.ctx(), &policy, None, true, false, bounds, false);
+                },
+            );
+            out.textures_delta.clear();
+        }
+        let (header, search, message) = ctx.data(|d| {
+            (
+                d.get_temp::<egui::Rect>(egui::Id::unique("gallery-header-test-rect")),
+                d.get_temp::<egui::Rect>(egui::Id::unique("gallery-search-test-rect"))
+                    .or_else(|| {
+                        d.get_temp::<egui::Rect>(egui::Id::unique("gallery-search-icon-test-rect"))
+                    }),
+                d.get_temp::<String>(egui::Id::unique("gallery-loading-test")),
+            )
+        });
+        assert!(
+            header.is_some() && search.is_some(),
+            "loading view keeps the gallery header available"
+        );
+        let message = message.unwrap();
+        assert!(
+            message.contains("Načítání podsložek")
+                && message.contains(&crate::number_format::integer(1234))
+        );
+        assert!(state.source.is_none() && state.page.is_none());
+    }
+
+    #[test]
     fn grouped_page_keys_move_at_least_one_row_in_short_viewport() {
         let paths: Vec<_> = [
             "root/a/1.png",
@@ -6301,8 +6384,10 @@ mod tests {
         let mut value = String::new();
         let id = egui::Id::unique("gallery-action-search-test");
         let mut out = ctx.run_ui(Default::default(), |ui| {
-            ui.add(crate::widgets::text_input(egui::TextEdit::singleline(&mut value).id(id)))
-                .request_focus();
+            ui.add(crate::widgets::text_input(
+                egui::TextEdit::singleline(&mut value).id(id),
+            ))
+            .request_focus();
         });
         out.textures_delta.clear();
         let mut out = ctx.run_ui(
@@ -6317,7 +6402,9 @@ mod tests {
                 ..Default::default()
             },
             |ui| {
-                ui.add(crate::widgets::text_input(egui::TextEdit::singleline(&mut value).id(id)));
+                ui.add(crate::widgets::text_input(
+                    egui::TextEdit::singleline(&mut value).id(id),
+                ));
                 state.key_with_shortcuts(ui.ctx(), &Default::default());
             },
         );
