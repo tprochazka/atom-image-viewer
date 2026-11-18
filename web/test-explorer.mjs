@@ -118,19 +118,71 @@ try {
     const seen=new Set();
     let fades=false;
     choices[5].dispatchEvent(new PointerEvent('pointerenter',{pointerType:'mouse'}));
-    const until=performance.now()+18000;
+    const started=performance.now();
+    const until=started+6500;
     while(seen.size<4 && performance.now()<until) {
       seen.add(new URL(current.src).pathname.split('/').pop());
       const opacity=Number(getComputedStyle(incoming).opacity);
       fades ||= opacity>0 && opacity<1;
       await new Promise(r=>setTimeout(r,100));
     }
+    const duration=performance.now()-started;
     choices[4].focus();
-    await new Promise(r=>setTimeout(r,3500));
-    return {seen:[...seen],fades,stopped:current.src.includes('settings-performance') && !incoming.hasAttribute('src')};
+    await new Promise(r=>setTimeout(r,1700));
+    return {seen:[...seen],duration,fades,stopped:current.src.includes('settings-performance') && !incoming.hasAttribute('src')};
   })()`);
   check('Four theme screenshots crossfade and stop when leaving Appearance',
-    appearance.seen.length===4 && appearance.seen.every(name=>['settings-light.webp','settings-dark.webp','settings-ocean.webp','settings-amber.webp'].includes(name)) && appearance.fades && appearance.stopped,appearance);
+    appearance.seen.length===4 && appearance.seen.every(name=>['settings-light.webp','settings-dark.webp','settings-ocean.webp','settings-amber.webp'].includes(name)) && appearance.duration >= 4200 && appearance.duration <= 5900 && appearance.fades && appearance.stopped,appearance);
+  const media = (theme, motion) => call('Emulation.setEmulatedMedia', {features:[
+    {name:'prefers-color-scheme', value:theme},
+    {name:'prefers-reduced-motion', value:motion}
+  ]});
+  await media('light', 'no-preference');
+  const toggle = await evaluate(`(async()=>{
+    const button=document.querySelector('#theme');
+    const wait=ms=>new Promise(r=>setTimeout(r,ms));
+    const afterFrame=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    while(localStorage.getItem('atom-web-theme')!=='light') button.click();
+    await wait(450);
+    const surface=document.querySelector('#features');
+    const moon=button.querySelector('.theme-moon');
+    const before=getComputedStyle(surface).backgroundColor;
+    const beforePage=getComputedStyle(document.body).backgroundColor;
+    button.click();
+    await afterFrame();
+    await wait(90);
+    const during=getComputedStyle(surface).backgroundColor;
+    const duringPage=getComputedStyle(document.body).backgroundColor;
+    const opacity=Number(getComputedStyle(moon).opacity);
+    const animating=document.documentElement.classList.contains('theme-animating');
+    await wait(350);
+    return {before, during, after:getComputedStyle(surface).backgroundColor,
+      beforePage, duringPage, afterPage:getComputedStyle(document.body).backgroundColor, opacity, animating,
+      cleared:!document.documentElement.classList.contains('theme-animating'), stored:localStorage.getItem('atom-web-theme')};
+  })()`);
+  check('Theme switch interpolates page and section colours and animates the icon',
+    toggle.animating && toggle.cleared && toggle.stored==='dark' && toggle.opacity>0 && toggle.opacity<1 &&
+    toggle.before!==toggle.during && toggle.during!==toggle.after && toggle.beforePage!==toggle.duringPage &&
+    toggle.duringPage!==toggle.afterPage,toggle);
+  await media('light','reduce');
+  const reduced=await evaluate(`(async()=>{
+    const button=document.querySelector('#theme');
+    button.click();
+    const stage=document.querySelector('.explorer-stage');
+    document.querySelectorAll('.explorer-category')[5].focus();
+    const image=stage.querySelector('.explorer-image img');
+    await image.decode();
+    const first=image.src;
+    const animating=document.documentElement.classList.contains('theme-animating');
+    const dark=document.body.classList.contains('dark');
+    const iconOpacity=getComputedStyle(button.querySelector('.theme-sun')).opacity;
+    await new Promise(r=>setTimeout(r,1700));
+    return {animating,dark,iconOpacity,staticImage:image.src===first};
+  })()`);
+  check('Reduced motion disables theme animation and screenshot rotation',
+    !reduced.animating && !reduced.dark && reduced.iconOpacity==='1' && reduced.staticImage,reduced);
+  await media('light','no-preference');
+
   for (const language of ['en', 'cs']) {
     await evaluate(`if (document.documentElement.lang !== '${language}') document.querySelector('#language').click()`);
     for (const width of [1440, 820, 390, 320]) {
@@ -144,7 +196,10 @@ try {
         const record=()=>samples.push({
           nextSection:gallery.getBoundingClientRect().top+scrollY,
           image:image.getBoundingClientRect().top+scrollY,
-          activeBlocks:stage.querySelectorAll('.explorer-copy-stack > :not([inert])').length
+          activeBlocks:stage.querySelectorAll('.explorer-copy-stack > :not([inert])').length,
+          menuHeight:buttons[0].closest('.explorer-choices').getBoundingClientRect().height,
+          lastItemVisible:buttons.at(-1).getBoundingClientRect().bottom <=
+            buttons[0].closest('.explorer-choices').getBoundingClientRect().bottom + 1
         });
         for(const button of buttons) {
           button.focus();
@@ -162,11 +217,28 @@ try {
         }
         const span=key=>Math.max(...samples.map(sample=>sample[key]))-Math.min(...samples.map(sample=>sample[key]));
         return {count:samples.length,nextSectionSpan:span('nextSection'),imageSpan:span('image'),
+          menuHeightSpan:span('menuHeight'),
+          menuOverflow:getComputedStyle(buttons[0].closest('.explorer-choices')).overflowY,
+          lastItemVisible:samples.every(sample=>sample.lastItemVisible),
           copiesVisible:samples.every(sample=>sample.activeBlocks===2)};
       })()`);
       check(`Preview and following section stay still at ${width}px (${language})`,
-        positions.count >= 18 && positions.nextSectionSpan < 1 && positions.imageSpan < 1 && positions.copiesVisible,positions);
+        positions.count >= 18 && positions.nextSectionSpan < 1 && positions.imageSpan < 1 &&
+          positions.menuHeightSpan < 1 && positions.menuOverflow==='visible' &&
+          positions.lastItemVisible && positions.copiesVisible,positions);
     }
+  }
+  for (const width of [1440, 820]) {
+    await viewport(width, 900);
+    await evaluate("document.querySelectorAll('.explorer-category')[7].focus()");
+    await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
+    await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
+    const focus=await evaluate(`(()=>{
+      const choices=document.querySelector('.explorer-choices');
+      return {isLast:document.activeElement===choices.querySelector('.explorer-group:last-child button'),
+        innerScroll:choices.scrollTop, last:document.activeElement.textContent.trim()};
+    })()`);
+    check(`Tab reaches Installation without inner scrolling at ${width}px`,focus.isLast && focus.innerScroll===0,focus);
   }
 } catch(e) { check('Browser run',false,String(e)); }
 finally {

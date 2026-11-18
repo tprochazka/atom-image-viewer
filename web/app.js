@@ -53,7 +53,8 @@ function renderExplorer(){
  stage.append(intro,imageButton,footer);
  const buttons=[]; let activeShot=null;
  const local=pair=>pair[lang==='cs'?0:1];
- const appearanceMotion=matchMedia('(prefers-reduced-motion: reduce)');
+ const appearanceHoldMs=1150;
+ const appearanceFadeMs=350;
  let appearanceTimer, fade, previewGeneration=0;
  stopAppearancePreview=()=>{
   previewGeneration++;
@@ -69,14 +70,14 @@ function renderExplorer(){
  }
  function rotateAppearance(variants,index,generation){
   appearanceTimer=setTimeout(async()=>{
-   if(generation!==previewGeneration || appearanceMotion.matches) return;
+   if(generation!==previewGeneration || reducedMotion.matches) return;
    if(document.hidden || $('#lightbox').open){rotateAppearance(variants,index,generation);return}
    const next=(index+1)%variants.length;
    nextImage.src=screenshotUrl(variants[next]);
    try {
     await nextImage.decode();
     if(generation!==previewGeneration) return;
-    fade=nextImage.animate([{opacity:0},{opacity:1}],{duration:650,easing:'ease-in-out',fill:'both'});
+    fade=nextImage.animate([{opacity:0},{opacity:1}],{duration:appearanceFadeMs,easing:'ease-in-out',fill:'both'});
     await fade.finished;
     if(generation!==previewGeneration) return;
     showShot(variants[next]);
@@ -87,7 +88,7 @@ function renderExplorer(){
     nextImage.removeAttribute('src');
    }
    rotateAppearance(variants,next,generation);
-  },2600);
+  },appearanceHoldMs);
  }
  const previews=explorerCategories.map((category,index)=>[category,...(category.leaves||[])].map(item=>{
   const copy=document.createElement('div');
@@ -132,7 +133,7 @@ function renderExplorer(){
   activeShot=variants[0] || shots.find(x=>x.id==='folder-grid');
   imageButton.hidden=!activeShot;
   if(activeShot) showShot(activeShot);
-  if(item.rotate && variants.length>1 && !appearanceMotion.matches) rotateAppearance(variants,0,previewGeneration);
+  if(item.rotate && variants.length>1 && !reducedMotion.matches) rotateAppearance(variants,0,previewGeneration);
   buttons.forEach(({button,cIndex,lIndex})=>button.classList.toggle('is-preview',cIndex===category && lIndex===leaf));
  }
  explorerCategories.forEach((c,cIndex)=>{
@@ -199,8 +200,34 @@ function renderExplorer(){
  document.querySelector('meta[name="description"]').content=lang==='cs'?'Prohlížeč fotografií pro Windows: složky, prezentace a ořez.':'A Windows photo viewer with folder browsing, slideshows and cropping.';
 }
 
-const $=s=>document.querySelector(s); let lang=localStorage.getItem('atom-web-lang')||'cs', theme=localStorage.getItem('atom-web-theme')||'system', featureFilter='all', galleryFilter='all', current=0, visible=[]; const shots=Array.isArray(window.ATOM_SCREENSHOTS)?window.ATOM_SCREENSHOTS:[]; const photos=Array.isArray(window.ATOM_DEMO_PHOTOS)?window.ATOM_DEMO_PHOTOS:[]; const tr=k=>translations[lang][k]||k; const localized=v=>typeof v==='object'&&v?(v[lang]||v.cs||v.en||''):(v||'');
-function applyTheme(){document.body.classList.toggle('dark',theme==='dark'||(theme==='system'&&matchMedia('(prefers-color-scheme: dark)').matches));$('#theme').title=tr('theme')+' ('+({system:lang==='cs'?'systém':'system',light:lang==='cs'?'světlý':'light',dark:lang==='cs'?'tmavý':'dark'}[theme])+')';$('#theme').setAttribute('aria-label',$('#theme').title)}
+const themeStorageKey = 'atom-web-theme';
+function readTheme() {
+  const stored = localStorage.getItem(themeStorageKey);
+  return stored === 'light' || stored === 'dark' ? stored : 'system';
+}
+
+const $=s=>document.querySelector(s); let lang=localStorage.getItem('atom-web-lang')||'cs', theme=readTheme(), featureFilter='all', galleryFilter='all', current=0, visible=[]; const shots=Array.isArray(window.ATOM_SCREENSHOTS)?window.ATOM_SCREENSHOTS:[]; const photos=Array.isArray(window.ATOM_DEMO_PHOTOS)?window.ATOM_DEMO_PHOTOS:[]; const tr=k=>translations[lang][k]||k; const localized=v=>typeof v==='object'&&v?(v[lang]||v.cs||v.en||''):(v||'');
+const systemTheme = matchMedia('(prefers-color-scheme: dark)');
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let themeAnimationTimer;
+
+function applyTheme(animate = false) {
+  const root = document.documentElement;
+  const dark = theme === 'dark' || (theme === 'system' && systemTheme.matches);
+  if (animate && dark !== document.body.classList.contains('dark') && !reducedMotion.matches) {
+    root.classList.add('theme-animating');
+    clearTimeout(themeAnimationTimer);
+    themeAnimationTimer = setTimeout(() => root.classList.remove('theme-animating'), 350);
+  }
+  document.body.classList.toggle('dark', dark);
+
+  const button = $('#theme');
+  const labels = lang === 'cs'
+    ? {system: 'systém', light: 'světlý', dark: 'tmavý'}
+    : {system: 'system', light: 'light', dark: 'dark'};
+  button.title = tr('theme') + ' (' + labels[theme] + ')';
+  button.setAttribute('aria-label', button.title);
+}
 function renderFilters(container,keys,active,select){container.replaceChildren();keys.forEach(k=>{let b=document.createElement('button');b.textContent=tr(k);b.className=k===active?'active':'';b.setAttribute('aria-pressed',String(k===active));b.onclick=()=>select(k);container.append(b)})}
 function renderFeatures(){renderFilters($('#featureFilters'),['all','browse','edit','manage','privacy'],featureFilter,k=>{featureFilter=k;renderFeatures()});let grid=$('#featureGrid');grid.replaceChildren();features.filter(x=>featureFilter==='all'||x[0]===featureFilter).forEach((x,i)=>{let a=document.createElement('article');a.className='feature-item';let n=document.createElement('span');n.className='feature-index';n.textContent=String(i+1).padStart(2,'0')+' /';let h=document.createElement('h3');h.textContent=x[lang==='cs'?1:2];let p=document.createElement('p');p.textContent=x[lang==='cs'?3:4];a.append(n,h,p);grid.append(a)})}
 function renderGallery(){let galleryShots=shots.filter(x=>x.id!=='photo-strip');let categories=[...new Set(galleryShots.map(x=>x.category).filter(Boolean))];renderFilters($('#galleryFilters'),['all',...categories],galleryFilter,k=>{galleryFilter=k;renderGallery()});visible=galleryShots.filter(x=>galleryFilter==='all'||x.category===galleryFilter);let grid=$('#galleryGrid');grid.replaceChildren();$('#galleryEmpty').hidden=galleryShots.length>0;visible.forEach((x,i)=>{let b=document.createElement('button');b.className='gallery-card';let wrap=document.createElement('div');wrap.className='thumb';let img=document.createElement('img');img.src=screenshotUrl(x,true);img.alt=localized(x.alt)||localized(x.title);img.loading='lazy';wrap.append(img);let title=document.createElement('strong');title.textContent=localized(x.title);let caption=document.createElement('small');caption.textContent=localized(x.description);b.append(wrap,title,caption);b.onclick=()=>openImage(i);grid.append(b)})}
@@ -290,4 +317,19 @@ function renderVideos() {
 }
 function render(){document.documentElement.lang=lang;document.querySelectorAll('[data-i18n]').forEach(el=>el.innerHTML=tr(el.dataset.i18n));$('#language').textContent=lang==='cs'?'EN':'CZ';$('#language').setAttribute('aria-label',lang==='cs'?'Switch to English':'Přepnout do češtiny');[['#closeLightbox','close'],['#prevImage','prev'],['#nextImage','next'],['#galleryFilters','filterGallery'],['#lightbox','lightbox']].forEach(([s,k])=>$(s).setAttribute('aria-label',tr(k)));document.querySelector('nav').setAttribute('aria-label',lang==='cs'?'Hlavní navigace':'Main navigation');applyTheme();renderGallery();renderPhotos();renderExplorer();renderVideos();if($('#lightbox').open)updateImage()}
 function updateImage(){if(!visible.length)return;current=(current+visible.length)%visible.length;let x=visible[current];$('#lightboxImage').src=screenshotUrl(x);$('#lightboxImage').alt=localized(x.alt)||localized(x.title);$('#lightboxTitle').textContent=localized(x.title);$('#lightboxDescription').textContent=localized(x.description);$('#lightboxCount').textContent=String(current+1).padStart(2,'0')+' / '+String(visible.length).padStart(2,'0')}
-function openImage(i){current=i;updateImage();$('#lightbox').showModal()}$('#closeLightbox').onclick=()=>$('#lightbox').close();$('#prevImage').onclick=()=>{current--;updateImage()};$('#nextImage').onclick=()=>{current++;updateImage()};document.addEventListener('keydown',e=>{if(!$('#lightbox').open)return;if(e.key==='ArrowLeft'){$('#prevImage').click();e.preventDefault()}if(e.key==='ArrowRight'){$('#nextImage').click();e.preventDefault()}});let startX=0;$('#lightbox').addEventListener('touchstart',e=>{startX=e.changedTouches[0].clientX},{passive:true});$('#lightbox').addEventListener('touchend',e=>{let dx=e.changedTouches[0].clientX-startX;if(Math.abs(dx)>50){current+=dx<0?1:-1;updateImage()}},{passive:true});$('#language').onclick=()=>{lang=lang==='cs'?'en':'cs';localStorage.setItem('atom-web-lang',lang);render()};$('#theme').onclick=()=>{theme=theme==='system'?'light':theme==='light'?'dark':'system';localStorage.setItem('atom-web-theme',theme);applyTheme()};$('#heroPhoto').onclick=()=>{visible=shots;let i=visible.findIndex(x=>x.id==='photo-strip');if(i>=0)openImage(i)};matchMedia('(prefers-color-scheme: dark)').addEventListener('change',applyTheme);initVideos();render();
+function openImage(i){current=i;updateImage();$('#lightbox').showModal()}$('#closeLightbox').onclick=()=>$('#lightbox').close();$('#prevImage').onclick=()=>{current--;updateImage()};$('#nextImage').onclick=()=>{current++;updateImage()};document.addEventListener('keydown',e=>{if(!$('#lightbox').open)return;if(e.key==='ArrowLeft'){$('#prevImage').click();e.preventDefault()}if(e.key==='ArrowRight'){$('#nextImage').click();e.preventDefault()}});let startX=0;$('#lightbox').addEventListener('touchstart',e=>{startX=e.changedTouches[0].clientX},{passive:true});$('#lightbox').addEventListener('touchend',e=>{let dx=e.changedTouches[0].clientX-startX;if(Math.abs(dx)>50){current+=dx<0?1:-1;updateImage()}},{passive:true});$('#language').onclick=()=>{lang=lang==='cs'?'en':'cs';localStorage.setItem('atom-web-lang',lang);render()};$('#theme').onclick = () => {
+  theme = theme === 'system' ? 'light' : theme === 'light' ? 'dark' : 'system';
+  localStorage.setItem(themeStorageKey, theme);
+  applyTheme(true);
+};
+$('#heroPhoto').onclick=()=>{visible=shots;let i=visible.findIndex(x=>x.id==='photo-strip');if(i>=0)openImage(i)};systemTheme.addEventListener('change', () => {
+  if (theme === 'system') applyTheme(true);
+});
+addEventListener('storage', event => {
+  if (event.key === themeStorageKey || event.key === null) {
+    theme = readTheme();
+    applyTheme(true);
+  }
+});
+initVideos();
+render();
