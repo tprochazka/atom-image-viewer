@@ -1,0 +1,121 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {pathToFileURL} from 'node:url';
+
+const endpoint = 'http://127.0.0.1:8782';
+const fileSite = pathToFileURL(path.resolve('web/index.html')).href;
+const output = path.resolve(process.env.ATOM_WEB_QA_DIR ?? '.local/product-web-uniform-qa');
+await fs.mkdir(output, { recursive: true });
+const version = await (await fetch(`${endpoint}/json/version`)).json();
+const ws = new WebSocket(version.webSocketDebuggerUrl);
+await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+let sequence = 0;
+const pending = new Map();
+ws.onmessage = ({data}) => {
+  const message = JSON.parse(data);
+  if (!message.id || !pending.has(message.id)) return;
+  const {resolve, reject} = pending.get(message.id);
+  pending.delete(message.id);
+  message.error ? reject(new Error(JSON.stringify(message.error))) : resolve(message.result);
+};
+function send(method, params = {}, sessionId) {
+  return new Promise((resolve, reject) => {
+    const id = ++sequence;
+    pending.set(id, {resolve, reject});
+    ws.send(JSON.stringify({id, method, params, ...(sessionId ? {sessionId} : {})}));
+  });
+}
+const {targetId} = await send('Target.createTarget', {url: 'about:blank'});
+const {sessionId} = await send('Target.attachToTarget', {targetId, flatten: true});
+const call = (method, params) => send(method, params, sessionId);
+async function evaluate(expression) {
+  const result = await call('Runtime.evaluate', {expression, awaitPromise: true, returnByValue: true});
+  if (result.exceptionDetails) throw new Error(result.exceptionDetails.text + ': ' + JSON.stringify(result.exceptionDetails.exception));
+  return result.result.value;
+}
+const results = [];
+function check(name, pass, details) { results.push({name, pass: !!pass, ...(details === undefined ? {} : {details})}); }
+async function viewport(width, height) {
+  await call('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: 1, mobile: false});
+  await evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
+}
+async function screenshot(name) {
+  const image = await call('Page.captureScreenshot', {format:'png', captureBeyondViewport: false});
+  await fs.writeFile(path.join(output, name), Buffer.from(image.data, 'base64'));
+}
+
+try {
+  await call('Page.enable');
+  await call('Runtime.enable');
+  await call('Page.navigate',{url:process.env.ATOM_WEB_QA_URL ?? fileSite});
+  await evaluate("new Promise(resolve => document.readyState === 'complete' ? resolve() : addEventListener('load', resolve, {once:true}))");
+  await evaluate("if (document.documentElement.lang !== 'cs') document.querySelector('#language').click()");
+  for (const width of [1440, 390]) {
+    await viewport(width, 900);
+    const state = await evaluate(`(async()=>{
+      const choices=[...document.querySelectorAll('.explorer-category')];
+      const stage=document.querySelector('.explorer-stage');
+      const image=stage.querySelector('img');
+      const data=[];
+      for(const button of choices) {
+        button.focus();
+        await image.decode();
+        const box=image.getBoundingClientRect();
+        data.push({ title:stage.querySelector('h3').textContent, src:image.src,
+          ratio:image.naturalWidth/image.naturalHeight,
+          boxRatio:box.width/box.height, width:box.width, focus:document.activeElement===button,
+          children:button.hasAttribute('aria-expanded') });
+      }
+      choices[0].click();
+      const first=choices[0].getAttribute('aria-expanded');
+      choices[3].click();
+      return {data, first, previous:choices[0].getAttribute('aria-expanded'),
+        second:choices[3].getAttribute('aria-expanded'), scroll:document.documentElement.scrollWidth};
+    })()`);
+    check('Consistent complete screenshots and accessible categories '+width,
+      state.data.length===9 && state.data.filter(d=>d.children).length===2 &&
+      new Set(state.data.map(d=>d.width)).size===1 &&
+      state.data.every(d=>d.ratio===1.6 && Math.abs(d.boxRatio-1.6)<0.01 && d.focus) &&
+      state.data[4].src.includes('settings-performance') && state.data[6].src.includes('settings-privacy') && state.data[7].src.includes('settings-shortcuts') &&
+      state.first==='true' && state.previous==='false' && state.second==='true' && state.scroll<=width,state);
+  }
+  const touch=await evaluate(`(async()=>{
+    const stage=document.querySelector('.explorer-stage');
+    const button=document.querySelectorAll('.explorer-category')[2];
+    scrollTo({top:0,behavior:'instant'});
+    button.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1}));
+    await new Promise(r=>setTimeout(r,800));
+    return {top:stage.getBoundingClientRect().top,title:stage.querySelector('h3').textContent};
+  })()`);
+  check('Mobile activation reveals its preview',Math.abs(touch.top)<=30,touch);
+  await viewport(1440, 900);
+  const keyboard=await evaluate(`(async()=>{
+    const item=document.querySelectorAll('.explorer-category')[7];
+    item.focus(); 
+    const stage=document.querySelector('.explorer-stage');
+    const img=stage.querySelector('img'); await img.decode();
+    const copy=stage.querySelector('p').textContent;
+    stage.querySelector('.explorer-image').click();
+    const zoom=document.querySelector('#lightboxImage').src;
+    document.querySelector('#closeLightbox').click();
+    document.querySelector('#features').scrollIntoView({behavior:'instant'});
+    return {copy,zoom};
+  })()`);
+  check('Keyboard description and enlarge show the same feature',keyboard.copy.includes('F6') && keyboard.copy.includes('Tab') && keyboard.zoom.includes('settings-shortcuts'),keyboard);
+  await screenshot('keyboard-feature-desktop.png');
+  const english=await evaluate(`(async()=>{
+    if(document.documentElement.lang!=='en') document.querySelector('#language').click();
+    document.querySelectorAll('.explorer-category')[7].focus();
+    const stage=document.querySelector('.explorer-stage');
+    return {title:stage.querySelector('h3').textContent,copy:stage.querySelector('p').textContent};
+  })()`);
+  check('English keyboard feature',english.title==='Keyboard controls' && english.copy.includes('F6'),english);
+} catch(e) { check('Browser run',false,String(e)); }
+finally {
+  await fs.writeFile(path.join(output,'results.json'),JSON.stringify(results,null,2));
+  console.log(JSON.stringify({passed:results.filter(r=>r.pass).length,total:results.length,failed:results.filter(r=>!r.pass)}));
+  await send('Target.closeTarget',{targetId});
+  if (process.argv.includes('--close')) await send('Browser.close');
+  ws.close();
+}
+if(results.some(r=>!r.pass))process.exitCode=1;

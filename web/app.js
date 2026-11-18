@@ -6,31 +6,29 @@ Object.assign(translations.en,{organize:'Organize',slideshow:'Slideshow',customi
 Object.assign(translations.cs,{navVideos:'Videa',videosLabel:'VIDEO UKÁZKY',videosTitle:'Video ukázky',videosIntro:'Podívejte se na ovládání a přechody v aplikaci.',videosEmpty:'Video ukázky zatím nejsou k dispozici.',videoPlay:'Přehrát video',videoPrev:'Předchozí video',videoNext:'Další video',videoProvenance:'Automaticky vykreslené ukázky skutečného rozhraní. Beze zvuku. <a href="data/photo-credits.html">Zdroje fotografií a licence</a>.'});
 Object.assign(translations.en,{navVideos:'Videos',videosLabel:'VIDEO DEMOS',videosTitle:'Video demos',videosIntro:'See the app controls and transitions in action.',videosEmpty:'Video demos are not available yet.',videoPlay:'Play video',videoPrev:'Previous video',videoNext:'Next video',videoProvenance:'Automated offscreen renders of the actual interface. No audio. <a href="data/photo-credits.html">Photo credits and licences</a>.'});
 const detailItems=[
-[['Formáty a řazení','Formats and sorting'],['JPEG, PNG, WebP, GIF a APNG včetně animací, BMP, TIFF a ICO. Řazení podle názvu, změny, vytvoření, EXIF, velikosti, náhodně nebo podle oblíbených.','JPEG, PNG, WebP, GIF and APNG including animations, BMP, TIFF and ICO. Sort by name, modification, creation, EXIF, size, random order or favourites.']],
-[['Zobrazení a výkon','Viewing and performance'],['Přizpůsobení oknu, 1:1, celá obrazovka, přiblížení a posun; zapamatování zobrazení. Náhledy velkých JPEG, přednačítání sousedů a adaptivní cache. Konfigurovatelný renderer OpenGL nebo DX12. Galerie mění počet celých sloupců a drží stejné okraje; filmový pás zvýrazňuje aktivní fotografii září.','Fit to window, 1:1, full screen, zoom and pan, with remembered view. Scaled previews for large JPEGs, neighbour prefetch and adaptive cache. Configurable OpenGL or DX12 renderer. Gallery zoom uses whole columns with equal margins; the filmstrip highlights the current photo with a soft glow.']],
+[['Podporované formáty','Supported formats'],['JPEG, PNG, WebP, BMP, TIFF a ICO. Prohlížeč přehraje také animované GIF a APNG.','JPEG, PNG, WebP, BMP, TIFF and ICO. The viewer also plays animated GIF and APNG.']],
+[['Zobrazení fotografie','Photo display'],['Zobrazení 1:1 nebo přizpůsobení celému plátnu či prostoru mezi panely. Celá obrazovka, plynulé přiblížení a posun. Informační panel ukáže vlastnosti souboru a údaje EXIF.','View at 1:1 or fit the full canvas or the space between panels. Full screen, smooth zoom and pan. The info panel shows file properties and EXIF metadata.']],
 [['Prezentace a oblíbené','Slideshows and favourites'],['Vážené složky a priorita oblíbených, ruční či automatický režim, pauza a pokračování s viditelnou odezvou i bez UI. SQLite index uchovává obsah složek a pořadí fotografií. Aplikace si pamatuje pozici v každé složce; pořadí lze znovu zamíchat a vracet se i před začátek aktuální relace.','Weighted folders and favourite priority, manual or automatic mode, pause and resume with visible feedback even while controls are hidden. The SQLite index stores folder contents and photo order. The application remembers the position in each folder; reshuffle explicitly or navigate back before the current session.']],
 [['Ořez a otočení','Crop and rotation'],['Ořez JPEG a PNG se sidecar souborem a resetem, přepsáním originálu po potvrzení nebo exportem kopie. Přichytávání hran, lupa, zámek poměru stran a body ovládané myší i klávesnicí po pixelech. Orientace EXIF a otočení JPEG po 90°.','JPEG and PNG crop with a sidecar and reset, confirmed original overwrite or export to a copy. Edge snapping, magnifier, aspect ratio lock and handles controlled pixel by pixel with the mouse or keyboard. EXIF orientation and 90° JPEG rotation.']],
-[['Správa souborů','File management'],['Přesun s posledními cíli, přejmenování a mazání do koše s okamžitým vrácením (10 s); pro síťové cesty náhradní postup (30 s). Kopírování obrázku do schránky a Otevřít v s doporučenými aplikacemi.','Move with recent destinations, rename and delete to the recycle bin with immediate undo (10 s); network paths use a fallback (30 s). Copy the image to the clipboard and use Open with recommended applications.']],
-[['Ovládání, vzhled a soukromí','Controls, appearance and privacy'],['Více zkratek pro akci, multimediální klávesy, vodorovné kolečko a gesta. F4 otevře strom složek, Tab přepíná oblasti a šipky vybírají prvky. Motivy, barva Windows nebo vlastní barva, písmo, měřítko a průhlednost. PIN nebo Windows Hello, je-li dostupné; nejde o šifrování souborů.','Multiple shortcuts per action, media keys, horizontal wheel and gestures. F4 opens the folder tree, Tab moves between regions and arrow keys navigate controls. Themes, Windows accent or custom colour, font, UI scale and transparency. PIN or Windows Hello when available; this does not encrypt files.']]];
+[['Správa souborů','File management'],['Přesun do nedávných i oblíbených složek, přejmenování a mazání do koše s okamžitým vrácením (10 s); pro síťové cesty náhradní postup (30 s). Kopírování obrázku do schránky a Otevřít v s doporučenými aplikacemi.','Move to recent or favourite folders, rename and delete to the recycle bin with immediate undo (10 s); network paths use a fallback (30 s). Copy the image to the clipboard and use Open with recommended applications.']]];
 Object.assign(translations.cs,{explorerLabel:'FUNKCE',explorerTitle:'Prohlédněte si funkce aplikace',explorerHint:'Vyberte položku pro náhled',explorerZoom:'Zvětšit snímek',navFeatures:'Funkce',navGallery:'Ukázky',photosTitle:'Ukázkové fotografie',downloadTitle:'Stáhnout ATomImageViewer',footerText:'ATomSoft · Prohlížeč obrázků pro Windows'});
 Object.assign(translations.en,{explorerLabel:'FEATURES',explorerTitle:'Explore the app’s features',explorerHint:'Select an item to preview',explorerZoom:'Enlarge screenshot',navFeatures:'Features',navGallery:'Screenshots',photosTitle:'Sample photographs',downloadTitle:'Download ATomImageViewer',footerText:'ATomSoft · Image viewer for Windows'});
 // Each leaf retains the detailed feature facts while the overview stays compact.
 const explorerCategories = [
  {title:['Prohlížení','Viewing'], summary:['Fotografie, formáty a ovládání zobrazení','Photos, formats and viewing controls'], preview:['Přibližujte, posouvejte a prohlížejte snímky v okně nebo na celé obrazovce.','Zoom, pan and view images in a window or full screen.'], shot:['fullscreen-landscape','folder-grid'], leaves:[
-  {title:['Formáty a řazení','Formats and sorting'], body:detailItems[0][1], shot:['fullscreen-landscape','folder-grid']},
-  {title:['Zobrazení a výkon','Viewing and performance'], body:detailItems[1][1], shot:['fullscreen-portrait','folder-grid']}]},
- {title:['Galerie a složky','Gallery and folders'], summary:['Mřížka, filmový pás a oblíbené','Grid, filmstrip and favourites'], preview:['Procházejte složky a podsložky a vraťte se k oblíbeným fotografiím.','Browse folders and subfolders and return to your favourite photos.'], shot:['folder-grid'], leaves:[
-  {title:['Složky a oblíbené','Folders and favourites'], body:[features[0][3],features[0][4]], shot:['favorites-grid','folder-grid']}]},
- {title:['Prezentace','Slideshow'], summary:['Více složek, váhy a pokračování','Multiple folders, weights and resume'], preview:['Spusťte ruční nebo automatickou prezentaci a později na ni navažte.','Start a manual or automatic slideshow and resume it later.'], shot:['slideshow-mix'], leaves:[
-  {title:['Prezentace a oblíbené','Slideshows and favourites'], body:detailItems[2][1], shot:['slideshow-mix']}]},
- {title:['Úpravy a třídění','Editing and organising'], summary:['Ořez, otočení a práce se soubory','Crop, rotate and manage files'], preview:['Dolaďte ořez nebo uspořádejte soubory přímo při prohlížení.','Refine a crop or organise files while browsing.'], shot:['crop'], leaves:[
+  {title:['Podporované formáty','Supported formats'], body:detailItems[0][1], shot:['fullscreen-landscape','folder-grid']},
+  {title:['Zobrazení fotografie','Photo display'], body:detailItems[1][1], shot:['fullscreen-portrait','folder-grid']}]},
+ {title:['Galerie a složky','Gallery and folders'], summary:['Mřížka, filmový pás a oblíbené','Grid, filmstrip and favourites'], body:['Přetáhněte fotografii nebo složku do okna. Procházejte strom složek včetně podsložek, hledejte podle názvu a měňte velikost náhledů. Fotografie procházejte v mřížce či na filmovém pásu a označujte je jako oblíbené. Řaďte podle názvu, cesty, data, EXIFu či velikosti, případně náhodně nebo s oblíbenými na začátku. Řazení podle cesty seskupí fotografie podle složek.','Drop a photo or folder onto the window. Browse the folder tree and subfolders, filter by filename and resize thumbnails. Browse in a grid or filmstrip and mark favourites. Sort by name, path, date, EXIF or size, shuffle, or put favourites first. Sorting by path groups photos by folder.'], shot:['folder-grid','favorites-grid']},
+ {title:['Prezentace','Slideshow'], summary:['Více složek, váhy a pokračování','Multiple folders, weights and resume'], body:detailItems[2][1], shot:['slideshow-mix']},
+ {title:['Úpravy a správa souborů','Editing and file management'], summary:['Ořez, otočení a práce se soubory','Crop, rotate and manage files'], preview:['Dolaďte ořez nebo uspořádejte soubory přímo při prohlížení.','Refine a crop or organise files while browsing.'], shot:['crop'], leaves:[
   {title:['Ořez a otočení','Crop and rotation'], body:detailItems[3][1], shot:['crop']},
   {title:['Správa souborů','File management'], body:detailItems[4][1], shot:['moving','move','favorites-grid']},
   {title:['Kolize při přesunu','Move conflicts'], body:['Při kolizi se zobrazí obě fotografie s rozlišením a datem a synchronním přiblížením. Cíl se nepřepíše potichu.','When a move conflicts, compare both photos with dimensions, dates and synchronized zoom. The destination is not silently overwritten.'], shot:['compare','moving','favorites-grid']}]},
- {title:['Soukromí a přizpůsobení','Privacy and customisation'], summary:['Motivy, ovládání a ochrana přístupu','Themes, controls and access protection'], preview:['Přizpůsobte vzhled, zkratky a způsob ovládání svému prostředí.','Adjust appearance, shortcuts and controls to suit your setup.'], shot:['settings-dark'], leaves:[
-  {title:['Ovládání, vzhled a soukromí','Controls, appearance and privacy'], body:detailItems[5][1], shot:['settings-dark']}]},
- {title:['Instalace','Installation'], summary:['Pro uživatele, všechny uživatele nebo přenosně','Current user, all users or portable'], preview:['Zvolte způsob instalace a vytvoření zástupců v nabídce Start nebo na ploše.','Choose an installation mode and shortcuts in the Start menu or on the desktop.'], shot:['installer','install','welcome','about','settings-light'], leaves:[
-  {title:['Možnosti instalace','Installation options'], body:['Instalujte pro aktuálního uživatele, pro všechny uživatele nebo přenosně. Lze vytvořit zástupce v nabídce Start a na ploše; po prvním spuštění lze nastavit přiřazení souborů.','Install for the current user, all users or as a portable application. Create Start menu and desktop shortcuts, then configure file associations after the first launch.'], shot:['installer','install','welcome','about','settings-light']}]}
+ {title:['Výkon','Performance'], summary:['GPU akcelerace, rychlé otevření a přednačítání','GPU acceleration, fast opening and prefetching'], body:['GPU vykresluje fotografie, zoom a přechody přes OpenGL nebo DirectX 12. U velkých JPEG lze nejprve zobrazit menší náhled. Přednačítání sousedních snímků a adaptivní cache náhledů pomáhají při procházení.','The GPU renders photos, zoom and transitions using OpenGL or DirectX 12. Large JPEGs can show a smaller preview first. Neighbour prefetching and an adaptive thumbnail cache help while browsing.'], note:['Měření vývojové sestavy z 11. 11. 2026. Horní odhad mediánu času do rozpoznatelného snímku byl 360 ms pro JPEG a 352 ms pro PNG. Na i9-13900K proběhlo 15 opakovaných startů na formát bez vyprázdnění systémové cache.','Development-build benchmark, 11 November 2026. The upper estimate for the median time to a recognisable photo was 360 ms for JPEG and 352 ms for PNG. The test ran 15 launches per format on an i9-13900K without clearing the system cache.'], shot:['settings-performance','fullscreen-landscape'], link:['#video-launch','Zhlédnout ukázku spuštění ↓','Watch the launch demo ↓']},
+ {title:['Vzhled a přizpůsobení','Appearance and customisation'], summary:['Motivy, barvy, písmo a měřítko','Themes, colours, typography and scaling'], body:['Používejte světlý, tmavý nebo systémový motiv. Vyberte akcent Windows nebo vlastní barvu, změňte velikost písma a měřítko celého rozhraní. Panely mohou být průhledné, zobrazovat se při najetí k okraji nebo zůstat skryté. Animace rozhraní a přechody mezi fotografiemi se nastavují samostatně.','Choose a light, dark or system theme. Pick the Windows accent or a custom colour, adjust font size and scale the entire interface. Panels can be translucent, appear when you move to an edge or stay hidden. Interface animations and photo transitions can be configured separately.'], shot:['settings-light','settings-dark']},
+ {title:['Soukromí','Privacy'], summary:['Chráněné složky a časové odemčení','Protected folders and timed unlock'], body:['Chraňte vybrané složky PINem nebo pomocí Windows Hello. Odemčení lze na 2 minuty až 24 hodin zapamatovat i mezi spuštěními. Ochrana platí uvnitř prohlížeče a fotografie zůstávají ve svých složkách.','Protect selected folders with a PIN or Windows Hello. The app can remember an unlock across launches for 2 minutes to 24 hours. Access protection applies within the viewer, and photographs stay in their original folders.'], shot:['settings-privacy','settings-dark']},
+ {title:['Ovládání klávesnicí','Keyboard controls'], summary:['Navigace bez myši a vlastní zkratky','Mouse-free navigation and custom shortcuts'], body:['F6 a Shift+F6 přepínají oblasti okna, Tab prochází ovladače a šipky vybírají fotografie i položky. F4 otevře strom složek, G galerii a F1 nápovědu. Jedné akci lze přiřadit více zkratek a pro prezentaci použít multimediální klávesy.','F6 and Shift+F6 cycle through window regions, Tab moves between controls, and arrow keys navigate photos and items. F4 opens the folder tree, G opens the gallery and F1 shows help. Assign multiple shortcuts to an action and use media keys for slideshows.'], shot:['settings-shortcuts','settings-dark']},
+ {title:['Instalace','Installation'], summary:['Pro uživatele, všechny uživatele nebo přenosně','Current user, all users or portable'], body:['Instalujte pro aktuálního uživatele, pro všechny uživatele nebo spusťte přenosnou verzi. Průvodce nabídne zástupce v nabídce Start i na ploše. Aplikaci lze ve Windows nastavit jako výchozí prohlížeč obrázků.','Install for the current user or all users, or run the portable version. Setup offers Start menu and desktop shortcuts. In Windows, the app can be set as the default image viewer.'], shot:['installer']}
 ];
 let explorerActive = {category:0, leaf:null}, explorerOpen = null;
 function screenshotUrl(item, thumbnail=false){const path=thumbnail && item.thumbnail ? item.thumbnail : item.src;const hash=thumbnail && item.thumbnail ? item.thumbnailSha256 : item.sha256;return hash ? path+(path.includes('?')?'&':'?')+'v='+encodeURIComponent(hash) : path}
@@ -40,34 +38,82 @@ function renderExplorer(){
  const stage=document.createElement('div'); stage.className='explorer-stage';
  const kicker=document.createElement('span'); kicker.className='explorer-kicker';
  const heading=document.createElement('h3'); const description=document.createElement('p');
+ const note=document.createElement('p'); note.className='explorer-note';
+ const relatedLink=document.createElement('a'); relatedLink.className='explorer-related text-link';
  const imageButton=document.createElement('button'); imageButton.type='button'; imageButton.className='explorer-image';
  const image=document.createElement('img'); imageButton.append(image);
  const hint=document.createElement('span'); hint.className='explorer-image-hint'; hint.textContent=tr('explorerZoom')+' ↗'; imageButton.append(hint);
- stage.append(kicker,heading,description,imageButton);
+ stage.append(kicker,heading,description,imageButton,note,relatedLink);
  const buttons=[]; let activeShot=null;
  const local=pair=>pair[lang==='cs'?0:1];
+ function revealPreview(event){
+  if(event.detail>0 && matchMedia('(max-width:800px)').matches){
+   stage.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+  }
+ }
  function preview(category,leaf=null){
-  explorerActive={category,leaf}; const c=explorerCategories[category], item=leaf===null?c:c.leaves[leaf];
+  explorerActive={category,leaf}; const c=explorerCategories[category], item=c.leaves?.[leaf] ?? c;
   const body=item.body || c.preview || c.summary; heading.textContent=local(item.title); description.textContent=local(body);
   kicker.textContent=String(category+1).padStart(2,'0')+' / '+String(explorerCategories.length).padStart(2,'0')+' · '+local(c.title);
   activeShot=(item.shot||c.shot).map(id=>shots.find(x=>x.id===id)).find(Boolean) || shots.find(x=>x.id==='folder-grid');
   imageButton.hidden=!activeShot;
+  note.hidden=!item.note;
+  note.textContent=item.note ? local(item.note) : '';
+  relatedLink.hidden=!item.link;
+  if(item.link){relatedLink.href=item.link[0]; relatedLink.textContent=item.link[lang==='cs'?1:2];}
   if(activeShot){image.src=screenshotUrl(activeShot); image.alt=localized(activeShot.alt)||localized(activeShot.title); imageButton.setAttribute('aria-label',tr('explorerZoom')+': '+localized(activeShot.title));}
   buttons.forEach(({button,cIndex,lIndex})=>button.classList.toggle('is-preview',cIndex===category && lIndex===leaf));
  }
  explorerCategories.forEach((c,cIndex)=>{
   const group=document.createElement('div'); group.className='explorer-group';
   const button=document.createElement('button'); button.type='button'; button.className='explorer-category';
-  button.setAttribute('aria-expanded',String(explorerOpen===cIndex)); button.setAttribute('aria-controls','explorer-panel-'+cIndex);
   const number=document.createElement('span'); number.className='explorer-number'; number.textContent=String(cIndex+1).padStart(2,'0');
   const copy=document.createElement('span'); copy.className='explorer-category-copy'; const title=document.createElement('strong'); title.textContent=local(c.title); const summary=document.createElement('small'); summary.textContent=local(c.summary); copy.append(title,summary);
-  const icon=document.createElement('span'); icon.className='explorer-toggle'; icon.setAttribute('aria-hidden','true'); icon.textContent=explorerOpen===cIndex?'−':'+';
-  button.append(number,copy,icon); buttons.push({button,cIndex,lIndex:null});
-  button.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse')preview(cIndex)}); button.addEventListener('focus',()=>preview(cIndex));
-  const panel=document.createElement('div'); panel.id='explorer-panel-'+cIndex; panel.className='explorer-leaves'; panel.hidden=explorerOpen!==cIndex;
-  button.addEventListener('click',()=>{const willOpen=panel.hidden; choices.querySelectorAll('.explorer-leaves').forEach(p=>p.hidden=true); choices.querySelectorAll('.explorer-category').forEach(b=>{b.setAttribute('aria-expanded','false');b.querySelector('.explorer-toggle').textContent='+'}); explorerOpen=willOpen?cIndex:null;panel.hidden=!willOpen;button.setAttribute('aria-expanded',String(willOpen));icon.textContent=willOpen?'−':'+';preview(cIndex)});
-  c.leaves.forEach((leaf,lIndex)=>{const child=document.createElement('button');child.type='button';child.className='explorer-leaf';child.textContent=local(leaf.title);buttons.push({button:child,cIndex,lIndex});child.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse')preview(cIndex,lIndex)});child.addEventListener('focus',()=>preview(cIndex,lIndex));child.addEventListener('click',()=>preview(cIndex,lIndex));panel.append(child)});
-  group.append(button,panel);choices.append(group);
+  button.append(number,copy);
+  buttons.push({button,cIndex,lIndex:null});
+  button.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse')preview(cIndex)});
+  button.addEventListener('focus',()=>preview(cIndex));
+  group.append(button);
+  choices.append(group);
+  if (!c.leaves?.length) {
+   button.addEventListener('click',event=>{preview(cIndex);revealPreview(event)});
+   return;
+  }
+
+  const panel=document.createElement('div');
+  panel.id='explorer-panel-'+cIndex;
+  panel.className='explorer-leaves';
+  const icon=document.createElement('span');
+  icon.className='explorer-toggle';
+  icon.setAttribute('aria-hidden','true');
+  button.append(icon);
+  button.setAttribute('aria-controls',panel.id);
+  const setExpanded=(control,open)=>{
+   choices.querySelector('#'+control.getAttribute('aria-controls')).hidden=!open;
+   control.setAttribute('aria-expanded',String(open));
+   control.querySelector('.explorer-toggle').textContent=open?'−':'+';
+  };
+  group.append(panel);
+  setExpanded(button,explorerOpen===cIndex);
+  button.addEventListener('click',()=>{
+   explorerOpen=panel.hidden?cIndex:null;
+   choices.querySelectorAll('[aria-controls]').forEach(other=>{
+    const open=other===button && explorerOpen===cIndex;
+    setExpanded(other,open);
+   });
+   preview(cIndex);
+  });
+  c.leaves.forEach((leaf,lIndex)=>{
+   const child=document.createElement('button');
+   child.type='button';
+   child.className='explorer-leaf';
+   child.textContent=local(leaf.title);
+   buttons.push({button:child,cIndex,lIndex});
+   child.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse')preview(cIndex,lIndex)});
+   child.addEventListener('focus',()=>preview(cIndex,lIndex));
+   child.addEventListener('click',event=>{preview(cIndex,lIndex);revealPreview(event)});
+   panel.append(child);
+  });
  });
  imageButton.addEventListener('click',()=>{if(!activeShot)return;galleryFilter='all';renderGallery();const i=visible.findIndex(x=>x.id===activeShot.id);if(i>=0)openImage(i)});
  root.append(choices,stage); preview(explorerActive.category,explorerActive.leaf);
@@ -93,6 +139,7 @@ function initVideos() {
   videos.forEach((item, index) => {
     const card = document.createElement('article');
     card.className = 'video-card';
+    if (item.id === 'launch') card.id = 'video-launch';
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'video-frame';

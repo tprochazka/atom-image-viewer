@@ -23,6 +23,9 @@ SCENES = {
     'crop': ('edit', 'Ořez fotografie', 'Crop a photo', 'Upravte výřez přímo v prohlížeči.', 'Adjust the crop in the viewer.'),
     'settings-dark': ('customize', 'Tmavý vzhled', 'Dark appearance', 'Přizpůsobte si prostředí prohlížeče.', 'Customize the viewer.'),
     'settings-light': ('customize', 'Světlý vzhled', 'Light appearance', 'Vyberte vzhled podle svých potřeb.', 'Choose the appearance that suits you.'),
+    'settings-privacy': ('privacy', 'Soukromí', 'Privacy', 'Chráněné složky a časové odemčení.', 'Protected folders and timed unlock.'),
+    'settings-performance': ('customize', 'Výkon', 'Performance', 'Nastavení grafického rozhraní a cache.', 'Graphics and cache settings.'),
+    'settings-shortcuts': ('customize', 'Klávesové zkratky', 'Keyboard shortcuts', 'Vyhledejte akci a nastavte si vlastní zkratky.', 'Find an action and assign your own shortcuts.'),
     'fullscreen-landscape': ('browse', 'Fotografie na celé obrazovce', 'Full-screen landscape', 'Prohlížejte fotografii bez rušivých prvků.', 'View a photo without distractions.'),
     'fullscreen-portrait': ('browse', 'Portrét na celé obrazovce', 'Full-screen portrait', 'Prohlížejte snímky na výšku.', 'View portrait photos.'),
     'installer': ('customize', 'Instalace aplikace', 'Install the application', 'Zvolte umístění a nastavení instalace.', 'Choose the installation location and options.'),
@@ -168,11 +171,17 @@ def provenance(raw_manifest):
         result['note'] = 'Source state was identical immediately before and after the capture command.'
     return result
 
+def validate_capture_dimensions(rows):
+    sizes = {(row['width'], row['height']) for row in rows}
+    if len(sizes) != 1:
+        raise ValueError(f'product screenshots must share one window size: {sorted(sizes)}')
+
 def screenshot_data(raw_dir: Path):
     raw_manifest = raw_dir / 'manifest.json'
     rows = read_json(raw_manifest)
     if not isinstance(rows, list) or {r['scene'] for r in rows} != set(SCENES) or len(rows) != len(SCENES):
         raise ValueError('raw manifest must contain each expected scene exactly once')
+    validate_capture_dimensions(rows)
     captures = []
     prov = provenance(raw_manifest)
     if not prov['captureSourceVerified']:
@@ -233,6 +242,7 @@ def verify_data(demo_root: Path):
     rows = read_json(DATA / 'screenshots.json')
     if len(rows) != len(SCENES) or {r['id'] for r in rows} != set(SCENES):
         raise ValueError('screenshot data is incomplete')
+    validate_capture_dimensions(rows)
     expected_identities = photo_identities()
     current_source = source_hash()
     validate_photo_ids(rows)

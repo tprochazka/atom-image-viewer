@@ -45,6 +45,11 @@ class ProductWebTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'each expected scene'):
                 product.screenshot_data(root)
 
+    def test_product_screenshots_reject_mixed_window_sizes(self):
+        rows = [{'width': 1440, 'height': 900}, {'width': 900, 'height': 1000}]
+        with self.assertRaisesRegex(ValueError, 'share one window size'):
+            product.validate_capture_dimensions(rows)
+
     def test_product_screenshots_must_not_reuse_photos(self):
         rows = [
             {'id': 'installer', 'photoIds': []},
@@ -125,7 +130,8 @@ class ProductWebTests(unittest.TestCase):
                 provenance = {'captureSourceVerified': True, 'rustSourceSha256AtCapture': 'source',
                               'photoIdentitiesAtCapture': product.photo_identities()}
                 digest = hashlib.sha256(b'image').hexdigest()
-                rows = [{'id': scene, 'provenance': provenance, 'photoCreditsUrl': 'data/photo-credits.html',
+                rows = [{'id': scene, 'width': 1440, 'height': 900,
+                         'provenance': provenance, 'photoCreditsUrl': 'data/photo-credits.html',
                          'src': 'image.webp', 'thumbnail': 'image.webp', 'photoIds': [], 'sha256': digest,
                          'thumbnailSha256': digest} for scene in product.SCENES]
                 product.emit('demo-photos-flat', curated, 'ATOM_DEMO_PHOTOS')

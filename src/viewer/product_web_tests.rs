@@ -208,6 +208,9 @@ fn render_product_web_screenshots() {
         ("crop", true),
         ("settings-dark", true),
         ("settings-light", false),
+        ("settings-shortcuts", true),
+        ("settings-privacy", true),
+        ("settings-performance", true),
         ("fullscreen-landscape", true),
         ("fullscreen-portrait", true),
         ("installer", true),
@@ -243,6 +246,9 @@ fn render_product_web_screenshots() {
             "crop" => &["vermeer-art-of-painting"],
             "settings-dark" => &["industrial-robot"],
             "settings-light" => &["milky-way-spitzer"],
+            "settings-shortcuts" => &["new-002-peyto-lake-in-winter"],
+            "settings-privacy" => &["new-005-lake-in-dome-creek"],
+            "settings-performance" => &["new-003-nigeen-lake-pano-edited"],
             "fullscreen-landscape" => &["bierstadt-sierra-nevada"],
             "fullscreen-portrait" => &["new-002-2021-urban-summer-fashion-andrea-martinez-portra"],
             "moving" => &["automated-machinery"],
@@ -266,9 +272,6 @@ fn render_product_web_screenshots() {
         let (width, height) = match scene {
             "title-window-small" => (807, 600),
             "title-window-wide" => (1600, 1000),
-            "folder-grid" => (900, 700),
-            "favorites-grid" => (900, 1000),
-            "compare" => (1600, 1000),
             _ => (1440, 900),
         };
         if scene == "installer" {
@@ -468,6 +471,19 @@ fn render_product_web_screenshots() {
         assert_eq!(app.view.as_ref().unwrap().total, scene_paths.len() as u64);
         if scene.starts_with("settings") {
             app.dialog = Dialog::Settings;
+            let category: usize = match scene {
+                "settings-shortcuts" => 4,
+                "settings-privacy" => 3,
+                "settings-performance" => 6,
+                _ => 0,
+            };
+            if scene == "settings-privacy" {
+                app.config.privacy.pin_hash = Some("synthetic-demo-pin-hash".into());
+                app.config.privacy.session_minutes = 10;
+                app.unlocked = true;
+                app.sync_unlocked_privacy_policy();
+            }
+            ctx.data_mut(|data| data.insert_temp(egui::Id::unique("settings-category"), category));
         }
         if scene == "crop" {
             let original = app.photo.as_ref().unwrap().original;
@@ -549,7 +565,7 @@ fn render_product_web_screenshots() {
             None
         };
         let mut frame = eframe::Frame::_new_kittest();
-        let requires_gpu = matches!(scene, "slideshow-mix" | "settings-dark" | "settings-light");
+        let requires_gpu = scene == "slideshow-mix" || scene.starts_with("settings");
         let warm = temp.path().join("warmup.png");
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
