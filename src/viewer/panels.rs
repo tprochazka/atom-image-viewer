@@ -1881,20 +1881,33 @@ impl Viewer {
         if category == 2 {
             Self::settings_card(ui, |ui| {
                 Self::settings_card_heading(ui, "Technická podpora");
-                if settings_checkbox(
+                let enabled_changed = settings_checkbox(
                     ui,
                     &mut self.config.support_logging,
                     "Ukládat diagnostický protokol",
                 )
-                .changed()
-                {
-                    let _ = crate::support_log::configure(self.config.support_logging);
-                    self.save();
-                }
+                .changed();
                 settings_checkbox_description(
                     ui,
                     "Ukládá chyby a časování do denních souborů (UTC). Při aktivním protokolu zůstávají poslední tři dny. Soubory zůstávají v počítači a podpoře je můžete poslat ručně.",
                 );
+                let names_changed = settings_checkbox(
+                    ui,
+                    &mut self.config.support_log_photo_names,
+                    "Přidávat do protokolu názvy fotografií",
+                )
+                .changed();
+                settings_checkbox_description(
+                    ui,
+                    "Při zapnutém protokolu přidá názvy s příponou. Vynechává celé cesty a názvy z chráněných složek.",
+                );
+                if enabled_changed || names_changed {
+                    let _ = crate::support_log::configure(
+                        self.config.support_logging,
+                        self.config.support_log_photo_names,
+                    );
+                    self.save();
+                }
                 if self.config.support_logging && crate::support_log::write_failed() {
                     ui.colored_label(
                         ui.visuals().error_fg_color,

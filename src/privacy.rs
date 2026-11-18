@@ -127,7 +127,14 @@ impl PrivacySnapshot {
     }
 
     pub(crate) fn check(&self, path: &Path) -> io::Result<bool> {
-        if self.unlocked || self.folders.is_empty() {
+        if self.unlocked {
+            return Ok(true);
+        }
+        self.check_public(path)
+    }
+
+    pub(crate) fn check_public(&self, path: &Path) -> io::Result<bool> {
+        if self.folders.is_empty() {
             return Ok(true);
         }
         let path = resolve(path)?;

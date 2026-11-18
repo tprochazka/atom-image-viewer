@@ -634,6 +634,8 @@ impl Worker {
                             "photo_ready_channel_send",
                             request.id,
                         );
+                        let diagnostic_name_path =
+                            crate::support_log::photo_names_enabled().then(|| request.path.clone());
                         if results
                             .send(Ready {
                                 authorization,
@@ -649,6 +651,9 @@ impl Worker {
                             && let Some(ctx) = context.as_ref()
                         {
                             ctx.request_repaint();
+                        }
+                        if let Some(path) = diagnostic_name_path {
+                            crate::support_log::record_photo_name(&policy, &path, request.id);
                         }
                         schedule_prefetch(
                             &mut prefetch_tx,

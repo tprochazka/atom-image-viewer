@@ -544,7 +544,9 @@ pub fn run() -> eframe::Result {
         let _s = crate::startup_profile::span("settings_load");
         Settings::load_with_warning()
     };
-    if let Err(error) = crate::support_log::configure(config.support_logging) {
+    if let Err(error) =
+        crate::support_log::configure(config.support_logging, config.support_log_photo_names)
+    {
         eprintln!("Could not start diagnostic logging: {}", error.kind());
     }
     record(Level::Info, "Startup", || {
@@ -674,7 +676,10 @@ impl eframe::App for SetupApp {
             }
             crate::install_ui::Outcome::Portable => {
                 let (config, warning) = Settings::load_with_warning();
-                if let Err(error) = crate::support_log::configure(config.support_logging) {
+                if let Err(error) = crate::support_log::configure(
+                    config.support_logging,
+                    config.support_log_photo_names,
+                ) {
                     eprintln!("Could not start diagnostic logging: {}", error.kind());
                 }
                 let slide = self.args.first().is_some_and(|s| s == "--slideshow");

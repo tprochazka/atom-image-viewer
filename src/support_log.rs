@@ -13,6 +13,7 @@ use std::{
 };
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
+static PHOTO_NAMES: AtomicBool = AtomicBool::new(false);
 static WRITE_FAILED: AtomicBool = AtomicBool::new(false);
 static WORKER: Mutex<Option<Worker>> = Mutex::new(None);
 static DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
@@ -46,7 +47,12 @@ pub(crate) fn write_failed() -> bool {
     WRITE_FAILED.load(Ordering::Relaxed)
 }
 
-pub(crate) fn configure(enabled: bool) -> io::Result<()> {
+pub(crate) fn photo_names_enabled() -> bool {
+    ENABLED.load(Ordering::Acquire) && PHOTO_NAMES.load(Ordering::Acquire)
+}
+
+pub(crate) fn configure(enabled: bool, photo_names: bool) -> io::Result<()> {
+    PHOTO_NAMES.store(enabled && photo_names, Ordering::Release);
     if !enabled {
         if ENABLED.load(Ordering::Acquire) {
             record(Level::Info, "Support", || {
@@ -112,6 +118,31 @@ pub(crate) fn record(level: Level, area: &'static str, message: impl FnOnce() ->
     }
     if let Some(worker) = WORKER.lock().expect("support log worker").as_ref() {
         let _ = worker.sender.try_send(Record::new(level, area, message()));
+    }
+}
+
+pub(crate) fn record_photo_name(
+    policy: &std::sync::RwLock<crate::privacy::PrivacySnapshot>,
+    path: &Path,
+    request: u64,
+) {
+    if !photo_names_enabled() || path.file_name().is_none() {
+        return;
+    }
+    let Ok(snapshot) = policy.read().map(|current| current.clone()) else {
+        return;
+    };
+    if !snapshot.check_public(path).unwrap_or(false) {
+        return;
+    }
+    if let Ok(current) = policy.read()
+        && crate::privacy::same_policy(&snapshot, &current)
+        && photo_names_enabled()
+        && let Some(name) = path.file_name()
+    {
+        record(Level::Info, "Media", || {
+            format!("Photo {name:?} (request {request})")
+        });
     }
 }
 
@@ -249,8 +280,10 @@ mod tests {
     #[test]
     fn legacy_and_new_settings_leave_logging_off() {
         assert!(!crate::settings::Settings::default().support_logging);
+        assert!(!crate::settings::Settings::default().support_log_photo_names);
         let settings: crate::settings::Settings = serde_json::from_str("{}").unwrap();
         assert!(!settings.support_logging);
+        assert!(!settings.support_log_photo_names);
         let settings: crate::settings::Settings =
             serde_json::from_str(r#"{"support_logging":true}"#).unwrap();
         assert!(settings.support_logging);
@@ -274,7 +307,23 @@ mod tests {
     fn panic_hook_writes_location_without_private_payload() {
         const CHILD: &str = "ATOMIMAGEVIEWER_TEST_SUPPORT_PANIC_CHILD";
         if std::env::var_os(CHILD).is_some() {
-            configure(true).unwrap();
+            let root = directory().parent().unwrap().to_owned();
+            let private = root.join("protected");
+            fs::create_dir(&private).unwrap();
+            let protected = private.join("protected-photo.jpg");
+            let public = root.join("public-photo.jpg");
+            fs::write(&public, []).unwrap();
+            fs::write(&protected, []).unwrap();
+            let config = crate::privacy::PrivacyConfig {
+                protected_folders: vec![private],
+                ..Default::default()
+            };
+            let policy = std::sync::RwLock::new(crate::privacy::snapshot(&config, true));
+            configure(true, false).unwrap();
+            record_photo_name(&policy, &public, 33);
+            configure(true, true).unwrap();
+            record_photo_name(&policy, &public, 34);
+            record_photo_name(&policy, &protected, 35);
             let panic = std::panic::catch_unwind(|| panic!("demo-private-payload"));
             assert!(panic.is_err());
             finish();
@@ -298,6 +347,10 @@ mod tests {
         assert!(logs.contains("ERROR/Crash"));
         assert!(logs.contains("support_log.rs:"));
         assert!(!logs.contains("demo-private-payload"));
+        assert!(logs.contains("Photo \"public-photo.jpg\" (request 34)"));
+        assert!(!logs.contains("request 33"));
+        assert!(!logs.contains("protected-photo.jpg"));
+        assert!(!logs.contains(&temp.path().to_string_lossy().replace('\\', "\\\\")));
     }
 
     #[test]
