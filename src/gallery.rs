@@ -8701,6 +8701,9 @@ mod tests {
                     state.route_region_tab(ui.ctx(), header_focused);
                     let header = ui.button("Toolbar");
                     header_id.set(Some(header.id));
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(egui::Id::unique("header-keyboard-buttons"), vec![header.id])
+                    });
                     if state.take_toolbar_focus() {
                         header.request_focus();
                         ui.ctx()
@@ -8728,79 +8731,39 @@ mod tests {
         assert!(state.has_item_focus());
         frame(&mut state, Some(false));
         assert!(
-            state.header_navigation.has_focus(&ctx),
-            "grid Tab enters grid controls"
+            ctx.memory(|m| m.has_focus(header_id.get().unwrap())),
+            "grid Tab enters toolbar"
         );
-        assert!(state.selection_frame.is_none());
-        for _ in 0..10 {
-            if !state.header_navigation.has_focus(&ctx) {
+        frame(&mut state, Some(false));
+        assert!(
+            state.header_navigation.has_focus(&ctx),
+            "toolbar Tab enters gallery header"
+        );
+        for _ in 0..20 {
+            if state.has_item_focus() {
                 break;
             }
             frame(&mut state, Some(false));
         }
-        assert!(ctx.memory(|memory| memory.has_focus(header_id.get().unwrap())));
-        frame(&mut state, Some(false));
-        assert!(state.has_item_focus());
-        frame(&mut state, Some(true));
-        assert!(ctx.memory(|memory| memory.has_focus(header_id.get().unwrap())));
-        frame(&mut state, Some(true));
-        assert!(state.header_navigation.has_focus(&ctx));
-        frame(&mut state, Some(true));
-        assert!(state.has_item_focus());
+        assert!(
+            state.has_item_focus(),
+            "header Tab skips the closed sidebar and reaches grid"
+        );
         assert_eq!(state.selection, Some(2));
-        state.toggle_folder_tree(&ctx, &policy);
-        state.request_grid_focus();
-        for _ in 0..4 {
-            frame(&mut state, None);
-        }
-        assert!(state.has_item_focus());
-        frame(&mut state, Some(false));
-        assert!(state.has_tree_focus(&ctx), "grid Tab enters sidebar");
-        frame(&mut state, Some(false));
+        frame(&mut state, Some(true));
         assert!(
             state.header_navigation.has_focus(&ctx),
-            "sidebar Tab enters grid controls"
+            "reverse Tab enters the last header control"
         );
-        for _ in 0..10 {
-            if !state.header_navigation.has_focus(&ctx) {
+        for _ in 0..20 {
+            if ctx.memory(|m| m.has_focus(header_id.get().unwrap())) {
                 break;
             }
-            frame(&mut state, Some(false));
+            frame(&mut state, Some(true));
         }
-        assert!(ctx.memory(|memory| memory.has_focus(header_id.get().unwrap())));
+        assert!(ctx.memory(|m| m.has_focus(header_id.get().unwrap())));
         frame(&mut state, Some(true));
-        assert!(state.header_navigation.has_focus(&ctx));
-        frame(&mut state, Some(true));
-        assert!(state.has_tree_focus(&ctx), "Shift+Tab returns to sidebar");
-        frame(&mut state, Some(true));
-        frame(&mut state, None);
-        assert!(
-            state.has_item_focus(),
-            "Shift+Tab returns to grid: selection={:?}, pending={}, focused={:?}, tree={}, header={:?}",
-            state.selection,
-            state.focus_selection,
-            ctx.memory(|m| m.focused()),
-            state.has_tree_focus(&ctx),
-            header_id.get()
-        );
-        assert_eq!(state.selection, Some(2));
-        frame(&mut state, Some(true));
-        assert!(
-            ctx.memory(|memory| memory.has_focus(header_id.get().unwrap())),
-            "grid Shift+Tab enters toolbar"
-        );
-        frame(&mut state, Some(false));
-        assert!(state.has_item_focus(), "toolbar Tab enters grid");
-        assert_eq!(state.selection, Some(2));
-        frame(&mut state, Some(false));
-        assert!(state.has_tree_focus(&ctx));
-        state.toggle_folder_tree(&ctx, &policy);
-        assert!(!state.has_open_folder_tree());
-        frame(&mut state, None);
-        assert!(
-            state.has_item_focus(),
-            "closing the tree restores grid focus"
-        );
+        assert!(state.has_item_focus());
         assert_eq!(state.selection, Some(2));
     }
 

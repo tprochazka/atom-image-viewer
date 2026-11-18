@@ -355,6 +355,55 @@ fn header_is_a_tab_block_and_arrow_navigation_hides_card_focus() {
 }
 
 #[test]
+fn tab_moves_from_search_to_next_header_control_and_back() {
+    let mut harness = PagingHarness::new();
+    for _ in 0..8 {
+        harness.frame(None);
+    }
+    let selection = harness.state.selection;
+    harness.frame(Some(egui::Key::Tab)); // 600 cards form one stop
+    assert!(!harness.state.owns_grid_input(&harness.ctx));
+    harness.frame(Some(egui::Key::Tab));
+    let ids = harness.state.header_navigation.tab_ids(&harness.ctx);
+    assert!(ids.len() >= 2);
+    let search = egui::Id::unique("gallery-filename-query");
+    assert_eq!(ids[0], search);
+    assert_eq!(harness.ctx.memory(|m| m.focused()), Some(search));
+    harness.frame(Some(egui::Key::Tab));
+    assert_eq!(harness.ctx.memory(|m| m.focused()), Some(ids[1]));
+    harness.input(Some(egui::Key::Tab), egui::Modifiers::SHIFT);
+    assert_eq!(harness.ctx.memory(|m| m.focused()), Some(search));
+    assert_eq!(harness.state.selection, selection);
+}
+
+#[test]
+fn f6_skips_closed_sidebar_and_restores_last_header_control() {
+    let mut harness = PagingHarness::new();
+    for _ in 0..8 {
+        harness.frame(None);
+    }
+    let selection = harness.state.selection;
+    assert!(!harness.state.has_open_folder_tree());
+    harness.frame(Some(egui::Key::F6)); // grid -> toolbar
+    assert!(!harness.state.owns_grid_input(&harness.ctx));
+    harness.frame(Some(egui::Key::F6)); // toolbar -> header
+    let ids = harness.state.header_navigation.tab_ids(&harness.ctx);
+    assert!(ids.len() >= 2);
+    harness.frame(Some(egui::Key::Tab));
+    assert_eq!(harness.ctx.memory(|m| m.focused()), Some(ids[1]));
+    harness.frame(Some(egui::Key::F6)); // header -> grid, no sidebar
+    assert!(harness.state.has_item_focus());
+    harness.frame(Some(egui::Key::F6)); // grid -> toolbar
+    harness.frame(Some(egui::Key::F6)); // toolbar -> remembered header item
+    assert_eq!(harness.ctx.memory(|m| m.focused()), Some(ids[1]));
+    harness.input(Some(egui::Key::F6), egui::Modifiers::SHIFT);
+    assert!(!harness.state.has_header_focus(&harness.ctx));
+    harness.input(Some(egui::Key::F6), egui::Modifiers::SHIFT);
+    assert!(harness.state.has_item_focus());
+    assert_eq!(harness.state.selection, selection);
+}
+
+#[test]
 fn delayed_page_cannot_reclaim_focus_after_tab_to_header() {
     let mut harness = PagingHarness::new();
     for _ in 0..8 {
