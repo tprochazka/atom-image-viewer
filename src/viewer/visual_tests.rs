@@ -3604,6 +3604,7 @@ fn render_settings_ux_audit_offscreen() {
                 settings.thumbnail_cache_auto = false;
                 settings.auto_reveal_panels = false;
                 settings.privacy.pin_hash = Some("synthetic-fixture-not-a-real-hash".into());
+                settings.privacy.session_minutes = 10;
             } else if matches!(variant, "privacy-locked" | "complete-privacy-change-error") {
                 settings.privacy.pin_hash = Some("synthetic-fixture-not-a-real-hash".into());
             }

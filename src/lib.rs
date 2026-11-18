@@ -62,6 +62,8 @@ pub mod path_display;
 mod photo_info;
 pub mod privacy;
 #[cfg(feature = "gui")]
+mod privacy_session;
+#[cfg(feature = "gui")]
 mod privacy_ui;
 pub mod settings;
 #[cfg(feature = "gui")]

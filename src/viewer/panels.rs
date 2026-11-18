@@ -909,6 +909,11 @@ impl Viewer {
                 close = crate::widgets::dialog_header(ui, id, title).clicked();
                 ui.add_space(8.0);
                 match self.dialog {
+                    Dialog::Unlock if self.privacy_session.restoring() => {
+                        ui.spinner();
+                        ui.label("Ověřování uloženého odemčení…");
+                        ui.ctx().request_repaint_after(Duration::from_millis(100));
+                    }
                     Dialog::Unlock => {
                         if self.config.privacy.pin_hash.is_none() {
                             ui.label("Soukromý režim ještě není nastavený.");
@@ -931,7 +936,7 @@ impl Viewer {
                                 if ui.add_enabled(!self.busy && Instant::now() >= self.retry_at, egui::Button::new("Odemknout")).clicked() { unlock = true; }
                                 if self.config.privacy.use_windows_hello && ui.add_enabled(!self.busy, egui::Button::new("Windows Hello")).clicked() { hello = true; }
                                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                    ui.add(egui::Label::new(egui::RichText::new("Jen pro tuto relaci.").color(ui.visuals().weak_text_color())).wrap());
+                                    ui.add(egui::Label::new(egui::RichText::new(if self.config.privacy.session_minutes > 0 { "Časově omezené odemčení." } else { "Jen pro tuto relaci." }).color(ui.visuals().weak_text_color())).wrap());
                                 });
                             });
                         }
@@ -1013,6 +1018,9 @@ impl Viewer {
                 self.open(path);
             }
         } else if close {
+            if self.dialog == Dialog::Unlock {
+                self.cancel_unlock();
+            }
             self.dialog = Dialog::None;
             self.browse_clear();
             self.reset_privacy_form();
@@ -1977,6 +1985,58 @@ impl Viewer {
                     ui.label("Soukromý režim je zamčený.");
                 }
                 ui.label("Ochrana platí uvnitř ATomImageViewer. Nešifruje soubory ani nenahrazuje oprávnění Windows.");
+            });
+            Self::settings_card(ui, |ui| {
+                Self::settings_card_heading(ui, "Zapamatování odemčení");
+                ui.add_enabled_ui(
+                    self.unlocked && self.config.privacy.pin_hash.is_some() && cfg!(windows),
+                    |ui| {
+                        let mut remember = self.config.privacy.session_minutes > 0;
+                        if settings_checkbox(ui, &mut remember, "Zůstat odemčený i mezi spuštěními")
+                            .changed()
+                        {
+                            self.config.privacy.session_minutes = if remember { 10 } else { 0 };
+                            self.save();
+                        }
+                        if remember {
+                            ui.add_space(ui.spacing().item_spacing.y);
+                            ui.label("Doba od posledního ověření");
+                            let previous = self.config.privacy.session_minutes;
+                            let selected = crate::privacy_session::DURATIONS
+                                .iter()
+                                .find(|(m, _)| *m == previous)
+                                .map_or("Vyberte dobu", |(_, label)| *label);
+                            let response = crate::menu_navigation::combo(
+                                ui,
+                                "private-session-duration",
+                                egui::ComboBox::from_id_salt("private-session-duration")
+                                    .selected_text(selected)
+                                    .width(150.0),
+                                |ui, menu| {
+                                    for (minutes, label) in crate::privacy_session::DURATIONS {
+                                        menu.item(ui.selectable_value(
+                                            &mut self.config.privacy.session_minutes,
+                                            minutes,
+                                            label,
+                                        ));
+                                    }
+                                },
+                            );
+                            panel_focus_item(ui, &response.response, false);
+                            if previous != self.config.privacy.session_minutes {
+                                self.save();
+                            }
+                        }
+                    },
+                );
+                ui.add_space(ui.spacing().item_spacing.y);
+                ui.label(RichText::new("Čas běží od ověření PINem nebo Windows Hello a neprodlužuje se spuštěním aplikace. Po vypršení se soukromé složky zamknou i v otevřeném okně. Ruční zamčení zneplatní uložené odemčení.").weak());
+                if !self.unlocked {
+                    ui.label(RichText::new("Pro změnu nejprve odemkněte soukromý režim.").weak());
+                }
+                if let Some(error) = self.privacy_session.error() {
+                    ui.colored_label(ui.visuals().error_fg_color, error);
+                }
             });
             Self::settings_card(ui, |ui| {
                 Self::settings_card_heading(ui, "Chráněné složky");

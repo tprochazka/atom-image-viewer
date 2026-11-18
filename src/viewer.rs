@@ -821,9 +821,11 @@ struct Viewer {
     dock_rect: Option<egui::Rect>,
     settings_warning: bool,
     settings_path: PathBuf,
+    privacy_session: crate::privacy_session::Manager,
     settings_writer: crate::settings_writer::Writer,
     renderer_info: String,
     unlocked: bool,
+    pending_private_open: Option<PathBuf>,
     policy: Arc<RwLock<privacy::PrivacySnapshot>>,
     media_authorizations: std::collections::VecDeque<privacy::Authorization>,
     media: media::Worker,
@@ -1071,6 +1073,8 @@ impl Viewer {
             )
         };
         let (send, events) = mpsc::channel();
+        let privacy_session =
+            crate::privacy_session::Manager::new(&settings_path, &config.privacy, &ctx);
         let initial_scale = config.initial_scale_mode();
         let association_prompt_active = !config.association_prompt_seen;
         let mut app = Self {
@@ -1102,9 +1106,11 @@ impl Viewer {
             config,
             theme,
             settings_path,
+            privacy_session,
             settings_writer: crate::settings_writer::Writer::default(),
             renderer_info,
             unlocked: false,
+            pending_private_open: None,
             policy,
             media_authorizations: std::collections::VecDeque::new(),
             media,
@@ -1288,6 +1294,38 @@ impl Viewer {
         }
         app
     }
+    fn tick_private_session(&mut self) {
+        if let Some(restored) = self.privacy_session.poll()
+            && restored
+        {
+            self.unlocked = true;
+            *self.policy.write().unwrap() = privacy::snapshot(&self.config.privacy, true);
+            self.attempts = 0;
+            self.retry_at = Instant::now();
+            self.pin.clear();
+            if self.dialog == Dialog::Unlock {
+                self.dialog = Dialog::None;
+            }
+            if let Some(path) = self.pending_private_open.take() {
+                self.open(path);
+            }
+        }
+        if self.unlocked && self.privacy_session.expired() {
+            let path = self.displayed_path.clone().or_else(|| self.path.clone());
+            self.lock();
+            self.status = "Doba odemčení vypršela".into();
+            if let Some(path) = path {
+                self.open(path);
+            }
+        }
+        if let Some(remaining) = self.privacy_session.remaining() {
+            self.ctx
+                .request_repaint_after(remaining.min(Duration::from_secs(1)));
+        }
+        if let Some(error) = self.privacy_session.error() {
+            self.status = error.to_owned();
+        }
+    }
     pub(super) fn sync_unlocked_privacy_policy(&mut self) {
         let changed = self
             .policy
@@ -1324,6 +1362,8 @@ impl Viewer {
         }
         match privacy::set_pin(&mut self.config.privacy, &self.pin) {
             Ok(()) => {
+                self.privacy_session
+                    .authenticated(&self.config.privacy, &self.ctx);
                 self.unlocked = true;
                 self.pin.clear();
                 self.pin_confirm.clear();
@@ -2645,6 +2685,8 @@ impl Viewer {
         });
     }
     fn save(&mut self) {
+        self.privacy_session
+            .configure(&self.config.privacy, &self.ctx);
         self.favorites_snapshot = None;
         self.settings_writer.queue(
             self.config.clone(),
@@ -2653,6 +2695,22 @@ impl Viewer {
         );
     }
     fn command(&mut self, c: Command) {
+        if let Some(pending) = &self.pending_private_open {
+            let replaces_open = match &c {
+                Command::Open(path, ..) => path != pending,
+                Command::OpenFolder { current, .. } => current.as_ref() != Some(pending),
+                Command::Catalog { .. }
+                | Command::Mix { .. }
+                | Command::GalleryMix { .. }
+                | Command::Favorites(..)
+                | Command::FavoritesAt(..)
+                | Command::Clear => true,
+                _ => false,
+            };
+            if replaces_open {
+                self.clear();
+            }
+        }
         if matches!(
             &c,
             Command::Open(..)
@@ -3434,6 +3492,7 @@ impl Viewer {
     }
 
     fn clear(&mut self) {
+        self.pending_private_open = None;
         self.smooth_zoom = None;
         self.last_counted_photo = None;
         self.scale_animation = None;
@@ -3466,6 +3525,14 @@ impl Viewer {
         self.pan = Vec2::ZERO;
     }
     fn open(&mut self, p: PathBuf) {
+        if self.dialog == Dialog::Unlock && self.pending_private_open.is_some() {
+            self.cancel_unlock();
+            self.dialog = Dialog::None;
+        }
+        self.pending_private_open = (crate::files::is_image(&p)
+            && self.config.privacy.pin_hash.is_some()
+            && !self.unlocked)
+            .then(|| p.clone());
         self.smooth_zoom = None;
         self.content_requested = true;
         self.ui_collection = crate::gallery::Context::Folder;
@@ -4001,6 +4068,8 @@ impl Viewer {
         }
     }
     fn lock(&mut self) {
+        self.privacy_session.revoke();
+        self.pending_private_open = None;
         if let Some(loader) = &mut self.photo_info {
             loader.select(None, &self.ctx);
         }
@@ -4774,13 +4843,18 @@ impl Viewer {
                         self.ctx.data_mut(|data| {
                             data.remove::<String>(egui::Id::unique("unlock-dialog-error"))
                         });
+                        self.privacy_session
+                            .authenticated(&self.config.privacy, &self.ctx);
                         self.unlocked = true;
                         *self.policy.write().unwrap() =
                             privacy::snapshot(&self.config.privacy, true);
                         self.dialog = Dialog::None;
                         self.pin.clear();
                         self.attempts = 0;
-                        self.status = "Soukromé složky odemčeny pro tuto relaci".into();
+                        self.status = "Soukromé složky odemčeny".into();
+                        if let Some(path) = self.pending_private_open.take() {
+                            self.open(path);
+                        }
                     } else {
                         self.attempts += 1;
                         self.retry_at = Instant::now()
@@ -4873,7 +4947,7 @@ impl Viewer {
                         } else {
                             let _ = self.media.tx.send(media::Command::Prefetch(next));
                         }
-                    } else {
+                    } else if self.pending_private_open.is_none() {
                         self.clear();
                         self.status = "Žádné dostupné obrázky".into();
                     }
@@ -4897,10 +4971,12 @@ impl Viewer {
                 .as_ref()
                 .is_some_and(|proof| privacy::accept_authorized(&self.policy, proof, &r.path));
             if !authorized {
+                let pending = self.pending_private_open.take();
                 self.clear();
                 self.busy = false;
                 self.status = "Položka je zamčená nebo nedostupná".into();
                 if self.config.privacy.pin_hash.is_some() && !self.unlocked {
+                    self.pending_private_open = pending;
                     self.dialog = Dialog::Unlock;
                 }
                 continue;
@@ -4911,6 +4987,7 @@ impl Viewer {
                     self.media_authorizations.pop_front();
                 }
             }
+            self.pending_private_open = None;
             self.photo_in_flight = false;
             let quality_upgrade = std::mem::take(&mut self.quality_in_flight);
             let delayed = self
@@ -5899,6 +5976,7 @@ impl Viewer {
                     self.reset_privacy_form();
                 }
                 if self.dialog == Dialog::Unlock {
+                    self.cancel_unlock();
                     self.pin.clear();
                     ctx.data_mut(|data| {
                         data.remove::<String>(egui::Id::unique("unlock-dialog-error"))
@@ -6328,6 +6406,16 @@ impl Viewer {
             let _=std::fs::write(path,serde_json::json!({"frames":self.animation_count,"running":self.animation.is_some()}).to_string());
         }
     }
+    fn cancel_unlock(&mut self) {
+        if !self.unlocked {
+            self.privacy_session.revoke();
+        }
+        if self.pending_private_open.take().is_some() {
+            self.clear();
+        }
+        self.operation_generation = self.operation_generation.wrapping_add(1);
+        self.busy = false;
+    }
     fn unlock(&mut self) {
         if self.busy || Instant::now() < self.retry_at {
             return;
@@ -6361,6 +6449,7 @@ impl eframe::App for Viewer {
         self.ui_frames = self.ui_frames.saturating_add(1);
         let ctx = ui.ctx().clone();
         self.update_cursor_visibility(&ctx);
+        self.tick_private_session();
         self.drain();
         self.tick_rotation();
         if self.gallery_open_pending && self.gallery.expanded && !self.busy && !self.gallery_dirty {
@@ -13385,6 +13474,280 @@ mod tests {
             command => command,
         };
         assert!(matches!(command, Command::Open(requested, _, _) if requested == path));
+    }
+    #[test]
+    fn protected_explicit_open_survives_worker_order_and_cancel() {
+        for library_first in [true, false] {
+            let (temp, mut viewer, media, ready) = quality_fixture();
+            let path = temp.path().join("private.png");
+            viewer.config.privacy.protected_folders = vec![temp.path().to_path_buf()];
+            privacy::set_pin(&mut viewer.config.privacy, "1234").unwrap();
+            *viewer.policy.write().unwrap() = privacy::snapshot(&viewer.config.privacy, false);
+            let (library_tx, _commands) = std::sync::mpsc::channel();
+            viewer.library.tx = library_tx;
+            let (replies_tx, replies) = std::sync::mpsc::channel();
+            viewer.library.rx = replies;
+            viewer.open(path.clone());
+            let id = viewer.photo_request;
+            assert!(matches!(media.recv().unwrap(), media::Command::Load(_)));
+            let empty = crate::library::Reply {
+                id: viewer.generation,
+                result: Ok(crate::library::View {
+                    playback_warning: None,
+                    source_progress: vec![],
+                    path: None,
+                    next: vec![],
+                    total: 0,
+                    collection_total: None,
+                    position: 0,
+                    root: temp.path().to_path_buf(),
+                    catalog: false,
+                    mixed: false,
+                    forward_end: false,
+                    backward_end: false,
+                }),
+            };
+            let denied = media::Ready {
+                id,
+                path: path.clone(),
+                authorization: None,
+                photo: Err("locked".into()),
+            };
+            if library_first {
+                replies_tx.send(empty).unwrap();
+                viewer.drain();
+                ready.send(denied).unwrap();
+                viewer.drain();
+            } else {
+                ready.send(denied).unwrap();
+                viewer.drain();
+                replies_tx.send(empty).unwrap();
+                viewer.drain();
+            }
+            assert!(viewer.dialog == Dialog::Unlock);
+            assert!(viewer.photo.is_none());
+            let token = viewer.operation_generation;
+            viewer.send.send(Event::Unlocked(token, false)).unwrap();
+            viewer.drain();
+            assert_eq!(viewer.pending_private_open.as_ref(), Some(&path));
+            assert!(viewer.photo.is_none());
+            viewer.send.send(Event::Unlocked(token, true)).unwrap();
+            viewer.drain();
+            assert!(viewer.unlocked);
+            assert!(
+                matches!(media.recv().unwrap(), media::Command::Load(request) if request.path == path)
+            );
+            assert!(viewer.pending_private_open.is_none());
+
+            viewer.unlocked = false;
+            viewer.open(path.clone());
+            viewer.dialog = Dialog::Unlock;
+            let stale = viewer.operation_generation;
+            viewer.cancel_unlock();
+            viewer.send.send(Event::Unlocked(stale, true)).unwrap();
+            viewer.drain();
+            assert!(!viewer.unlocked);
+            assert!(viewer.pending_private_open.is_none());
+        }
+    }
+    #[test]
+    fn protected_file_open_retries_real_workers_after_pin() {
+        let temp = tempfile::tempdir().unwrap();
+        let private = temp.path().join("private");
+        std::fs::create_dir(&private).unwrap();
+        let path = private.join("photo.png");
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 0, 0, 255]))
+            .save(&path)
+            .unwrap();
+        let mut settings = Settings::default();
+        settings.privacy.protected_folders = vec![private];
+        privacy::set_pin(&mut settings.privacy, "1234").unwrap();
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
+        let media = media::Worker::start(policy.clone());
+        let mut viewer = Viewer::new_in_context(
+            egui::Context::default(),
+            0,
+            String::new(),
+            Some(path.clone()),
+            false,
+            settings,
+            policy,
+            media,
+            temp.path().join("settings.json"),
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while viewer.dialog != Dialog::Unlock && Instant::now() < deadline {
+            viewer.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(viewer.dialog == Dialog::Unlock);
+        assert!(viewer.photo.is_none());
+        viewer.pin = "1234".into();
+        viewer.unlock();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while (viewer.photo.is_none() || viewer.view.as_ref().is_none_or(|v| v.path.is_none()))
+            && Instant::now() < deadline
+        {
+            viewer.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(viewer.unlocked);
+        assert_eq!(
+            viewer.displayed_path.as_ref(),
+            Some(&path.canonicalize().unwrap())
+        );
+        assert!(viewer.texture.is_some());
+        assert!(viewer.view.as_ref().is_some_and(|v| v.total >= 1));
+    }
+    #[cfg(windows)]
+    fn remembered_fixture() -> (tempfile::TempDir, Settings, PathBuf, PathBuf, PathBuf) {
+        let temp = tempfile::tempdir().unwrap();
+        let private_dir = temp.path().join("private");
+        std::fs::create_dir(&private_dir).unwrap();
+        let private = private_dir.join("private.png");
+        let public = temp.path().join("public.png");
+        for path in [&private, &public] {
+            image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 0, 0, 255]))
+                .save(path)
+                .unwrap();
+        }
+        let mut settings = Settings {
+            association_prompt_seen: true,
+            ..Default::default()
+        };
+        settings.privacy.protected_folders = vec![private_dir];
+        settings.privacy.session_minutes = 2;
+        privacy::set_pin(&mut settings.privacy, "1234").unwrap();
+        let settings_path = temp.path().join("settings.json");
+        (temp, settings, settings_path, private, public)
+    }
+    #[cfg(windows)]
+    fn remembered_viewer(
+        settings: &Settings,
+        settings_path: &Path,
+        path: Option<PathBuf>,
+    ) -> Viewer {
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
+        let media = media::Worker::start(policy.clone());
+        Viewer::new_in_context(
+            egui::Context::default(),
+            0,
+            String::new(),
+            path,
+            false,
+            settings.clone(),
+            policy,
+            media,
+            settings_path.to_path_buf(),
+        )
+    }
+    #[cfg(windows)]
+    fn remembered_pump(viewer: &mut Viewer, done: impl Fn(&Viewer) -> bool) {
+        let ctx = viewer.ctx.clone();
+        let mut frame = eframe::Frame::_new_kittest();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000.0, 700.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| eframe::App::ui(viewer, ui, &mut frame),
+            );
+            out.textures_delta.clear();
+            if done(viewer) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "viewer session did not settle");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    #[cfg(windows)]
+    #[test]
+    fn remembered_session_restores_private_and_missing_or_tampered_requires_pin() {
+        let (temp, settings, settings_path, private, public) = remembered_fixture();
+        {
+            let mut viewer = remembered_viewer(&settings, &settings_path, None);
+            viewer
+                .privacy_session
+                .authenticated(&settings.privacy, &viewer.ctx);
+        }
+        let token = temp.path().join("session");
+        let bytes = std::fs::read(&token).unwrap();
+        {
+            let mut viewer = remembered_viewer(&settings, &settings_path, Some(private.clone()));
+            remembered_pump(&mut viewer, |v| v.photo.is_some() && v.unlocked);
+            assert!(viewer.policy.read().unwrap().unlocked);
+            assert!(viewer.dialog != Dialog::Unlock);
+            assert_eq!(
+                viewer.displayed_path.as_ref(),
+                Some(&private.canonicalize().unwrap())
+            );
+            assert!(viewer.texture.is_some());
+        }
+        for corrupted in [false, true] {
+            if corrupted {
+                let mut altered = bytes.clone();
+                let middle = altered.len() / 2;
+                altered[middle] ^= 0x80;
+                std::fs::write(&token, altered).unwrap();
+            } else {
+                std::fs::remove_file(&token).unwrap();
+            }
+            let mut viewer = remembered_viewer(&settings, &settings_path, Some(private.clone()));
+            remembered_pump(&mut viewer, |v| {
+                v.dialog == Dialog::Unlock && !v.privacy_session.restoring()
+            });
+            assert!(!viewer.unlocked);
+            assert!(!viewer.policy.read().unwrap().unlocked);
+            assert!(
+                viewer.photo.is_none()
+                    && viewer.texture.is_none()
+                    && viewer.displayed_path.is_none()
+            );
+        }
+        let mut viewer = remembered_viewer(&settings, &settings_path, Some(public.clone()));
+        remembered_pump(&mut viewer, |v| {
+            v.photo.is_some() && !v.privacy_session.restoring()
+        });
+        assert!(!viewer.unlocked && viewer.dialog != Dialog::Unlock);
+        assert_eq!(
+            viewer.displayed_path.as_ref(),
+            Some(&public.canonicalize().unwrap())
+        );
+    }
+    #[cfg(windows)]
+    #[test]
+    fn remembered_session_expiry_relocks_loaded_private_photo() {
+        let (_temp, settings, settings_path, private, _) = remembered_fixture();
+        crate::privacy_session::expired_token_for_test(&settings_path, &settings.privacy);
+        {
+            let mut viewer = remembered_viewer(&settings, &settings_path, Some(private.clone()));
+            remembered_pump(&mut viewer, |v| {
+                v.dialog == Dialog::Unlock && !v.privacy_session.restoring()
+            });
+            assert!(!viewer.unlocked);
+            assert!(viewer.photo.is_none() && viewer.texture.is_none());
+        }
+        {
+            let mut viewer = remembered_viewer(&settings, &settings_path, None);
+            viewer
+                .privacy_session
+                .authenticated(&settings.privacy, &viewer.ctx);
+        }
+        let mut viewer = remembered_viewer(&settings, &settings_path, Some(private));
+        remembered_pump(&mut viewer, |v| v.photo.is_some() && v.unlocked);
+        viewer.cancel_unlock();
+        assert!(viewer.privacy_session.remaining().is_some());
+        viewer.privacy_session.expire_for_test();
+        remembered_pump(&mut viewer, |v| v.dialog == Dialog::Unlock && !v.unlocked);
+        assert!(!viewer.policy.read().unwrap().unlocked);
+        assert!(
+            viewer.photo.is_none() && viewer.texture.is_none() && viewer.displayed_path.is_none()
+        );
     }
     #[cfg(windows)]
     #[test]

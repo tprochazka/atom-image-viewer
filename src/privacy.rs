@@ -9,12 +9,14 @@ use argon2::{
 };
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PrivacyConfig {
     pub protected_folders: Vec<PathBuf>,
     pub pin_hash: Option<String>,
     pub use_windows_hello: bool,
+    /// Zero disables remembered unlock. Only the predefined durations are accepted.
+    pub session_minutes: u32,
 }
 
 #[derive(Clone, Debug)]
