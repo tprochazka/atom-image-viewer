@@ -4340,7 +4340,6 @@ impl State {
                                         ui,
                                         dots.center(),
                                         elapsed,
-                                        reduce_motion,
                                         crate::loading_indicator::Style::Wave,
                                     );
                                     ui.label(&message);
@@ -5079,7 +5078,6 @@ impl State {
                                         ui,
                                         image_card.center(),
                                         started.elapsed(),
-                                        reduce_motion,
                                         crate::loading_indicator::Style::Compact,
                                     );
                                 }

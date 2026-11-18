@@ -766,19 +766,19 @@ fn render_loading_wave_offscreen() {
             for (i, time) in [500, 715, 930, 1145].into_iter().enumerate() {
                 let x = 60.0 + i as f32 * 120.0;
                 let elapsed = Duration::from_millis(time);
-                paint(ui, egui::pos2(x, 45.0), elapsed, false, Style::Wave);
+                paint(ui, egui::pos2(x, 45.0), elapsed, Style::Wave);
                 ui.painter().rect_filled(
                     egui::Rect::from_center_size(egui::pos2(x, 110.0), egui::vec2(86.0, 44.0)),
                     6,
                     egui::Color32::from_gray(30),
                 );
-                paint(ui, egui::pos2(x, 110.0), elapsed, false, Style::Compact);
+                paint(ui, egui::pos2(x, 110.0), elapsed, Style::Compact);
                 ui.painter().rect_filled(
                     egui::Rect::from_center_size(egui::pos2(x, 175.0), egui::vec2(86.0, 44.0)),
                     6,
                     egui::Color32::from_gray(232),
                 );
-                paint(ui, egui::pos2(x, 175.0), elapsed, true, Style::Wave);
+                paint(ui, egui::pos2(x, 175.0), elapsed, Style::Wave);
             }
         },
     );

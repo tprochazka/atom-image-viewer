@@ -6988,7 +6988,6 @@ impl eframe::App for Viewer {
                 ui,
                 photo_viewport.center(),
                 started.elapsed(),
-                self.config.reduce_motion,
                 crate::loading_indicator::Style::Wave,
             );
         } else if !self.gallery.expanded
@@ -7067,7 +7066,6 @@ impl eframe::App for Viewer {
                 ui,
                 center,
                 started.elapsed(),
-                self.config.reduce_motion,
                 crate::loading_indicator::Style::Wave,
             );
         }
