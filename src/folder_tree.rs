@@ -830,6 +830,23 @@ impl FolderTree {
                     .memory(|m| m.focused())
                     .is_some_and(|id| self.navigation_controls.iter().any(|c| c.response.id == id))
     }
+    // The first two controls are the two sides of one tab strip.
+    pub(crate) fn tab_ids(&self, ctx: &egui::Context) -> Vec<egui::Id> {
+        let focused = ctx.memory(|m| m.focused());
+        let mut ids = Vec::new();
+        for (index, control) in self.navigation_controls.iter().enumerate() {
+            if index == 1 {
+                if focused == Some(control.response.id) && !ids.is_empty() {
+                    ids[0] = control.response.id;
+                }
+                continue;
+            }
+            ids.push(control.response.id);
+        }
+        ids.push(Self::keyboard_id());
+        ids
+    }
+
     fn navigation_control(
         controls: &mut Vec<NavigationControl>,
         response: egui::Response,

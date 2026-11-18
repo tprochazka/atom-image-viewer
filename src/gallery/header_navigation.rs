@@ -84,6 +84,16 @@ impl HeaderNavigation {
         true
     }
 
+    pub(super) fn tab_ids(&self, ctx: &Context) -> Vec<Id> {
+        let mut responses = self.responses(ctx);
+        responses.sort_by(|(a, _), (b, _)| a.rect.center().x.total_cmp(&b.rect.center().x));
+        responses
+            .into_iter()
+            .map(|(response, _)| response.id)
+            .collect()
+    }
+
+    #[cfg(test)]
     pub(super) fn focus_tab_neighbor(&self, ctx: &Context, backwards: bool) -> bool {
         let mut responses = self.responses(ctx);
         responses.sort_by(|(a, _), (b, _)| a.rect.center().x.total_cmp(&b.rect.center().x));

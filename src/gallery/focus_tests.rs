@@ -139,7 +139,8 @@ impl PagingHarness {
                         )
                     });
                 }
-                if !(self.state.route_region_tab(ui.ctx(), toolbar.has_focus())
+                if !(self.state.route_region_cycle(ui.ctx(), toolbar.has_focus())
+                    || self.state.route_region_tab(ui.ctx(), toolbar.has_focus())
                     || self.state.route_header_keys(ui.ctx()))
                 {
                     if toolbar.has_focus()
@@ -292,6 +293,7 @@ fn header_is_a_tab_block_and_arrow_navigation_hides_card_focus() {
     let selection = harness.state.selection;
     assert!(harness.state.selection_frame.is_some());
     harness.frame(Some(egui::Key::Tab));
+    harness.frame(Some(egui::Key::Tab));
     assert!(harness.state.header_navigation.has_focus(&harness.ctx));
     assert!(
         harness
@@ -334,6 +336,8 @@ fn header_is_a_tab_block_and_arrow_navigation_hides_card_focus() {
         "moving focus must not activate header controls"
     );
     harness.frame(Some(egui::Key::Tab));
+    harness.frame(Some(egui::Key::Tab));
+    harness.input(Some(egui::Key::Tab), egui::Modifiers::SHIFT);
     harness.input(Some(egui::Key::Tab), egui::Modifiers::SHIFT);
     for _ in 0..20 {
         harness.frame(None);
@@ -359,6 +363,7 @@ fn delayed_page_cannot_reclaim_focus_after_tab_to_header() {
     for _ in 0..8 {
         harness.frame(Some(egui::Key::PageDown));
     }
+    harness.frame(Some(egui::Key::Tab));
     harness.frame(Some(egui::Key::Tab));
     assert!(harness.state.header_navigation.has_focus(&harness.ctx));
     for _ in 0..40 {

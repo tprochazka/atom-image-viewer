@@ -3354,85 +3354,130 @@ impl State {
         self.center = true;
         self.request_grid_focus();
     }
-    pub fn route_region_tab(&mut self, ctx: &egui::Context, toolbar_focused: bool) -> bool {
-        let header_focused = self.has_header_focus(ctx);
-        let tree_focused = self.has_tree_focus(ctx);
-        if !self.expanded
-            || egui::Popup::is_any_open(ctx)
-            || ctx.text_edit_focused() && !header_focused && !tree_focused
-        {
+    fn region_ids(&self, ctx: &egui::Context) -> Vec<Vec<egui::Id>> {
+        let toolbar = ctx
+            .data(|d| d.get_temp::<Vec<egui::Id>>(egui::Id::unique("header-keyboard-buttons")))
+            .unwrap_or_default();
+        let header = self.header_navigation.tab_ids(ctx);
+        let sidebar = self
+            .folder_tree
+            .as_ref()
+            .filter(|_| self.has_open_folder_tree())
+            .map(|tree| tree.tab_ids(ctx))
+            .unwrap_or_default();
+        vec![toolbar, header, sidebar, Vec::new()]
+    }
+
+    fn focused_region(&self, ctx: &egui::Context, toolbar_focused: bool) -> Option<usize> {
+        if self.has_header_focus(ctx) {
+            Some(1)
+        } else if self.has_tree_focus(ctx) {
+            Some(2)
+        } else if self.item_focused || self.focus_selection && self.grid_focus_intent {
+            Some(3)
+        } else if toolbar_focused {
+            Some(0)
+        } else {
+            None
+        }
+    }
+
+    fn region_focus(&mut self, ctx: &egui::Context, region: usize, id: Option<egui::Id>) {
+        if region == 3 {
+            self.request_grid_focus();
+        } else if let Some(id) = id {
+            self.relinquish_grid_focus();
+            ctx.memory_mut(|m| {
+                m.request_focus(id);
+                m.move_focus(egui::FocusDirection::None);
+            });
+        } else if region == 0 {
+            self.relinquish_grid_focus();
+            self.toolbar_focus = true;
+        }
+    }
+
+    fn route_region_key(
+        &mut self,
+        ctx: &egui::Context,
+        toolbar_focused: bool,
+        cycle: bool,
+    ) -> bool {
+        if !self.expanded || egui::Popup::is_any_open(ctx) {
             return false;
         }
-        if !tree_focused
-            && !self.item_focused
-            && !toolbar_focused
-            && !header_focused
-            && !(self.focus_selection && self.grid_focus_intent)
-        {
+        let regions = self.region_ids(ctx);
+        let focused = ctx.memory(|m| m.focused());
+        let Some(current) = self.focused_region(ctx, toolbar_focused) else {
             return false;
-        }
-        let modifiers = ctx.input(|input| input.modifiers);
+        };
+        let modifiers = ctx.input(|i| i.modifiers);
         if modifiers.ctrl || modifiers.alt || modifiers.mac_cmd {
             return false;
         }
-        let key_modifiers = if modifiers.shift {
+        let keys = if modifiers.shift {
             egui::Modifiers::SHIFT
         } else {
             egui::Modifiers::NONE
         };
-        if !ctx.input_mut(|input| input.consume_key(key_modifiers, egui::Key::Tab)) {
+        let key = if cycle { egui::Key::F6 } else { egui::Key::Tab };
+        if !ctx.input_mut(|i| i.consume_key(keys, key)) {
             return false;
         }
-        // Consuming the key is not enough: egui queues focus navigation at
-        // begin_pass, before our region router can inspect the input.
-        ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
-        if header_focused {
-            if self
-                .header_navigation
-                .focus_tab_neighbor(ctx, modifiers.shift)
-            {
-                self.relinquish_grid_focus();
-                return true;
-            }
-            if modifiers.shift {
-                if self.has_open_folder_tree() {
-                    self.request_tree_focus(ctx);
+        if let Some(id) = focused {
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new(("gallery-region-focus", current)), id));
+        }
+        ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+        if !cycle && (current == 1 || current == 2) {
+            let ids = &regions[current];
+            if let Some(index) = ids.iter().position(|id| Some(*id) == focused) {
+                let next = if modifiers.shift {
+                    index.checked_sub(1)
                 } else {
-                    self.request_grid_focus();
+                    index.checked_add(1).filter(|n| *n < ids.len())
+                };
+                if let Some(index) = next {
+                    self.region_focus(ctx, current, Some(ids[index]));
+                    return true;
                 }
+            }
+        }
+        for step in 1..=4 {
+            let next = if modifiers.shift {
+                (current + 4 - step) % 4
             } else {
-                self.relinquish_grid_focus();
-                self.toolbar_focus = true;
+                (current + step) % 4
+            };
+            if next != 3 && regions[next].is_empty() {
+                continue;
             }
-        } else if tree_focused {
-            if modifiers.shift {
-                self.request_grid_focus();
+            if next == 3 && self.page.as_ref().is_none_or(|p| p.total == 0) {
+                continue;
+            }
+            let ids = &regions[next];
+            let remembered =
+                ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new(("gallery-region-focus", next))));
+            let id = if cycle {
+                remembered
+                    .filter(|id| ids.contains(id))
+                    .or_else(|| ids.first().copied())
+            } else if modifiers.shift {
+                ids.last().copied()
             } else {
-                if !self.focus_grid_header_first(ctx) {
-                    self.toolbar_focus = true;
-                }
-            }
-        } else if self.item_focused || self.focus_selection && self.grid_focus_intent {
-            if !modifiers.shift && self.has_open_folder_tree() {
-                self.request_tree_focus(ctx);
-            } else {
-                self.relinquish_grid_focus();
-                if modifiers.shift || !self.focus_grid_header_first(ctx) {
-                    self.toolbar_focus = true;
-                }
-            }
-        } else if modifiers.shift {
-            if !self.focus_grid_header_first(ctx) {
-                if self.has_open_folder_tree() {
-                    self.request_tree_focus(ctx);
-                } else {
-                    self.request_grid_focus();
-                }
-            }
-        } else {
-            self.request_grid_focus();
+                ids.first().copied()
+            };
+            self.region_focus(ctx, next, id);
+            return true;
         }
         true
+    }
+
+    pub fn route_region_cycle(&mut self, ctx: &egui::Context, toolbar_focused: bool) -> bool {
+        self.route_region_key(ctx, toolbar_focused, true)
+    }
+
+    pub fn route_region_tab(&mut self, ctx: &egui::Context, toolbar_focused: bool) -> bool {
+        self.route_region_key(ctx, toolbar_focused, false)
     }
     pub fn key_with_shortcuts(
         &mut self,
