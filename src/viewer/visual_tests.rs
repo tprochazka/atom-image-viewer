@@ -731,6 +731,60 @@ fn render_crop_overwrite_confirmation_offscreen() {
 }
 
 #[test]
+#[ignore = "offscreen GPU visual check of loading indicators"]
+fn render_loading_wave_offscreen() {
+    use crate::loading_indicator::{Style, paint};
+
+    let out = PathBuf::from(".local/loading-wave-visual");
+    std::fs::create_dir_all(&out).unwrap();
+    let mut config = WgpuConfiguration::default();
+    let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup else {
+        unreachable!()
+    };
+    setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    let WgpuSetup::CreateNew(copy) = config.wgpu_setup.clone() else {
+        unreachable!()
+    };
+    let instance = wgpu::Instance::new(copy.instance_descriptor);
+    let renderer = pollster::block_on(RenderState::create(
+        &config,
+        &instance,
+        None,
+        RendererOptions::default(),
+    ))
+    .unwrap();
+    let ctx = egui::Context::default();
+    render_visual_frame(
+        &ctx,
+        &renderer,
+        480,
+        220,
+        &out.join("loading-wave.png"),
+        |ctx, ui| {
+            ui.painter()
+                .rect_filled(ctx.content_rect(), 0, egui::Color32::BLACK);
+            for (i, time) in [500, 715, 930, 1145].into_iter().enumerate() {
+                let x = 60.0 + i as f32 * 120.0;
+                let elapsed = Duration::from_millis(time);
+                paint(ui, egui::pos2(x, 45.0), elapsed, false, Style::Wave);
+                ui.painter().rect_filled(
+                    egui::Rect::from_center_size(egui::pos2(x, 110.0), egui::vec2(86.0, 44.0)),
+                    6,
+                    egui::Color32::from_gray(30),
+                );
+                paint(ui, egui::pos2(x, 110.0), elapsed, false, Style::Compact);
+                ui.painter().rect_filled(
+                    egui::Rect::from_center_size(egui::pos2(x, 175.0), egui::vec2(86.0, 44.0)),
+                    6,
+                    egui::Color32::from_gray(232),
+                );
+                paint(ui, egui::pos2(x, 175.0), elapsed, true, Style::Wave);
+            }
+        },
+    );
+}
+
+#[test]
 #[ignore = "offscreen GPU snapshot of pending shuffle card and unobscured gallery progress"]
 fn render_pending_shuffle_offscreen() {
     let out = PathBuf::from(".local/panel-navigation-shuffle");

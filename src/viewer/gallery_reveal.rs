@@ -181,6 +181,7 @@ impl Viewer {
                 rect.intersect(clip).center(),
                 started.elapsed(),
                 self.config.reduce_motion,
+                crate::loading_indicator::Style::Compact,
             );
         }
         Some(true)

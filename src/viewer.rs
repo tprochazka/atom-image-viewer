@@ -6989,6 +6989,7 @@ impl eframe::App for Viewer {
                 photo_viewport.center(),
                 started.elapsed(),
                 self.config.reduce_motion,
+                crate::loading_indicator::Style::Wave,
             );
         } else if !self.gallery.expanded
             && empty_canvas_state(self.content_requested, self.busy, self.photo_in_flight)
@@ -7067,6 +7068,7 @@ impl eframe::App for Viewer {
                 center,
                 started.elapsed(),
                 self.config.reduce_motion,
+                crate::loading_indicator::Style::Wave,
             );
         }
         if !self.busy && !self.photo_in_flight {

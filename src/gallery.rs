@@ -4325,7 +4325,12 @@ impl State {
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     let (dots, _) = ui.allocate_exact_size(
-                                        egui::vec2(28.0, ui.spacing().interact_size.y),
+                                        egui::vec2(
+                                            crate::loading_indicator::WAVE_SIZE.x,
+                                            crate::loading_indicator::WAVE_SIZE
+                                                .y
+                                                .max(ui.spacing().interact_size.y),
+                                        ),
                                         egui::Sense::hover(),
                                     );
                                     let elapsed = self
@@ -4336,6 +4341,7 @@ impl State {
                                         dots.center(),
                                         elapsed,
                                         reduce_motion,
+                                        crate::loading_indicator::Style::Wave,
                                     );
                                     ui.label(&message);
                                 });
@@ -5074,6 +5080,7 @@ impl State {
                                         image_card.center(),
                                         started.elapsed(),
                                         reduce_motion,
+                                        crate::loading_indicator::Style::Compact,
                                     );
                                 }
                                 if name_height > 0.0 {
