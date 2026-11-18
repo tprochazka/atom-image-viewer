@@ -61,7 +61,7 @@ try {
         button.focus();
         await image.decode();
         const box=image.getBoundingClientRect();
-        data.push({ title:stage.querySelector('h3').textContent, src:image.src,
+        data.push({ title:stage.querySelector('.explorer-copy-stack > :not([inert]) h3').textContent, src:image.src,
           ratio:image.naturalWidth/image.naturalHeight,
           boxRatio:box.width/box.height, width:box.width, focus:document.activeElement===button,
           children:button.hasAttribute('aria-expanded') });
@@ -85,7 +85,7 @@ try {
     scrollTo({top:0,behavior:'instant'});
     button.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1}));
     await new Promise(r=>setTimeout(r,800));
-    return {top:stage.getBoundingClientRect().top,title:stage.querySelector('h3').textContent};
+    return {top:stage.getBoundingClientRect().top,title:stage.querySelector('.explorer-copy-stack > :not([inert]) h3').textContent};
   })()`);
   check('Mobile activation reveals its preview',Math.abs(touch.top)<=30,touch);
   await viewport(1440, 900);
@@ -94,7 +94,7 @@ try {
     item.focus(); 
     const stage=document.querySelector('.explorer-stage');
     const img=stage.querySelector('img'); await img.decode();
-    const copy=stage.querySelector('p').textContent;
+    const copy=stage.querySelector('.explorer-copy-stack > :not([inert]) p').textContent;
     stage.querySelector('.explorer-image').click();
     const zoom=document.querySelector('#lightboxImage').src;
     document.querySelector('#closeLightbox').click();
@@ -107,9 +107,46 @@ try {
     if(document.documentElement.lang!=='en') document.querySelector('#language').click();
     document.querySelectorAll('.explorer-category')[7].focus();
     const stage=document.querySelector('.explorer-stage');
-    return {title:stage.querySelector('h3').textContent,copy:stage.querySelector('p').textContent};
+    return {title:stage.querySelector('.explorer-copy-stack > :not([inert]) h3').textContent,copy:stage.querySelector('.explorer-copy-stack > :not([inert]) p').textContent};
   })()`);
   check('English keyboard feature',english.title==='Keyboard controls' && english.copy.includes('F6'),english);
+  for (const language of ['en', 'cs']) {
+    await evaluate(`if (document.documentElement.lang !== '${language}') document.querySelector('#language').click()`);
+    for (const width of [1440, 820, 390, 320]) {
+      await viewport(width, 900);
+      const positions = await evaluate(`(async()=>{
+        const buttons=[...document.querySelectorAll('.explorer-category')];
+        const stage=document.querySelector('.explorer-stage');
+        const image=stage.querySelector('img');
+        const gallery=document.querySelector('#gallery');
+        const samples=[];
+        const record=()=>samples.push({
+          nextSection:gallery.getBoundingClientRect().top+scrollY,
+          image:image.getBoundingClientRect().top+scrollY,
+          activeBlocks:stage.querySelectorAll('.explorer-copy-stack > :not([inert])').length
+        });
+        for(const button of buttons) {
+          button.focus();
+          record();
+          if(button.hasAttribute('aria-expanded')) {
+            if(button.getAttribute('aria-expanded')==='false') button.click();
+            record();
+            for(const leaf of document.getElementById(button.getAttribute('aria-controls')).querySelectorAll('button')) {
+              leaf.focus();
+              record();
+            }
+            button.click();
+            record();
+          }
+        }
+        const span=key=>Math.max(...samples.map(sample=>sample[key]))-Math.min(...samples.map(sample=>sample[key]));
+        return {count:samples.length,nextSectionSpan:span('nextSection'),imageSpan:span('image'),
+          copiesVisible:samples.every(sample=>sample.activeBlocks===2)};
+      })()`);
+      check(`Preview and following section stay still at ${width}px (${language})`,
+        positions.count >= 18 && positions.nextSectionSpan < 1 && positions.imageSpan < 1 && positions.copiesVisible,positions);
+    }
+  }
 } catch(e) { check('Browser run',false,String(e)); }
 finally {
   await fs.writeFile(path.join(output,'results.json'),JSON.stringify(results,null,2));

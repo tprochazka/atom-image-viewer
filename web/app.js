@@ -31,21 +31,49 @@ const explorerCategories = [
  {title:['Instalace','Installation'], summary:['Pro uživatele, všechny uživatele nebo přenosně','Current user, all users or portable'], body:['Instalujte pro aktuálního uživatele, pro všechny uživatele nebo spusťte přenosnou verzi. Průvodce nabídne zástupce v nabídce Start i na ploše. Aplikaci lze ve Windows nastavit jako výchozí prohlížeč obrázků.','Install for the current user or all users, or run the portable version. Setup offers Start menu and desktop shortcuts. In Windows, the app can be set as the default image viewer.'], shot:['installer']}
 ];
 let explorerActive = {category:0, leaf:null}, explorerOpen = null;
+let explorerMenuObserver;
 function screenshotUrl(item, thumbnail=false){const path=thumbnail && item.thumbnail ? item.thumbnail : item.src;const hash=thumbnail && item.thumbnail ? item.thumbnailSha256 : item.sha256;return hash ? path+(path.includes('?')?'&':'?')+'v='+encodeURIComponent(hash) : path}
 function renderExplorer(){
+ explorerMenuObserver?.disconnect();
  const root=$('#featureExplorer'); root.replaceChildren();
  const choices=document.createElement('div'); choices.className='explorer-choices';
  const stage=document.createElement('div'); stage.className='explorer-stage';
- const kicker=document.createElement('span'); kicker.className='explorer-kicker';
- const heading=document.createElement('h3'); const description=document.createElement('p');
- const note=document.createElement('p'); note.className='explorer-note';
- const relatedLink=document.createElement('a'); relatedLink.className='explorer-related text-link';
+ const intro=document.createElement('div'); intro.className='explorer-copy-stack';
+ const footer=document.createElement('div'); footer.className='explorer-copy-stack';
  const imageButton=document.createElement('button'); imageButton.type='button'; imageButton.className='explorer-image';
  const image=document.createElement('img'); imageButton.append(image);
  const hint=document.createElement('span'); hint.className='explorer-image-hint'; hint.textContent=tr('explorerZoom')+' ↗'; imageButton.append(hint);
- stage.append(kicker,heading,description,imageButton,note,relatedLink);
+ stage.append(intro,imageButton,footer);
  const buttons=[]; let activeShot=null;
  const local=pair=>pair[lang==='cs'?0:1];
+ const previews=explorerCategories.map((category,index)=>[category,...(category.leaves||[])].map(item=>{
+  const copy=document.createElement('div');
+  const kicker=document.createElement('span'); kicker.className='explorer-kicker';
+  kicker.textContent=String(index+1).padStart(2,'0')+' / '+String(explorerCategories.length).padStart(2,'0')+' · '+local(category.title);
+  const heading=document.createElement('h3'); heading.textContent=local(item.title);
+  const description=document.createElement('p'); description.textContent=local(item.body||category.preview||category.summary);
+  copy.append(kicker,heading,description);
+  intro.append(copy);
+  const details=document.createElement('div');
+  if(item.note){
+   const note=document.createElement('p'); note.className='explorer-note'; note.textContent=local(item.note);
+   details.append(note);
+  }
+  if(item.link){
+   const link=document.createElement('a'); link.className='explorer-related text-link';
+   link.href=item.link[0]; link.textContent=local(item.link.slice(1));
+   details.append(link);
+  }
+  footer.append(details);
+  return [copy,details];
+ }));
+ let visibleCopy;
+ function reserveMenuSpace(){
+  const panels=[...choices.querySelectorAll('.explorer-leaves')];
+  const heights=panels.map(panel=>panel.getBoundingClientRect().height);
+  const openHeight=heights[panels.findIndex(panel=>!panel.hidden)]||0;
+  choices.style.setProperty('--explorer-menu-space',Math.max(0,...heights)-openHeight+'px');
+ }
  function revealPreview(event){
   if(event.detail>0 && matchMedia('(max-width:800px)').matches){
    stage.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
@@ -53,14 +81,11 @@ function renderExplorer(){
  }
  function preview(category,leaf=null){
   explorerActive={category,leaf}; const c=explorerCategories[category], item=c.leaves?.[leaf] ?? c;
-  const body=item.body || c.preview || c.summary; heading.textContent=local(item.title); description.textContent=local(body);
-  kicker.textContent=String(category+1).padStart(2,'0')+' / '+String(explorerCategories.length).padStart(2,'0')+' · '+local(c.title);
+  visibleCopy?.forEach(node=>node.inert=true);
+  visibleCopy=previews[category][leaf===null?0:leaf+1];
+  visibleCopy.forEach(node=>node.inert=false);
   activeShot=(item.shot||c.shot).map(id=>shots.find(x=>x.id===id)).find(Boolean) || shots.find(x=>x.id==='folder-grid');
   imageButton.hidden=!activeShot;
-  note.hidden=!item.note;
-  note.textContent=item.note ? local(item.note) : '';
-  relatedLink.hidden=!item.link;
-  if(item.link){relatedLink.href=item.link[0]; relatedLink.textContent=item.link[lang==='cs'?1:2];}
   if(activeShot){image.src=screenshotUrl(activeShot); image.alt=localized(activeShot.alt)||localized(activeShot.title); imageButton.setAttribute('aria-label',tr('explorerZoom')+': '+localized(activeShot.title));}
   buttons.forEach(({button,cIndex,lIndex})=>button.classList.toggle('is-preview',cIndex===category && lIndex===leaf));
  }
@@ -101,6 +126,7 @@ function renderExplorer(){
     const open=other===button && explorerOpen===cIndex;
     setExpanded(other,open);
    });
+   reserveMenuSpace();
    preview(cIndex);
   });
   c.leaves.forEach((leaf,lIndex)=>{
@@ -116,7 +142,12 @@ function renderExplorer(){
   });
  });
  imageButton.addEventListener('click',()=>{if(!activeShot)return;galleryFilter='all';renderGallery();const i=visible.findIndex(x=>x.id===activeShot.id);if(i>=0)openImage(i)});
- root.append(choices,stage); preview(explorerActive.category,explorerActive.leaf);
+ previews.flat(2).forEach(node=>node.inert=true);
+ root.append(choices,stage);
+ reserveMenuSpace();
+ explorerMenuObserver=new ResizeObserver(reserveMenuSpace);
+ choices.querySelectorAll('.explorer-leaves').forEach(panel=>explorerMenuObserver.observe(panel));
+ preview(explorerActive.category,explorerActive.leaf);
  $('#heroPhoto').setAttribute('aria-label',tr('zoomHero'));
  document.title=lang==='cs'?'ATomImageViewer — prohlížeč fotografií pro Windows':'ATomImageViewer — photo viewer for Windows';
  document.querySelector('meta[name="description"]').content=lang==='cs'?'Prohlížeč fotografií pro Windows: složky, prezentace a ořez.':'A Windows photo viewer with folder browsing, slideshows and cropping.';
