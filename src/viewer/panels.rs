@@ -1916,6 +1916,9 @@ impl Viewer {
                 }
                 #[cfg(windows)]
                 {
+                    ui.add_space(
+                        (crate::ui_design::group_gap(ui) - ui.spacing().item_spacing.y).max(0.0),
+                    );
                     let open = ui.button("Otevřít složku protokolů");
                     panel_focus_item(ui, &open, false);
                     if open.clicked() {
