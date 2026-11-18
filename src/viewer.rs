@@ -55,6 +55,9 @@ fn photo_click_direction(response: &egui::Response) -> Option<i64> {
         None
     }
 }
+fn folder_is_filesystem_root(path: &Path) -> bool {
+    path.has_root() && path.parent().is_none()
+}
 fn photo_drag_delta(response: &egui::Response) -> Vec2 {
     if response.dragged_by(egui::PointerButton::Primary)
         || response.dragged_by(egui::PointerButton::Middle)
@@ -873,6 +876,7 @@ struct Viewer {
     gallery_open_queued: Option<crate::gallery::Item>,
     photo_info: Option<crate::photo_info::Loader>,
     gallery_current: Option<PathBuf>,
+    active_folder_recursive: Option<bool>,
     gallery_dirty: bool,
     playback_request: Option<(u64, PathBuf, PathBuf, u64, usize)>,
     playback_request_id: u64,
@@ -1157,6 +1161,7 @@ impl Viewer {
             gallery_open_queued: None,
             photo_info: None,
             gallery_current: None,
+            active_folder_recursive: None,
             gallery_dirty: false,
             playback_request: None,
             playback_request_id: 0,
@@ -3438,7 +3443,14 @@ impl Viewer {
         self.texture = None;
         self.pan = Vec2::ZERO;
     }
+    fn effective_folder_recursive(&self) -> bool {
+        self.active_folder_recursive
+            .unwrap_or(self.config.folder_recursive)
+    }
     fn open(&mut self, p: PathBuf) {
+        self.open_with_root_detection(p, folder_is_filesystem_root);
+    }
+    fn open_with_root_detection(&mut self, p: PathBuf, is_root: impl FnOnce(&Path) -> bool) {
         self.smooth_zoom = None;
         self.content_requested = true;
         self.ui_collection = crate::gallery::Context::Folder;
@@ -3454,13 +3466,19 @@ impl Viewer {
         self.playing = false;
         self.view = None;
         let image_path = crate::files::is_image(&p);
+        self.active_folder_recursive = if image_path && p.parent().is_some_and(is_root) {
+            Some(false)
+        } else {
+            None
+        };
+        let recursive = self.effective_folder_recursive();
         self.gallery.set_folder_options(
             if image_path {
                 p.parent().map(PathBuf::from)
             } else {
                 Some(p.clone())
             },
-            self.config.folder_recursive,
+            recursive,
         );
         if image_path {
             self.request(p.clone(), vec![]);
@@ -3470,7 +3488,7 @@ impl Viewer {
             }
             return;
         }
-        if self.config.folder_recursive && image_path {
+        if self.effective_folder_recursive() && image_path {
             if let Some(root) = p.parent().map(PathBuf::from) {
                 self.open_active_folder(root, Some(p));
             }
@@ -3486,20 +3504,22 @@ impl Viewer {
         self.collection_active = false;
         self.playing = false;
         self.gallery.context = crate::gallery::Context::Folder;
+        let recursive = self.effective_folder_recursive();
         self.gallery
-            .set_folder_options(Some(root.clone()), self.config.folder_recursive);
+            .set_folder_options(Some(root.clone()), recursive);
         self.gallery_current = None;
         self.grid_seed = None;
         self.playback_request = None;
         self.command(Command::OpenFolder {
             root,
             current,
-            recursive: self.config.folder_recursive,
+            recursive,
             sort: self.sort,
             descending: self.descending,
         });
     }
     fn open_folder_from_tree(&mut self, folder: PathBuf) {
+        self.active_folder_recursive = None;
         self.ui_collection = crate::gallery::Context::Folder;
         self.open_active_folder(folder, None);
         self.gallery.request_first_grid_item();
@@ -4825,8 +4845,9 @@ impl Viewer {
                         && !v.mixed
                         && !v.root.as_os_str().is_empty()
                     {
+                        let recursive = self.effective_folder_recursive();
                         self.gallery
-                            .set_folder_options(Some(v.root.clone()), self.config.folder_recursive);
+                            .set_folder_options(Some(v.root.clone()), recursive);
                     }
                     self.view = Some(v);
                     if self.gallery_dirty {
@@ -13113,6 +13134,121 @@ mod tests {
         assert_eq!(viewer.config.favorites, vec![new]);
         assert!(viewer.path.is_none() && viewer.photo.is_none());
     }
+    #[cfg(windows)]
+    #[test]
+    fn filesystem_roots_include_drive_unc_and_verbatim_roots_only() {
+        for root in [
+            r"C:\",
+            r"D:\",
+            r"\\server\share\",
+            r"\\?\C:\",
+            r"\\?\UNC\server\share\",
+        ] {
+            assert!(folder_is_filesystem_root(Path::new(root)), "{root:?}");
+        }
+        for folder in [
+            r"C:\Photos",
+            r"\\server\share\Photos",
+            r"C:relative",
+            r"relative",
+        ] {
+            assert!(!folder_is_filesystem_root(Path::new(folder)), "{folder:?}");
+        }
+    }
+
+    #[test]
+    fn externally_opened_root_photo_uses_session_override_without_changing_preference() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        let root = temp.path().to_path_buf();
+        let photo = root.join("photo.png");
+        std::fs::write(&photo, b"synthetic").unwrap();
+        viewer.config.folder_recursive = true;
+        let (send, commands) = std::sync::mpsc::channel();
+        viewer.library.tx = send;
+        viewer.open_with_root_detection(photo.clone(), |_| true);
+        assert_eq!(viewer.active_folder_recursive, Some(false));
+        assert!(!viewer.effective_folder_recursive());
+        assert!(viewer.config.folder_recursive);
+        let (_, command) = commands.try_recv().unwrap();
+        let command = match command {
+            Command::GalleryGuarded(inner, _) => *inner,
+            other => other,
+        };
+        assert!(matches!(command, Command::Open(path, _, _) if path == photo));
+        viewer.active_folder_recursive = Some(true);
+        viewer.open_active_folder(root.clone(), Some(photo.clone()));
+        let (_, command) = commands.try_recv().unwrap();
+        let command = match command {
+            Command::GalleryGuarded(inner, _) => *inner,
+            other => other,
+        };
+        assert!(matches!(
+            command,
+            Command::OpenFolder {
+                recursive: true,
+                ..
+            }
+        ));
+        assert!(viewer.config.folder_recursive);
+        viewer.open_with_root_detection(photo.clone(), |_| false);
+        assert_eq!(viewer.active_folder_recursive, None);
+        assert!(viewer.effective_folder_recursive());
+        let (_, command) = commands.try_recv().unwrap();
+        let command = match command {
+            Command::GalleryGuarded(inner, _) => *inner,
+            other => other,
+        };
+        assert!(matches!(
+            command,
+            Command::OpenFolder {
+                recursive: true,
+                ..
+            }
+        ));
+        viewer.active_folder_recursive = Some(false);
+        viewer.open_folder_from_tree(root);
+        assert_eq!(viewer.active_folder_recursive, None);
+        assert!(viewer.effective_folder_recursive());
+    }
+
+    #[test]
+    fn simulated_root_open_scans_only_root_and_gallery_can_open() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        let root = temp.path().join("root");
+        let nested = root.join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        let photo = root.join("photo.png");
+        image::RgbImage::from_pixel(2, 2, image::Rgb([10, 20, 30]))
+            .save(&photo)
+            .unwrap();
+        image::RgbImage::from_pixel(2, 2, image::Rgb([20, 30, 40]))
+            .save(nested.join("nested.png"))
+            .unwrap();
+        viewer.config.folder_recursive = true;
+        viewer.open_with_root_detection(photo.clone(), |_| true);
+        set_fixture_photo(&mut viewer, photo.clone());
+        viewer.photo_in_flight = false;
+        viewer.gallery_expand();
+        assert!(viewer.gallery_open_pending);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while (viewer.busy || viewer.gallery_dirty) && Instant::now() < deadline {
+            viewer.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            !viewer.busy && !viewer.gallery_dirty,
+            "root scan did not complete"
+        );
+        assert_eq!(
+            viewer.view.as_ref().unwrap().total,
+            1,
+            "nested file must not be scanned"
+        );
+        assert!(!viewer.effective_folder_recursive() && viewer.config.folder_recursive);
+        viewer.gallery_expand();
+        assert!(viewer.gallery.expanded && !viewer.gallery_open_pending);
+    }
+
     #[test]
     fn opening_unc_file_queues_both_workers_without_foreground_resolution() {
         let (_temp, mut viewer, media, _) = quality_fixture();
