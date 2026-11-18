@@ -108,6 +108,17 @@ fn destination_button(
     let response = ui
         .add_enabled_ui(enabled, |ui| ui.add_sized([width, height], button))
         .inner;
+    crate::keyboard_navigation::register(
+        ui.ctx(),
+        crate::keyboard_navigation::MOVE,
+        match icon {
+            DestinationIcon::Move => 3,
+            DestinationIcon::Numbered(_) => 2,
+            _ => 1,
+        },
+        matches!(icon, DestinationIcon::Numbered(_)),
+        &response,
+    );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     let number_width = if matches!(icon, DestinationIcon::Numbered(_)) {
         24.0
@@ -234,6 +245,13 @@ fn move_tab(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Response {
         button = button.fill(crate::theme::accent(ui.ctx()));
     }
     let response = ui.add(button);
+    crate::keyboard_navigation::register(
+        ui.ctx(),
+        crate::keyboard_navigation::MOVE,
+        2,
+        true,
+        &response,
+    );
     if selected {
         ui.painter().line_segment(
             [response.rect.left_bottom(), response.rect.right_bottom()],
@@ -244,7 +262,15 @@ fn move_tab(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Response {
 }
 
 fn recent_remove(ui: &mut egui::Ui) -> egui::Response {
-    crate::widgets::remove_button(ui, "Odebrat z nedávných")
+    let response = crate::widgets::remove_button(ui, "Odebrat z nedávných");
+    crate::keyboard_navigation::register(
+        ui.ctx(),
+        crate::keyboard_navigation::MOVE,
+        2,
+        true,
+        &response,
+    );
+    response
 }
 
 fn quick_move_index(event: &egui::Event, text_focused: bool) -> Option<usize> {
@@ -851,10 +877,17 @@ impl Viewer {
                     .show(ui, |ui| {
                         if collision.rename {
                             ui.label("Nový název fotografie");
-                            let input = ui.add(
-                                crate::widgets::text_input(egui::TextEdit::singleline(&mut collision.name)
+                            let input = ui.add(crate::widgets::text_input(
+                                egui::TextEdit::singleline(&mut collision.name)
                                     .id(egui::Id::unique("move-collision-name"))
-                                    .desired_width(f32::INFINITY)),
+                                    .desired_width(f32::INFINITY),
+                            ));
+                            crate::keyboard_navigation::register(
+                                ui.ctx(),
+                                crate::keyboard_navigation::MOVE,
+                                1,
+                                false,
+                                &input,
                             );
                             if collision.focus {
                                 input.request_focus();
@@ -1028,11 +1061,26 @@ impl Viewer {
                     ui.ctx().data_mut(|d| {
                         d.insert_temp(egui::Id::unique("test-move-collision-cancel"), cancel.rect)
                     });
+                    crate::keyboard_navigation::register(
+                        ui.ctx(),
+                        crate::keyboard_navigation::MOVE,
+                        3,
+                        false,
+                        &cancel,
+                    );
                     if cancel.clicked() {
                         action = 1;
                     }
                     if collision.rename {
-                        if ui.add(egui::Button::new(label("Přejmenovat"))).clicked() {
+                        let rename = ui.add(egui::Button::new(label("Přejmenovat")));
+                        crate::keyboard_navigation::register(
+                            ui.ctx(),
+                            crate::keyboard_navigation::MOVE,
+                            3,
+                            false,
+                            &rename,
+                        );
+                        if rename.clicked() {
                             action = 3;
                         }
                     } else {
@@ -1044,6 +1092,13 @@ impl Viewer {
                                 rename.rect,
                             )
                         });
+                        crate::keyboard_navigation::register(
+                            ui.ctx(),
+                            crate::keyboard_navigation::MOVE,
+                            3,
+                            false,
+                            &rename,
+                        );
                         if rename.clicked() {
                             action = 2;
                         }
@@ -1055,6 +1110,13 @@ impl Viewer {
                                 overwrite.rect,
                             )
                         });
+                        crate::keyboard_navigation::register(
+                            ui.ctx(),
+                            crate::keyboard_navigation::MOVE,
+                            3,
+                            false,
+                            &overwrite,
+                        );
                         if overwrite.clicked() {
                             action = 4;
                         }
@@ -1187,9 +1249,18 @@ impl Viewer {
                                         .max(1.0);
                                 let response = ui.add_sized(
                                     [text_width, row_height],
-                                    crate::widgets::text_input(egui::TextEdit::singleline(&mut self.move_target)
-                                        .id(egui::Id::unique("move-target-input"))
-                                        .hint_text("Cesta ke složce")),
+                                    crate::widgets::text_input(
+                                        egui::TextEdit::singleline(&mut self.move_target)
+                                            .id(egui::Id::unique("move-target-input"))
+                                            .hint_text("Cesta ke složce"),
+                                    ),
+                                );
+                                crate::keyboard_navigation::register(
+                                    ui.ctx(),
+                                    crate::keyboard_navigation::MOVE,
+                                    1,
+                                    false,
+                                    &response,
                                 );
                                 text_focused = response.has_focus();
                                 let button = folder_picker_button(ui, picker_available);
@@ -1345,7 +1416,15 @@ impl Viewer {
                                 });
                         });
                     crate::widgets::dialog_footer(ui, |ui| {
-                        if ui.button("Zrušit").clicked() {
+                        let cancel = ui.button("Zrušit");
+                        crate::keyboard_navigation::register(
+                            ui.ctx(),
+                            crate::keyboard_navigation::MOVE,
+                            3,
+                            false,
+                            &cancel,
+                        );
+                        if cancel.clicked() {
                             close = true;
                         }
                         ui.add_space(12.0 - ui.spacing().item_spacing.x);

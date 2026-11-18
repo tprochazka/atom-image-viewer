@@ -923,6 +923,8 @@ fn render_settings_and_slideshow_offscreen() {
     let focus = std::env::var("ATOMIMAGEVIEWER_VISUAL_FOCUS").is_ok_and(|v| v == "1");
     let cache_view = std::env::var("ATOMIMAGEVIEWER_VISUAL_CACHE").is_ok_and(|v| v == "1");
     let glass = std::env::var("ATOMIMAGEVIEWER_VISUAL_GLASS").is_ok_and(|v| v == "1");
+    let f6_matrix = std::env::var("ATOMIMAGEVIEWER_VISUAL_F6").is_ok_and(|v| v == "1");
+    let empty_slideshow = std::env::var("ATOMIMAGEVIEWER_VISUAL_EMPTY").is_ok_and(|v| v == "1");
     let mut config = WgpuConfiguration::default();
     let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup else {
         panic!("new device required")
@@ -956,6 +958,9 @@ fn render_settings_and_slideshow_offscreen() {
     for (width, height) in sizes {
         for dark in [false, true] {
             for font in [14u32, 18, 24] {
+                if f6_matrix && font == 18 {
+                    continue;
+                }
                 if height == 4000 && (dark || font != 14) {
                     continue;
                 }
@@ -977,25 +982,33 @@ fn render_settings_and_slideshow_offscreen() {
                         } else {
                             crate::settings::ThemeMode::Light
                         },
-                        palette_source: crate::settings::PaletteSource::Custom,
+                        palette_source: if f6_matrix {
+                            crate::settings::PaletteSource::Original
+                        } else {
+                            crate::settings::PaletteSource::Custom
+                        },
                         font_size: font as f32,
                         ui_zoom: zoom,
                         thumbnail_cache_auto: !cache_view,
-                        slideshow_sources: vec![
-                            crate::settings::SlideshowSource {
-                                root: PathBuf::from(
-                                    r"C:\Synthetic\Photos\Krajina a dlouhý název složky",
-                                ),
-                                weight: 60,
-                                ..Default::default()
-                            },
-                            crate::settings::SlideshowSource {
-                                root: PathBuf::from(r"C:\Synthetic\Photos\Výběr"),
-                                weight: 40,
-                                enabled: false,
-                                ..Default::default()
-                            },
-                        ],
+                        slideshow_sources: if empty_slideshow {
+                            vec![]
+                        } else {
+                            vec![
+                                crate::settings::SlideshowSource {
+                                    root: PathBuf::from(
+                                        r"C:\Synthetic\Photos\Krajina a dlouhý název složky",
+                                    ),
+                                    weight: 60,
+                                    ..Default::default()
+                                },
+                                crate::settings::SlideshowSource {
+                                    root: PathBuf::from(r"C:\Synthetic\Photos\Výběr"),
+                                    weight: 40,
+                                    enabled: false,
+                                    ..Default::default()
+                                },
+                            ]
+                        },
                         ..Default::default()
                     };
                     let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
@@ -1011,6 +1024,9 @@ fn render_settings_and_slideshow_offscreen() {
                         media,
                         temp.path().join("settings.json"),
                     );
+                    if f6_matrix {
+                        crate::theme::ThemeState::default().update(&ctx, &app.config, true);
+                    }
                     ctx.all_styles_mut(|style| style.animation_time = 0.0);
                     let size = wgpu::Extent3d {
                         width: physical_width,
@@ -1031,6 +1047,9 @@ fn render_settings_and_slideshow_offscreen() {
                     let view = target.create_view(&Default::default());
                     let mut previous_settings_panel: Option<egui::Rect> = None;
                     for category in 0..6usize {
+                        if f6_matrix && category != 0 && category != 5 {
+                            continue;
+                        }
                         if height == 4000 && category != 1 {
                             continue;
                         }
@@ -2897,7 +2916,10 @@ fn capture_landscape_portrait_fadezoom_sequence() {
 #[test]
 #[ignore = "offscreen GPU review of filename search, names and responsive header"]
 fn render_grid_names_search_offscreen() {
-    let out = PathBuf::from(".local/grid-names-search-visual");
+    let f6_focus = std::env::var("ATOMIMAGEVIEWER_GRID_FOCUS").is_ok_and(|v| v == "1");
+    let out = std::env::var_os("ATOMIMAGEVIEWER_GRID_VISUAL_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(".local/grid-names-search-visual"));
     std::fs::create_dir_all(&out).unwrap();
     let mut config = WgpuConfiguration::default();
     let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup else {
@@ -2915,47 +2937,81 @@ fn render_grid_names_search_offscreen() {
         RendererOptions::default(),
     ))
     .unwrap();
-    for (width, font) in [(1440, 14.0), (900, 14.0), (760, 24.0)] {
-        for query in ["", "photo-1"] {
-            let temp = tempfile::tempdir().unwrap();
-            let ctx = egui::Context::default();
-            let settings = Settings {
-                font_size: font,
-                theme_mode: crate::settings::ThemeMode::Dark,
-                palette_source: crate::settings::PaletteSource::Original,
-                ..Default::default()
-            };
-            crate::theme::ThemeState::default().update(&ctx, &settings, true);
-            let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, true)));
-            let mut state = crate::gallery::State::visual_fixture(
-                &ctx,
-                policy.clone(),
-                temp.path().to_path_buf(),
-            );
-            state.restore_show_names(true);
-            state.set_filename_font_size(font);
-            if !query.is_empty() {
-                state.visual_search_query(query);
-            }
-            let path = out.join(format!(
-                "grid-{width}-{font}-{}.png",
-                if query.is_empty() { "names" } else { "search" }
-            ));
-            let deadline = Instant::now() + Duration::from_secs(4);
-            loop {
-                render_visual_frame(&ctx, &renderer, width, 900, &path, |ctx, ui| {
-                    ui.painter()
-                        .rect_filled(ctx.content_rect(), 0, Color32::BLACK);
-                    state.show(ctx, &policy, None, true, true, ctx.content_rect(), true);
-                });
-                if state.test_grid_page_ready() {
-                    break;
+    let sizes = if f6_focus {
+        vec![(1920, 14.0), (1920, 24.0)]
+    } else {
+        vec![(1440, 14.0), (900, 14.0), (760, 24.0)]
+    };
+    let themes: &[bool] = if f6_focus { &[true, false] } else { &[true] };
+    for (width, font) in sizes {
+        for &dark in themes {
+            for query in ["", "photo-1"] {
+                if f6_focus && !query.is_empty() {
+                    continue;
                 }
-                assert!(
-                    Instant::now() < deadline,
-                    "search page did not become ready"
+                let temp = tempfile::tempdir().unwrap();
+                let ctx = egui::Context::default();
+                let settings = Settings {
+                    font_size: font,
+                    theme_mode: if dark {
+                        crate::settings::ThemeMode::Dark
+                    } else {
+                        crate::settings::ThemeMode::Light
+                    },
+                    palette_source: crate::settings::PaletteSource::Original,
+                    ..Default::default()
+                };
+                crate::theme::ThemeState::default().update(&ctx, &settings, true);
+                let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, true)));
+                let mut state = crate::gallery::State::visual_fixture(
+                    &ctx,
+                    policy.clone(),
+                    if f6_focus {
+                        PathBuf::from(r"C:\Demo")
+                    } else {
+                        temp.path().to_path_buf()
+                    },
                 );
-                std::thread::sleep(Duration::from_millis(5));
+                if f6_focus {
+                    state.close_folder_tree();
+                }
+                state.restore_show_names(true);
+                state.set_filename_font_size(font);
+                if !query.is_empty() {
+                    state.visual_search_query(query);
+                }
+                let path = out.join(format!(
+                    "grid-{width}-{font}-{}-{}.png",
+                    if dark { "dark" } else { "light" },
+                    if f6_focus {
+                        "focus"
+                    } else if query.is_empty() {
+                        "names"
+                    } else {
+                        "search"
+                    }
+                ));
+                let deadline = Instant::now() + Duration::from_secs(4);
+                loop {
+                    render_visual_frame(&ctx, &renderer, width, 900, &path, |ctx, ui| {
+                        ui.painter()
+                            .rect_filled(ctx.content_rect(), 0, Color32::BLACK);
+                        if f6_focus {
+                            ctx.memory_mut(|memory| {
+                                memory.request_focus(egui::Id::unique("gallery-filename-query"))
+                            });
+                        }
+                        state.show(ctx, &policy, None, true, true, ctx.content_rect(), true);
+                    });
+                    if state.test_grid_page_ready() {
+                        break;
+                    }
+                    assert!(
+                        Instant::now() < deadline,
+                        "search page did not become ready"
+                    );
+                    std::thread::sleep(Duration::from_millis(5));
+                }
             }
         }
     }

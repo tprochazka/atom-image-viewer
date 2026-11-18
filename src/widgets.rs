@@ -3,10 +3,31 @@ use eframe::egui::{self, IntoAtoms, Response, Ui};
 /// Keep TextEdit's native editing/accessibility while sharing the keyboard focus ring.
 pub fn text_input(edit: egui::TextEdit<'_>) -> impl egui::Widget + '_ {
     move |ui: &mut Ui| {
-        let response = edit.show(ui).response;
+        let response = edit.show(ui).response.response;
+        if ui.layer_id().id == egui::Id::unique("move-panel")
+            || ui.layer_id().id == egui::Id::unique("move-collision-panel")
+        {
+            crate::keyboard_navigation::register(
+                ui.ctx(),
+                crate::keyboard_navigation::MOVE,
+                1,
+                false,
+                &response,
+            );
+        }
         if response.has_focus() {
-            ui.painter().rect_stroke(response.rect, 4.0, egui::Stroke::new(3.0, egui::Color32::BLACK), egui::StrokeKind::Inside);
-            ui.painter().rect_stroke(response.rect, 4.0, egui::Stroke::new(1.5, egui::Color32::WHITE), egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(
+                response.rect,
+                4.0,
+                egui::Stroke::new(3.0, egui::Color32::BLACK),
+                egui::StrokeKind::Inside,
+            );
+            ui.painter().rect_stroke(
+                response.rect,
+                4.0,
+                egui::Stroke::new(1.5, egui::Color32::WHITE),
+                egui::StrokeKind::Inside,
+            );
         }
         response
     }
@@ -130,6 +151,17 @@ pub fn dialog_header(ui: &mut Ui, id: egui::Id, title: &str) -> Response {
                 .response;
             header_drag(ui, id, title.rect);
             let close = crate::folder_tree::FolderTree::close_button(ui);
+            if id == egui::Id::unique("move-panel")
+                || id == egui::Id::unique("move-collision-panel")
+            {
+                crate::keyboard_navigation::register(
+                    ui.ctx(),
+                    crate::keyboard_navigation::MOVE,
+                    0,
+                    false,
+                    &close,
+                );
+            }
             if close.has_focus() {
                 ui.painter().rect_stroke(
                     close.rect,
@@ -178,7 +210,7 @@ pub fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
     egui::Frame::new()
         .fill(crate::theme::surface(ctx))
         .corner_radius(12)
-        .inner_margin(20)
+        .inner_margin(ctx.global_style().spacing.window_margin)
         .stroke(egui::Stroke::new(
             1.0,
             ctx.global_style()
@@ -192,9 +224,9 @@ pub fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
 
 /// Separates right-aligned dialog actions from the body.
 pub fn dialog_footer(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
-    ui.add_space(12.0);
+    ui.add_space(crate::ui_design::group_gap(ui));
     ui.separator();
-    ui.add_space(12.0);
+    ui.add_space(crate::ui_design::group_gap(ui));
     let footer = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         add_contents(ui);
@@ -267,6 +299,15 @@ fn styled<'a>(
         } else {
             ui.add(widget)
         };
+        if ui.layer_id().id == egui::Id::unique("first-run-setup") {
+            crate::keyboard_navigation::register(
+                ui.ctx(),
+                crate::keyboard_navigation::INSTALL,
+                1,
+                false,
+                &response,
+            );
+        }
         if response.has_focus() {
             let rect = response.rect.expand(2.0);
             ui.painter().rect_stroke(
@@ -522,24 +563,40 @@ mod tests {
         for mode in [ThemeMode::Dark, ThemeMode::Light] {
             for size in [14.0, 24.0] {
                 let ctx = egui::Context::default();
-                crate::theme::ThemeState::default().update(&ctx, &Settings {
-                    theme_mode: mode, font_size: size, ..Settings::default()
-                }, false);
-                let id = egui::Id::new("focus-input");
+                crate::theme::ThemeState::default().update(
+                    &ctx,
+                    &Settings {
+                        theme_mode: mode,
+                        font_size: size,
+                        ..Settings::default()
+                    },
+                    false,
+                );
+                let id = egui::Id::unique("focus-input");
                 let mut value = String::new();
                 let mut output = ctx.run_ui(Default::default(), |ui| {
-                    ui.add(text_input(egui::TextEdit::singleline(&mut value).id(id))).request_focus();
+                    ui.add(text_input(egui::TextEdit::singleline(&mut value).id(id)))
+                        .request_focus();
                 });
                 output.textures_delta.clear();
                 let mut focused = false;
-                let mut output = ctx.run_ui(egui::RawInput {
-                    events: vec![egui::Event::Text("x".into())], ..Default::default()
-                }, |ui| {
-                    let response = ui.add(text_input(egui::TextEdit::singleline(&mut value).id(id)));
-                    focused = response.has_focus();
-                    ui.painter().rect_stroke(response.rect.expand(2.0), 4.0,
-                        egui::Stroke::new(1.5, egui::Color32::RED), egui::StrokeKind::Outside);
-                });
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        events: vec![egui::Event::Text("x".into())],
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let response =
+                            ui.add(text_input(egui::TextEdit::singleline(&mut value).id(id)));
+                        focused = response.has_focus();
+                        ui.painter().rect_stroke(
+                            response.rect.expand(2.0),
+                            4.0,
+                            egui::Stroke::new(1.5, egui::Color32::RED),
+                            egui::StrokeKind::Outside,
+                        );
+                    },
+                );
                 let white = output.shapes.iter().any(|shape| matches!(&shape.shape,
                     egui::Shape::Rect(rect) if rect.stroke.color == egui::Color32::WHITE && rect.stroke.width == 1.5));
                 output.textures_delta.clear();

@@ -847,6 +847,14 @@ impl FolderTree {
         ids
     }
 
+    pub(crate) fn navigation_ids(&self) -> Vec<egui::Id> {
+        self.navigation_controls
+            .iter()
+            .map(|control| control.response.id)
+            .chain(std::iter::once(Self::keyboard_id()))
+            .collect()
+    }
+
     fn navigation_control(
         controls: &mut Vec<NavigationControl>,
         response: egui::Response,
@@ -1513,9 +1521,11 @@ impl FolderTree {
                                 let width = (ui.available_width() - 110.0).max(20.0);
                                 let response = ui.add_sized(
                                     [width, 28.0],
-                                    crate::widgets::text_input(egui::TextEdit::singleline(&mut self.search_query)
-                                        .id(egui::Id::unique("folder-search-input"))
-                                        .hint_text("Hledat složku")),
+                                    crate::widgets::text_input(
+                                        egui::TextEdit::singleline(&mut self.search_query)
+                                            .id(egui::Id::unique("folder-search-input"))
+                                            .hint_text("Hledat složku"),
+                                    ),
                                 );
                                 Self::navigation_control(&mut controls, response.clone(), true);
                                 if self.search_focus {
@@ -1563,9 +1573,11 @@ impl FolderTree {
                                 let input_width = (ui.available_width() - 34.0).max(20.0);
                                 let response = ui.add_sized(
                                     [input_width, 28.0],
-                                    crate::widgets::text_input(egui::TextEdit::singleline(&mut self.path_input)
-                                        .id(egui::Id::unique("folder-path-input"))
-                                        .hint_text("Cesta ke složce")),
+                                    crate::widgets::text_input(
+                                        egui::TextEdit::singleline(&mut self.path_input)
+                                            .id(egui::Id::unique("folder-path-input"))
+                                            .hint_text("Cesta ke složce"),
+                                    ),
                                 );
                                 Self::navigation_control(&mut controls, response.clone(), true);
                                 if response.lost_focus()

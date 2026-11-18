@@ -116,6 +116,31 @@ impl PagingHarness {
                 ..Default::default()
             },
             |ui| {
+                // Viewer::keyboard runs before native_header: route using the
+                // previously rendered toolbar ID, then draw this frame.
+                let toolbar_id = ui
+                    .ctx()
+                    .data(|d| {
+                        d.get_temp::<Vec<egui::Id>>(egui::Id::unique("header-keyboard-buttons"))
+                    })
+                    .and_then(|ids| ids.first().copied());
+                let toolbar_focused =
+                    toolbar_id.is_some_and(|id| ui.ctx().memory(|m| m.has_focus(id)));
+                if !(self.state.route_region_cycle(ui.ctx(), toolbar_focused)
+                    || self.state.route_region_tab(ui.ctx(), toolbar_focused)
+                    || self.state.route_header_keys(ui.ctx()))
+                {
+                    if toolbar_focused
+                        && ui.ctx().input_mut(|input| {
+                            input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)
+                        })
+                    {
+                        self.state
+                            .focus_below_header(ui.ctx(), egui::pos2(60.0, 20.0));
+                    } else {
+                        self.state.key(ui.ctx());
+                    }
+                }
                 let toolbar = ui.put(
                     egui::Rect::from_min_size(egui::pos2(10.0, 4.0), egui::vec2(100.0, 32.0)),
                     egui::Button::new("Toolbar"),
@@ -138,21 +163,6 @@ impl PagingHarness {
                             },
                         )
                     });
-                }
-                if !(self.state.route_region_cycle(ui.ctx(), toolbar.has_focus())
-                    || self.state.route_region_tab(ui.ctx(), toolbar.has_focus())
-                    || self.state.route_header_keys(ui.ctx()))
-                {
-                    if toolbar.has_focus()
-                        && ui.ctx().input_mut(|input| {
-                            input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)
-                        })
-                    {
-                        self.state
-                            .focus_below_header(ui.ctx(), toolbar.rect.center());
-                    } else {
-                        self.state.key(ui.ctx());
-                    }
                 }
                 self.state.show(
                     ui.ctx(),
@@ -404,6 +414,42 @@ fn f6_skips_closed_sidebar_and_restores_last_header_control() {
 }
 
 #[test]
+fn f6_restores_sidebar_favorites_tab_without_adding_a_tab_stop() {
+    let mut harness = PagingHarness::new();
+    let dir = tempfile::tempdir().unwrap();
+    harness
+        .state
+        .set_folder_options(Some(dir.path().to_path_buf()), false);
+    harness
+        .state
+        .toggle_folder_tree(&harness.ctx, &harness.policy);
+    for _ in 0..8 {
+        harness.frame(None);
+    }
+    let tree = harness.state.folder_tree.as_ref().unwrap();
+    let ids = tree.navigation_ids();
+    assert!(ids.len() >= 3);
+    let favorite = ids[1];
+    harness.ctx.memory_mut(|m| m.request_focus(favorite));
+    harness.frame(None);
+    assert_eq!(harness.ctx.memory(|m| m.focused()), Some(favorite));
+    let stops = harness
+        .state
+        .folder_tree
+        .as_ref()
+        .unwrap()
+        .tab_ids(&harness.ctx);
+    assert_eq!(stops[0], favorite);
+    assert!(!stops.contains(&ids[0]));
+    harness.frame(Some(egui::Key::F6));
+    assert!(harness.state.has_item_focus());
+    harness.input(Some(egui::Key::F6), egui::Modifiers::SHIFT);
+    assert_eq!(harness.ctx.memory(|m| m.focused()), Some(favorite));
+    harness.frame(Some(egui::Key::Tab));
+    assert_ne!(harness.ctx.memory(|m| m.focused()), Some(ids[0]));
+}
+
+#[test]
 fn delayed_page_cannot_reclaim_focus_after_tab_to_header() {
     let mut harness = PagingHarness::new();
     for _ in 0..8 {
@@ -429,6 +475,7 @@ fn refreshing_grid_keeps_keyboard_focus_in_its_header() {
     for _ in 0..8 {
         harness.frame(None);
     }
+    harness.frame(Some(egui::Key::Tab));
     harness.frame(Some(egui::Key::Tab));
     let source = harness.state.source.clone().unwrap();
     let focused = harness.ctx.memory(|memory| memory.focused());

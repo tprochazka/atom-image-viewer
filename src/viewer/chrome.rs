@@ -761,7 +761,13 @@ pub(super) fn icon_button_styled(
         );
     }
     if ui.layer_id().id == egui::Id::unique("photo-dock") {
-        crate::keyboard_navigation::register(ui.ctx(), crate::keyboard_navigation::PHOTO, 1, true, &response);
+        crate::keyboard_navigation::register(
+            ui.ctx(),
+            crate::keyboard_navigation::PHOTO,
+            1,
+            true,
+            &response,
+        );
     }
     if tooltip.is_empty() {
         response
@@ -928,12 +934,24 @@ pub(super) fn header_has_focus(ctx: &egui::Context) -> bool {
 
 fn focus_header_buttons(ctx: &egui::Context, buttons: &[egui::Response]) -> bool {
     for response in buttons {
-        crate::keyboard_navigation::register(ctx, crate::keyboard_navigation::PHOTO, 0, true, response);
+        crate::keyboard_navigation::register(
+            ctx,
+            crate::keyboard_navigation::PHOTO,
+            0,
+            true,
+            response,
+        );
     }
-    let pending = ctx.data_mut(|data| data.remove::<bool>(egui::Id::unique("keyboard-header-focus-pending"))).unwrap_or(false);
+    let pending = ctx.data_mut(|data| {
+        let id = egui::Id::unique("keyboard-header-focus-pending");
+        data.get_temp::<bool>(id).unwrap_or(false)
+    });
     if pending && let Some(first) = buttons.iter().find(|response| response.enabled()) {
         first.request_focus();
         ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+        ctx.data_mut(|data| data.remove::<bool>(egui::Id::unique("keyboard-header-focus-pending")));
+    } else if pending {
+        ctx.request_repaint();
     }
     ctx.data_mut(|data| {
         data.insert_temp(
@@ -1000,7 +1018,9 @@ impl Viewer {
         self.hover_panels.bottom = true;
         self.hover_panels.top_until = time + 1.0;
         self.hover_panels.bottom_until = time + 1.0;
-        ctx.data_mut(|data| data.insert_temp(egui::Id::unique("keyboard-header-focus-pending"), true));
+        ctx.data_mut(|data| {
+            data.insert_temp(egui::Id::unique("keyboard-header-focus-pending"), true)
+        });
         ctx.request_repaint();
     }
     pub(super) fn window_header_height(&self, ctx: &egui::Context) -> f32 {

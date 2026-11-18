@@ -118,6 +118,11 @@ pub(super) fn route_panel_keys(ctx: &egui::Context, dialog: Dialog) -> bool {
     {
         return false;
     }
+    if dialog == Dialog::PhotoInfo
+        && ctx.input(|input| input.key_pressed(egui::Key::F6) || input.key_pressed(egui::Key::Tab))
+    {
+        return false;
+    }
     let Some(groups) = ctx.data(|data| data.get_temp::<PanelFocusGroups>(panel_focus_id())) else {
         return false;
     };
@@ -704,7 +709,7 @@ fn settings_segments<T: Copy + PartialEq>(
         .corner_radius(9)
         .inner_margin(3)
         .show(ui, |ui| {
-            let tab_group = ui.id().with("settings-segments");
+            let tab_group = ui.scope_id().with("settings-segments");
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 for (option, label) in options {
@@ -933,6 +938,9 @@ impl Viewer {
                     }
                     Dialog::Help => {
                         egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 200.0).max(80.0)).show(ui, |ui| {
+                            ui.label(RichText::new("F6 / Shift+F6 · další / předchozí oblast okna").color(ui.visuals().weak_text_color()));
+                            ui.label(RichText::new("Tab / Shift+Tab · další / předchozí ovládací prvek").color(ui.visuals().weak_text_color()));
+                            ui.add_space(crate::ui_design::group_gap(ui));
                             egui::Grid::new("shortcuts").striped(true).show(ui, |ui| {
                                 for action in Action::ALL {
                                     let names = shortcuts::bindings(&self.config.shortcuts, &action).iter().map(Binding::display).collect::<Vec<_>>().join(" / ");
@@ -1042,9 +1050,11 @@ impl Viewer {
                 let pending = self.rename_pending.is_some();
                 let input = ui.add_enabled(
                     !pending,
-                    crate::widgets::text_input(egui::TextEdit::singleline(&mut self.rename)
-                        .id(id.with("input"))
-                        .desired_width(ui.available_width())),
+                    crate::widgets::text_input(
+                        egui::TextEdit::singleline(&mut self.rename)
+                            .id(id.with("input"))
+                            .desired_width(ui.available_width()),
+                    ),
                 );
                 if !pending && !ctx.data(|d| d.get_temp::<bool>(focus_key).unwrap_or(false)) {
                     input.request_focus();
@@ -1174,7 +1184,7 @@ impl Viewer {
                     egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
                     egui::StrokeKind::Inside,
                 );
-                let inner = rect.shrink(14.0);
+                let inner = rect.shrink(ui.spacing().window_margin.left as f32);
                 let mut header = ui.new_child(
                     egui::UiBuilder::new()
                         .max_rect(inner)
@@ -1194,6 +1204,15 @@ impl Viewer {
                     },
                 );
                 panel_focus_item(&header, &response, false);
+                if info {
+                    crate::keyboard_navigation::register(
+                        ctx,
+                        crate::keyboard_navigation::PHOTO,
+                        3,
+                        false,
+                        &response,
+                    );
+                }
                 close = response.clicked();
                 header.separator();
                 let mut footer = ui.new_child(
@@ -1244,7 +1263,7 @@ impl Viewer {
                     let category_id = egui::Id::unique("settings-category");
                     let mut category = ctx.data(|d| d.get_temp::<usize>(category_id).unwrap_or(0));
                     let nav_width = 180.0_f32.min((body_rect.width() * 0.35).max(1.0));
-                    let gap = 24.0;
+                    let gap = crate::ui_design::section_gap(ui);
                     let body_width = (body_rect.width() - nav_width - gap).max(1.0);
                     let horizontal_spacing = body.spacing().item_spacing.x;
                     body.allocate_ui_with_layout(
@@ -1378,6 +1397,12 @@ impl Viewer {
                     #[cfg(test)]
                     {
                         needed_body_height = _contents.content_size.y;
+                        ctx.data_mut(|d| {
+                            d.insert_temp(
+                                egui::Id::unique("test-side-panel-scroll-offset"),
+                                _contents.state.clamped_offset().y,
+                            )
+                        });
                     }
                 }
                 #[cfg(test)]
@@ -1425,24 +1450,6 @@ impl Viewer {
         panel.response.rect
     }
 
-    fn panel_card(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
-        egui::Frame::new()
-            .fill(panel_card_fill(ui.ctx()))
-            .stroke(egui::Stroke::new(
-                1.0,
-                ui.visuals().widgets.noninteractive.bg_stroke.color,
-            ))
-            .corner_radius(8)
-            .inner_margin(10)
-            .show(ui, |ui| {
-                let width = ui.available_width().max(1.0);
-                ui.set_width(width);
-                ui.set_max_width(width);
-                contents(ui);
-            });
-        ui.add_space(8.0);
-    }
-
     fn settings_card(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
         egui::Frame::new()
             .fill(panel_card_fill(ui.ctx()))
@@ -1451,7 +1458,7 @@ impl Viewer {
                 ui.visuals().widgets.noninteractive.bg_stroke.color,
             ))
             .corner_radius(8)
-            .inner_margin(16)
+            .inner_margin(crate::ui_design::card_padding(ui))
             .show(ui, |ui| {
                 let width = ui.available_width().max(1.0);
                 ui.set_width(width);
@@ -1877,12 +1884,12 @@ impl Viewer {
                         "Nejprve nastavte záložní PIN (alespoň 4 číslice)."
                     });
                     ui.label("Nový PIN");
-                    let pin = ui.add(
-                        crate::widgets::text_input(egui::TextEdit::singleline(&mut self.pin)
+                    let pin = ui.add(crate::widgets::text_input(
+                        egui::TextEdit::singleline(&mut self.pin)
                             .desired_width(ui.available_width())
                             .password(true)
-                            .hint_text("Nový PIN")),
-                    );
+                            .hint_text("Nový PIN"),
+                    ));
                     panel_focus_item(ui, &pin, true);
                     if pin.changed() {
                         self.pin_error = None;
@@ -1890,12 +1897,12 @@ impl Viewer {
                     }
                     privacy_field_error(ui, &pin, &self.pin_error);
                     ui.label("PIN znovu");
-                    let confirmation = ui.add(
-                        crate::widgets::text_input(egui::TextEdit::singleline(&mut self.pin_confirm)
+                    let confirmation = ui.add(crate::widgets::text_input(
+                        egui::TextEdit::singleline(&mut self.pin_confirm)
                             .desired_width(ui.available_width())
                             .password(true)
-                            .hint_text("PIN znovu")),
-                    );
+                            .hint_text("PIN znovu"),
+                    ));
                     panel_focus_item(ui, &confirmation, true);
                     if confirmation.changed() {
                         self.pin_confirm_error = None;
@@ -1985,8 +1992,10 @@ impl Viewer {
                                 (egui::TextStyle::Button.resolve(ui.style()).size + 10.0).max(32.0);
                             let path = ui.add_sized(
                                 [width, height],
-                                crate::widgets::text_input(egui::TextEdit::singleline(&mut self.new_private)
-                                    .hint_text("Úplná cesta ke složce")),
+                                crate::widgets::text_input(
+                                    egui::TextEdit::singleline(&mut self.new_private)
+                                        .hint_text("Úplná cesta ke složce"),
+                                ),
                             );
                             panel_focus_item(ui, &path, true);
                             let browse = super::move_panel::folder_picker_button(
@@ -2106,11 +2115,15 @@ impl Viewer {
             .ctx()
             .data(|d| d.get_temp::<String>(search_id).unwrap_or_default());
         Self::settings_card_heading(ui, "Klávesové zkratky");
+        ui.label(RichText::new("Tab a F6 (také se Shiftem) slouží k navigaci rozhraní a nelze je přiřadit příkazům.").color(ui.visuals().weak_text_color()));
+        ui.add_space(ui.spacing().item_spacing.y);
         ui.horizontal(|ui| {
             let search_width = (ui.available_width() - 42.0).max(20.0);
             let search = ui.add_sized(
                 [search_width, 32.0],
-                crate::widgets::text_input(egui::TextEdit::singleline(&mut query).hint_text("Hledat akci nebo zkratku…")),
+                crate::widgets::text_input(
+                    egui::TextEdit::singleline(&mut query).hint_text("Hledat akci nebo zkratku…"),
+                ),
             );
             panel_focus_item(ui, &search, true);
             let reset = focus_icon_button(
@@ -2522,21 +2535,21 @@ impl Viewer {
                 ui.visuals().widgets.noninteractive.bg_stroke.color,
             ))
             .corner_radius(8)
-            .inner_margin(crate::ui_design::CARD_PADDING)
+            .inner_margin(crate::ui_design::card_padding(ui))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width().max(1.0));
                 #[cfg(test)]
                 ui.ctx().data_mut(|d| {
                     d.insert_temp(egui::Id::unique("slideshow-playback-inner"), ui.max_rect())
                 });
-                ui.spacing_mut().item_spacing.y = crate::ui_design::SPACE_SMALL;
+
                 ui.heading("Přehrávání");
                 if settings_checkbox(ui, &mut self.config.slideshow_repeat, "Opakovat prezentaci")
                     .changed()
                 {
                     self.update_repeat_policy();
                 }
-                ui.add_space(crate::ui_design::SPACE_SMALL);
+                ui.add_space(ui.spacing().item_spacing.y);
                 let old = self.config.slideshow_mode;
                 if settings_segments(
                     ui,
@@ -2554,7 +2567,7 @@ impl Viewer {
                     }
                     self.save();
                 }
-                ui.add_space(crate::ui_design::SPACE_SMALL);
+                ui.add_space(ui.spacing().item_spacing.y);
                 ui.add_enabled_ui(
                     self.config.slideshow_mode == SlideshowMode::Automatic,
                     |ui| {
@@ -2571,7 +2584,7 @@ impl Viewer {
         });
         #[cfg(not(test))]
         let _ = playback_card;
-        ui.add_space((crate::ui_design::SPACE_LARGE - ui.spacing().item_spacing.y).max(0.0));
+        ui.add_space((crate::ui_design::section_gap(ui) - ui.spacing().item_spacing.y).max(0.0));
         let rows: Vec<_> = self
             .config
             .slideshow_sources
@@ -2621,9 +2634,9 @@ impl Viewer {
         {
             ui.label(format!("Aktivní složka: {}", display_path(parent)));
         }
-        ui.add_space(crate::ui_design::SPACE_MEDIUM);
+        ui.add_space(crate::ui_design::group_gap(ui));
         ui.separator();
-        ui.add_space(crate::ui_design::SPACE_SMALL);
+        ui.add_space(ui.spacing().item_spacing.y);
         let add_folder = ui.button("Přidat složku…");
         panel_focus_item(ui, &add_folder, false);
         if add_folder.clicked() {
@@ -2683,12 +2696,12 @@ impl Viewer {
                 .fill(panel_card_fill(ui.ctx()))
                 .stroke(egui::Stroke::new(1.0, border))
                 .corner_radius(8)
-                .inner_margin(crate::ui_design::CARD_PADDING)
+                .inner_margin(crate::ui_design::card_padding(ui))
                 .show(ui, |ui| {
                     ui.set_width((ui.available_width() - 1.0).max(1.0));
                     #[cfg(test)]
                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(("slideshow-source-inner", i)), ui.max_rect()));
-                    ui.spacing_mut().item_spacing = egui::vec2(crate::ui_design::SPACE_SMALL, crate::ui_design::SPACE_SMALL);
+
                     ui.horizontal(|ui| {
                         let header_height = source_header_height(ui);
                         ui.spacing_mut().interact_size.y = header_height;
@@ -2794,7 +2807,7 @@ impl Viewer {
                 stripe_color,
                 egui::Stroke::NONE,
             ));
-            ui.add_space((crate::ui_design::SPACE_MEDIUM - ui.spacing().item_spacing.y).max(0.0));
+            ui.add_space((crate::ui_design::group_gap(ui) - ui.spacing().item_spacing.y).max(0.0));
         }
         if let Some(i) = remove {
             let root = self.config.slideshow_sources.remove(i).root;
@@ -2994,15 +3007,23 @@ fn panel_footer(ui: &mut egui::Ui, status: &str, settings: bool, playing: bool) 
                 ""
             };
             if !message.is_empty() {
-                ui.add_space(crate::ui_design::SPACE_SMALL);
+                ui.add_space(ui.spacing().item_spacing.y);
                 let width = ui.available_width().max(0.0);
-                let response = ui
-                    .allocate_ui_with_layout(
-                        egui::vec2(width, height),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| ui.add(egui::Label::new(RichText::new(message).weak()).truncate()),
-                    )
-                    .inner;
+                let text_height = ui.text_style_height(&egui::TextStyle::Body);
+                let rect = egui::Rect::from_min_size(
+                    egui::pos2(
+                        ui.available_rect_before_wrap().left(),
+                        button_rect.center().y - text_height / 2.0,
+                    ),
+                    egui::vec2(width, text_height),
+                );
+                let mut status_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(rect)
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                );
+                let response =
+                    status_ui.add(egui::Label::new(RichText::new(message).weak()).truncate());
                 status_rect = Some(response.rect);
             }
         },
@@ -3497,11 +3518,18 @@ mod panel_geometry_tests {
                     .iter()
                     .rposition(|item| item.tab_group == Some(segment_group))
                     .unwrap();
-                let next_control = form
+                let next_item = form
                     .iter()
                     .skip(last_segment + 1)
                     .find(|item| item.tab_group != Some(segment_group))
-                    .expect("control after segment")
+                    .expect("control after segment");
+                let next_control = next_item
+                    .tab_group
+                    .and_then(|group| {
+                        form.iter()
+                            .find(|item| item.tab_group == Some(group) && item.tab_preferred)
+                    })
+                    .unwrap_or(next_item)
                     .id;
                 let segment = form
                     .iter()
@@ -3511,7 +3539,14 @@ mod panel_geometry_tests {
                 ctx.memory_mut(|memory| memory.request_focus(segment));
                 run(None);
                 assert!(run(Some(key(egui::Key::Tab, false))));
-                assert_eq!(ctx.memory(|memory| memory.focused()), Some(next_control));
+                assert_eq!(
+                    ctx.memory(|memory| memory.focused()),
+                    Some(next_control),
+                    "segment={segment:?} group={segment_group:?} entries={:?}",
+                    form.iter()
+                        .map(|x| (x.id, x.tab_group, x.tab_preferred))
+                        .collect::<Vec<_>>()
+                );
                 assert!(run(Some(key(egui::Key::Tab, true))));
                 assert_eq!(ctx.memory(|memory| memory.focused()), Some(segment));
                 ctx.memory_mut(|memory| memory.request_focus(groups[2][0].id));
@@ -3687,6 +3722,82 @@ mod panel_geometry_tests {
             })
             .collect();
         assert_eq!(frame(&mut app), expected);
+    }
+
+    #[test]
+    fn empty_slideshow_in_small_window_scrolls_to_sources() {
+        let temp = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let settings = Settings {
+            font_size: 24.0,
+            fullscreen: true,
+            reduce_motion: true,
+            ..Default::default()
+        };
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
+        let media = media::Worker::start(policy.clone());
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            String::new(),
+            None,
+            false,
+            settings,
+            policy,
+            media,
+            temp.path().join("settings.json"),
+        );
+        crate::theme::ThemeState::default().update(&ctx, &app.config, true);
+        app.dialog = Dialog::Slideshow;
+        let mut render = |events| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(760.0, 520.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    app.side_panel(ui.ctx());
+                },
+            );
+            out.textures_delta.clear();
+        };
+        for _ in 0..4 {
+            render(vec![]);
+        }
+        let (body, content): (egui::Rect, f32) = ctx.data(|d| {
+            d.get_temp(egui::Id::unique("test-side-panel-body"))
+                .unwrap()
+        });
+        assert!(content > body.height());
+        let before: f32 = ctx.data(|d| {
+            d.get_temp(egui::Id::unique("test-side-panel-scroll-offset"))
+                .unwrap()
+        });
+        render(vec![
+            egui::Event::PointerMoved(body.center()),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -250.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        for _ in 0..6 {
+            render(vec![]);
+        }
+        let after: f32 = ctx.data(|d| {
+            d.get_temp(egui::Id::unique("test-side-panel-scroll-offset"))
+                .unwrap()
+        });
+        assert!(
+            after > before + 1.0,
+            "wheel must move empty slideshow content: {before} -> {after}"
+        );
     }
 
     #[test]
@@ -4173,6 +4284,7 @@ mod panel_geometry_tests {
                 let status = status.unwrap();
                 assert!(
                     status.right() <= button.left()
+                        && (status.left() - 8.0).abs() < 1.0
                         && (status.center().y - button.center().y).abs() < 1.0,
                     "font {font_size}, settings {settings}: {button:?} {status:?}"
                 );
@@ -4247,7 +4359,12 @@ mod panel_geometry_tests {
                     output.textures_delta.clear();
                     let (available, track, card, right) = observed.unwrap();
                     assert!(
-                        (available - (width - 34.0)).abs() < 1.0,
+                        (available
+                            - (width
+                                - 2.0 * f32::from(ctx.global_style().spacing.window_margin.left)
+                                - 2.0))
+                            .abs()
+                            < 1.0,
                         "font {font_size}, width {width}: {available}"
                     );
                     assert_ne!(track, card, "track must differ from card");

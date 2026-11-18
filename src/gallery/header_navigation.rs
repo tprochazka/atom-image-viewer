@@ -70,20 +70,6 @@ impl HeaderNavigation {
         true
     }
 
-    pub(super) fn focus_first(&self, ctx: &Context) -> bool {
-        let responses = self.responses(ctx);
-        let Some((response, _)) = responses.iter().min_by(|(a, _), (b, _)| {
-            a.rect
-                .top()
-                .total_cmp(&b.rect.top())
-                .then(a.rect.left().total_cmp(&b.rect.left()))
-        }) else {
-            return false;
-        };
-        focus(ctx, response);
-        true
-    }
-
     pub(super) fn tab_ids(&self, ctx: &Context) -> Vec<Id> {
         let mut responses = self.responses(ctx);
         responses.sort_by(|(a, _), (b, _)| a.rect.center().x.total_cmp(&b.rect.center().x));

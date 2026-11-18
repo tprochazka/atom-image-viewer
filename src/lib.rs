@@ -27,10 +27,6 @@ pub mod gallery;
 pub mod gpu_options;
 #[cfg(feature = "gui")]
 pub mod icons;
-#[cfg(feature = "gui")]
-mod keyboard_navigation;
-#[cfg(feature = "gui")]
-pub mod ui_design;
 pub mod identity;
 #[cfg(feature = "gui")]
 mod install_ui;
@@ -38,6 +34,8 @@ mod install_ui;
 pub mod installation;
 #[cfg(all(feature = "gui", windows))]
 mod jpeg_native;
+#[cfg(feature = "gui")]
+mod keyboard_navigation;
 #[cfg(feature = "gui")]
 pub mod library;
 #[cfg(feature = "gui")]
@@ -75,6 +73,8 @@ pub mod slideshow_options;
 pub mod startup_profile;
 #[cfg(feature = "gui")]
 pub mod theme;
+#[cfg(feature = "gui")]
+pub mod ui_design;
 #[cfg(feature = "gui")]
 pub mod view_stats;
 #[cfg(feature = "gui")]

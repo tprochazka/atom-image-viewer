@@ -2454,7 +2454,7 @@ impl Viewer {
             }
             self.gallery_open_pending = true;
             self.gallery.expanded = true;
-            self.overlay = true;
+            self.gallery.request_grid_focus();
             self.playing = false;
             return;
         }
@@ -5919,7 +5919,9 @@ impl Viewer {
         if panels::route_panel_keys(ctx, self.dialog) {
             return;
         }
-        if self.dialog == Dialog::Move && crate::keyboard_navigation::route(ctx, crate::keyboard_navigation::MOVE) {
+        if self.dialog == Dialog::Move
+            && crate::keyboard_navigation::route(ctx, crate::keyboard_navigation::MOVE)
+        {
             self.ui_keyboard_focus = true;
             return;
         }
@@ -5929,7 +5931,10 @@ impl Viewer {
         {
             self.gallery.handle_tree_keys(ctx);
             self.gallery.route_tree_spatial_exit(ctx);
-            if self.gallery.route_region_cycle(ctx, chrome::header_has_focus(ctx)) {
+            if self
+                .gallery
+                .route_region_cycle(ctx, chrome::header_has_focus(ctx))
+            {
                 self.ui_keyboard_focus = true;
                 return;
             }
@@ -5966,12 +5971,25 @@ impl Viewer {
             return;
         }
         // The drawer handles only vertical navigation in its single-line fields.
-        if self.dialog == Dialog::None && self.crop_session.is_some()
-            && crate::keyboard_navigation::route(ctx, crate::keyboard_navigation::CROP) {
+        if self.dialog == Dialog::None
+            && self.crop_session.is_some()
+            && crate::keyboard_navigation::route(ctx, crate::keyboard_navigation::CROP)
+        {
             self.ui_keyboard_focus = true;
             return;
         }
-        if self.dialog == Dialog::None && self.crop_session.is_none() && !self.gallery.expanded {
+        if matches!(self.dialog, Dialog::None | Dialog::PhotoInfo)
+            && self.crop_session.is_none()
+            && !self.gallery.expanded
+        {
+            if crate::keyboard_navigation::pane_ids(ctx, crate::keyboard_navigation::PHOTO, 0)
+                .is_empty()
+                && ctx.input(|input| input.key_pressed(egui::Key::F6))
+                && crate::keyboard_navigation::take_pane_cycle(ctx).is_some()
+            {
+                self.focus_controls_from_keyboard(ctx);
+                return;
+            }
             if crate::keyboard_navigation::route(ctx, crate::keyboard_navigation::PHOTO) {
                 self.ui_keyboard_focus = true;
                 return;
@@ -6349,7 +6367,8 @@ impl eframe::App for Viewer {
             self.gallery_expand();
         }
         while let Ok((generation, source)) = self.library.gallery_folder_rx.try_recv() {
-            if generation == self.gallery.generation
+            if !self.gallery_open_pending
+                && generation == self.gallery.generation
                 && self.gallery.context == crate::gallery::Context::Folder
             {
                 self.gallery.set_source(source);
@@ -6363,18 +6382,21 @@ impl eframe::App for Viewer {
             && self.crop_session.is_none()
             && !self.busy
             && !self.gallery_dirty;
-        if (self.strip_controls_visible() || prewarm_strip)
+        if (self.strip_controls_visible() || prewarm_strip || self.gallery_open_pending)
             && self.gallery.sync_policy(&self.policy)
         {
             self.grid_seed = None;
-            let context = if self.gallery.context == crate::gallery::Context::Playback {
-                crate::gallery::Context::Folder
-            } else {
-                self.gallery.context
-            };
-            self.gallery_reset(context);
+            if !self.gallery_open_pending {
+                let context = if self.gallery.context == crate::gallery::Context::Playback {
+                    crate::gallery::Context::Folder
+                } else {
+                    self.gallery.context
+                };
+                self.gallery_reset(context);
+            }
         }
-        if (self.strip_controls_visible() || prewarm_strip)
+        if !self.gallery_open_pending
+            && (self.strip_controls_visible() || prewarm_strip)
             && self.gallery_current != self.path
             && !(self.path.is_none() && self.busy)
         {
@@ -6508,7 +6530,11 @@ impl eframe::App for Viewer {
                 self.playback_request = None;
             }
         }
-        if !playback_active && self.gallery.is_playback() && !self.gallery.is_playback_grid() {
+        if !self.gallery_open_pending
+            && !playback_active
+            && self.gallery.is_playback()
+            && !self.gallery.is_playback_grid()
+        {
             self.playback_request = None;
             self.gallery_reset(self.gallery.context);
         }
@@ -7016,7 +7042,7 @@ impl eframe::App for Viewer {
         {
             self.native_header(&ctx, canvas_rect, false);
         }
-        if self.strip_controls_alpha() > 0.0
+        if (self.gallery.expanded || self.strip_controls_alpha() > 0.0)
             && self.crop_session.is_none()
             && matches!(
                 self.dialog,
@@ -7026,7 +7052,9 @@ impl eframe::App for Viewer {
                     | Dialog::PhotoInfo
                     | Dialog::Move
             )
-            && (!self.gallery_dirty || self.gallery.context == crate::gallery::Context::Folder)
+            && (self.gallery.expanded
+                || !self.gallery_dirty
+                || self.gallery.context == crate::gallery::Context::Folder)
         {
             self.gallery.grid_available =
                 self.grid_seed.is_some() && self.view.as_ref().is_some_and(|v| v.mixed);
@@ -7051,7 +7079,12 @@ impl eframe::App for Viewer {
             self.gallery.set_chrome_opacity(self.strip_controls_alpha());
             self.gallery.set_sort_options(self.sort, self.descending);
             self.gallery.set_sort_enabled(!self.collection_active);
-            ctx.data_mut(|data| data.insert_temp(egui::Id::unique("gallery-scan-progress"), self.library.progress.load(Ordering::Relaxed)));
+            ctx.data_mut(|data| {
+                data.insert_temp(
+                    egui::Id::unique("gallery-scan-progress"),
+                    self.library.progress.load(Ordering::Relaxed),
+                )
+            });
             let (item, context) = self.gallery.show(
                 &ctx,
                 &self.policy,
@@ -10822,6 +10855,100 @@ mod tests {
     }
 
     #[test]
+    fn info_panel_f6_crosses_photo_and_gallery_panes_in_full_viewer() {
+        let (temp, mut app, _, _) = quality_fixture();
+        let photo = temp.path().join("demo.png");
+        std::fs::write(&photo, b"synthetic").unwrap();
+        set_fixture_photo(&mut app, photo.clone());
+        app.config.reduce_motion = true;
+        app.dialog = Dialog::PhotoInfo;
+        app.overlay = true;
+        app.ui_keyboard_focus = true;
+        let ctx = app.ctx.clone();
+        let mut native_frame = eframe::Frame::_new_kittest();
+        let mut frame = |app: &mut Viewer, key: Option<(egui::Key, bool)>| {
+            let modifiers = if key.is_some_and(|(_, shift)| shift) {
+                egui::Modifiers::SHIFT
+            } else {
+                egui::Modifiers::NONE
+            };
+            let events = std::iter::once(egui::Event::ModifiersChanged(modifiers))
+                .chain(key.into_iter().flat_map(|(key, shift)| {
+                    [true, false].map(move |pressed| egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers: if shift {
+                            egui::Modifiers::SHIFT
+                        } else {
+                            egui::Modifiers::NONE
+                        },
+                    })
+                }))
+                .collect();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1200.0, 800.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| eframe::App::ui(app, ui, &mut native_frame),
+            );
+            output.textures_delta.clear();
+        };
+        for _ in 0..4 {
+            frame(&mut app, None);
+        }
+        let pane =
+            |n| crate::keyboard_navigation::pane_ids(&ctx, crate::keyboard_navigation::PHOTO, n);
+        let header = pane(0);
+        let info = pane(3);
+        assert!(
+            !header.is_empty() && !info.is_empty(),
+            "actual header and info controls must register"
+        );
+        crate::keyboard_navigation::focus(&ctx, header[0]);
+        frame(&mut app, None);
+        let expected: Vec<_> = (1..=3).filter_map(|n| pane(n).first().copied()).collect();
+        assert!(expected.contains(&info[0]), "info pane must be reachable");
+        for target in expected {
+            frame(&mut app, Some((egui::Key::F6, false)));
+            assert_eq!(ctx.memory(|m| m.focused()), Some(target));
+        }
+        assert!(app.dialog == Dialog::PhotoInfo);
+
+        app.gallery.context = crate::gallery::Context::Favorites;
+        app.gallery
+            .set_source(crate::gallery::Source::Favorites(Arc::new(vec![photo])));
+        app.gallery.expanded = true;
+        app.gallery.request_grid_focus();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !app.gallery.has_item_focus() && Instant::now() < deadline {
+            frame(&mut app, None);
+            std::thread::yield_now();
+        }
+        assert!(app.gallery.has_item_focus(), "actual grid must own focus");
+        frame(&mut app, Some((egui::Key::F6, false)));
+        assert_eq!(ctx.memory(|m| m.focused()), Some(info[0]), "grid to info");
+        frame(&mut app, Some((egui::Key::F6, false)));
+        assert!(
+            pane(0).contains(&ctx.memory(|m| m.focused()).unwrap()),
+            "info to header"
+        );
+        frame(&mut app, Some((egui::Key::F6, true)));
+        assert_eq!(
+            ctx.memory(|m| m.focused()),
+            Some(info[0]),
+            "reverse header to info"
+        );
+        assert!(app.dialog == Dialog::PhotoInfo);
+    }
+
+    #[test]
     fn gallery_shortcut_reclaims_focus_after_header_navigation() {
         let (_temp, mut app, _, _) = quality_fixture();
         let ctx = app.ctx.clone();
@@ -13423,5 +13550,80 @@ mod tests {
         }
         assert_eq!(app.policy.read().unwrap().epoch, before);
         assert!(privacy::accept_authorized(&app.policy, &proof, &path));
+    }
+    #[test]
+    fn loading_gallery_is_painted_immediately_in_every_collection_context() {
+        for context in [
+            crate::gallery::Context::Folder,
+            crate::gallery::Context::Slideshow,
+            crate::gallery::Context::Playback,
+        ] {
+            let (temp, mut app, _, _) = quality_fixture();
+            let ctx = app.ctx.clone();
+            app.path = Some(temp.path().join("old.png"));
+            app.gallery.context = context;
+            app.gallery
+                .set_source(crate::gallery::Source::Paths(Arc::new(vec![
+                    app.path.clone().unwrap(),
+                ])));
+            app.busy = true;
+            app.gallery_dirty = true;
+            app.library.progress.store(1234, Ordering::Relaxed);
+            app.gallery_expand();
+            let mut native = eframe::Frame::_new_kittest();
+            for _ in 0..2 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1280.0, 900.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| eframe::App::ui(&mut app, ui, &mut native),
+                );
+                output.textures_delta.clear();
+            }
+            // A new policy epoch must be adopted even while the loading view
+            // defers source refresh; protected paths cannot return via a stale source.
+            let privacy = crate::privacy::PrivacyConfig {
+                protected_folders: vec![temp.path().to_path_buf()],
+                ..Default::default()
+            };
+            *app.policy.write().unwrap() = crate::privacy::snapshot(&privacy, false);
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 900.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| eframe::App::ui(&mut app, ui, &mut native),
+            );
+            output.textures_delta.clear();
+            assert!(
+                !app.gallery.sync_policy(&app.policy),
+                "pending gallery must already adopt the changed policy"
+            );
+            assert!(app.gallery.expanded && app.gallery_open_pending);
+            assert!(
+                app.gallery.source.is_none(),
+                "must not show stale photographs: folder={} slideshow={} playback={}",
+                context == crate::gallery::Context::Folder,
+                context == crate::gallery::Context::Slideshow,
+                context == crate::gallery::Context::Playback
+            );
+            assert!(
+                ctx.memory(|m| m.area_rect(egui::Id::unique("gallery-panel")))
+                    .is_some(),
+                "gallery header must actually render"
+            );
+            assert!(
+                ctx.data(|d| d.get_temp::<String>(egui::Id::unique("gallery-loading-test")))
+                    .is_some(),
+                "loading feedback must actually render"
+            );
+        }
     }
 }

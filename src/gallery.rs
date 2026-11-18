@@ -3128,14 +3128,6 @@ impl State {
             false
         }
     }
-    fn focus_grid_header_first(&mut self, ctx: &egui::Context) -> bool {
-        if self.header_navigation.focus_first(ctx) {
-            self.relinquish_grid_focus();
-            true
-        } else {
-            false
-        }
-    }
     pub fn route_header_keys(&mut self, ctx: &egui::Context) -> bool {
         if !self.expanded {
             return false;
@@ -3367,10 +3359,17 @@ impl State {
             .filter(|_| self.has_open_folder_tree())
             .map(|tree| tree.tab_ids(ctx))
             .unwrap_or_default();
-        vec![toolbar, header, sidebar, Vec::new()]
+        let info = crate::keyboard_navigation::pane_ids(ctx, crate::keyboard_navigation::PHOTO, 3);
+        vec![toolbar, header, sidebar, Vec::new(), info]
     }
 
     fn focused_region(&self, ctx: &egui::Context, toolbar_focused: bool) -> Option<usize> {
+        if ctx.memory(|m| m.focused()).is_some_and(|id| {
+            crate::keyboard_navigation::pane_ids(ctx, crate::keyboard_navigation::PHOTO, 3)
+                .contains(&id)
+        }) {
+            return Some(4);
+        }
         if self.has_header_focus(ctx) {
             Some(1)
         } else if self.has_tree_focus(ctx) {
@@ -3427,7 +3426,9 @@ impl State {
             return false;
         }
         if let Some(id) = focused {
-            ctx.data_mut(|d| d.insert_temp(egui::Id::new(("gallery-region-focus", current)), id));
+            ctx.data_mut(|d| {
+                d.insert_temp(egui::Id::unique(("gallery-region-focus", current)), id)
+            });
         }
         ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
         if !cycle && (current == 1 || current == 2) {
@@ -3444,11 +3445,11 @@ impl State {
                 }
             }
         }
-        for step in 1..=4 {
+        for step in 1..=regions.len() {
             let next = if modifiers.shift {
-                (current + 4 - step) % 4
+                (current + regions.len() - step) % regions.len()
             } else {
-                (current + step) % 4
+                (current + step) % regions.len()
             };
             if next != 3 && regions[next].is_empty() {
                 continue;
@@ -3457,11 +3458,18 @@ impl State {
                 continue;
             }
             let ids = &regions[next];
-            let remembered =
-                ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new(("gallery-region-focus", next))));
+            let remembered = ctx
+                .data(|d| d.get_temp::<egui::Id>(egui::Id::unique(("gallery-region-focus", next))));
             let id = if cycle {
                 remembered
-                    .filter(|id| ids.contains(id))
+                    .filter(|id| {
+                        ids.contains(id)
+                            || next == 2
+                                && self
+                                    .folder_tree
+                                    .as_ref()
+                                    .is_some_and(|tree| tree.navigation_ids().contains(id))
+                    })
                     .or_else(|| ids.first().copied())
             } else if modifiers.shift {
                 ids.last().copied()
@@ -4952,6 +4960,7 @@ impl State {
                                     ))
                                     .frame(false),
                                 );
+                                if !full { crate::keyboard_navigation::register(ctx, crate::keyboard_navigation::PHOTO, 2, true, &response); }
                                 let name =
                                     item.path.file_name().unwrap_or_default().to_string_lossy();
                                 let image_card = egui::Rect::from_min_max(
@@ -5143,6 +5152,7 @@ impl State {
                                     favorite, star_hover, reduce_motion,
                                 );
                                 let star_response = card_ui.interact(star_rect, response.id.with("favorite"), egui::Sense::CLICK);
+                                if !full { crate::keyboard_navigation::register(ctx, crate::keyboard_navigation::PHOTO, 2, true, &star_response); }
                                 if star_response.hovered() {
                                     let label = if favorite { "Odebrat z oblíbených" } else { "Přidat do oblíbených" };
                                     let hint = crate::shortcuts::bindings(&crate::shortcuts::current(ctx), &crate::shortcuts::Action::Favorite)
@@ -6027,9 +6037,17 @@ mod tests {
                             state.toggle_folder_tree(ui.ctx(), &policy);
                             state.request_tree_focus(ui.ctx());
                         }
-                        state.route_region_tab(ui.ctx(), false);
+                        let toolbar_focused =
+                            header.is_some_and(|id| ui.ctx().memory(|m| m.has_focus(id)));
+                        state.route_region_tab(ui.ctx(), toolbar_focused);
                         let button = ui.button("Header");
                         *header = Some(button.id);
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(
+                                egui::Id::unique("header-keyboard-buttons"),
+                                vec![button.id],
+                            )
+                        });
                         if state.take_toolbar_focus() {
                             button.request_focus();
                         }

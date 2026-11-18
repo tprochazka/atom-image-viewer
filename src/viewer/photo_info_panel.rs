@@ -237,7 +237,9 @@ mod tests {
                 ..Default::default()
             },
             |ui| {
-                ui.add(crate::widgets::text_input(egui::TextEdit::singleline(&mut text).id(id)));
+                ui.add(crate::widgets::text_input(
+                    egui::TextEdit::singleline(&mut text).id(id),
+                ));
                 viewer.keyboard(ui.ctx());
             },
         );

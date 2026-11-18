@@ -236,6 +236,8 @@ impl ThemeState {
         });
         ctx.set_visuals(visuals);
         ctx.all_styles_mut(|style| {
+            style.spacing.item_spacing = eframe::egui::vec2(8.0, 8.0);
+            style.spacing.window_margin = eframe::egui::Margin::same(20);
             style.spacing.icon_width = 20.0;
             style.spacing.icon_width_inner = 14.0;
             style.text_styles = egui::Style::default().text_styles;

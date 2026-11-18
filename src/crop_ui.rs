@@ -349,6 +349,13 @@ impl State {
                     Sense::focusable_noninteractive()
                 },
             );
+            crate::keyboard_navigation::register(
+                ui.ctx(),
+                crate::keyboard_navigation::CROP,
+                1,
+                false,
+                &target,
+            );
             target.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::Button, !saving, handle_label(handle))
             });
@@ -609,39 +616,53 @@ impl State {
         }
     }
     pub fn controls(&mut self, ui: &mut egui::Ui, original: [u32; 2], saving: bool) -> Action {
+        macro_rules! control {
+            ($ui:expr, $widget:expr) => {{
+                let response = $widget;
+                crate::keyboard_navigation::register(
+                    $ui.ctx(),
+                    crate::keyboard_navigation::CROP,
+                    0,
+                    true,
+                    &response,
+                );
+                response
+            }};
+        }
         let b = self.bounds(original);
         let mut action = Action::None;
         ui.add_enabled_ui(!saving, |ui| {
             ui.horizontal(|ui| {
-                if ui.button("Uložit ořez").on_hover_text("Nedestruktivní uložení do souboru úprav; původní obrázek zůstane beze změny.").clicked() {
+                if control!(ui, ui.button("Uložit ořez")).on_hover_text("Nedestruktivní uložení do souboru úprav; původní obrázek zůstane beze změny.").clicked() {
                     action = Action::Save(b);
                 }
-                if ui.button("Přepsat originál…").clicked() {
+                if control!(ui, ui.button("Přepsat originál…")).clicked() {
                     action = Action::CheckOverwrite(b);
                 }
-                if ui.button("Uložit oříznutou kopii…").on_hover_text("Vytvoří druhý obrázek; původní soubor nepřepíše.").clicked() {
+                if control!(ui, ui.button("Uložit oříznutou kopii…")).on_hover_text("Vytvoří druhý obrázek; původní soubor nepřepíše.").clicked() {
                     action = Action::Export(b);
                 }
-                if self.existing_crop && ui.button("Odstranit ořez").clicked() {
+                if self.existing_crop && control!(ui, ui.button("Odstranit ořez")).clicked() {
                     action = Action::Reset;
                 }
-                if ui.button("Zrušit").clicked() {
+                if control!(ui, ui.button("Zrušit")).clicked() {
                     action = Action::Cancel;
                 }
                 ui.add_space(16.0);
                 ui.separator();
                 ui.add_space(8.0);
-                crate::widgets::checkbox(ui, &mut self.snap, "Přichytávat");
-                crate::widgets::checkbox(ui, &mut self.loupe, "Lupa");
+                control!(ui, crate::widgets::checkbox(ui, &mut self.snap, "Přichytávat"));
+                control!(ui, crate::widgets::checkbox(ui, &mut self.loupe, "Lupa"));
                 ui.add_space(16.0);
                 let old_aspect = self.aspect;
-                crate::menu_navigation::combo(ui, "crop-aspect-ratio", egui::ComboBox::from_id_salt("crop-aspect-ratio")
+                let aspect_response = crate::menu_navigation::combo(ui, "crop-aspect-ratio", egui::ComboBox::from_id_salt("crop-aspect-ratio")
                     .selected_text(self.aspect.oriented_label(self.aspect_flipped)), |ui, menu| {
                         for ratio in AspectRatio::ALL {
                             menu.item(ui.selectable_value(&mut self.aspect, ratio, ratio.oriented_label(self.aspect_flipped)));
                         }
                     }).response.on_hover_text("Poměr stran výřezu; Volný znamená bez zámku.");
-                let flipped = aspect_flip_button(ui, !matches!(self.aspect, AspectRatio::Free | AspectRatio::Square)).on_hover_text("Prohodit orientaci poměru stran").clicked();
+                crate::keyboard_navigation::register(ui.ctx(), crate::keyboard_navigation::CROP, 0, true, &aspect_response);
+                let flipped = control!(ui, aspect_flip_button(ui, !matches!(self.aspect, AspectRatio::Free | AspectRatio::Square))).on_hover_text("Prohodit orientaci poměru stran").clicked();
                 if flipped { self.aspect_flipped = !self.aspect_flipped; }
                 if (self.aspect != old_aspect || flipped)
                     && let Some(ratio) = self.aspect.normalized(original, self.aspect_flipped)

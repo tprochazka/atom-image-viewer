@@ -598,6 +598,9 @@ pub fn validate_assignment(
     if binding.key == "F4" && binding.alt {
         return Err("Alt+F4 je vyhrazeno systému".into());
     }
+    if !binding.ctrl && !binding.alt && matches!(binding.key.as_str(), "F6" | "Tab") {
+        return Err("Tab a F6 (také se Shiftem) jsou vyhrazeny navigaci rozhraní".into());
+    }
     for other in Action::ALL {
         if bindings(map, &other)
             .iter()

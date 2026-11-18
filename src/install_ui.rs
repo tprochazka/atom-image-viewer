@@ -273,6 +273,13 @@ fn option_card(
     });
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::RadioButton, ui.is_enabled(), title));
+    crate::keyboard_navigation::register(
+        ui.ctx(),
+        crate::keyboard_navigation::INSTALL,
+        0,
+        true,
+        &response,
+    );
     if response.clicked() {
         *mode = value;
     }
@@ -333,6 +340,7 @@ impl Setup {
         self.visual_data_dir = Some(data_dir);
     }
     pub(crate) fn ui(&mut self, ui: &mut egui::Ui) -> Outcome {
+        crate::keyboard_navigation::route(ui.ctx(), crate::keyboard_navigation::INSTALL);
         if self.pending.is_some() && ui.ctx().input(|i| i.viewport().close_requested()) {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -590,6 +598,13 @@ impl Setup {
                                     .fill(crate::theme::accent(&ctx))
                                     .corner_radius(8)
                                     .min_size(egui::vec2(152.0, 36.0)),
+                                );
+                                crate::keyboard_navigation::register(
+                                    &ctx,
+                                    crate::keyboard_navigation::INSTALL,
+                                    2,
+                                    false,
+                                    &button,
                                 );
                                 let c =
                                     egui::pos2(button.rect.right() - 20.0, button.rect.center().y);
