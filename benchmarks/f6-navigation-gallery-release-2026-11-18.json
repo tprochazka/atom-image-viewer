@@ -1,0 +1,44 @@
+{
+  "recorded_at": "2026-11-18T03:18:38.0780123+01:00",
+  "source_commit": "ee35ab038aab9f1877d5021d19daf9bf991a5669",
+  "deployment": "installed_verified",
+  "exe_bytes": 19031040,
+  "exe_sha256": "3d0b96b9d2834d9ed3191f3338aea12b0d71d2be0f96f952cfe766d8c3fbbc35",
+  "matched_artifacts": [
+    "build EXE",
+    "dist EXE",
+    "ZIP EXE entry",
+    "installed EXE"
+  ],
+  "start_menu_shortcut": "verified installed target",
+  "pipeline": {
+    "rust_passed": 639,
+    "rust_ignored": 43,
+    "python_passed": 39,
+    "rustfmt": "passed",
+    "strict_clippy": "passed",
+    "offline_powershell": "passed"
+  },
+  "functional": [
+    "F6/Shift+F6 pane cycling, Tab independent controls and composite stops",
+    "Full Viewer Info pane cycle in detail and gallery",
+    "Immediate loading gallery in Folder/Slideshow/Playback with privacy epoch changes",
+    "G and Backspace during busy operations, cancellation before late completion",
+    "Native TextEdit editing retained, white focus and error precedence",
+    "Presentation footer alignment and actual wheel scrolling at 760x520/24pt"
+  ],
+  "visual_review": "Actual Rust offscreen images reviewed; dark/light, 14/24pt, normal/short windows; focused search at 1920/24pt; final footer starts at left margin",
+  "artifacts": [
+    ".local/f6-final-visual/footer-fixed",
+    ".local/f6-final-visual/empty",
+    ".local/f6-final-visual/search2",
+    ".local/f6-final-visual/gallery",
+    ".local/f6-pipeline-ultimate.log",
+    ".local/f6-release-20261118.log"
+  ],
+  "native_gui": "not operated this iteration",
+  "performance": "unmeasured",
+  "baseline": ".local/keyboard-f6-baseline-20261118 (preserved unchanged)",
+  "user_security_settings_modified_by_tests": false,
+  "suspend": "One-time suspend will be requested after final verification and records; OS outcome not observed yet"
+}
