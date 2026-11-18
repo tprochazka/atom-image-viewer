@@ -7174,6 +7174,13 @@ impl eframe::App for Viewer {
                     self.library.progress.load(Ordering::Relaxed),
                 )
             });
+            let gallery_top = if self.config.fullscreen {
+                68.0
+            } else if was_expanded {
+                chrome::HEADER + ui.spacing().item_spacing.y
+            } else {
+                chrome::HEADER
+            };
             let (item, context) = self.gallery.show(
                 &ctx,
                 &self.policy,
@@ -7181,15 +7188,7 @@ impl eframe::App for Viewer {
                 self.config.reduce_motion,
                 self.config.thumbnail_fill,
                 egui::Rect::from_min_max(
-                    canvas_rect.min
-                        + egui::vec2(
-                            0.0,
-                            if self.config.fullscreen {
-                                68.0
-                            } else {
-                                chrome::HEADER
-                            },
-                        ),
+                    canvas_rect.min + egui::vec2(0.0, gallery_top.min(canvas_rect.height())),
                     canvas_rect.max,
                 ),
                 self.config.glass_panels,
