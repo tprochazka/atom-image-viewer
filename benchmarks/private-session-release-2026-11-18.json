@@ -1,0 +1,49 @@
+{
+  "recorded_at": "2026-11-18T11:11:59.8108954+01:00",
+  "source_commit": "37f47dbd3ab311b810adbb0dd387b5ee6801b57c",
+  "deployment": "installed_verified",
+  "exe_bytes": 19103232,
+  "exe_sha256": "184df2cc5ad92359fab327a68191ef7c83c11326bf829bca6b7ed0b93352bf89",
+  "matched_artifacts": [
+    "build EXE",
+    "dist EXE",
+    "ZIP EXE entry",
+    "installed EXE"
+  ],
+  "start_menu_shortcut": "verified installed target",
+  "pipeline": {
+    "rust_passed": 648,
+    "rust_ignored": 43,
+    "python_passed": 39,
+    "rustfmt": "passed",
+    "strict_clippy": "passed",
+    "offline_powershell": "passed"
+  },
+  "functional": [
+    "Explicit protected open preserved through both worker reply orderings; correct PIN reopens photo and library",
+    "Wrong PIN, cancellation and stale unlock replies cannot publish private pixels",
+    "Actual App::ui: restart with current-user DPAPI token shows private PNG without renewed authentication",
+    "Missing/tampered/expired token requires authentication; a public image does not require PIN",
+    "Active session expiry relocks a loaded private image before rendering",
+    "Duration changes retain original authentication time; shortening past elapsed time locks",
+    "Token binding rejects changed privacy config/profile and unsupported lifetime",
+    "First Store in a nonexistent config directory restores on next launch",
+    "Revocation errors are reported; failed cleanup never promises the next launch is locked"
+  ],
+  "default": "remembered unlock disabled; legacy settings default to session_minutes=0",
+  "token": "session file next to settings; current-user DPAPI authenticated envelope; fixed-size BLAKE2s config binding; no PIN in envelope",
+  "worker": "lazy; no session I/O or session worker at startup when feature is disabled; queued writes/removal drained after window close",
+  "security_limit": "application privacy only; not photo encryption or protection against code running as same Windows user; valid envelopes can be replayed until expiry, wall-clock rollback across launches is not a trusted-time boundary",
+  "visual_review": "Actual Rust offscreen Settings Privacy images reviewed: dark/light, normal/large font, narrow and zoom; complete enabled 10min card",
+  "artifacts": [
+    ".local/privacy-session-visual",
+    ".local/privacy-session-tests.log",
+    ".local/private-session-release-20261118.log"
+  ],
+  "native_gui": "not operated this iteration",
+  "windows_hello_ui": "not exercised; PIN exercised with real isolated worker and synthetic image",
+  "dpapi": "real Windows current-user API exercised only with isolated temporary profiles",
+  "performance": "unmeasured",
+  "baseline": ".local/privacy-session-baseline-20261118 (preserved unchanged)",
+  "user_security_settings_modified_by_tests": false
+}
