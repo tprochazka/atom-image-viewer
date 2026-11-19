@@ -724,13 +724,25 @@ fn glow_ring_alpha(alpha: f32, distance: f32) -> u8 {
     (alpha * 155.0 * (1.0 - t).powi(3)).round() as u8
 }
 
+fn filmstrip_glow_color(alpha: f32, distance: f32) -> egui::Color32 {
+    let distance = distance.max(0.0);
+    let white = glow_ring_alpha(1.0, distance) as f32;
+    let outline = 70.0 * (1.0 - distance / 2.0).max(0.0).powi(2);
+    let shadow = 120.0 * (1.0 - distance / 8.0).max(0.0).powi(2);
+    // Composite white over black, then scale the whole effect with the existing
+    // glow animation. One mesh carries both layers and stays on the same frame.
+    let opacity = white + (outline + shadow) * (1.0 - white / 255.0);
+    let white = (white * alpha).round() as u8;
+    egui::Color32::from_rgba_premultiplied(white, white, white, (opacity * alpha).round() as u8)
+}
+
 #[cfg(test)]
 pub(crate) fn visual_card_glow(rect: egui::Rect) -> egui::Shape {
-    card_glow(rect, 1.0)
+    card_glow(rect, 1.0, false)
 }
 
 /// Adjacent bands share vertices: no gaps between strokes, no abrupt outer edge.
-fn card_glow(rect: egui::Rect, alpha: f32) -> egui::Shape {
+fn card_glow(rect: egui::Rect, alpha: f32, filmstrip: bool) -> egui::Shape {
     const SEGMENTS: usize = 16;
     const POINTS: usize = 4 * (SEGMENTS + 1);
     let mut mesh = egui::Mesh::default();
@@ -739,7 +751,11 @@ fn card_glow(rect: egui::Rect, alpha: f32) -> egui::Shape {
         let distance = band as f32 - 2.0;
         let outer = rect.expand(distance);
         let radius = 10.0 + distance;
-        let color = egui::Color32::from_white_alpha(glow_ring_alpha(alpha, distance));
+        let color = if filmstrip {
+            filmstrip_glow_color(alpha, distance)
+        } else {
+            egui::Color32::from_white_alpha(glow_ring_alpha(alpha, distance))
+        };
         let corners = [
             (
                 outer.left_top() + egui::vec2(radius, radius),
@@ -5374,7 +5390,7 @@ impl State {
                                 .glow
                                 .slots
                                 .iter()
-                                .map(|slot| card_glow(slot.rect, slot.alpha))
+                                .map(|slot| card_glow(slot.rect, slot.alpha, !full))
                                 .collect();
                             ui.painter().set(glow_slot, egui::Shape::Vec(shapes));
                         });
@@ -8875,6 +8891,19 @@ mod tests {
         frame(&mut state, Some(true));
         assert!(state.has_item_focus());
         assert_eq!(state.selection, Some(2));
+    }
+
+    #[test]
+    fn filmstrip_glow_keeps_contrast_at_both_brightness_extremes() {
+        let edge = filmstrip_glow_color(1.0, 1.0);
+        // A black background sees the original white premultiplied component.
+        assert_eq!(edge.r(), glow_ring_alpha(1.0, 1.0));
+        // A white background sees the dark underlay attenuate the light.
+        assert!(255 - edge.a() + edge.r() < 210);
+        let faded = filmstrip_glow_color(0.5, 1.0);
+        assert!((i16::from(faded.a()) * 2 - i16::from(edge.a())).abs() <= 1);
+        assert_eq!(filmstrip_glow_color(0.0, 1.0), egui::Color32::TRANSPARENT);
+        assert_eq!(filmstrip_glow_color(1.0, 14.0), egui::Color32::TRANSPARENT);
     }
 
     #[test]

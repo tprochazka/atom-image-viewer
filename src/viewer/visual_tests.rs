@@ -1942,6 +1942,79 @@ pub(crate) fn render_video_frame(
 }
 
 #[test]
+#[ignore = "offscreen filmstrip contrast on white and black at two scales"]
+fn render_filmstrip_glow_on_light_and_dark_photos() {
+    let out = PathBuf::from(".local/filmstrip-contrast-visual");
+    std::fs::create_dir_all(&out).unwrap();
+    let mut config = WgpuConfiguration::default();
+    let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup else {
+        unreachable!()
+    };
+    setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    let WgpuSetup::CreateNew(copy) = config.wgpu_setup.clone() else {
+        unreachable!()
+    };
+    let instance = wgpu::Instance::new(copy.instance_descriptor);
+    let renderer = pollster::block_on(RenderState::create(
+        &config,
+        &instance,
+        None,
+        RendererOptions::default(),
+    ))
+    .unwrap();
+    for (name, background, theme) in [
+        (
+            "white",
+            egui::Color32::WHITE,
+            crate::settings::ThemeMode::Light,
+        ),
+        (
+            "black",
+            egui::Color32::BLACK,
+            crate::settings::ThemeMode::Dark,
+        ),
+    ] {
+        for zoom in [1.0, 1.5] {
+            let ctx = egui::Context::default();
+            let settings = Settings {
+                theme_mode: theme,
+                ui_zoom: zoom,
+                ..Default::default()
+            };
+            crate::theme::ThemeState::default().update(&ctx, &settings, false);
+            ctx.set_zoom_factor(zoom);
+            let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, true)));
+            let root = PathBuf::from("fixture");
+            let current = root.join("photo-2.jpg");
+            let mut gallery = crate::gallery::State::visual_fixture(&ctx, policy.clone(), root);
+            gallery.expanded = false;
+            render_visual_frame(
+                &ctx,
+                &renderer,
+                (740.0 * zoom) as u32,
+                (250.0 * zoom) as u32,
+                &out.join(format!("{name}-zoom{zoom}.png")),
+                |ctx, ui| {
+                    let bounds = ctx.content_rect();
+                    ui.painter().rect_filled(bounds, 0, background);
+                    gallery.show(
+                        ctx,
+                        &policy,
+                        Some(current.clone()),
+                        true,
+                        true,
+                        bounds,
+                        true,
+                    );
+                },
+            );
+            let (frame, _, glow) = gallery.visual_geometry();
+            assert!(frame.is_some() && glow, "{name}, zoom {zoom}");
+        }
+    }
+}
+
+#[test]
 #[ignore = "offscreen move panel with synthetic photo and filmstrip"]
 fn render_move_panel_with_filmstrip_offscreen() {
     let out = std::env::var_os("ATOMIMAGEVIEWER_MOVE_VISUAL_DIR")
