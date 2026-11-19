@@ -858,12 +858,11 @@ impl Viewer {
         if self.dialog == Dialog::None {
             return;
         }
-        if matches!(
-            self.dialog,
-            Dialog::Settings | Dialog::Slideshow | Dialog::PhotoInfo
-        ) {
+        if self.dialog.has_side_panel() {
             self.side_panel(ctx);
-            return;
+            if !self.dialog.is_unlock() {
+                return;
+            }
         }
         if self.dialog == Dialog::Move {
             self.move_panel(ctx);
@@ -879,7 +878,7 @@ impl Viewer {
         }
         let id = egui::Id::unique("viewer-auxiliary-dialog");
         let title = match self.dialog {
-            Dialog::Unlock => "Soukromý režim",
+            Dialog::Unlock | Dialog::UnlockSettings => "Soukromý režim",
             Dialog::Help => "Ovládání",
             Dialog::Browse => "Otevřít",
             _ => return,
@@ -892,7 +891,7 @@ impl Viewer {
         let mut open_folder = None;
         let unlock_frame_key = egui::Id::unique("unlock-dialog-last-frame");
         let frame = ctx.cumulative_frame_nr();
-        let unlock_first = self.dialog == Dialog::Unlock
+        let unlock_first = self.dialog.is_unlock()
             && ctx.data_mut(|d| {
                 let previous = d.get_temp::<u64>(unlock_frame_key);
                 d.insert_temp(unlock_frame_key, frame);
@@ -901,7 +900,7 @@ impl Viewer {
         if unlock_first {
             ctx.data_mut(|d| d.remove::<String>(egui::Id::unique("unlock-dialog-error")));
         }
-        egui::Modal::new(id)
+        let modal = egui::Modal::new(id)
             .area(crate::widgets::centered_floating_area(ctx, id, egui::vec2(width, 360.0)).order(egui::Order::Foreground))
             .frame(crate::widgets::dialog_frame(ctx))
             .show(ctx, |ui| {
@@ -909,12 +908,12 @@ impl Viewer {
                 close = crate::widgets::dialog_header(ui, id, title).clicked();
                 ui.add_space(8.0);
                 match self.dialog {
-                    Dialog::Unlock if self.privacy_session.restoring() => {
+                    Dialog::Unlock | Dialog::UnlockSettings if self.privacy_session.restoring() => {
                         ui.spinner();
                         ui.label("Ověřování uloženého odemčení…");
                         ui.ctx().request_repaint_after(Duration::from_millis(100));
                     }
-                    Dialog::Unlock => {
+                    Dialog::Unlock | Dialog::UnlockSettings => {
                         if self.config.privacy.pin_hash.is_none() {
                             ui.label("Soukromý režim ještě není nastavený.");
                             crate::widgets::dialog_footer(ui, |ui| {
@@ -987,6 +986,9 @@ impl Viewer {
                     _ => {}
                 }
             });
+        if self.dialog == Dialog::UnlockSettings {
+            ctx.move_to_top(modal.response.layer_id);
+        }
         if unlock {
             self.unlock();
         }
@@ -1018,8 +1020,10 @@ impl Viewer {
                 self.open(path);
             }
         } else if close {
-            if self.dialog == Dialog::Unlock {
+            if self.dialog.is_unlock() {
                 self.cancel_unlock();
+                self.finish_unlock_dialog();
+                return;
             }
             self.dialog = Dialog::None;
             self.browse_clear();
@@ -1123,7 +1127,8 @@ impl Viewer {
     }
     pub(super) fn side_panel(&mut self, ctx: &egui::Context) -> egui::Rect {
         let bounds = ctx.content_rect();
-        let settings = self.dialog == Dialog::Settings;
+        let modal_unlock = self.dialog == Dialog::UnlockSettings;
+        let settings = self.dialog == Dialog::Settings || modal_unlock;
         let info = self.dialog == Dialog::PhotoInfo;
         let close_region = if settings {
             2
@@ -1175,6 +1180,7 @@ impl Viewer {
         );
         let panel = crate::widgets::floating_area(ctx, panel_id, panel_rect)
             .order(egui::Order::Foreground)
+            .enabled(!modal_unlock)
             .constrain(false)
             .show(ctx, |ui| {
                 let (rect, _) =
@@ -1442,7 +1448,7 @@ impl Viewer {
         });
         // The gallery and transport dock are also foreground Areas. Their
         // creation/click order must never cover this panel or intercept its footer.
-        if !egui::Popup::is_any_open(ctx) {
+        if !modal_unlock && !egui::Popup::is_any_open(ctx) {
             ctx.move_to_top(panel.response.layer_id);
         }
         if close {
@@ -2205,8 +2211,15 @@ impl Viewer {
                     ui.label("Seznam chráněných složek je skrytý.");
                     let unlock = ui.button("Odemknout pro úpravy");
                     panel_focus_item(ui, &unlock, false);
+                    #[cfg(test)]
+                    ui.ctx().data_mut(|data| {
+                        data.insert_temp(
+                            egui::Id::unique("test-privacy-unlock-button"),
+                            unlock.rect,
+                        )
+                    });
                     if unlock.clicked() {
-                        self.dialog = Dialog::Unlock;
+                        self.dialog = Dialog::UnlockSettings;
                     }
                 }
             });

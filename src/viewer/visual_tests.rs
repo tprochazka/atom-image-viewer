@@ -3964,6 +3964,7 @@ fn render_standard_dialogs_offscreen() {
         for (width, height) in [(1000_u32, 700_u32), (480, 360)] {
             for kind in [
                 "unlock",
+                "unlock-settings",
                 "unlock-error",
                 "unlock-cooldown",
                 "help",
@@ -3977,6 +3978,7 @@ fn render_standard_dialogs_offscreen() {
         }
         for kind in [
             "unlock",
+            "unlock-settings",
             "unlock-error",
             "unlock-cooldown",
             "rename",
@@ -4025,8 +4027,15 @@ fn render_standard_dialogs_offscreen() {
         crate::theme::ThemeState::default().update(&ctx, &app.config, true);
         ctx.set_zoom_factor(zoom);
         match kind {
-            "unlock" | "unlock-error" | "unlock-cooldown" => {
-                app.dialog = Dialog::Unlock;
+            "unlock" | "unlock-error" | "unlock-cooldown" | "unlock-settings" => {
+                app.dialog = if kind == "unlock-settings" {
+                    ctx.data_mut(|data| {
+                        data.insert_temp(egui::Id::unique("settings-category"), 3usize)
+                    });
+                    Dialog::UnlockSettings
+                } else {
+                    Dialog::Unlock
+                };
                 app.pin.clear();
                 if kind == "unlock-cooldown" {
                     app.retry_at = Instant::now() + Duration::from_secs(120);

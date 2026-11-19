@@ -211,9 +211,22 @@ enum Dialog {
     Slideshow,
     PhotoInfo,
     Unlock,
+    UnlockSettings,
     Help,
     About,
     Browse,
+}
+impl Dialog {
+    fn is_unlock(self) -> bool {
+        matches!(self, Self::Unlock | Self::UnlockSettings)
+    }
+
+    fn has_side_panel(self) -> bool {
+        matches!(
+            self,
+            Self::Settings | Self::UnlockSettings | Self::Slideshow | Self::PhotoInfo
+        )
+    }
 }
 struct BrowseEntry {
     path: PathBuf,
@@ -1354,9 +1367,10 @@ impl Viewer {
             *self.policy.write().unwrap() = privacy::snapshot(&self.config.privacy, true);
             self.attempts = 0;
             self.retry_at = Instant::now();
-            self.pin.clear();
-            if self.dialog == Dialog::Unlock {
-                self.dialog = Dialog::None;
+            if self.dialog.is_unlock() {
+                self.finish_unlock_dialog();
+            } else {
+                self.pin.clear();
             }
             if let Some(path) = self.pending_private_open.take() {
                 self.open(path);
@@ -3577,9 +3591,9 @@ impl Viewer {
         self.pan = Vec2::ZERO;
     }
     fn open(&mut self, p: PathBuf) {
-        if self.dialog == Dialog::Unlock && self.pending_private_open.is_some() {
+        if self.dialog.is_unlock() && self.pending_private_open.is_some() {
             self.cancel_unlock();
-            self.dialog = Dialog::None;
+            self.finish_unlock_dialog();
         }
         self.pending_private_open = (crate::files::is_image(&p)
             && self.config.privacy.pin_hash.is_some()
@@ -4950,16 +4964,12 @@ impl Viewer {
                 Event::Unlocked(token, ok) if token == self.operation_generation => {
                     self.busy = false;
                     if ok {
-                        self.ctx.data_mut(|data| {
-                            data.remove::<String>(egui::Id::unique("unlock-dialog-error"))
-                        });
                         self.privacy_session
                             .authenticated(&self.config.privacy, &self.ctx);
                         self.unlocked = true;
                         *self.policy.write().unwrap() =
                             privacy::snapshot(&self.config.privacy, true);
-                        self.dialog = Dialog::None;
-                        self.pin.clear();
+                        self.finish_unlock_dialog();
                         self.attempts = 0;
                         self.status = "Soukromé složky odemčeny".into();
                         if let Some(path) = self.pending_private_open.take() {
@@ -4970,7 +4980,7 @@ impl Viewer {
                         self.retry_at = Instant::now()
                             + Duration::from_secs((self.attempts as u64 * 2).min(30));
                         self.status = "Odemčení nebylo potvrzeno".into();
-                        if self.dialog == Dialog::Unlock {
+                        if self.dialog.is_unlock() {
                             self.ctx.data_mut(|data| {
                                 data.insert_temp(
                                     egui::Id::unique("unlock-dialog-error"),
@@ -4983,7 +4993,7 @@ impl Viewer {
                 }
                 Event::UnlockError(token, error) if token == self.operation_generation => {
                     self.busy = false;
-                    if self.dialog == Dialog::Unlock {
+                    if self.dialog.is_unlock() {
                         self.ctx.data_mut(|data| {
                             data.insert_temp(egui::Id::unique("unlock-dialog-error"), error)
                         });
@@ -5128,7 +5138,9 @@ impl Viewer {
                 self.status = "Položka je zamčená nebo nedostupná".into();
                 if self.config.privacy.pin_hash.is_some() && !self.unlocked {
                     self.pending_private_open = pending;
-                    self.dialog = Dialog::Unlock;
+                    if !self.dialog.is_unlock() {
+                        self.dialog = Dialog::Unlock;
+                    }
                 }
                 continue;
             }
@@ -6162,6 +6174,16 @@ impl Viewer {
         if egui::Popup::is_any_open(ctx) {
             return;
         }
+        if self.dialog.is_unlock() {
+            if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+                || (!ctx.text_edit_focused()
+                    && shortcuts::consume(ctx, &self.config.shortcuts, Action::Close, false))
+            {
+                self.cancel_unlock();
+                self.finish_unlock_dialog();
+            }
+            return;
+        }
         // Every dialog closes before the viewer, even while an input has focus.
         if self.dialog != Dialog::None
             && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
@@ -6174,13 +6196,6 @@ impl Viewer {
             } else {
                 if self.dialog == Dialog::Settings {
                     self.reset_privacy_form();
-                }
-                if self.dialog == Dialog::Unlock {
-                    self.cancel_unlock();
-                    self.pin.clear();
-                    ctx.data_mut(|data| {
-                        data.remove::<String>(egui::Id::unique("unlock-dialog-error"))
-                    });
                 }
                 if self.dialog == Dialog::Browse {
                     self.browse_clear();
@@ -6615,6 +6630,16 @@ impl Viewer {
         }
         self.operation_generation = self.operation_generation.wrapping_add(1);
         self.busy = false;
+    }
+    fn finish_unlock_dialog(&mut self) {
+        self.dialog = if self.dialog == Dialog::UnlockSettings {
+            Dialog::Settings
+        } else {
+            Dialog::None
+        };
+        self.pin.clear();
+        self.ctx
+            .data_mut(|data| data.remove::<String>(egui::Id::unique("unlock-dialog-error")));
     }
     fn unlock(&mut self) {
         if self.busy || Instant::now() < self.retry_at {
@@ -7271,11 +7296,8 @@ impl eframe::App for Viewer {
                     chrome::HEADER
                 };
             let mut center_x = canvas_rect.center().x;
-            if matches!(
-                self.dialog,
-                Dialog::Settings | Dialog::Slideshow | Dialog::PhotoInfo
-            ) {
-                let width = (if self.dialog == Dialog::Settings {
+            if self.dialog.has_side_panel() {
+                let width = (if matches!(self.dialog, Dialog::Settings | Dialog::UnlockSettings) {
                     700.0_f32
                 } else {
                     650.0_f32
@@ -7368,6 +7390,7 @@ impl eframe::App for Viewer {
                 Dialog::None
                     | Dialog::Slideshow
                     | Dialog::Settings
+                    | Dialog::UnlockSettings
                     | Dialog::PhotoInfo
                     | Dialog::Move
             )
@@ -7557,11 +7580,7 @@ impl eframe::App for Viewer {
         }
         self.backdrop.update(
             &ctx,
-            self.config.glass_panels
-                && matches!(
-                    self.dialog,
-                    Dialog::Settings | Dialog::Slideshow | Dialog::PhotoInfo
-                ),
+            self.config.glass_panels && self.dialog.has_side_panel(),
         );
         self.dialogs(&ctx);
         self.draw_grid_open_with(&ctx);
@@ -14110,6 +14129,115 @@ mod tests {
             vec![PathBuf::from("protected")]
         );
     }
+    #[test]
+    fn privacy_settings_stay_open_through_unlock_and_cancel() {
+        let (temp, mut app, _commands, _ready) = quality_fixture();
+        privacy::set_pin(&mut app.config.privacy, "1234").unwrap();
+        app.config
+            .privacy
+            .protected_folders
+            .push(temp.path().join("private"));
+        *app.policy.write().unwrap() = privacy::snapshot(&app.config.privacy, false);
+        app.dialog = Dialog::Settings;
+        let ctx = app.ctx.clone();
+        let category = egui::Id::unique("settings-category");
+        let side_panel = egui::Id::unique("viewer-side-panel");
+        let picker = egui::Id::unique("test-private-picker-row");
+        ctx.data_mut(|data| data.insert_temp(category, 3usize));
+        let render = |app: &mut Viewer, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 1100.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    app.keyboard(ui.ctx());
+                    app.dialogs(ui.ctx());
+                },
+            );
+            output.textures_delta.clear();
+        };
+        render(&mut app, vec![]);
+        render(&mut app, vec![]);
+        let original_rect = ctx.memory(|memory| memory.area_rect(side_panel)).unwrap();
+        let unlock = ctx
+            .data(|data| {
+                data.get_temp::<egui::Rect>(egui::Id::unique("test-privacy-unlock-button"))
+            })
+            .unwrap()
+            .center();
+        let pointer = |pressed| egui::Event::PointerButton {
+            pos: unlock,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        render(
+            &mut app,
+            vec![egui::Event::PointerMoved(unlock), pointer(true)],
+        );
+        render(&mut app, vec![pointer(false)]);
+        assert!(app.dialog == Dialog::UnlockSettings);
+        render(&mut app, vec![]);
+        assert_eq!(
+            ctx.memory(|memory| memory.area_rect(side_panel)),
+            Some(original_rect)
+        );
+        assert!(
+            ctx.data(|data| data.get_temp::<(egui::Rect, egui::Rect)>(picker))
+                .is_none()
+        );
+
+        let token = app.operation_generation;
+        app.send.send(Event::Unlocked(token, false)).unwrap();
+        app.drain();
+        assert!(app.dialog == Dialog::UnlockSettings && !app.unlocked);
+        render(
+            &mut app,
+            vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(app.dialog == Dialog::Settings);
+        app.send.send(Event::Unlocked(token, true)).unwrap();
+        app.drain();
+        assert!(!app.unlocked);
+        render(&mut app, vec![]);
+        render(
+            &mut app,
+            vec![egui::Event::PointerMoved(unlock), pointer(true)],
+        );
+        render(&mut app, vec![pointer(false)]);
+        assert!(app.dialog == Dialog::UnlockSettings);
+        app.retry_at = Instant::now();
+        app.pin = "1234".into();
+        app.unlock();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !app.unlocked && Instant::now() < deadline {
+            app.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(app.dialog == Dialog::Settings && app.unlocked);
+        render(&mut app, vec![]);
+        assert_eq!(ctx.data(|data| data.get_temp::<usize>(category)), Some(3));
+        assert_eq!(
+            ctx.memory(|memory| memory.area_rect(side_panel)),
+            Some(original_rect)
+        );
+        assert!(
+            ctx.data(|data| data.get_temp::<(egui::Rect, egui::Rect)>(picker))
+                .is_some()
+        );
+    }
+
     #[test]
     fn private_picker_result_requires_active_unlocked_form_and_current_generation() {
         let (_temp, mut app, _, _) = quality_fixture();
