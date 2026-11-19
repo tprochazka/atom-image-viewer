@@ -106,6 +106,27 @@ fn is_under(path: &Path, root: &Path) -> bool {
     let mut components = path.components();
     root.components().all(|root_component| {
         components.next().is_some_and(|part| {
+            #[cfg(windows)]
+            if let (std::path::Component::Prefix(a), std::path::Component::Prefix(b)) =
+                (part, root_component)
+            {
+                use std::path::Prefix::{Disk, UNC, VerbatimDisk, VerbatimUNC};
+                match (a.kind(), b.kind()) {
+                    (Disk(a) | VerbatimDisk(a), Disk(b) | VerbatimDisk(b)) => {
+                        return a.eq_ignore_ascii_case(&b);
+                    }
+                    (
+                        UNC(a_host, a_share) | VerbatimUNC(a_host, a_share),
+                        UNC(b_host, b_share) | VerbatimUNC(b_host, b_share),
+                    ) => {
+                        return a_host.to_string_lossy().to_lowercase()
+                            == b_host.to_string_lossy().to_lowercase()
+                            && a_share.to_string_lossy().to_lowercase()
+                                == b_share.to_string_lossy().to_lowercase();
+                    }
+                    _ => {}
+                }
+            }
             if cfg!(windows) {
                 part.as_os_str().to_string_lossy().to_lowercase()
                     == root_component.as_os_str().to_string_lossy().to_lowercase()
@@ -114,6 +135,24 @@ fn is_under(path: &Path, root: &Path) -> bool {
             }
         })
     })
+}
+
+fn saved_canonical_root(root: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        root.is_absolute()
+            && matches!(root.components().next(), Some(Component::Prefix(prefix))
+                if matches!(prefix.kind(), Prefix::VerbatimDisk(_) | Prefix::VerbatimUNC(_, _)))
+            && !root
+                .components()
+                .any(|part| matches!(part, Component::ParentDir | Component::CurDir))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = root;
+        false
+    }
 }
 
 impl PrivacySnapshot {
@@ -137,14 +176,48 @@ impl PrivacySnapshot {
         if self.folders.is_empty() {
             return Ok(true);
         }
-        let path = resolve(path)?;
+        let resolved = resolve(path)?;
+        self.check_resolved(path, &resolved)
+    }
+
+    fn check_resolved(&self, requested: &Path, resolved: &Path) -> io::Result<bool> {
         for root in &self.folders {
-            if is_under(&path, &root.canonicalize()?) {
+            // The settings dialog persists the result of validate_directory,
+            // including the Windows verbatim prefix. These roots are locations,
+            // so an offline share does not take part in resolving another path.
+            // Older unnormalized entries still require resolution.
+            if saved_canonical_root(root) {
+                if is_under(requested, root) || is_under(resolved, root) {
+                    return Ok(false);
+                }
+            } else if is_under(resolved, &root.canonicalize()?) {
                 return Ok(false);
             }
         }
         Ok(true)
     }
+}
+
+#[cfg(feature = "gui")]
+pub(crate) fn allows_resolved_worker(
+    policy: &std::sync::RwLock<PrivacySnapshot>,
+    requested: &Path,
+    resolved: &Path,
+) -> bool {
+    let Ok(snapshot) = policy.read().map(|current| current.clone()) else {
+        return false;
+    };
+    let allowed = snapshot.unlocked
+        || snapshot
+            .check_resolved(requested, resolved)
+            .unwrap_or(false);
+    if !snapshot.unlocked && !snapshot.folders.is_empty() {
+        crate::privacy_ui::record(&snapshot, resolved, allowed);
+    }
+    allowed
+        && policy
+            .read()
+            .is_ok_and(|current| same_policy(&snapshot, &current))
 }
 
 #[cfg(all(windows, feature = "gui"))]

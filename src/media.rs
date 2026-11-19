@@ -349,6 +349,32 @@ type PrefetchTestHook = (PathBuf, mpsc::Sender<()>, mpsc::Receiver<()>);
 static PREFETCH_TEST_HOOK: std::sync::OnceLock<Mutex<Option<PrefetchTestHook>>> =
     std::sync::OnceLock::new();
 
+fn resolve_media_path(
+    requested: PathBuf,
+    policy: &RwLock<crate::privacy::PrivacySnapshot>,
+    request_id: Option<u64>,
+) -> (PathBuf, bool) {
+    let _total = request_id
+        .map(|id| crate::startup_profile::span_request("requested_path_resolve_and_policy", id));
+    let canonical = {
+        let _resolve =
+            request_id.map(|id| crate::startup_profile::span_request("requested_path_resolve", id));
+        requested.canonicalize()
+    };
+    let _check =
+        request_id.map(|id| crate::startup_profile::span_request("requested_path_policy", id));
+    match canonical {
+        Ok(path) => {
+            let allowed = crate::privacy::allows_resolved_worker(policy, &requested, &path);
+            (path, allowed)
+        }
+        Err(_) => {
+            let allowed = crate::privacy::allows_worker(policy, &requested);
+            (requested, allowed)
+        }
+    }
+}
+
 fn prefetch_one(
     path: PathBuf,
     generation: u64,
@@ -358,8 +384,8 @@ fn prefetch_one(
     if !cache.lock().is_ok_and(|c| c.generation == generation) {
         return;
     }
-    let path = path.canonicalize().unwrap_or(path);
-    if !crate::privacy::allows_worker(policy, &path) {
+    let (path, allowed) = resolve_media_path(path, policy, None);
+    if !allowed {
         return;
     }
     let Some(before) = cache_stamp(&path).ok() else {
@@ -494,14 +520,9 @@ impl Worker {
                     };
                     if let Some(mut request) = request {
                         let generation = cache.lock().expect("cache").advance(fresh);
-                        let allowed = {
-                            let _s = crate::startup_profile::span_request(
-                                "requested_path_resolve_and_policy",
-                                request.id,
-                            );
-                            request.path = request.path.canonicalize().unwrap_or(request.path);
-                            crate::privacy::allows_worker(&policy, &request.path)
-                        };
+                        let (path, allowed) =
+                            resolve_media_path(request.path, &policy, Some(request.id));
+                        request.path = path;
                         if !allowed {
                             cache.lock().expect("cache").advance(true);
                             if results
@@ -1300,5 +1321,61 @@ mod tests {
             .unwrap();
         assert!(Arc::ptr_eq(&first, &second));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn local_photo_load_ignores_unavailable_saved_network_root_and_denies_junction() {
+        let temp = tempfile::tempdir().unwrap();
+        let private = temp.path().join("private");
+        let link = temp.path().join("alias");
+        let public = temp.path().join("public.png");
+        std::fs::create_dir(&private).unwrap();
+        for path in [private.join("hidden.png"), public.clone()] {
+            image::RgbaImage::new(2, 2).save(path).unwrap();
+        }
+        let result = std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "$ErrorActionPreference='Stop'; New-Item -ItemType Junction -Path $env:ATOM_TEST_JUNCTION -Target $env:ATOM_TEST_JUNCTION_TARGET | Out-Null",
+            ])
+            .env("ATOM_TEST_JUNCTION", &link)
+            .env("ATOM_TEST_JUNCTION_TARGET", &private)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let config = crate::privacy::PrivacyConfig {
+            protected_folders: vec![
+                PathBuf::from(format!(
+                    r"\\?\UNC\127.0.0.1\atom-missing-{:032x}",
+                    rand::random::<u128>()
+                )),
+                crate::privacy::validate_directory(&private).unwrap(),
+            ],
+            ..Default::default()
+        };
+        let policy = Arc::new(RwLock::new(crate::privacy::snapshot(&config, false)));
+        let worker = Worker::start(policy);
+        for (id, path, allowed) in [
+            (0, public, true),
+            (1, link.join("hidden.png"), false),
+            (2, private.join("hidden.png"), false),
+        ] {
+            worker
+                .tx
+                .send(Command::Load(Request {
+                    id,
+                    path,
+                    prefetch: vec![],
+                }))
+                .unwrap();
+            let reply = worker.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(reply.id, id);
+            assert_eq!(reply.photo.is_ok(), allowed);
+            assert_eq!(reply.authorization.is_some(), allowed);
+        }
+        std::fs::remove_dir(&link).unwrap();
     }
 }

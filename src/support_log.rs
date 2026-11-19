@@ -196,7 +196,8 @@ pub(crate) fn phase_start(name: &str) -> Option<Instant> {
             name,
             "native_options"
                 | "viewer_construct"
-                | "requested_path_resolve_and_policy"
+                | "requested_path_resolve"
+                | "requested_path_policy"
                 | "media_load"
                 | "media_source_metadata"
                 | "reader_open_guess"
