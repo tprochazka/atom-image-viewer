@@ -438,6 +438,7 @@ pub(super) fn capture_shortcut_input(ctx: &egui::Context, settings: &Settings) -
                 ..
             } if !capture.armed => true,
             egui::Event::Key { .. } | egui::Event::Text(_) => false,
+            egui::Event::Copy if capture.armed => false,
             _ => true,
         });
         events
@@ -456,11 +457,12 @@ pub(super) fn capture_shortcut_input(ctx: &egui::Context, settings: &Settings) -
         if capture.armed
             && matches!(
                 event,
-                egui::Event::Key {
-                    pressed: true,
-                    repeat: false,
-                    ..
-                }
+                egui::Event::Copy
+                    | egui::Event::Key {
+                        pressed: true,
+                        repeat: false,
+                        ..
+                    }
             )
             && let Some(binding) = Binding::from_event(event)
         {

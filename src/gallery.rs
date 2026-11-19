@@ -6364,12 +6364,16 @@ mod tests {
                 egui::RawInput {
                     events: vec![
                         egui::Event::ModifiersChanged(modifiers),
-                        egui::Event::Key {
-                            key,
-                            physical_key: None,
-                            pressed: true,
-                            repeat: false,
-                            modifiers,
+                        if kind == Kind::Copy {
+                            egui::Event::Copy
+                        } else {
+                            egui::Event::Key {
+                                key,
+                                physical_key: None,
+                                pressed: true,
+                                repeat: false,
+                                modifiers,
+                            }
                         },
                         egui::Event::Key {
                             key,
@@ -6431,13 +6435,16 @@ mod tests {
         out.textures_delta.clear();
         let mut out = ctx.run_ui(
             egui::RawInput {
-                events: vec![egui::Event::Key {
-                    key: egui::Key::F,
-                    physical_key: None,
-                    pressed: true,
-                    repeat: false,
-                    modifiers: egui::Modifiers::NONE,
-                }],
+                events: vec![
+                    egui::Event::Copy,
+                    egui::Event::Key {
+                        key: egui::Key::F,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
                 ..Default::default()
             },
             |ui| {

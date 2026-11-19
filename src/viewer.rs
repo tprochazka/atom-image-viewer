@@ -9939,6 +9939,38 @@ mod tests {
     }
 
     #[test]
+    fn platform_copy_event_dispatches_photo_copy_with_default_binding() {
+        use crate::shortcuts::{Action, Binding};
+        for custom in [false, true] {
+            let (temp, mut viewer, _commands, _ready) = quality_fixture();
+            assert_eq!(
+                viewer.hwnd, 0,
+                "offscreen clipboard fixture must not publish"
+            );
+            set_fixture_photo(&mut viewer, temp.path().join("photo.png"));
+            if custom {
+                viewer.config.shortcuts.insert(
+                    Action::Copy,
+                    vec![Binding {
+                        key: "F8".into(),
+                        ..Default::default()
+                    }],
+                );
+            }
+            let ctx = viewer.ctx.clone();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events: vec![egui::Event::Copy],
+                    ..Default::default()
+                },
+                |ui| viewer.keyboard(ui.ctx()),
+            );
+            output.textures_delta.clear();
+            assert_eq!(viewer.copy_pending, !custom);
+        }
+    }
+
+    #[test]
     fn loading_navigation_does_not_act_on_previous_photo() {
         let (temp, mut viewer, _commands, _ready) = quality_fixture();
         let old = temp.path().join("old.jpg");

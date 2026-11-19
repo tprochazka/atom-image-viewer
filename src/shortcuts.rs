@@ -619,6 +619,14 @@ pub fn validate_assignment(
 #[cfg(feature = "gui")]
 pub fn from_event(event: &eframe::egui::Event) -> Option<Binding> {
     use eframe::egui::{Event, Key};
+    // egui-winit sends a semantic event in place of the Ctrl+C key press.
+    if matches!(event, Event::Copy) {
+        return Some(Binding {
+            key: Key::C.name().to_owned(),
+            ctrl: true,
+            ..Binding::default()
+        });
+    }
     let Event::Key {
         key,
         pressed: true,
