@@ -2146,6 +2146,17 @@ fn render_move_panel_with_filmstrip_offscreen() {
         let recent_rect = ctx
             .data(|data| data.get_temp::<egui::Rect>(egui::Id::unique("test-move-panel-rect")))
             .unwrap();
+        let footer = ctx
+            .data(|data| {
+                data.get_temp::<egui::Rect>(
+                    egui::Id::unique("move-panel").with("dialog-footer-test"),
+                )
+            })
+            .unwrap();
+        assert!(
+            ctx.content_rect().contains_rect(footer),
+            "move actions must stay on screen: {footer:?}"
+        );
         app.move_session.as_mut().unwrap().show_favorites = true;
         render_visual_frame(
             &ctx,

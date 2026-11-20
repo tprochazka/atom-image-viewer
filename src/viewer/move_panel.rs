@@ -1357,15 +1357,14 @@ impl Viewer {
                     .min((panel_budget - header_height - row_height * 3.0 - 100.0).max(32.0));
                     let margin = ui.spacing().window_margin.sum().y;
                     let spacing = ui.spacing().item_spacing.y;
-                    let separators = ui.spacing().item_spacing.y * 2.0;
                     let chrome = margin
                         + header_height
                         + row_height
                         + 2.0 * crate::ui_design::group_gap(ui)
-                        + 5.0 * spacing
-                        + separators
+                        + 7.0 * spacing
                         + 2.0;
                     let body_cap = (panel_budget - chrome).max(24.0);
+                    let compact_body = body_cap < 4.0 * row_height;
                     let body_height = (list_height + row_height * 3.0 + 80.0).min(body_cap);
                     egui::ScrollArea::vertical()
                         .id_salt("move-panel-body")
@@ -1373,7 +1372,9 @@ impl Viewer {
                         .min_scrolled_height(body_height)
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            ui.label("Cílová složka");
+                            if !compact_body {
+                                ui.label("Cílová složka");
+                            }
                             ui.horizontal(|ui| {
                                 let text_width =
                                     (ui.available_width() - 40.0 - ui.spacing().item_spacing.x)
@@ -1411,7 +1412,9 @@ impl Viewer {
                             {
                                 ui.colored_label(ui.visuals().error_fg_color, notice);
                             }
-                            ui.add_space(6.0);
+                            if !compact_body {
+                                ui.add_space(6.0);
+                            }
                             let favorites = self
                                 .move_session
                                 .as_ref()
