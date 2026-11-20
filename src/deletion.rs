@@ -978,9 +978,8 @@ mod tests {
                 .unwrap()
                 .starts_with(".atomviewer-delete-")
         );
-        let legacy = dir
-            .path()
-            .join(".atomimageviewer-delete-00000000000000000000000000000042.pending");
+        let legacy = staged
+            .with_file_name(".atomimageviewer-delete-00000000000000000000000000000042.pending");
         rename_no_replace(staged, &legacy).unwrap();
         first.entries[0].staged = legacy.clone();
         first.save().unwrap();

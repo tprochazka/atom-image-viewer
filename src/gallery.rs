@@ -7350,7 +7350,17 @@ mod tests {
     fn release_barrier_closes_catalog_before_windows_rebuild() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("root");
-        synthetic_catalog(&root, 3);
+        std::fs::create_dir(&root).unwrap();
+        for name in ["a.jpg", "b.jpg", "c.jpg"] {
+            std::fs::write(root.join(name), b"fixture").unwrap();
+        }
+        Catalog::build(
+            &root,
+            false,
+            |_| {},
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap();
         let policy = Arc::new(unlocked());
         let worker = Worker::new(egui::Context::default(), policy);
         worker
