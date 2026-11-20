@@ -6,8 +6,8 @@ fn legacy_catalog_keeps_position_and_order_when_rebuilt_under_new_name() -> anyh
     let dir = tempfile::tempdir()?;
     let root = dir.path();
     let legacy = root.join(".lumenview.sqlite");
-    let current = root.join(".atomviewer.sqlite");
-    let staged = root.join(".atomviewer.sqlite.tmp");
+    let current = root.join(".atomviewer-slideshow.sqlite");
+    let staged = root.join(".atomviewer-slideshow.sqlite.tmp");
     let cancel = AtomicBool::new(false);
     for name in ["a.jpg", "b.jpg", "c.jpg"] {
         std::fs::write(root.join(name), b"fixture")?;
@@ -40,6 +40,12 @@ fn legacy_catalog_keeps_position_and_order_when_rebuilt_under_new_name() -> anyh
     );
     assert!(!staged.exists());
     assert_eq!(std::fs::read(&legacy)?, legacy_bytes);
+    drop(rebuilt);
+    let intermediate = root.join(".atomviewer.sqlite");
+    std::fs::rename(&current, &intermediate)?;
+    let reopened = Catalog::open(root)?;
+    assert_eq!(reopened.path(), intermediate);
+    assert_eq!(reopened.position(), 2);
     Ok(())
 }
 #[test]
@@ -99,7 +105,7 @@ fn retired_stored_rule_resolves_without_modifying_index() -> anyhow::Result<()> 
         SlideshowOrder::read_legacy(&missing),
         (SlideshowOrder::Name, false)
     );
-    assert!(!missing.join(".atomviewer.sqlite").exists());
+    assert!(!missing.join(".atomviewer-slideshow.sqlite").exists());
     Ok(())
 }
 #[test]
@@ -142,7 +148,7 @@ fn rejects_escaping_catalog_paths() -> anyhow::Result<()> {
     let d = tempfile::tempdir()?;
     std::fs::write(d.path().join("x.jpg"), b"x")?;
     Catalog::build(d.path(), false, |_| {}, &AtomicBool::new(false))?;
-    let db = rusqlite::Connection::open(d.path().join(".atomviewer.sqlite"))?;
+    let db = rusqlite::Connection::open(d.path().join(".atomviewer-slideshow.sqlite"))?;
     #[cfg(windows)]
     let bad: Vec<u8> = "..\\evil.jpg"
         .encode_utf16()
@@ -267,7 +273,7 @@ fn persistent_random_order_and_rescan() -> anyhow::Result<()> {
         .collect();
     assert_eq!(retained, random);
     assert!(!c.ensure_order(CatalogOrder::Shuffle, false)?);
-    let db = rusqlite::Connection::open(root.join(".atomviewer.sqlite"))?;
+    let db = rusqlite::Connection::open(root.join(".atomviewer-slideshow.sqlite"))?;
     let keys_before: Vec<i64> = db
         .prepare("SELECT random FROM entries ORDER BY id")?
         .query_map([], |r| r.get(0))?
@@ -298,7 +304,7 @@ fn legacy_scan_and_independent_catalogs() -> anyhow::Result<()> {
     ca.reorder(CatalogOrder::Shuffle, false)?;
     let old = sequence(&ca);
     drop(ca);
-    let db = rusqlite::Connection::open(a.join(".atomviewer.sqlite"))?;
+    let db = rusqlite::Connection::open(a.join(".atomviewer-slideshow.sqlite"))?;
     db.execute(
         "DELETE FROM settings WHERE key IN ('order_kind','order_desc')",
         [],
@@ -327,7 +333,7 @@ fn rescan_legacy_unindexed_catalog_preserves_exif_and_random() -> anyhow::Result
     }
     let cancel = AtomicBool::new(false);
     Catalog::build(root, false, |_| {}, &cancel)?;
-    let db_path = root.join(".atomviewer.sqlite");
+    let db_path = root.join(".atomviewer-slideshow.sqlite");
     let db = rusqlite::Connection::open(&db_path)?;
     db.execute("DROP INDEX ordering_entry", [])?;
     db.execute(

@@ -45,7 +45,7 @@ Jde o ochranu uvnitř aplikace, nikoli šifrování souborů. Hello vyžaduje Wi
 Registraci formátů proveďte v Nastavení aplikace. Výchozí aplikaci pak zvolíte
 v Nastavení Windows. Po přesunu EXE registraci zopakujte.
 
-Index .atomviewer.sqlite je přímo v kořeni prezentace, pořadí se zachová.
+Index .atomviewer-slideshow.sqlite je přímo v kořeni prezentace, pořadí se zachová.
 Pozice je ukládaná lokálně. Nové soubory do indexu přidá výslovné přeskenování.
 
 První verze: EXIF zápis jen JPEG; velké textury nad 8192 px jsou náhled.

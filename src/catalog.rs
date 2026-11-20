@@ -17,19 +17,34 @@ pub(crate) fn index_path(root: &Path) -> PathBuf {
 }
 
 fn index_name() -> String {
-    format!(".{PHOTO_FILE_NAMESPACE}.sqlite")
+    format!(".{PHOTO_FILE_NAMESPACE}-slideshow.sqlite")
+}
+
+fn legacy_index_names() -> [String; 3] {
+    [
+        format!(".{PHOTO_FILE_NAMESPACE}.slideshow.sqlite"),
+        format!(".{PHOTO_FILE_NAMESPACE}.sqlite"),
+        LEGACY_INDEX_NAME.to_owned(),
+    ]
+}
+
+fn legacy_index_paths(root: &Path) -> impl Iterator<Item = PathBuf> {
+    legacy_index_names().into_iter().map(|name| root.join(name))
 }
 
 pub(crate) fn is_index_path(path: &Path) -> bool {
     path.file_name()
         .and_then(|name| name.to_str())
         .is_some_and(|name| {
-            name.eq_ignore_ascii_case(&index_name()) || name.eq_ignore_ascii_case(LEGACY_INDEX_NAME)
+            name.eq_ignore_ascii_case(&index_name())
+                || legacy_index_names()
+                    .iter()
+                    .any(|legacy| name.eq_ignore_ascii_case(legacy))
         })
 }
 
 pub(crate) fn has_index(root: &Path) -> bool {
-    index_path(root).exists() || root.join(LEGACY_INDEX_NAME).exists()
+    index_path(root).exists() || legacy_index_paths(root).any(|path| path.exists())
 }
 
 fn present(path: &Path) -> bool {
@@ -41,8 +56,9 @@ pub(crate) fn existing_index_path(root: &Path) -> PathBuf {
     if present(&current) {
         current
     } else {
-        let legacy = root.join(LEGACY_INDEX_NAME);
-        if present(&legacy) { legacy } else { current }
+        legacy_index_paths(root)
+            .find(|path| present(path))
+            .unwrap_or(current)
     }
 }
 
@@ -273,7 +289,7 @@ impl Catalog {
         );
         let replace = present(db);
         let prior_path = if db == index_path(root) && !replace {
-            root.join(LEGACY_INDEX_NAME)
+            existing_index_path(root)
         } else {
             db.to_path_buf()
         };
