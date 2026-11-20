@@ -364,12 +364,7 @@ fn load(
         PROBE_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         ProbeTimer(std::time::Instant::now())
     };
-    let sidecar = crate::crop_edits::sidecar_path(path)?;
-    let has_sidecar = match std::fs::symlink_metadata(&sidecar) {
-        Ok(_) => true,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-        Err(_) => true,
-    };
+    let has_sidecar = crate::crop_edits::has_sidecar(path)?;
     #[cfg(windows)]
     if !private
         && !has_sidecar

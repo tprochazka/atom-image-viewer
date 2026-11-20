@@ -3680,7 +3680,7 @@ impl Viewer {
         );
         if image_path {
             self.request(p.clone(), vec![]);
-        } else if p.file_name().is_some_and(|n| n == ".lumenview.sqlite") {
+        } else if crate::catalog::is_index_path(&p) {
             if let Some(root) = p.parent() {
                 self.open_catalog(root.to_owned(), false);
             }

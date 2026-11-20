@@ -289,7 +289,7 @@ impl MaintenanceCoordinator {
                     progress_allowed(policy, &record.path) && progress_allowed(policy, root),
                     "Index je chráněný nebo nedostupný"
                 );
-                if !root.join(".lumenview.sqlite").exists() {
+                if !crate::catalog::has_index(root) {
                     *applied = index + 1;
                     continue;
                 }
@@ -897,7 +897,7 @@ impl ProgressReader {
                 if !progress_allowed(&policy, &root) {
                     return None;
                 }
-                let total = if root.join(".lumenview.sqlite").exists() {
+                let total = if crate::catalog::has_index(root.as_ref()) {
                     Catalog::open(&root).ok().map(|db| db.len())
                 } else {
                     None
@@ -2042,7 +2042,7 @@ impl Worker {
                                 );
                                 let root = root.canonicalize()?;
                                 coordinator.reconcile(&root, &policy)?;
-                                let resume = if scan && root.join(".lumenview.sqlite").exists() {
+                                let resume = if scan && crate::catalog::has_index(root.as_ref()) {
                                     Catalog::open(&root)
                                         .ok()
                                         .and_then(|db| db.get(load_cursor(&root)).ok().flatten())
@@ -2052,7 +2052,7 @@ impl Worker {
                                 session = Session::Empty;
                                 cancelled.store(false, Ordering::Relaxed);
                                 scan_progress.store(0, Ordering::Relaxed);
-                                if scan || !root.join(".lumenview.sqlite").exists() {
+                                if scan || !crate::catalog::has_index(root.as_ref()) {
                                     Catalog::build_filtered(
                                         &root,
                                         exif || order == SlideshowOrder::Exif,
@@ -2174,10 +2174,10 @@ impl Worker {
                                     _ => false,
                                 };
                                 if !handled
-                                    && (root.join(".lumenview.sqlite").exists() || reshuffle)
+                                    && (crate::catalog::has_index(root.as_ref()) || reshuffle)
                                 {
                                     cancelled.store(false, Ordering::Relaxed);
-                                    if !root.join(".lumenview.sqlite").exists() {
+                                    if !crate::catalog::has_index(root.as_ref()) {
                                         scan_progress.store(0, Ordering::Relaxed);
                                         Catalog::build_filtered(
                                             &root,
@@ -3033,8 +3033,10 @@ mod preview_tests {
                     } else if catalog {
                         let db = Catalog::open(&root).unwrap();
                         assert!(db.position_of(&paths[1]).unwrap().is_none());
-                        let check =
-                            rusqlite::Connection::open(root.join(".lumenview.sqlite")).unwrap();
+                        let check = rusqlite::Connection::open(
+                            crate::catalog::existing_index_path(root.as_ref()),
+                        )
+                        .unwrap();
                         let pending: i64 = check
                             .query_row("SELECT count(*) FROM pending_deletes", [], |r| r.get(0))
                             .unwrap();
@@ -3644,7 +3646,8 @@ mod preview_tests {
         let private = root.join("private");
         std::fs::create_dir(&private).unwrap();
         std::fs::write(root.join("current.jpg"), b"x").unwrap();
-        let mut conn = rusqlite::Connection::open(root.join(".lumenview.sqlite")).unwrap();
+        let mut conn =
+            rusqlite::Connection::open(crate::catalog::existing_index_path(root.as_ref())).unwrap();
         conn.execute_batch("PRAGMA application_id=1280721729;PRAGMA user_version=1;CREATE TABLE entries(id INTEGER PRIMARY KEY,path BLOB NOT NULL UNIQUE);CREATE TABLE ordering(position INTEGER PRIMARY KEY,entry_id INTEGER NOT NULL);CREATE INDEX ordering_entry ON ordering(entry_id);").unwrap();
         let tx = conn.transaction().unwrap();
         {

@@ -443,7 +443,8 @@ impl Actor {
             .parent()
             .ok_or_else(|| anyhow::anyhow!("Chybí složka souboru"))?;
         let staged = parent.join(format!(
-            ".atomimageviewer-delete-{:032x}.pending",
+            ".{}-delete-{:032x}.pending",
+            crate::identity::PHOTO_FILE_NAMESPACE,
             rand::random::<u128>()
         ));
         let id = self.next;
@@ -676,8 +677,10 @@ fn validate_entry(entry: &Entry) -> anyhow::Result<()> {
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or_else(|| anyhow::anyhow!("Neplatný název zálohy"))?;
+    let prefix = format!(".{}-delete-", crate::identity::PHOTO_FILE_NAMESPACE);
     let token = name
-        .strip_prefix(".atomimageviewer-delete-")
+        .strip_prefix(&prefix)
+        .or_else(|| name.strip_prefix(".atomimageviewer-delete-"))
         .and_then(|s| s.strip_suffix(".pending"))
         .ok_or_else(|| anyhow::anyhow!("Neplatný název zálohy"))?;
     anyhow::ensure!(
@@ -958,6 +961,33 @@ mod tests {
         a.commit(id);
         assert!(!path.exists());
         assert!(a.entries.is_empty());
+    }
+    #[test]
+    fn legacy_pending_name_can_still_be_recovered() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("photo.jpg");
+        fs::write(&original, b"pixels").unwrap();
+        let mut first = actor(dir.path(), Box::new(|_| Ok(())));
+        first.try_stage(&original, true).unwrap();
+        let staged = &first.entries[0].staged;
+        assert!(
+            staged
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with(".atomviewer-delete-")
+        );
+        let legacy = dir
+            .path()
+            .join(".atomimageviewer-delete-00000000000000000000000000000042.pending");
+        rename_no_replace(staged, &legacy).unwrap();
+        first.entries[0].staged = legacy.clone();
+        first.save().unwrap();
+        drop(first);
+        let _recovered = actor(dir.path(), Box::new(|_| Ok(())));
+        assert_eq!(fs::read(original).unwrap(), b"pixels");
+        assert!(!legacy.exists());
     }
     #[test]
     fn active_session_is_not_recovered_by_another_instance() {

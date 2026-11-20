@@ -196,12 +196,7 @@ fn load_with_comparison(
         false
     };
     let (crop_supported, rotate_supported) = source_capabilities(path, format, static_png);
-    let sidecar = crate::crop_edits::sidecar_path(path)?;
-    let has_sidecar = match std::fs::symlink_metadata(&sidecar) {
-        Ok(_) => true,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-        Err(_) => true,
-    };
+    let has_sidecar = crate::crop_edits::has_sidecar(path)?;
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(384 * 1024 * 1024);
     limits.max_image_width = Some(32768);
@@ -307,7 +302,7 @@ fn load_with_comparison(
     );
     if reduced_preview {
         anyhow::ensure!(
-            matches!(std::fs::symlink_metadata(&sidecar), Err(ref e) if e.kind() == std::io::ErrorKind::NotFound),
+            !crate::crop_edits::has_sidecar(path)?,
             "Úprava ořezu se během načítání změnila"
         );
     }
@@ -359,8 +354,8 @@ struct CacheStamp {
 }
 fn cache_stamp(path: &Path) -> anyhow::Result<CacheStamp> {
     let source = crate::crop::source_identity(path)?;
-    let sidecar_path = crate::crop_edits::sidecar_path(path)?;
-    let sidecar = match std::fs::symlink_metadata(sidecar_path) {
+    let (_, sidecar_metadata) = crate::crop_edits::sidecar_metadata(path)?;
+    let sidecar = match sidecar_metadata {
         Ok(m) => Some((
             crate::crop::SourceIdentity::from_metadata(&m),
             m.file_type().is_symlink() || !m.is_file(),

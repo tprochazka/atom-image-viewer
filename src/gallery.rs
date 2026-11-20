@@ -7308,7 +7308,7 @@ mod tests {
     }
     fn synthetic_catalog(root: &std::path::Path, count: u64) {
         std::fs::create_dir_all(root).unwrap();
-        let mut conn = Connection::open(root.join(".lumenview.sqlite")).unwrap();
+        let mut conn = Connection::open(crate::catalog::existing_index_path(root)).unwrap();
         conn.execute_batch("PRAGMA application_id=1280721729; PRAGMA user_version=1; CREATE TABLE entries(id INTEGER PRIMARY KEY,path BLOB NOT NULL UNIQUE); CREATE TABLE ordering(position INTEGER PRIMARY KEY,entry_id INTEGER NOT NULL); CREATE INDEX ordering_entry ON ordering(entry_id);").unwrap();
         let tx = conn.transaction().unwrap();
         {

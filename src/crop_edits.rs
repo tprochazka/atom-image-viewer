@@ -26,12 +26,43 @@ pub struct Sidecar {
     pub crop: Bounds,
 }
 pub fn sidecar_path(source: &Path) -> Result<PathBuf> {
+    Ok(sidecar_metadata(source)?.0)
+}
+
+pub(crate) fn sidecar_metadata(source: &Path) -> Result<(PathBuf, std::io::Result<fs::Metadata>)> {
+    let current = new_sidecar_path(source)?;
+    let current_metadata = fs::symlink_metadata(&current);
+    let missing = |result: &std::io::Result<_>| matches!(result, Err(error) if error.kind() == std::io::ErrorKind::NotFound);
+    if missing(&current_metadata) {
+        let legacy = path_with_suffix(source, ".atomimage.json")?;
+        let legacy_metadata = fs::symlink_metadata(&legacy);
+        if !missing(&legacy_metadata) {
+            return Ok((legacy, legacy_metadata));
+        }
+    }
+    Ok((current, current_metadata))
+}
+
+pub(crate) fn has_sidecar(source: &Path) -> Result<bool> {
+    Ok(!sidecar_metadata(source)?
+        .1
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound))
+}
+
+fn path_with_suffix(source: &Path, suffix: &str) -> Result<PathBuf> {
     let mut name = source
         .file_name()
         .context("Zdroj nemá název")?
         .to_os_string();
-    name.push(".atomimage.json");
+    name.push(suffix);
     Ok(source.with_file_name(name))
+}
+
+fn new_sidecar_path(source: &Path) -> Result<PathBuf> {
+    path_with_suffix(
+        source,
+        &format!(".{}.json", crate::identity::PHOTO_FILE_NAMESPACE),
+    )
 }
 /// Permit only real JPEG or non-animated PNG. The PNG pre-IDAT scan is bounded;
 /// APNG requires acTL before IDAT. A malformed or excessive header fails closed.
@@ -498,6 +529,30 @@ mod tests {
             .save(&path)
             .unwrap();
         path
+    }
+    #[test]
+    fn new_edit_uses_atomviewer_and_legacy_edit_still_loads_and_resets() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = picture(dir.path());
+        let id = crate::crop::source_identity(&path).unwrap();
+        let policy = policy();
+        let cancel = AtomicBool::new(false);
+        let crop = Bounds {
+            x: 1,
+            y: 1,
+            width: 8,
+            height: 6,
+        };
+        save(&path, &id, [20, 10], 1, crop, &policy, &cancel).unwrap();
+        let current = path_with_suffix(&path, ".atomviewer.json").unwrap();
+        let legacy = path_with_suffix(&path, ".atomimage.json").unwrap();
+        assert!(current.is_file());
+        fs::rename(&current, &legacy).unwrap();
+        assert!(has_sidecar(&path).unwrap());
+        assert_eq!(load(&path, &id, [20, 10], 1, &policy).unwrap(), Some(crop));
+        assert!(reset(&path, &id, [20, 10], 1, &policy, &cancel).unwrap());
+        assert!(!legacy.exists());
+        assert!(!has_sidecar(&path).unwrap());
     }
     #[test]
     fn overwrite_cleanup_only_removes_matching_owned_sidecar() {

@@ -34,7 +34,7 @@ Proces skončí po dokončení mazání a údržby indexů; Zpět odeslané pře
 Mazání a oblíbenost mají krátkou animaci; nastavení Omezení pohybu ji vypne.
 Start se skrytým overlayem. H: zobrazit / skrýt UI; F11: fullscreen.
 G: rozbalit / sbalit grid; Otevřít v nabídne další registrované aplikace.
-C: nedestruktivní ořez JPEG/PNG; ukládá se do souboru obrázek.ext.atomimage.json.
+C: nedestruktivní ořez JPEG/PNG; ukládá se do souboru obrázek.ext.atomviewer.json.
 V ořezu: Alt vypne přichycení; šipky 1 px, Shift+šipky 10 px; alternativně Uložit kopii.
 S: nastavení prezentace; mezerník: spustit / pozastavit prezentaci.
 Ctrl+L: okamžitě zamknout soukromé složky; F1: nápověda.
@@ -45,7 +45,7 @@ Jde o ochranu uvnitř aplikace, nikoli šifrování souborů. Hello vyžaduje Wi
 Registraci formátů proveďte v Nastavení aplikace. Výchozí aplikaci pak zvolíte
 v Nastavení Windows. Po přesunu EXE registraci zopakujte.
 
-Index .lumenview.sqlite je přímo v kořeni prezentace, pořadí se zachová.
+Index .atomviewer.sqlite je přímo v kořeni prezentace, pořadí se zachová.
 Pozice je ukládaná lokálně. Nové soubory do indexu přidá výslovné přeskenování.
 
 První verze: EXIF zápis jen JPEG; velké textury nad 8192 px jsou náhled.

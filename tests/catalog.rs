@@ -1,5 +1,47 @@
 use atom_image_viewer::catalog::{Catalog, CatalogOrder};
 use std::sync::atomic::AtomicBool;
+
+#[test]
+fn legacy_catalog_keeps_position_and_order_when_rebuilt_under_new_name() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let legacy = root.join(".lumenview.sqlite");
+    let current = root.join(".atomviewer.sqlite");
+    let staged = root.join(".atomviewer.sqlite.tmp");
+    let cancel = AtomicBool::new(false);
+    for name in ["a.jpg", "b.jpg", "c.jpg"] {
+        std::fs::write(root.join(name), b"fixture")?;
+    }
+    Catalog::build_at(root, &legacy, false, |_| {}, &cancel)?;
+    let mut original = Catalog::open(root)?;
+    assert_eq!(original.path(), legacy);
+    original.reorder(CatalogOrder::Shuffle, false)?;
+    original.set_position(2)?;
+    let order = (0..original.len())
+        .map(|i| original.get(i))
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    drop(original);
+    let legacy_bytes = std::fs::read(&legacy)?;
+
+    std::fs::write(&staged, b"other scan data")?;
+    assert!(Catalog::build(root, false, |_| {}, &cancel).is_err());
+    assert_eq!(std::fs::read(&staged)?, b"other scan data");
+    std::fs::remove_file(&staged)?;
+    Catalog::build(root, false, |_| {}, &cancel)?;
+
+    let rebuilt = Catalog::open(root)?;
+    assert_eq!(rebuilt.path(), current);
+    assert_eq!(rebuilt.position(), 2);
+    assert_eq!(
+        (0..rebuilt.len())
+            .map(|i| rebuilt.get(i))
+            .collect::<anyhow::Result<Vec<_>>>()?,
+        order
+    );
+    assert!(!staged.exists());
+    assert_eq!(std::fs::read(&legacy)?, legacy_bytes);
+    Ok(())
+}
 #[test]
 fn rescan_recovers_a_restored_file_before_undo_notification() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
@@ -57,7 +99,7 @@ fn retired_stored_rule_resolves_without_modifying_index() -> anyhow::Result<()> 
         SlideshowOrder::read_legacy(&missing),
         (SlideshowOrder::Name, false)
     );
-    assert!(!missing.join(".lumenview.sqlite").exists());
+    assert!(!missing.join(".atomviewer.sqlite").exists());
     Ok(())
 }
 #[test]
@@ -100,7 +142,7 @@ fn rejects_escaping_catalog_paths() -> anyhow::Result<()> {
     let d = tempfile::tempdir()?;
     std::fs::write(d.path().join("x.jpg"), b"x")?;
     Catalog::build(d.path(), false, |_| {}, &AtomicBool::new(false))?;
-    let db = rusqlite::Connection::open(d.path().join(".lumenview.sqlite"))?;
+    let db = rusqlite::Connection::open(d.path().join(".atomviewer.sqlite"))?;
     #[cfg(windows)]
     let bad: Vec<u8> = "..\\evil.jpg"
         .encode_utf16()
@@ -225,7 +267,7 @@ fn persistent_random_order_and_rescan() -> anyhow::Result<()> {
         .collect();
     assert_eq!(retained, random);
     assert!(!c.ensure_order(CatalogOrder::Shuffle, false)?);
-    let db = rusqlite::Connection::open(root.join(".lumenview.sqlite"))?;
+    let db = rusqlite::Connection::open(root.join(".atomviewer.sqlite"))?;
     let keys_before: Vec<i64> = db
         .prepare("SELECT random FROM entries ORDER BY id")?
         .query_map([], |r| r.get(0))?
@@ -256,7 +298,7 @@ fn legacy_scan_and_independent_catalogs() -> anyhow::Result<()> {
     ca.reorder(CatalogOrder::Shuffle, false)?;
     let old = sequence(&ca);
     drop(ca);
-    let db = rusqlite::Connection::open(a.join(".lumenview.sqlite"))?;
+    let db = rusqlite::Connection::open(a.join(".atomviewer.sqlite"))?;
     db.execute(
         "DELETE FROM settings WHERE key IN ('order_kind','order_desc')",
         [],
@@ -285,7 +327,7 @@ fn rescan_legacy_unindexed_catalog_preserves_exif_and_random() -> anyhow::Result
     }
     let cancel = AtomicBool::new(false);
     Catalog::build(root, false, |_| {}, &cancel)?;
-    let db_path = root.join(".lumenview.sqlite");
+    let db_path = root.join(".atomviewer.sqlite");
     let db = rusqlite::Connection::open(&db_path)?;
     db.execute("DROP INDEX ordering_entry", [])?;
     db.execute(

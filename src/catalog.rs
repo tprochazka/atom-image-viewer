@@ -1,11 +1,50 @@
-use anyhow::{Context, Result, bail};
+use crate::identity::PHOTO_FILE_NAMESPACE;
+use anyhow::{Context, Result, bail, ensure};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::{
+    fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant, UNIX_EPOCH},
 };
 use walkdir::WalkDir;
+
+const LEGACY_INDEX_NAME: &str = ".lumenview.sqlite";
+
+pub(crate) fn index_path(root: &Path) -> PathBuf {
+    root.join(index_name())
+}
+
+fn index_name() -> String {
+    format!(".{PHOTO_FILE_NAMESPACE}.sqlite")
+}
+
+pub(crate) fn is_index_path(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            name.eq_ignore_ascii_case(&index_name()) || name.eq_ignore_ascii_case(LEGACY_INDEX_NAME)
+        })
+}
+
+pub(crate) fn has_index(root: &Path) -> bool {
+    index_path(root).exists() || root.join(LEGACY_INDEX_NAME).exists()
+}
+
+fn present(path: &Path) -> bool {
+    !fs::symlink_metadata(path).is_err_and(|err| err.kind() == ErrorKind::NotFound)
+}
+
+pub(crate) fn existing_index_path(root: &Path) -> PathBuf {
+    let current = index_path(root);
+    if present(&current) {
+        current
+    } else {
+        let legacy = root.join(LEGACY_INDEX_NAME);
+        if present(&legacy) { legacy } else { current }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CatalogOrder {
@@ -149,7 +188,7 @@ fn exif_date(p: &Path) -> Option<String> {
 }
 impl Catalog {
     pub fn open(root: &Path) -> Result<Self> {
-        Self::open_at(root, &root.join(".lumenview.sqlite"))
+        Self::open_at(root, &existing_index_path(root))
     }
     pub fn open_at(root: &Path, db: &Path) -> Result<Self> {
         Self::open_at_with_flags(root, db, OpenFlags::SQLITE_OPEN_READ_WRITE)
@@ -180,13 +219,7 @@ impl Catalog {
         progress: impl Fn(u64),
         cancel: &AtomicBool,
     ) -> Result<ScanStats> {
-        Self::build_at(
-            root,
-            &root.join(".lumenview.sqlite"),
-            exif,
-            progress,
-            cancel,
-        )
+        Self::build_at(root, &index_path(root), exif, progress, cancel)
     }
     pub fn build_at(
         root: &Path,
@@ -204,14 +237,7 @@ impl Catalog {
         cancel: &AtomicBool,
         allows: impl Fn(&Path) -> bool,
     ) -> Result<ScanStats> {
-        Self::build_at_filtered(
-            root,
-            &root.join(".lumenview.sqlite"),
-            exif,
-            progress,
-            cancel,
-            allows,
-        )
+        Self::build_at_filtered(root, &index_path(root), exif, progress, cancel, allows)
     }
     pub fn build_at_filtered(
         root: &Path,
@@ -225,17 +251,43 @@ impl Catalog {
         if !root.is_dir() {
             bail!("Catalog root is not a directory")
         }
-        let parent = db.parent().context("Catalog needs a parent directory")?;
-        let temp = tempfile::Builder::new()
-            .prefix(".lumenview-build-")
-            .tempfile_in(parent)?;
+        let mut temp_name = db
+            .file_name()
+            .context("Catalog needs a filename")?
+            .to_os_string();
+        temp_name.push(".tmp");
+        let temp_path = db.with_file_name(temp_name);
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)
+            .context(
+                "Cannot reserve temporary catalog; another scan or a leftover file may exist",
+            )?;
+        let temp = tempfile::TempPath::try_from_path(temp_path)?;
+        let mut journal_name = temp.as_os_str().to_os_string();
+        journal_name.push("-journal");
+        ensure!(
+            !present(Path::new(&journal_name)),
+            "An unfinished temporary catalog journal exists"
+        );
+        let replace = present(db);
+        let prior_path = if db == index_path(root) && !replace {
+            root.join(LEGACY_INDEX_NAME)
+        } else {
+            db.to_path_buf()
+        };
         // Only recognized catalogs may supply data for a replacement scan.
-        let previous = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).ok().filter(|c| {
+        let previous = Connection::open_with_flags(&prior_path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).ok().filter(|c| {
             c.query_row("PRAGMA application_id", [], |r| r.get::<_, i64>(0)).ok() == Some(0x4c564341)
                 && c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).ok() == Some(1)
                 && c.prepare("SELECT e.random, e.favorite, e.exif, o.position FROM entries e LEFT JOIN ordering o ON o.entry_id=e.id WHERE e.path=?").is_ok()
                 && c.prepare("SELECT value FROM settings WHERE key=?").is_ok()
         });
+        ensure!(
+            !replace || previous.is_some(),
+            "Existing catalog is unrecognized or unreadable"
+        );
         if let Some(old) = &previous {
             register_path_order(old)?;
             // Legacy ordering tables do not have an entry_id index. Build a disk-backed
@@ -252,7 +304,7 @@ impl Catalog {
                 .ok()
             })
             .unwrap_or(0);
-        let mut conn = Connection::open(temp.path())?;
+        let mut conn = Connection::open(&temp)?;
         register_path_order(&conn)?;
         conn.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA cache_size=-2048; PRAGMA application_id=1280721729; PRAGMA user_version=1; CREATE TABLE entries(id INTEGER PRIMARY KEY, path BLOB NOT NULL UNIQUE, name TEXT NOT NULL, modified INTEGER, created INTEGER, exif TEXT, size INTEGER NOT NULL, random INTEGER NOT NULL, favorite INTEGER NOT NULL DEFAULT 0); CREATE INDEX entries_favorite ON entries(favorite) WHERE favorite<>0; CREATE TABLE ordering(position INTEGER PRIMARY KEY, entry_id INTEGER NOT NULL); CREATE INDEX ordering_entry ON ordering(entry_id); CREATE TABLE settings(key TEXT PRIMARY KEY, value INTEGER NOT NULL); CREATE TABLE pending_deletes(path BLOB PRIMARY KEY, name TEXT NOT NULL, modified INTEGER, created INTEGER, exif TEXT, size INTEGER NOT NULL, random INTEGER NOT NULL, favorite INTEGER NOT NULL, position INTEGER NOT NULL); INSERT INTO settings VALUES('position',0);")?;
         conn.execute_batch(
@@ -387,9 +439,13 @@ impl Catalog {
             bail!("Catalog scan cancelled")
         }
         // Persist replaces the previous database only after the complete transaction is closed.
-        temp.persist(db)
-            .map_err(|e| e.error)
-            .context("Cannot replace catalog database")?;
+        (if replace {
+            temp.persist(db)
+        } else {
+            temp.persist_noclobber(db)
+        })
+        .map_err(|e| e.error)
+        .context("Cannot replace catalog database")?;
         progress(count);
         Ok(ScanStats {
             files: count,

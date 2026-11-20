@@ -1016,8 +1016,10 @@ impl MixedSlideshow {
             if !allowed(policy, &root) || mix.sources.iter().any(|s| s.root == root) {
                 continue;
             }
-            let Ok(mut db) = Catalog::open_read_only_at(&root, &root.join(".lumenview.sqlite"))
-            else {
+            let Ok(mut db) = Catalog::open_read_only_at(
+                &root,
+                &crate::catalog::existing_index_path(root.as_ref()),
+            ) else {
                 continue;
             };
             let mut last = load_cursor(&root);
@@ -1201,7 +1203,7 @@ impl MixedSlideshow {
                 continue;
             }
             let result = (|| -> Result<Source> {
-                if !root.join(".lumenview.sqlite").exists() {
+                if !crate::catalog::has_index(root.as_ref()) {
                     Catalog::build_filtered(
                         root,
                         exif || spec.order == SlideshowOrder::Exif,
@@ -2368,7 +2370,7 @@ mod tests {
             .collect();
         let bytes: Vec<_> = roots
             .iter()
-            .map(|r| std::fs::read(r.join(".lumenview.sqlite")).unwrap())
+            .map(|r| std::fs::read(crate::catalog::existing_index_path(r.as_ref())).unwrap())
             .collect();
         let prepared = MixedSlideshow::prepare(specs.clone(), &policy).unwrap();
         // Ordering and non-mutation must be deterministic under parallel test
@@ -2381,7 +2383,7 @@ mod tests {
         for (root, original) in roots.iter().zip(bytes) {
             assert_eq!(load_cursor(root), Some(1));
             assert_eq!(
-                std::fs::read(root.join(".lumenview.sqlite")).unwrap(),
+                std::fs::read(crate::catalog::existing_index_path(root.as_ref())).unwrap(),
                 original
             );
         }
@@ -2488,7 +2490,8 @@ mod tests {
         for i in 0..65 {
             std::fs::write(root.join(format!("{i:06}.jpg")), b"x").unwrap();
         }
-        let mut connection = rusqlite::Connection::open(root.join(".lumenview.sqlite")).unwrap();
+        let mut connection =
+            rusqlite::Connection::open(crate::catalog::existing_index_path(root.as_ref())).unwrap();
         connection.execute_batch("PRAGMA application_id=1280721729; PRAGMA user_version=1; CREATE TABLE entries(id INTEGER PRIMARY KEY,path BLOB NOT NULL UNIQUE); CREATE TABLE ordering(position INTEGER PRIMARY KEY,entry_id INTEGER NOT NULL); CREATE INDEX ordering_entry ON ordering(entry_id);").unwrap();
         let tx = connection.transaction().unwrap();
         {

@@ -381,12 +381,18 @@ pub(crate) fn move_photo_replace_with_undo(
         None
     };
     let backup = tempfile::Builder::new()
-        .prefix(".atom-move-backup-")
+        .prefix(&format!(
+            ".{}-move-backup-",
+            crate::identity::PHOTO_FILE_NAMESPACE
+        ))
         .tempdir_in(folder)?;
     let backup_image = backup.path().join("image");
     let backup_side = backup.path().join("sidecar");
     let tombstone = tempfile::Builder::new()
-        .prefix(".atom-move-source-")
+        .prefix(&format!(
+            ".{}-move-source-",
+            crate::identity::PHOTO_FILE_NAMESPACE
+        ))
         .tempdir_in(path.parent().context("Chybí zdrojová složka")?)?;
     let source_image = tombstone.path().join("image");
     let source_side_path = companion_path(path)?;
@@ -677,12 +683,7 @@ pub fn move_photo(path: &Path, folder: &Path) -> Result<PathBuf> {
 // Publish a validated companion first. A collision or malformed source companion
 // stops the operation before the original image is touched.
 fn companion_path(path: &Path) -> Result<PathBuf> {
-    let mut name = path
-        .file_name()
-        .context("Chybí název obrázku")?
-        .to_os_string();
-    name.push(".atomimage.json");
-    Ok(path.with_file_name(name))
+    crate::crop_edits::sidecar_path(path)
 }
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1068,7 +1069,7 @@ mod tests {
         fs::write(&source, b"source").unwrap();
         fs::write(destination_folder.join("more(1).jpg"), b"existing").unwrap();
         fs::write(
-            destination_folder.join("more(2).jpg.atomimage.json"),
+            destination_folder.join("more(2).jpg.atomviewer.json"),
             b"foreign",
         )
         .unwrap();
