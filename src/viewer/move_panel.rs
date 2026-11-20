@@ -20,11 +20,38 @@ pub(super) struct Collision {
     name: String,
     focus: bool,
     pub(super) originals_status: String,
+    match_status: Option<CollisionMatch>,
     pub(super) zoom: f32,
     pub(super) pan: egui::Vec2,
     one_to_one: bool,
     pub(super) originals_full_ready: bool,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CollisionMatch {
+    Files,
+    Pixels,
+    DifferentFiles,
+}
+
+impl CollisionMatch {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Files => "Soubor v cílové složce již existuje (shodné soubory)",
+            Self::Pixels => "Soubor v cílové složce již existuje (shodný obraz)",
+            Self::DifferentFiles => "Soubor v cílové složce již existuje (odlišné soubory)",
+        }
+    }
+}
+
+impl Collision {
+    pub(super) fn comparison_title(&self) -> &'static str {
+        self.match_status
+            .map_or("Soubor v cílové složce již existuje", CollisionMatch::title)
+    }
+}
+
+pub(super) type CollisionOriginals = (Arc<media::Photo>, Arc<media::Photo>, bool);
 fn collision_image(
     path: &Path,
     policy: &std::sync::RwLock<privacy::PrivacySnapshot>,
@@ -112,11 +139,11 @@ fn destination_button(
         ui.ctx(),
         crate::keyboard_navigation::MOVE,
         match icon {
-            DestinationIcon::Move => 3,
-            DestinationIcon::Numbered(_) => 2,
+            DestinationIcon::Move => 5,
+            DestinationIcon::Numbered(_) => 3,
             _ => 1,
         },
-        matches!(icon, DestinationIcon::Numbered(_)),
+        false,
         &response,
     );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
@@ -266,8 +293,8 @@ fn recent_remove(ui: &mut egui::Ui) -> egui::Response {
     crate::keyboard_navigation::register(
         ui.ctx(),
         crate::keyboard_navigation::MOVE,
-        2,
-        true,
+        4,
+        false,
         &response,
     );
     response
@@ -372,6 +399,7 @@ impl Viewer {
                 && self.operation_generation == session.operation
                 && target_current
                 && self.move_pending.is_none()
+                && self.move_undo_worker.is_none()
                 && self.rename_pending.is_none()
                 && self.grid_rotation_pending.is_none()
                 && !self.delete_pending
@@ -464,7 +492,9 @@ impl Viewer {
             return;
         }
         let source = self.move_session.as_ref().unwrap().source.clone();
-        let move_id = self.move_session.as_ref().unwrap().id;
+        self.move_serial = self.move_serial.wrapping_add(1);
+        let move_id = self.move_serial;
+        self.move_session.as_mut().unwrap().id = move_id;
         let expected = self.move_session.as_ref().unwrap().identity.clone();
         if !self.allowed(&source) {
             if let Some(session) = &mut self.move_session {
@@ -562,25 +592,46 @@ impl Viewer {
                     })
                 };
                 let prepared = prepare();
-                let can_load = prepared.is_ok();
+                let identity = prepared
+                    .as_ref()
+                    .ok()
+                    .map(|data| data.target_identity.clone());
                 let _ = send.send(Event::MoveCollisionPrepared(move_id, prepared));
                 ctx.request_repaint();
-                if can_load {
+                if let Some(target_identity) = identity {
                     let originals = (|| -> Result<_, String> {
                         let source_proof = privacy::authorize_worker(&policy, &source)
                             .ok_or("Fotografie není dostupná")?;
                         let target_proof = privacy::authorize_worker(&policy, &destination)
                             .ok_or("Cílová fotografie není dostupná")?;
-                        let a = crate::media::comparison_original(&source, &policy)
-                            .map_err(|e| e.to_string())?;
-                        let b = crate::media::comparison_original(&destination, &policy)
-                            .map_err(|e| e.to_string())?;
-                        if !privacy::accept_authorized(&policy, &source_proof, &source)
-                            || !privacy::accept_authorized(&policy, &target_proof, &destination)
-                        {
-                            return Err("Nastavení soukromí se změnilo".into());
+                        let byte_match = crate::files::compare_file_contents(&source, &destination);
+                        let still_current = || {
+                            privacy::accept_authorized(&policy, &source_proof, &source)
+                                && privacy::accept_authorized(&policy, &target_proof, &destination)
+                                && crate::crop::source_identity(&source).ok().as_ref()
+                                    == Some(&expected)
+                                && crate::crop::source_identity(&destination).ok().as_ref()
+                                    == Some(&target_identity)
+                        };
+                        if !still_current() {
+                            return Err("Fotografie nebo nastavení soukromí se změnilo".into());
                         }
-                        Ok((Arc::new(a), Arc::new(b)))
+                        if let Ok(identical) = byte_match {
+                            let _ = send.send(Event::MoveCollisionByteMatch(move_id, identical));
+                            ctx.request_repaint();
+                        }
+                        let identical = byte_match.is_ok_and(|identical| identical);
+                        let (a, a_pixels) =
+                            crate::media::comparison_original(&source, &policy, !identical)
+                                .map_err(|e| e.to_string())?;
+                        let (b, b_pixels) =
+                            crate::media::comparison_original(&destination, &policy, !identical)
+                                .map_err(|e| e.to_string())?;
+                        if !still_current() {
+                            return Err("Fotografie nebo nastavení soukromí se změnilo".into());
+                        }
+                        let pixels_match = a_pixels.zip(b_pixels).is_some_and(|(a, b)| a == b);
+                        Ok((Arc::new(a), Arc::new(b), pixels_match))
                     })();
                     let _ = send.send(Event::MoveCollisionOriginals(move_id, originals));
                     ctx.request_repaint();
@@ -593,22 +644,47 @@ impl Viewer {
                     .ok()
                     .zip(destination.canonicalize().ok())
                     .is_some_and(|(a, b)| a == b);
+            let mut replacement = None;
             let result = match choice {
-                None if same_file => Ok(source.clone()),
-                None => crate::files::move_photo_authorized_expected(
-                    &source, &folder, &policy, &expected,
+                None if same_file => Ok((source.clone(), expected.clone())),
+                None => crate::files::move_photo_checked(
+                    &source,
+                    &folder,
+                    None,
+                    &policy,
+                    Some(&expected),
                 ),
-                Some((Some(name), _)) => crate::files::move_photo_named_authorized_expected(
-                    &source, &folder, &name, &policy, &expected,
+                Some((Some(name), _)) => crate::files::move_photo_checked(
+                    &source,
+                    &folder,
+                    Some(&name),
+                    &policy,
+                    Some(&expected),
                 ),
-                Some((None, target)) => crate::files::move_photo_replace_authorized_expected(
+                Some((None, target)) => crate::files::move_photo_replace_with_undo(
                     &source, &folder, &policy, &expected, &target,
-                ),
+                )
+                .map(|(destination, identity, backup)| {
+                    replacement = Some(backup);
+                    (destination, identity)
+                }),
             }
             .map_err(|error| error.to_string());
+            let undo = result
+                .as_ref()
+                .ok()
+                .filter(|(destination, _)| destination != &source)
+                .map(|(destination, identity)| {
+                    Box::new(crate::files::MoveReceipt {
+                        original: source.clone(),
+                        destination: destination.clone(),
+                        identity: identity.clone(),
+                        replacement,
+                    })
+                });
             if result
                 .as_ref()
-                .is_ok_and(|destination| destination != &source)
+                .is_ok_and(|(destination, _)| destination != &source)
             {
                 let _ = send.send(Event::MoveDestinationUsed(folder));
             }
@@ -623,7 +699,8 @@ impl Viewer {
                 roots,
                 direction,
                 source,
-                result,
+                result: result.map(|(destination, _)| destination),
+                undo,
             });
             ctx.request_repaint();
         });
@@ -674,6 +751,7 @@ impl Viewer {
                     rename: false,
                     focus: false,
                     originals_status: "Načítání originálů…".into(),
+                    match_status: None,
                     zoom: 1.0,
                     pan: egui::Vec2::ZERO,
                     one_to_one: false,
@@ -683,30 +761,52 @@ impl Viewer {
             Err(error) => session.notice = Some(error),
         }
     }
-    pub(super) fn apply_move_collision_originals(
-        &mut self,
-        id: u64,
-        result: Result<(Arc<media::Photo>, Arc<media::Photo>), String>,
-    ) {
-        let valid = self
-            .move_session
+    fn move_collision_visible(&self, id: u64) -> bool {
+        self.move_session
             .as_ref()
             .and_then(|s| {
                 s.collision.as_ref().map(|c| {
                     s.id == id && self.allowed(&s.source) && self.allowed(&c.data.target_path)
                 })
             })
-            .unwrap_or(false);
-        if !valid {
+            .unwrap_or(false)
+    }
+
+    pub(super) fn apply_move_collision_byte_match(&mut self, id: u64, identical: bool) {
+        if self.move_collision_visible(id) {
+            let collision = self
+                .move_session
+                .as_mut()
+                .unwrap()
+                .collision
+                .as_mut()
+                .unwrap();
+            collision.match_status = Some(if identical {
+                CollisionMatch::Files
+            } else {
+                CollisionMatch::DifferentFiles
+            });
+        }
+    }
+
+    pub(super) fn apply_move_collision_originals(
+        &mut self,
+        id: u64,
+        result: Result<CollisionOriginals, String>,
+    ) {
+        if !self.move_collision_visible(id) {
             return;
         }
         let session = self.move_session.as_mut().unwrap();
         let collision = session.collision.as_mut().unwrap();
         match result {
-            Ok((source, target))
+            Ok((source, target, pixels_match))
                 if source.source_identity == session.identity
                     && target.source_identity == collision.data.target_identity =>
             {
+                if pixels_match {
+                    collision.match_status = Some(CollisionMatch::Pixels);
+                }
                 let reduced = source.pixels.size != source.original.map(|n| n as usize)
                     || target.pixels.size != target.original.map(|n| n as usize);
                 collision.source_texture = Some(self.ctx.load_texture(
@@ -857,7 +957,7 @@ impl Viewer {
                     if collision.rename {
                         "Přejmenovat přesouvanou fotografii"
                     } else {
-                        "Soubor v cílové složce již existuje"
+                        collision.comparison_title()
                     },
                 )
                 .clicked()
@@ -1181,6 +1281,7 @@ impl Viewer {
         let mut text_focused = false;
         let mut remove_recent = None;
         let mut visible_candidates = Vec::new();
+        let navigation_focus = self.route_move_arrows(ctx);
         let panel_id = egui::Id::unique("move-panel");
         egui::Modal::new(panel_id)
             .area(crate::widgets::centered_floating_area(
@@ -1295,7 +1396,15 @@ impl Viewer {
                             let tabs_left = ui.cursor().left();
                             let tabs_width = ui.available_width();
                             let tabs = ui.horizontal(|ui| {
-                                if move_tab(ui, !favorites, "Nedávné").clicked()
+                                let recent = move_tab(ui, !favorites, "Nedávné");
+                                if let Some(session) = &mut self.move_session
+                                    && session.focus_recent
+                                    && !ui.is_sizing_pass()
+                                {
+                                    recent.request_focus();
+                                    session.focus_recent = false;
+                                }
+                                if recent.clicked()
                                     && let Some(session) = &mut self.move_session
                                 {
                                     session.show_favorites = false;
@@ -1382,6 +1491,9 @@ impl Viewer {
                                             } else {
                                                 destination
                                             };
+                                            if navigation_focus == Some(destination.id) {
+                                                destination.scroll_to_me(None);
+                                            }
                                             #[cfg(test)]
                                             ui.ctx().data_mut(|data| {
                                                 data.insert_temp(
@@ -1394,6 +1506,7 @@ impl Viewer {
                                             });
                                             if destination.clicked() {
                                                 self.move_target = text;
+                                                submit = true;
                                             }
                                             if !favorites {
                                                 let remove = recent_remove(ui);
@@ -1420,7 +1533,7 @@ impl Viewer {
                         crate::keyboard_navigation::register(
                             ui.ctx(),
                             crate::keyboard_navigation::MOVE,
-                            3,
+                            5,
                             false,
                             &cancel,
                         );
@@ -1443,7 +1556,7 @@ impl Viewer {
                         ui.ctx().data_mut(|data| {
                             data.insert_temp(egui::Id::unique("test-move-confirm"), response.rect)
                         });
-                        submit = response.clicked();
+                        submit |= response.clicked();
                     });
                 });
                 #[cfg(test)]
@@ -1515,6 +1628,47 @@ impl Viewer {
         } else if submit {
             self.execute_move();
         }
+    }
+
+    fn route_move_arrows(&mut self, ctx: &egui::Context) -> Option<egui::Id> {
+        use crate::keyboard_navigation::{MOVE, pane_ids};
+        let session = self.move_session.as_mut()?;
+        if egui::Popup::is_any_open(ctx) || session.picker_pending || self.move_picker_inflight {
+            return None;
+        }
+        let tabs = pane_ids(ctx, MOVE, 2);
+        let rows = pane_ids(ctx, MOVE, 3);
+        let focused = ctx.memory(|memory| memory.focused())?;
+        let take = |key| ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key));
+        let target = if tabs.contains(&focused) {
+            if take(egui::Key::ArrowLeft) {
+                session.show_favorites = false;
+                tabs.first()
+            } else if take(egui::Key::ArrowRight) {
+                session.show_favorites = true;
+                tabs.get(1)
+            } else if take(egui::Key::ArrowDown) {
+                rows.first()
+            } else {
+                None
+            }
+        } else if let Some(index) = rows.iter().position(|id| *id == focused) {
+            if take(egui::Key::ArrowUp) {
+                index
+                    .checked_sub(1)
+                    .and_then(|previous| rows.get(previous))
+                    .or_else(|| tabs.get(usize::from(session.show_favorites)))
+            } else if take(egui::Key::ArrowDown) {
+                rows.get(index + 1)
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+        .copied()?;
+        crate::keyboard_navigation::focus(ctx, target);
+        Some(target)
     }
 }
 

@@ -241,8 +241,56 @@ struct DeleteNotice {
     permanent: bool,
     recycle_unavailable: bool,
 }
+const MOVE_UNDO_WINDOW: Duration = Duration::from_secs(10);
+struct MoveUndo {
+    id: u64,
+    receipt: Box<crate::files::MoveReceipt>,
+    roots: Vec<PathBuf>,
+    origin_session: u64,
+    expires: Instant,
+    staged: bool,
+    source_was_favorite: bool,
+    destination_was_favorite: bool,
+}
+
+#[derive(Clone)]
+enum UndoNotice {
+    Delete(DeleteNotice),
+    Move {
+        id: u64,
+        original: PathBuf,
+        destination: PathBuf,
+        expires: Instant,
+    },
+}
+impl UndoNotice {
+    fn key(&self) -> (bool, u64) {
+        match self {
+            Self::Delete(notice) => (false, notice.id),
+            Self::Move { id, .. } => (true, *id),
+        }
+    }
+
+    fn expires(&self) -> Instant {
+        match self {
+            Self::Delete(notice) => notice.expires,
+            Self::Move { expires, .. } => *expires,
+        }
+    }
+
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Move { .. } => "Fotka přesunuta",
+            Self::Delete(notice) if notice.recycle_unavailable => {
+                "Koš není dostupný · po odpočtu bude fotka trvale smazána"
+            }
+            Self::Delete(notice) if notice.permanent => "Fotka odstraněna · trvalé smazání čeká",
+            Self::Delete(_) => "Fotka odstraněna · přesun do koše čeká",
+        }
+    }
+}
 struct SnackbarVisual {
-    notice: DeleteNotice,
+    notice: UndoNotice,
     started: Instant,
     hiding: bool,
     from_visibility: f32,
@@ -460,6 +508,7 @@ struct MoveSession {
     operation: u64,
     picker_pending: bool,
     show_favorites: bool,
+    focus_recent: bool,
     notice: Option<String>,
     origin: MoveOrigin,
     gallery_context: crate::gallery::Context,
@@ -486,7 +535,8 @@ enum Event {
     Listing(u64, BrowseResult),
     FolderPicked(u64, u64, bool, Result<Option<PathBuf>, String>),
     MoveCollisionPrepared(u64, Result<move_panel::CollisionData, String>),
-    MoveCollisionOriginals(u64, Result<(Arc<media::Photo>, Arc<media::Photo>), String>),
+    MoveCollisionByteMatch(u64, bool),
+    MoveCollisionOriginals(u64, Result<move_panel::CollisionOriginals, String>),
     MoveFolderPicked(
         u64,
         Result<Option<(PathBuf, privacy::Authorization)>, String>,
@@ -523,7 +573,9 @@ enum Event {
         direction: i64,
         source: PathBuf,
         result: Result<PathBuf, String>,
+        undo: Option<Box<crate::files::MoveReceipt>>,
     },
+    MoveUndone(Box<MoveUndo>, Result<(), String>),
     Rotated(PathBuf, Result<(), String>),
     Unlocked(u64, bool),
     UnlockError(u64, String),
@@ -913,6 +965,8 @@ struct Viewer {
     open_with_entries: Vec<OpenWithEntry>,
     open_with_error: Option<String>,
     delete_notices: Vec<DeleteNotice>,
+    move_undo: Vec<MoveUndo>,
+    move_undo_worker: Option<std::thread::JoinHandle<()>>,
     snackbar_visual: Option<SnackbarVisual>,
     deferred_restores: Vec<PathBuf>,
     events: mpsc::Receiver<Event>,
@@ -1199,6 +1253,8 @@ impl Viewer {
             open_with_entries: Vec::new(),
             open_with_error: None,
             delete_notices: vec![],
+            move_undo: Vec::new(),
+            move_undo_worker: None,
             snackbar_visual: None,
             deferred_restores: vec![],
             events,
@@ -4695,6 +4751,9 @@ impl Viewer {
                 Event::MoveCollisionPrepared(id, result) => {
                     self.apply_move_collision(id, result);
                 }
+                Event::MoveCollisionByteMatch(id, identical) => {
+                    self.apply_move_collision_byte_match(id, identical);
+                }
                 Event::MoveCollisionOriginals(id, result) => {
                     self.apply_move_collision_originals(id, result);
                 }
@@ -4747,6 +4806,7 @@ impl Viewer {
                     direction,
                     source,
                     result,
+                    undo,
                 } => {
                     let pending_move = self.move_pending == Some(move_id);
                     if pending_move {
@@ -4786,6 +4846,28 @@ impl Viewer {
                             }
                         }
                         Ok(destination) => {
+                            self.gallery.invalidate_photo_thumbnail(&destination);
+                            let undoable = undo.is_some();
+                            if let Some(receipt) = undo {
+                                self.move_undo.push(MoveUndo {
+                                    id: move_id,
+                                    receipt,
+                                    roots: roots.clone(),
+                                    origin_session,
+                                    expires: Instant::now() + MOVE_UNDO_WINDOW,
+                                    staged: same_album,
+                                    source_was_favorite: self
+                                        .config
+                                        .favorites
+                                        .iter()
+                                        .any(|path| same_folder(path, &source)),
+                                    destination_was_favorite: self
+                                        .config
+                                        .favorites
+                                        .iter()
+                                        .any(|path| same_folder(path, &destination)),
+                                });
+                            }
                             for favorite in &mut self.config.favorites {
                                 if *favorite == source {
                                     *favorite = destination.clone();
@@ -4809,10 +4891,18 @@ impl Viewer {
                                         });
                                     }
                                 }
-                                self.command(Command::RemoveMoved {
-                                    path: source,
-                                    roots,
-                                    direction,
+                                self.command(if undoable {
+                                    Command::StageDeleteDirected {
+                                        path: source,
+                                        roots,
+                                        direction,
+                                    }
+                                } else {
+                                    Command::RemoveMoved {
+                                        path: source,
+                                        roots,
+                                        direction,
+                                    }
                                 });
                                 self.refresh_source_progress();
                             } else {
@@ -4827,6 +4917,71 @@ impl Viewer {
                         }
                         Err(error) if current => self.status = error,
                         Err(_) => {}
+                    }
+                }
+                Event::MoveUndone(undo, result) => {
+                    self.move_undo_worker.take();
+                    match result {
+                        Ok(()) => {
+                            let MoveUndo {
+                                receipt,
+                                roots,
+                                source_was_favorite,
+                                destination_was_favorite,
+                                ..
+                            } = *undo;
+                            let return_to_photo = self.undo_generation.take()
+                                == Some(self.generation)
+                                && self.allowed(&receipt.original);
+                            self.gallery.restore_deleted(&receipt.original);
+                            self.gallery
+                                .invalidate_photo_thumbnail(&receipt.destination);
+                            if self
+                                .config
+                                .favorites
+                                .iter()
+                                .any(|p| same_folder(p, &receipt.destination))
+                            {
+                                if !destination_was_favorite {
+                                    self.config
+                                        .favorites
+                                        .retain(|p| !same_folder(p, &receipt.destination));
+                                }
+                                if (source_was_favorite || !destination_was_favorite)
+                                    && !self
+                                        .config
+                                        .favorites
+                                        .iter()
+                                        .any(|p| same_folder(p, &receipt.original))
+                                {
+                                    self.config.favorites.push(receipt.original.clone());
+                                }
+                            }
+                            self.save();
+                            if return_to_photo {
+                                self.restore_feedback_path = Some(receipt.original.clone());
+                                self.command(Command::UndoDelete(receipt.original.clone(), roots));
+                            } else {
+                                self.command(Command::UndoDeleteKeepingSelection(
+                                    receipt.original.clone(),
+                                    roots,
+                                ));
+                            }
+                            self.refresh_source_progress();
+                            self.status = "Přesun vrácen".into();
+                            std::thread::spawn(move || drop(receipt));
+                        }
+                        Err(error) => {
+                            self.undo_generation = None;
+                            self.status = if self.allowed(&undo.receipt.original)
+                                && self.allowed(&undo.receipt.destination)
+                            {
+                                format!("Přesun nelze vrátit: {error}")
+                            } else {
+                                "Přesun nelze vrátit · soubor není dostupný".into()
+                            };
+                            self.move_undo.push(*undo);
+                        }
                     }
                 }
                 Event::GridRotated {
@@ -5524,6 +5679,7 @@ impl Viewer {
     fn delete_photo(&mut self) {
         if self.busy
             || self.delete_pending
+            || self.move_undo_worker.is_some()
             || self.transition.is_some()
             || self.path != self.displayed_path
         {
@@ -5628,16 +5784,21 @@ impl Viewer {
         // Clear a previous animation transform even when privacy hides the notice immediately.
         ctx.set_transform_layer(layer, egui::emath::TSTransform::IDENTITY);
         self.delete_notices.retain(|n| n.expires > now);
-        let active = self
-            .delete_notices
-            .iter()
-            .rev()
-            .find(|n| self.allowed(&n.path))
-            .cloned();
+        let expired: Vec<_> = self
+            .move_undo
+            .extract_if(.., |notice| notice.expires <= now)
+            .collect();
+        if !expired.is_empty() {
+            for notice in &expired {
+                self.commit_move_undo(notice);
+            }
+            std::thread::spawn(move || drop(expired));
+        }
+        let active = self.latest_undo_notice(now);
         if self
             .snackbar_visual
             .as_ref()
-            .is_some_and(|v| !self.allowed(&v.notice.path))
+            .is_some_and(|v| !self.undo_notice_allowed(&v.notice))
         {
             self.snackbar_visual = None;
         }
@@ -5645,7 +5806,7 @@ impl Viewer {
             if self
                 .snackbar_visual
                 .as_ref()
-                .is_none_or(|v| v.notice.id != notice.id || v.hiding)
+                .is_none_or(|v| v.notice.key() != notice.key() || v.hiding)
             {
                 self.snackbar_visual = Some(SnackbarVisual {
                     notice,
@@ -5668,17 +5829,12 @@ impl Viewer {
             return None;
         }
         let hiding = visual.hiding;
-        let notice = &visual.notice;
-        let (id, permanent, recycle_unavailable, seconds) = (
-            notice.id,
-            notice.permanent,
-            notice.recycle_unavailable,
-            notice
-                .expires
-                .saturating_duration_since(now)
-                .as_secs_f64()
-                .ceil() as u64,
-        );
+        let notice = visual.notice.clone();
+        let seconds = notice
+            .expires()
+            .saturating_duration_since(now)
+            .as_secs_f64()
+            .ceil() as u64;
         let mut undo = false;
         let snackbar = egui::Area::new(egui::Id::unique("delete-snackbar"))
             .order(egui::Order::Foreground)
@@ -5707,21 +5863,11 @@ impl Viewer {
                                         - ui.spacing().item_spacing.x)
                                         .max(40.0),
                                 );
-                                ui.add(
-                                    egui::Label::new(if recycle_unavailable {
-                                        "Koš není dostupný · po odpočtu bude fotka trvale smazána"
-                                    } else if permanent {
-                                        "Fotka odstraněna · trvalé smazání čeká"
-                                    } else {
-                                        "Fotka odstraněna · přesun do koše čeká"
-                                    })
-                                    .wrap(),
-                                )
-                                .rect
+                                ui.add(egui::Label::new(notice.label()).wrap()).rect
                             })
                             .inner;
                         let button = ui.add_enabled(
-                            !self.delete_pending && !hiding,
+                            !self.delete_pending && self.move_undo_worker.is_none() && !hiding,
                             egui::Button::new(undo_text),
                         );
                         undo = button.clicked();
@@ -5743,15 +5889,8 @@ impl Viewer {
                 translation: center.to_vec2() * (1.0 - sample.scale),
             },
         );
-        if undo
-            && self
-                .deletion
-                .tx
-                .send(crate::deletion::Command::Undo(id))
-                .is_ok()
-        {
-            self.delete_pending = true;
-            self.undo_generation = Some(self.generation);
+        if undo {
+            self.request_undo(notice);
         }
         if sample.finished {
             ctx.request_repaint_after(Duration::from_millis(250));
@@ -5759,6 +5898,103 @@ impl Viewer {
             ctx.request_repaint();
         }
         Some(snackbar.response.rect)
+    }
+
+    fn undo_notice_allowed(&self, notice: &UndoNotice) -> bool {
+        match notice {
+            UndoNotice::Delete(notice) => self.allowed(&notice.path),
+            UndoNotice::Move {
+                original,
+                destination,
+                ..
+            } => self.allowed(original) && self.allowed(destination),
+        }
+    }
+
+    fn latest_undo_notice(&self, now: Instant) -> Option<UndoNotice> {
+        let deletion = self
+            .delete_notices
+            .iter()
+            .rev()
+            .find(|n| n.expires > now && self.allowed(&n.path));
+        let moved = self
+            .move_undo
+            .iter()
+            .filter(|n| {
+                n.expires > now
+                    && self.allowed(&n.receipt.original)
+                    && self.allowed(&n.receipt.destination)
+            })
+            .max_by_key(|notice| notice.expires);
+        if let Some(moved) = moved
+            && deletion.is_none_or(|deleted| {
+                moved.expires - MOVE_UNDO_WINDOW
+                    >= deleted.expires
+                        - Duration::from_secs(if deleted.recycle_unavailable { 30 } else { 10 })
+            })
+        {
+            return Some(UndoNotice::Move {
+                id: moved.id,
+                original: moved.receipt.original.clone(),
+                destination: moved.receipt.destination.clone(),
+                expires: moved.expires,
+            });
+        }
+        deletion.cloned().map(UndoNotice::Delete)
+    }
+
+    fn request_undo(&mut self, notice: UndoNotice) {
+        if self.delete_pending
+            || self.move_pending.is_some()
+            || self.move_undo_worker.is_some()
+            || notice.expires() <= Instant::now()
+            || !self.undo_notice_allowed(&notice)
+        {
+            return;
+        }
+        match notice {
+            UndoNotice::Delete(notice) => {
+                if self
+                    .deletion
+                    .tx
+                    .send(crate::deletion::Command::Undo(notice.id))
+                    .is_ok()
+                {
+                    self.delete_pending = true;
+                    self.undo_generation = Some(self.generation);
+                }
+            }
+            UndoNotice::Move { id, .. } => {
+                let Some(index) = self.move_undo.iter().position(|n| n.id == id) else {
+                    return;
+                };
+                let mut undo = self.move_undo.remove(index);
+                self.undo_generation =
+                    (undo.origin_session == self.collection_session).then_some(self.generation);
+                let policy = self.policy.clone();
+                let sender = self.send.clone();
+                let ctx = self.ctx.clone();
+                self.move_undo_worker = Some(std::thread::spawn(move || {
+                    let result = undo
+                        .receipt
+                        .undo(&policy)
+                        .map_err(|error| error.to_string());
+                    let _ = sender.send(Event::MoveUndone(Box::new(undo), result));
+                    ctx.request_repaint();
+                }));
+            }
+        }
+    }
+
+    fn commit_move_undo(&self, undo: &MoveUndo) {
+        if undo.staged {
+            // Commit only the staged index row. Its result must not displace
+            // a newer selection or switch collections.
+            let _ = self.library.tx.send((
+                u64::MAX,
+                Command::CommitDelete(undo.receipt.original.clone(), undo.roots.clone()),
+            ));
+        }
     }
     fn rename_dialog(&mut self) {
         if self.busy || self.path != self.displayed_path {
@@ -5934,6 +6170,7 @@ impl Viewer {
             && self.photo_in_flight
             && self.path.as_ref() != Some(&source);
         if self.move_pending.is_some()
+            || self.move_undo_worker.is_some()
             || self.rename_pending.is_some()
             || self.grid_rotation_pending.is_some()
             || self.delete_pending
@@ -5952,6 +6189,7 @@ impl Viewer {
             operation: self.operation_generation,
             picker_pending: false,
             show_favorites: false,
+            focus_recent: true,
             notice: None,
             origin,
             gallery_context: self.gallery.context,
@@ -6459,6 +6697,11 @@ impl Viewer {
             self.dialog = Dialog::Slideshow;
             return;
         }
+        if key!(UndoDelete)
+            && let Some(notice) = self.latest_undo_notice(Instant::now())
+        {
+            self.request_undo(notice);
+        }
         if self.gallery.expanded {
             while repeated!(ZoomIn) {
                 self.gallery.zoom_grid(1.2);
@@ -6477,22 +6720,6 @@ impl Viewer {
         if key!(Crop) {
             self.begin_crop();
             return;
-        }
-        if key!(UndoDelete)
-            && !self.delete_pending
-            && let Some(notice) = self
-                .delete_notices
-                .iter()
-                .rev()
-                .find(|n| n.expires > Instant::now() && self.allowed(&n.path))
-            && self
-                .deletion
-                .tx
-                .send(crate::deletion::Command::Undo(notice.id))
-                .is_ok()
-        {
-            self.delete_pending = true;
-            self.undo_generation = Some(self.generation);
         }
         if key!(Delete) {
             self.delete_photo();
@@ -7734,6 +7961,13 @@ impl Drop for Viewer {
                 }
             }
         }
+        if let Some(worker) = self.move_undo_worker.take() {
+            let _ = worker.join();
+            self.drain();
+        }
+        for undo in &self.move_undo {
+            self.commit_move_undo(undo);
+        }
         self.library.shutdown();
         self.save();
         self.settings_writer.flush();
@@ -8706,6 +8940,7 @@ mod tests {
                     direction,
                     source: source.clone(),
                     result: Ok(destination.clone()),
+                    undo: None,
                 })
                 .unwrap();
             viewer.drain();
@@ -8779,6 +9014,7 @@ mod tests {
                     direction: 1,
                     source: source.clone(),
                     result: Ok(destination),
+                    undo: None,
                 })
                 .unwrap();
             viewer.drain();
@@ -8819,6 +9055,68 @@ mod tests {
         viewer.association_prompt_active = false;
         viewer.acknowledge_controls_hint();
         assert!(viewer.config.controls_hint_learned);
+    }
+
+    #[test]
+    fn collision_distinguishes_identical_jpeg_from_jpeg_with_added_metadata() {
+        for identical in [true, false] {
+            let (temp, mut viewer, _, _) = quality_fixture();
+            let source = temp.path().join("photo.jpg");
+            let destination = temp.path().join("destination");
+            std::fs::create_dir(&destination).unwrap();
+            image::RgbImage::from_pixel(2, 2, image::Rgb([10, 20, 30]))
+                .save(&source)
+                .unwrap();
+            let mut target = std::fs::read(&source).unwrap();
+            if !identical {
+                // Insert a JPEG comment segment after SOI without changing image data.
+                target.splice(2..2, [0xff, 0xfe, 0, 5, b'a', b'i', b'v']);
+            }
+            std::fs::write(destination.join("photo.jpg"), target).unwrap();
+            set_fixture_photo(&mut viewer, source.clone());
+            Arc::get_mut(viewer.photo.as_mut().unwrap())
+                .unwrap()
+                .source_identity = crate::crop::source_identity(&source).unwrap();
+            viewer.move_dialog();
+            viewer.move_target = display_path(&destination);
+            viewer.execute_move();
+            let mut observed_byte_match = None;
+            loop {
+                match viewer.events.recv_timeout(Duration::from_secs(5)).unwrap() {
+                    Event::MoveCollisionPrepared(id, result) => {
+                        assert!(result.is_ok());
+                        viewer.apply_move_collision(id, result);
+                    }
+                    Event::MoveCollisionByteMatch(id, matches) => {
+                        observed_byte_match = Some(matches);
+                        viewer.apply_move_collision_byte_match(id, matches);
+                    }
+                    Event::MoveCollisionOriginals(id, result) => {
+                        assert_eq!(result.as_ref().unwrap().2, !identical);
+                        viewer.apply_move_collision_originals(id, result);
+                        break;
+                    }
+                    _ => panic!("unexpected event"),
+                }
+            }
+            assert_eq!(observed_byte_match, Some(identical));
+            let expected = if identical {
+                "(shodné soubory)"
+            } else {
+                "(shodný obraz)"
+            };
+            assert!(
+                viewer
+                    .move_session
+                    .as_ref()
+                    .unwrap()
+                    .collision
+                    .as_ref()
+                    .unwrap()
+                    .comparison_title()
+                    .ends_with(expected)
+            );
+        }
     }
 
     #[test]
@@ -8920,7 +9218,7 @@ mod tests {
                     viewer.apply_move_collision(id, result);
                     break;
                 }
-                Event::MoveCollisionOriginals(_, _) => {}
+                Event::MoveCollisionOriginals(_, _) | Event::MoveCollisionByteMatch(_, _) => {}
                 _ => panic!("unexpected event"),
             }
         }
@@ -8942,7 +9240,9 @@ mod tests {
                     assert_eq!(result.unwrap(), destination.join("photo(1).png"));
                     break;
                 }
-                Event::MoveCollisionOriginals(_, _) | Event::MoveDestinationUsed(_) => {}
+                Event::MoveCollisionOriginals(_, _)
+                | Event::MoveCollisionByteMatch(_, _)
+                | Event::MoveDestinationUsed(_) => {}
                 _ => panic!("unexpected event"),
             }
         }
@@ -9083,25 +9383,9 @@ mod tests {
             );
         }
         assert_eq!(viewer.move_target, "fr");
-        let row = ctx
-            .data(|data| {
-                data.get_temp::<egui::Rect>(egui::Id::unique(("test-move-destination", &first)))
-            })
-            .unwrap();
-        for pressed in [true, false] {
-            run(
-                &mut viewer,
-                vec![
-                    egui::Event::PointerMoved(row.center()),
-                    egui::Event::PointerButton {
-                        pos: row.center(),
-                        button: egui::PointerButton::Primary,
-                        pressed,
-                        modifiers: egui::Modifiers::NONE,
-                    },
-                ],
-            );
-        }
+        let recent_tab =
+            crate::keyboard_navigation::pane_ids(&ctx, crate::keyboard_navigation::MOVE, 2)[0];
+        crate::keyboard_navigation::focus(&ctx, recent_tab);
         assert_ne!(ctx.memory(|memory| memory.focused()), Some(target_id));
         for (key, favorites) in [(egui::Key::F, true), (egui::Key::R, false)] {
             run(
@@ -9182,7 +9466,7 @@ mod tests {
     }
 
     #[test]
-    fn move_favorite_prefills_and_only_confirm_starts_move() {
+    fn clicking_move_favorite_starts_move_and_offers_undo() {
         let (temp, mut viewer, _, _) = quality_fixture();
         let source = temp.path().join("photo.png");
         let destination = temp.path().join("favorite");
@@ -9200,7 +9484,6 @@ mod tests {
             !viewer.move_session.as_ref().unwrap().show_favorites,
             "recent destinations are the default"
         );
-        viewer.move_session.as_mut().unwrap().show_favorites = true;
         let ctx = viewer.ctx.clone();
         let run = |viewer: &mut Viewer, events| {
             let mut output = ctx.run_ui(
@@ -9218,6 +9501,23 @@ mod tests {
         };
         run(&mut viewer, vec![]);
         run(&mut viewer, vec![]);
+        let tabs = crate::keyboard_navigation::pane_ids(&ctx, crate::keyboard_navigation::MOVE, 2);
+        assert_eq!(tabs.len(), 2);
+        assert_eq!(ctx.memory(|memory| memory.focused()), Some(tabs[0]));
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        run(&mut viewer, vec![key(egui::Key::ArrowRight)]);
+        assert!(viewer.move_session.as_ref().unwrap().show_favorites);
+        assert_eq!(ctx.memory(|memory| memory.focused()), Some(tabs[1]));
+        run(&mut viewer, vec![key(egui::Key::ArrowDown)]);
+        let rows = crate::keyboard_navigation::pane_ids(&ctx, crate::keyboard_navigation::MOVE, 3);
+        assert_eq!(ctx.memory(|memory| memory.focused()), rows.first().copied());
+        assert!(source.exists() && !viewer.busy);
         let rect = ctx
             .data(|data| {
                 data.get_temp::<egui::Rect>(egui::Id::unique((
@@ -9242,41 +9542,34 @@ mod tests {
             );
         }
         assert_eq!(viewer.move_target, display_path(&destination));
-        assert!(
-            source.exists() && !viewer.busy,
-            "selection only prefills target"
-        );
-        let rect = ctx
-            .data(|data| data.get_temp::<egui::Rect>(egui::Id::unique("test-move-confirm")))
-            .expect("confirm");
-        for pressed in [true, false] {
-            run(
-                &mut viewer,
-                vec![
-                    egui::Event::PointerMoved(rect.center()),
-                    egui::Event::PointerButton {
-                        pos: rect.center(),
-                        button: egui::PointerButton::Primary,
-                        pressed,
-                        modifiers: egui::Modifiers::NONE,
-                    },
-                ],
-            );
+        assert!(viewer.busy, "click starts the move worker");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while viewer.move_undo.is_empty() && Instant::now() < deadline {
+            viewer.drain();
+            std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(viewer.busy, "only explicit confirm starts the move worker");
-        let mut moved = None;
-        for _ in 0..2 {
-            if let Event::PhotoMovedAway { result, .. } =
-                viewer.events.recv_timeout(Duration::from_secs(5)).unwrap()
-            {
-                moved = Some(result.unwrap());
-            }
-        }
-        assert_eq!(
-            moved.as_deref(),
-            Some(destination.join("photo.png").as_path())
-        );
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            assert!(viewer.delete_snackbar(ui.ctx()).is_some());
+        });
+        output.textures_delta.clear();
         assert!(!source.exists());
+        let destination_file = destination.join("photo.png");
+        let original = std::fs::read(&destination_file).unwrap();
+        let notice = viewer
+            .latest_undo_notice(Instant::now())
+            .expect("undo notice");
+        assert!(matches!(notice, UndoNotice::Move { .. }));
+        assert_eq!(notice.label(), "Fotka přesunuta");
+        viewer.request_undo(notice);
+        assert!(viewer.move_undo_worker.is_some());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while viewer.move_undo_worker.is_some() && Instant::now() < deadline {
+            viewer.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(viewer.move_undo_worker.is_none());
+        assert_eq!(std::fs::read(&source).unwrap(), original);
+        assert!(!destination_file.exists());
     }
 
     #[test]

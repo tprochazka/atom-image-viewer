@@ -178,7 +178,7 @@ fn rename_photo_checked(
     Ok(dest)
 }
 pub fn move_photo_authorized(path: &Path, folder: &Path, policy: &SharedPolicy) -> Result<PathBuf> {
-    move_photo_checked(path, folder, None, policy, None)
+    move_photo_checked(path, folder, None, policy, None).map(|(path, _)| path)
 }
 pub fn move_photo_authorized_expected(
     path: &Path,
@@ -186,7 +186,7 @@ pub fn move_photo_authorized_expected(
     policy: &SharedPolicy,
     expected: &crate::crop::SourceIdentity,
 ) -> Result<PathBuf> {
-    move_photo_checked(path, folder, None, policy, Some(expected))
+    move_photo_checked(path, folder, None, policy, Some(expected)).map(|(path, _)| path)
 }
 /// Move under a user-chosen name without replacing a file created concurrently.
 pub fn move_photo_named_authorized_expected(
@@ -196,7 +196,7 @@ pub fn move_photo_named_authorized_expected(
     policy: &SharedPolicy,
     expected: &crate::crop::SourceIdentity,
 ) -> Result<PathBuf> {
-    move_photo_checked(path, folder, Some(name), policy, Some(expected))
+    move_photo_checked(path, folder, Some(name), policy, Some(expected)).map(|(path, _)| path)
 }
 
 /// Replace only the destination the caller inspected. Existing owned edit data
@@ -208,6 +208,133 @@ pub fn move_photo_replace_authorized_expected(
     expected_source: &crate::crop::SourceIdentity,
     expected_target: &crate::crop::SourceIdentity,
 ) -> Result<PathBuf> {
+    move_photo_replace_with_undo(path, folder, policy, expected_source, expected_target)
+        .map(|(destination, _, _)| destination)
+}
+
+pub(crate) struct MoveReplacement {
+    target_backup: tempfile::TempDir,
+    source_backup: tempfile::TempDir,
+}
+
+pub(crate) struct MoveReceipt {
+    pub original: PathBuf,
+    pub destination: PathBuf,
+    pub identity: crate::crop::SourceIdentity,
+    pub replacement: Option<MoveReplacement>,
+}
+
+impl MoveReceipt {
+    pub(crate) fn undo(&mut self, policy: &SharedPolicy) -> Result<()> {
+        let original = &self.original;
+        let destination = &self.destination;
+        if self.replacement.is_none() {
+            let folder = original.parent().context("Chybí původní složka")?;
+            let name = original
+                .file_name()
+                .and_then(|name| name.to_str())
+                .context("Chybí původní název")?;
+            ensure!(original != destination, "Zdroj a cíl jsou shodné");
+            move_photo_named_authorized_expected(
+                destination,
+                folder,
+                name,
+                policy,
+                &self.identity,
+            )?;
+            return Ok(());
+        }
+        let backup = self.replacement.as_ref().unwrap();
+        let source_image = backup.source_backup.path().join("image");
+        let source_side = backup.source_backup.path().join("sidecar");
+        let target_image = backup.target_backup.path().join("image");
+        let target_side = backup.target_backup.path().join("sidecar");
+        let moved_image = backup.target_backup.path().join("moved-image");
+        let moved_side = backup.target_backup.path().join("moved-sidecar");
+        let original_side = companion_path(original)?;
+        let destination_side = companion_path(destination)?;
+        authorize(
+            policy,
+            &[original, destination, &source_image, &target_image],
+        )?;
+        ensure!(
+            same_file_contents(&source_image, destination),
+            "Přesunutá fotografie se změnila"
+        );
+        let expected_side = read_companion(&source_side)?;
+        let current_side = read_companion(&destination_side)?;
+        ensure!(
+            expected_side.as_ref().map(|side| &side.bytes)
+                == current_side.as_ref().map(|side| &side.bytes),
+            "Soubor úprav přesunuté fotografie se změnil"
+        );
+        let mut steps: Vec<(&Path, &Path)> = vec![(destination, &moved_image)];
+        if current_side.is_some() {
+            steps.push((&destination_side, &moved_side));
+        }
+        steps.push((&source_image, original));
+        if expected_side.is_some() {
+            steps.push((&source_side, &original_side));
+        }
+        steps.push((&target_image, destination));
+        if read_companion(&target_side)?.is_some() {
+            steps.push((&target_side, &destination_side));
+        }
+        let mut completed = 0;
+        let result = authorized_commit(
+            policy,
+            &[original, destination, &source_image, &target_image],
+            || {
+                verify_move_source(destination, &self.identity)?;
+                ensure!(
+                    read_companion(&destination_side)?
+                        .as_ref()
+                        .map(|side| &side.bytes)
+                        == current_side.as_ref().map(|side| &side.bytes),
+                    "Soubor úprav se změnil"
+                );
+                for path in [original, &original_side] {
+                    ensure!(
+                        fs::symlink_metadata(path)
+                            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound),
+                        "Původní název nebo soubor úprav už existuje"
+                    );
+                }
+                for (from, to) in &steps {
+                    rename_no_replace(from, to)?;
+                    completed += 1;
+                }
+                Ok(())
+            },
+        );
+        if let Err(error) = result {
+            let mut restored = true;
+            for (from, to) in steps[..completed].iter().rev() {
+                restored &= rename_no_replace(to, from).is_ok();
+            }
+            if !restored {
+                let backup = self.replacement.take().unwrap();
+                let original_backup = backup.source_backup.keep();
+                let target_backup = backup.target_backup.keep();
+                anyhow::bail!(
+                    "{error:#}; zálohy zůstaly v {} a {}",
+                    original_backup.display(),
+                    target_backup.display()
+                );
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn move_photo_replace_with_undo(
+    path: &Path,
+    folder: &Path,
+    policy: &SharedPolicy,
+    expected_source: &crate::crop::SourceIdentity,
+    expected_target: &crate::crop::SourceIdentity,
+) -> Result<(PathBuf, crate::crop::SourceIdentity, MoveReplacement)> {
     use std::io::Write;
     let dest = folder.join(path.file_name().context("Chybí název")?);
     ensure!(
@@ -239,10 +366,10 @@ pub fn move_photo_replace_authorized_expected(
         .as_file()
         .set_times(fs::FileTimes::new().set_modified(meta.modified()?))?;
     image.as_file().sync_all()?;
+    let published_identity =
+        crate::crop::SourceIdentity::from_metadata(&image.as_file().metadata()?);
     ensure!(
-        source_side.is_none()
-            || crate::crop::SourceIdentity::from_metadata(&image.as_file().metadata()?)
-                == *expected_source,
+        source_side.is_none() || published_identity == *expected_source,
         "Cílový svazek nedokáže zachovat čas souboru"
     );
     let mut side_copy = if let Some(side) = &source_side {
@@ -390,7 +517,14 @@ pub fn move_photo_replace_authorized_expected(
         }
         return Err(error);
     }
-    Ok(dest)
+    Ok((
+        dest,
+        published_identity,
+        MoveReplacement {
+            target_backup: backup,
+            source_backup: tombstone,
+        },
+    ))
 }
 
 /// Suggest the first available numbered name. The actual move still uses an
@@ -435,13 +569,13 @@ fn verify_move_source(path: &Path, expected: &crate::crop::SourceIdentity) -> Re
     );
     Ok(())
 }
-fn move_photo_checked(
+pub(crate) fn move_photo_checked(
     path: &Path,
     folder: &Path,
     name: Option<&str>,
     policy: &SharedPolicy,
     expected: Option<&crate::crop::SourceIdentity>,
-) -> Result<PathBuf> {
+) -> Result<(PathBuf, crate::crop::SourceIdentity)> {
     let dest = folder.join(path.file_name().context("Chybí název")?);
     let dest = if let Some(name) = name {
         renamed_path(&dest, name)?
@@ -454,7 +588,8 @@ fn move_photo_checked(
         verify_move_source(path, expected)?;
     }
     if dest == path || (dest.exists() && fs::canonicalize(path)? == fs::canonicalize(&dest)?) {
-        return Ok(dest);
+        let identity = crate::crop::SourceIdentity::from_metadata(&fs::symlink_metadata(path)?);
+        return Ok((dest, identity));
     }
     ensure!(!dest.exists(), "Cílový soubor už existuje");
     let meta = fs::symlink_metadata(path)?;
@@ -470,7 +605,7 @@ fn move_photo_checked(
         rename_no_replace(path, &dest).map_err(Into::into)
     });
     match fast {
-        Ok(()) => return Ok(dest),
+        Ok(()) => return Ok((dest, crate::crop::SourceIdentity::from_metadata(&meta))),
         Err(error)
             if error
                 .downcast_ref::<std::io::Error>()
@@ -481,8 +616,8 @@ fn move_photo_checked(
     // A lock or collision aborts before creating a potentially large staging copy.
     authorize(policy, &[path, &dest])?;
     ensure!(!dest.exists(), "Cílový soubor už existuje");
-    move_photo_copy(path, &dest, folder, &meta, policy, || {})?;
-    Ok(dest)
+    let identity = move_photo_copy(path, &dest, folder, &meta, policy, || {})?;
+    Ok((dest, identity))
 }
 fn move_photo_copy(
     path: &Path,
@@ -491,7 +626,7 @@ fn move_photo_copy(
     meta: &fs::Metadata,
     policy: &SharedPolicy,
     before_commit: impl FnOnce(),
-) -> Result<()> {
+) -> Result<crate::crop::SourceIdentity> {
     let mut tmp = tempfile::NamedTempFile::new_in(folder)?;
     std::io::copy(&mut fs::File::open(path)?, &mut tmp)?;
     tmp.as_file()
@@ -523,7 +658,7 @@ fn move_photo_copy(
             Ok(())
         },
     )?;
-    Ok(())
+    Ok(staged)
 }
 fn unrestricted() -> SharedPolicy {
     Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
@@ -647,37 +782,39 @@ fn unchanged_companion(c: &Companion) -> bool {
         .is_some_and(|now| now.stamp == c.stamp && now.bytes == c.bytes)
 }
 fn same_file_contents(a: &Path, b: &Path) -> bool {
+    compare_file_contents(a, b).is_ok_and(|identical| identical)
+}
+
+pub(crate) fn compare_file_contents(a: &Path, b: &Path) -> Result<bool, std::io::Error> {
     use std::io::Read;
-    if [a, b].iter().any(|path| {
-        !fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && !m.file_type().is_symlink())
-    }) {
-        return false;
+    for path in [a, b] {
+        if !fs::symlink_metadata(path)?.is_file() {
+            return Err(std::io::Error::other("Cesta nevede na běžný soubor"));
+        }
     }
-    let Ok(mut a) = fs::File::open(a) else {
-        return false;
-    };
-    let Ok(mut b) = fs::File::open(b) else {
-        return false;
-    };
-    let (Ok(am), Ok(bm)) = (a.metadata(), b.metadata()) else {
-        return false;
-    };
-    if !am.is_file() || !bm.is_file() || am.len() != bm.len() {
-        return false;
+    let mut a = fs::File::open(a)?;
+    let mut b = fs::File::open(b)?;
+    let am = a.metadata()?;
+    let bm = b.metadata()?;
+    if !am.is_file() || !bm.is_file() {
+        return Err(std::io::Error::other("Cesta nevede na běžný soubor"));
+    }
+    if am.len() != bm.len() {
+        return Ok(false);
     }
     let mut x = [0; 65536];
     let mut y = [0; 65536];
-    loop {
-        let (Ok(n), Ok(m)) = (a.read(&mut x), b.read(&mut y)) else {
-            return false;
-        };
-        if n != m || x[..n] != y[..m] {
-            return false;
+    let mut remaining = am.len();
+    while remaining > 0 {
+        let n = remaining.min(x.len() as u64) as usize;
+        a.read_exact(&mut x[..n])?;
+        b.read_exact(&mut y[..n])?;
+        if x[..n] != y[..n] {
+            return Ok(false);
         }
-        if n == 0 {
-            return true;
-        }
+        remaining -= n as u64;
     }
+    Ok(a.read(&mut x[..1])? == 0 && b.read(&mut y[..1])? == 0)
 }
 fn with_companion_authorized<F>(
     source: &Path,
@@ -854,6 +991,40 @@ mod tests {
         .unwrap();
         assert!(!source.exists());
         assert_eq!(std::fs::read(&target).unwrap(), b"new photograph");
+    }
+
+    #[test]
+    fn undo_replacement_preserves_both_photos_and_never_replaces_a_new_source() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("target");
+        fs::create_dir(&folder).unwrap();
+        let original = temp.path().join("photo.png");
+        let destination = folder.join("photo.png");
+        fs::write(&original, b"moved content").unwrap();
+        fs::write(&destination, b"previous destination").unwrap();
+        let policy = unrestricted();
+        let (moved, identity, replacement) = move_photo_replace_with_undo(
+            &original,
+            &folder,
+            &policy,
+            &crate::crop::source_identity(&original).unwrap(),
+            &crate::crop::source_identity(&destination).unwrap(),
+        )
+        .unwrap();
+        let mut receipt = MoveReceipt {
+            original: original.clone(),
+            destination: moved,
+            identity,
+            replacement: Some(replacement),
+        };
+        fs::write(&original, b"new file").unwrap();
+        assert!(receipt.undo(&policy).is_err());
+        assert_eq!(fs::read(&original).unwrap(), b"new file");
+        assert_eq!(fs::read(&destination).unwrap(), b"moved content");
+        fs::remove_file(&original).unwrap();
+        receipt.undo(&policy).unwrap();
+        assert_eq!(fs::read(&original).unwrap(), b"moved content");
+        assert_eq!(fs::read(&destination).unwrap(), b"previous destination");
     }
 
     #[test]

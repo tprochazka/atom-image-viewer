@@ -152,6 +152,7 @@ impl Viewer {
     fn foreign_grid_operation_allowed(&self, path: &Path) -> bool {
         let foreign_decode = self.photo_in_flight && self.path.as_deref() != Some(path);
         !self.delete_pending
+            && self.move_undo_worker.is_none()
             && self.move_pending.is_none()
             && self.rename_pending.is_none()
             && self.grid_rotation_pending.is_none()

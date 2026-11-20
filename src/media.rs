@@ -84,8 +84,50 @@ fn source_capabilities(
 pub(crate) fn comparison_original(
     path: &Path,
     policy: &RwLock<crate::privacy::PrivacySnapshot>,
-) -> anyhow::Result<Photo> {
-    load(path, 0, false, false, true, policy)
+    compare_pixels: bool,
+) -> anyhow::Result<(Photo, Option<ComparisonPixels>)> {
+    let mut pixels = None;
+    let photo = load_with_comparison(
+        path,
+        0,
+        false,
+        false,
+        true,
+        policy,
+        compare_pixels.then_some(&mut pixels),
+    )?;
+    Ok((photo, pixels))
+}
+
+#[derive(PartialEq, Eq)]
+pub(crate) struct ComparisonPixels {
+    dimensions: (u32, u32),
+    color: image::ColorType,
+    digest: [u8; 32],
+}
+
+fn comparison_pixels(decoded: &image::DynamicImage) -> ComparisonPixels {
+    use blake2::{Blake2s256, Digest};
+    let color = decoded.color();
+    let (color, digest) = if color.bytes_per_pixel() == color.channel_count() {
+        let rgba = decoded.as_rgba8();
+        let converted;
+        let bytes = match rgba {
+            Some(pixels) => pixels.as_raw(),
+            None => {
+                converted = decoded.to_rgba8();
+                converted.as_raw()
+            }
+        };
+        (image::ColorType::Rgba8, Blake2s256::digest(bytes).into())
+    } else {
+        (color, Blake2s256::digest(decoded.as_bytes()).into())
+    };
+    ComparisonPixels {
+        dimensions: (decoded.width(), decoded.height()),
+        color,
+        digest,
+    }
 }
 fn load(
     path: &Path,
@@ -94,6 +136,25 @@ fn load(
     original_mode: bool,
     high_quality: bool,
     policy: &RwLock<crate::privacy::PrivacySnapshot>,
+) -> anyhow::Result<Photo> {
+    load_with_comparison(
+        path,
+        id,
+        prefetch,
+        original_mode,
+        high_quality,
+        policy,
+        None,
+    )
+}
+fn load_with_comparison(
+    path: &Path,
+    id: u64,
+    prefetch: bool,
+    original_mode: bool,
+    high_quality: bool,
+    policy: &RwLock<crate::privacy::PrivacySnapshot>,
+    pixels: Option<&mut Option<ComparisonPixels>>,
 ) -> anyhow::Result<Photo> {
     use crate::startup_profile::span_request;
     let _load = span_request(
@@ -185,6 +246,15 @@ fn load(
     {
         let _s = span_request("orientation_apply", id);
         decoded.apply_orientation(orientation);
+    }
+    if let Some(pixels) = pixels
+        && (static_png
+            || matches!(
+                format,
+                Some(image::ImageFormat::Jpeg | image::ImageFormat::Bmp | image::ImageFormat::Qoi)
+            ))
+    {
+        *pixels = Some(comparison_pixels(&decoded));
     }
     let source_original = if matches!(orientation.to_exif(), 5..=8) {
         [dimensions.1, dimensions.0]
