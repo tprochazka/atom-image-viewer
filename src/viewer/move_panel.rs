@@ -42,6 +42,14 @@ impl CollisionMatch {
             Self::DifferentFiles => "Soubor v cílové složce již existuje (odlišné soubory)",
         }
     }
+
+    fn short_title(self) -> &'static str {
+        match self {
+            Self::Files => "Shodné soubory",
+            Self::Pixels => "Shodný obraz",
+            Self::DifferentFiles => "Odlišné soubory",
+        }
+    }
 }
 
 impl Collision {
@@ -951,17 +959,29 @@ impl Viewer {
                 ui.set_width((width - 40.0).max(1.0));
                 ui.set_max_height((height - 40.0).max(1.0));
                 ui.set_min_height((height - 40.0).max(1.0));
-                if crate::widgets::dialog_header(
-                    ui,
-                    id,
-                    if collision.rename {
-                        "Přejmenovat přesouvanou fotografii"
+                let title = if collision.rename {
+                    "Přejmenovat přesouvanou fotografii"
+                } else {
+                    let full = collision.comparison_title();
+                    let width = ui.available_width() - 32.0 - ui.spacing().item_spacing.x;
+                    if let Some(status) = collision.match_status
+                        && ui
+                            .painter()
+                            .layout_no_wrap(
+                                full.to_owned(),
+                                egui::TextStyle::Heading.resolve(ui.style()),
+                                ui.visuals().text_color(),
+                            )
+                            .size()
+                            .x
+                            > width
+                    {
+                        status.short_title()
                     } else {
-                        collision.comparison_title()
-                    },
-                )
-                .clicked()
-                {
+                        full
+                    }
+                };
+                if crate::widgets::dialog_header(ui, id, title).clicked() {
                     action = 1;
                 }
                 ui.separator();
@@ -1335,7 +1355,17 @@ impl Viewer {
                         * (row_height + ui.spacing().item_spacing.y))
                         .max(160.0))
                     .min((panel_budget - header_height - row_height * 3.0 - 100.0).max(32.0));
-                    let body_cap = (panel_budget - header_height - row_height - 68.0).max(40.0);
+                    let margin = ui.spacing().window_margin.sum().y;
+                    let spacing = ui.spacing().item_spacing.y;
+                    let separators = ui.spacing().item_spacing.y * 2.0;
+                    let chrome = margin
+                        + header_height
+                        + row_height
+                        + 2.0 * crate::ui_design::group_gap(ui)
+                        + 5.0 * spacing
+                        + separators
+                        + 2.0;
+                    let body_cap = (panel_budget - chrome).max(24.0);
                     let body_height = (list_height + row_height * 3.0 + 80.0).min(body_cap);
                     egui::ScrollArea::vertical()
                         .id_salt("move-panel-body")
