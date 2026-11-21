@@ -3,7 +3,7 @@ $base = Join-Path ([IO.Path]::GetTempPath()) ('atom-pipeline-' + [Guid]::NewGuid
 New-Item -ItemType Directory -Path (Join-Path $base 'scripts'), (Join-Path $base 'tests') -Force | Out-Null
 try {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\scripts\Test.ps1') -Destination (Join-Path $base 'scripts\Test.ps1')
-    foreach ($name in @('pipeline.Tests.ps1', 'release-script.Tests.ps1', 'startup-summary.Tests.ps1', 'photo-companion-migration.Tests.ps1')) {
+    foreach ($name in @('pipeline.Tests.ps1', 'release-script.Tests.ps1', 'release-provenance.Tests.ps1', 'startup-summary.Tests.ps1', 'photo-companion-migration.Tests.ps1')) {
         '# Offline fixture: do not invoke real tests recursively.' | Set-Content (Join-Path $base "tests\$name")
     }
     # Function mocks do not compile Rust, run Python, install, or start a viewer.
