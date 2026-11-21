@@ -1577,12 +1577,18 @@ fn render_header_and_folder_tree_offscreen() {
             "gallery",
             "photo-after",
             "folders",
+            "folders-favorites",
             "window-title",
         ] {
             app.config.fullscreen = mode != "window-title";
-            app.gallery.expanded = matches!(mode, "gallery" | "folders");
+            let show_folders = mode.starts_with("folders");
+            app.gallery.expanded = mode == "gallery" || show_folders;
             let mut tree = crate::folder_tree::FolderTree::new(ctx.clone(), policy.clone());
             tree.open = true;
+            tree.set_favorites(vec![root.join("Dovolená"), root.join("Rodina")]);
+            if mode == "folders-favorites" {
+                tree.visual_show_favorites();
+            }
             let name = format!(
                 "header-{width}-{}-{}-zoom{zoom}-{mode}.png",
                 if dark { "dark" } else { "light" },
@@ -1592,7 +1598,7 @@ fn render_header_and_folder_tree_offscreen() {
             render_visual_frame(&ctx, &state, width, height, &out.join(&name), |ctx, ui| {
                 let rect = ctx.content_rect();
                 app.photo_viewport = rect;
-                if mode == "gallery" || mode == "folders" {
+                if mode == "gallery" || show_folders {
                     ui.painter()
                         .rect_filled(rect, 0.0, Color32::from_rgb(15, 17, 20));
                 } else {
@@ -1606,7 +1612,7 @@ fn render_header_and_folder_tree_offscreen() {
                 app.overlay = true;
                 app.update_hover_panels(ctx, rect);
                 app.native_header(ctx, rect, true);
-                if mode == "folders" {
+                if show_folders {
                     tree.show(
                         ctx,
                         &policy,

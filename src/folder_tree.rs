@@ -157,6 +157,7 @@ pub struct FolderTree {
     keyboard_scroll: bool,
     keyboard_anchor: Option<PathBuf>,
     navigation_controls: Vec<NavigationControl>,
+    favorite_remove_ids: HashMap<egui::Id, PathBuf>,
     navigation_rows: Vec<(PathBuf, egui::Rect)>,
     spatial_exit: Option<(egui::Key, egui::Rect)>,
     denied: HashSet<PathBuf>,
@@ -184,7 +185,7 @@ pub struct FolderTree {
     pending_favorites: HashSet<PathBuf>,
     pending_choice: Option<PathBuf>,
     pending_parent: Option<PathBuf>,
-    pending_add_favorite: Option<PathBuf>,
+    pending_add_favorites: HashSet<PathBuf>,
     search_open: bool,
     search_focus: bool,
     search_query: String,
@@ -222,6 +223,7 @@ impl FolderTree {
             keyboard_scroll: false,
             keyboard_anchor: None,
             navigation_controls: Vec::new(),
+            favorite_remove_ids: HashMap::new(),
             navigation_rows: Vec::new(),
             spatial_exit: None,
             denied: HashSet::new(),
@@ -249,7 +251,7 @@ impl FolderTree {
             pending_favorites: HashSet::new(),
             pending_choice: None,
             pending_parent: None,
-            pending_add_favorite: None,
+            pending_add_favorites: HashSet::new(),
             search_open: false,
             search_focus: false,
             search_query: String::new(),
@@ -624,8 +626,7 @@ impl FolderTree {
                 }
             }
             JobKind::AddFavorite => {
-                if self.pending_add_favorite.as_ref() == Some(&reply.path) {
-                    self.pending_add_favorite = None;
+                if self.pending_add_favorites.remove(&reply.path) {
                     if reply.allowed && !self.favorites.contains(&reply.path) {
                         self.valid_favorites.insert(reply.path.clone());
                         self.favorites.push(reply.path);
@@ -649,7 +650,7 @@ impl FolderTree {
         self.pending_favorites.clear();
         self.pending_choice = None;
         self.pending_parent = None;
-        self.pending_add_favorite = None;
+        self.pending_add_favorites.clear();
         self.choice = None;
         self.listing_generation
             .store(self.generation, Ordering::Release);
@@ -908,6 +909,9 @@ impl FolderTree {
         let focused = ctx.memory(|m| m.focused());
         let mut ids = Vec::new();
         for (index, control) in self.navigation_controls.iter().enumerate() {
+            if self.favorite_remove_ids.contains_key(&control.response.id) {
+                continue;
+            }
             if index == 1 {
                 if focused == Some(control.response.id) && !ids.is_empty() {
                     ids[0] = control.response.id;
@@ -917,6 +921,12 @@ impl FolderTree {
             ids.push(control.response.id);
         }
         ids.push(Self::keyboard_id());
+        ids.extend(
+            self.navigation_controls
+                .iter()
+                .map(|control| control.response.id)
+                .filter(|id| self.favorite_remove_ids.contains_key(id)),
+        );
         ids
     }
 
@@ -992,6 +1002,13 @@ impl FolderTree {
         let Some(key) = key else {
             return false;
         };
+        if key == egui::Key::ArrowLeft
+            && let Some(path) = focused.and_then(|id| self.favorite_remove_ids.get(&id))
+        {
+            self.keyboard_cursor = Some(path.clone());
+            self.focus_control(ctx, Self::keyboard_id());
+            return true;
+        }
         ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
         let horizontal = matches!(key, egui::Key::ArrowLeft | egui::Key::ArrowRight);
         let forward = matches!(key, egui::Key::ArrowDown | egui::Key::ArrowRight);
@@ -1129,6 +1146,17 @@ impl FolderTree {
         if self.controls_keys(ctx) || !self.has_keyboard_focus(ctx) || ctx.text_edit_focused() {
             return;
         }
+        if crate::shortcuts::consume(
+            ctx,
+            &crate::shortcuts::current(ctx),
+            crate::shortcuts::Action::Favorite,
+            false,
+        ) {
+            if let Some(path) = self.keyboard_anchor.clone() {
+                self.toggle_favorite(&path);
+            }
+            return;
+        }
         let mut keys = Vec::new();
         ctx.input_mut(|input| {
             input.events.retain(|event| {
@@ -1242,6 +1270,29 @@ impl FolderTree {
             self.valid_favorites.retain(|p| favorites.contains(p));
             self.rejected_favorites.retain(|p| favorites.contains(p));
             self.favorites = favorites;
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn visual_show_favorites(&mut self) {
+        self.show_favorites = true;
+    }
+    fn remove_favorite(&mut self, path: &Path) {
+        self.pending_add_favorites.remove(path);
+        self.valid_favorites.remove(path);
+        self.rejected_favorites.remove(path);
+        self.favorites.retain(|favorite| favorite != path);
+        self.favorites_change = Some(self.favorites.clone());
+    }
+    fn toggle_favorite(&mut self, path: &Path) {
+        if self.is_locked_root(path) {
+            return;
+        }
+        if self.favorites.iter().any(|favorite| favorite == path) {
+            self.remove_favorite(path);
+        } else if !self.pending_add_favorites.remove(path)
+            && self.enqueue(path.to_path_buf(), JobKind::AddFavorite)
+        {
+            self.pending_add_favorites.insert(path.to_path_buf());
         }
     }
     pub fn take_favorites_change(&mut self) -> Option<Vec<PathBuf>> {
@@ -1409,6 +1460,7 @@ impl FolderTree {
         let width = self.width(bounds);
         let mut controls = Vec::new();
         self.navigation_rows.clear();
+        self.favorite_remove_ids.clear();
         egui::Area::new(egui::Id::unique("folder-drawer"))
             .order(egui::Order::Foreground)
             .fixed_pos(bounds.left_top() + egui::vec2(visible - width, 0.0))
@@ -1692,15 +1744,7 @@ impl FolderTree {
                                 if Self::navigation_control(&mut controls, star, false).clicked()
                                     && let Some(path) = current
                                 {
-                                    if favorite {
-                                        self.favorites.retain(|f| f != path);
-                                        self.valid_favorites.remove(path);
-                                        self.pending_add_favorite = None;
-                                        self.favorites_change = Some(self.favorites.clone());
-                                    } else if self.enqueue(path.to_path_buf(), JobKind::AddFavorite)
-                                    {
-                                        self.pending_add_favorite = Some(path.to_path_buf());
-                                    }
+                                    self.toggle_favorite(path);
                                 }
                             });
                             let parent = self.parent_target();
@@ -1728,7 +1772,12 @@ impl FolderTree {
                                     ui.label("Žádné oblíbené složky.");
                                 }
                                 for path in favorites {
-                                    self.folder_row(ui, &path, 0, false);
+                                    if let Some(remove) =
+                                        self.folder_row(ui, &path, 0, false, reduce_motion)
+                                    {
+                                        self.favorite_remove_ids.insert(remove.id, path);
+                                        Self::navigation_control(&mut controls, remove, false);
+                                    }
                                 }
                             });
                         } else {
@@ -1746,7 +1795,7 @@ impl FolderTree {
                                 }
                                 Some(root) => {
                                     egui::ScrollArea::vertical().show(ui, |ui| {
-                                        self.node(ui, root, 0);
+                                        self.node(ui, root, 0, reduce_motion);
                                     });
                                 }
                             }
@@ -1976,14 +2025,31 @@ impl FolderTree {
         })
     }
 
-    fn folder_row(&mut self, ui: &mut egui::Ui, path: &Path, depth: usize, tree: bool) {
+    fn folder_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        path: &Path,
+        depth: usize,
+        tree: bool,
+        reduce_motion: bool,
+    ) -> Option<egui::Response> {
         let locked = tree && self.is_locked_root(path);
         let expanded = self.expanded.contains(path);
-        let row_height = (egui::TextStyle::Body.resolve(ui.style()).size + 6.0).max(28.0);
-        let (rect, response) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width(), row_height),
-            egui::Sense::click(),
+        let row_height = (egui::TextStyle::Body.resolve(ui.style()).size + 6.0).max(if tree {
+            28.0
+        } else {
+            32.0
+        });
+        let (id, rect) = ui.allocate_space(egui::vec2(ui.available_width(), row_height));
+        let action_rect = egui::Rect::from_center_size(
+            egui::pos2(rect.right() - 16.0, rect.center().y),
+            egui::Vec2::splat(if tree { 28.0 } else { 32.0 }),
         );
+        let mut label_rect = rect;
+        if !locked {
+            label_rect.max.x = (action_rect.left() - ui.spacing().item_spacing.x).max(rect.left());
+        }
+        let response = ui.interact(label_rect, id, egui::Sense::CLICK);
         if ui.clip_rect().intersects(rect) {
             self.navigation_rows.push((path.to_path_buf(), rect));
         }
@@ -2017,14 +2083,15 @@ impl FolderTree {
             && !keyboard_row
             && self.search_scroll.as_deref() != Some(path)
         {
-            return;
+            return None;
         }
+        let hovered = ui.rect_contains_pointer(rect);
         let search_hit = self.search_results.iter().any(|result| result == path);
         let active_hit = self
             .search_results
             .get(self.search_index)
             .is_some_and(|p| p == path);
-        if selected || active_hit || response.hovered() {
+        if selected || active_hit || hovered {
             let fill = if selected {
                 crate::theme::accent(ui.ctx())
             } else if active_hit {
@@ -2128,7 +2195,7 @@ impl FolderTree {
             || crate::path_display::display_path(path),
             |name| name.to_string_lossy().into_owned(),
         );
-        ui.painter().with_clip_rect(rect).text(
+        ui.painter().with_clip_rect(label_rect).text(
             egui::pos2(c.x + 13.0, c.y),
             egui::Align2::LEFT_CENTER,
             name,
@@ -2157,14 +2224,78 @@ impl FolderTree {
                 keep_tree_focus: false,
             });
         }
+        if !ui.clip_rect().intersects(rect) {
+            return None;
+        }
+        if !tree {
+            let remove = crate::widgets::remove_button_at(
+                ui,
+                ui.scope_id().with(("remove-favorite-folder", path)),
+                action_rect,
+                "Odebrat z oblíbených složek",
+            );
+            if remove.clicked() {
+                self.remove_favorite(path);
+                if remove.has_focus() {
+                    self.keyboard_cursor = None;
+                    self.focus_control(ui.ctx(), Self::keyboard_id());
+                }
+            }
+            return Some(remove);
+        }
+        if !locked {
+            let favorite = self.favorites.iter().any(|p| p == path);
+            let star_id = ui.scope_id().with(("favorite-folder-star", path));
+            if favorite || hovered {
+                let star = ui.interact(action_rect, star_id, egui::Sense::CLICK);
+                let label = if favorite {
+                    "Odebrat z oblíbených složek"
+                } else {
+                    "Přidat do oblíbených složek"
+                };
+                star.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+                let star = if star.hovered() {
+                    let hint = crate::shortcuts::bindings(
+                        &crate::shortcuts::current(ui.ctx()),
+                        &crate::shortcuts::Action::Favorite,
+                    )
+                    .iter()
+                    .map(crate::shortcuts::Binding::display)
+                    .collect::<Vec<_>>()
+                    .join(" / ");
+                    star.on_hover_text(if hint.is_empty() {
+                        label.to_owned()
+                    } else {
+                        format!("{label} · {hint}")
+                    })
+                } else {
+                    star
+                };
+                if star.clicked() {
+                    if ui.memory(|memory| memory.had_focus_last_frame(Self::keyboard_id())) {
+                        self.focus_control(ui.ctx(), Self::keyboard_id());
+                    }
+                    self.toggle_favorite(path);
+                }
+            }
+            crate::gallery::photo_actions::paint_favorite(
+                ui,
+                star_id,
+                action_rect,
+                self.favorites.iter().any(|p| p == path),
+                hovered,
+                reduce_motion,
+            );
+        }
+        None
     }
-    fn node(&mut self, ui: &mut egui::Ui, path: &Path, depth: usize) {
-        self.folder_row(ui, path, depth, true);
+    fn node(&mut self, ui: &mut egui::Ui, path: &Path, depth: usize, reduce_motion: bool) {
+        self.folder_row(ui, path, depth, true, reduce_motion);
         if !self.is_locked_root(path) && self.expanded.contains(path) {
             self.request(path.to_path_buf());
             if let Some(children) = self.children.get(path).cloned() {
                 for child in children.iter() {
-                    self.node(ui, child, depth + 1);
+                    self.node(ui, child, depth + 1, reduce_motion);
                 }
             } else if self.pending.contains(path) {
                 ui.spinner();
@@ -3181,6 +3312,97 @@ mod tests {
         assert!(tree.valid_favorites.is_empty());
     }
     #[test]
+    fn favorite_folder_star_preserves_focus_and_trash_supports_keyboard() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().to_path_buf();
+        let ctx = egui::Context::default();
+        let policy = unlocked_policy();
+        let mut tree = FolderTree::new(ctx.clone(), policy.clone());
+        tree.open = true;
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(760.0, 700.0));
+        let frame = |tree: &mut FolderTree, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    tree.handle_tree_keys(ui.ctx());
+                    tree.show(ui.ctx(), &policy, Some(&root), bounds, true);
+                },
+            );
+            output.textures_delta.clear();
+        };
+        let key = |key| {
+            [true, false]
+                .into_iter()
+                .map(|pressed| egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                })
+                .collect::<Vec<_>>()
+        };
+        let wait_for_favorite = |tree: &mut FolderTree| {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while !tree.favorites.contains(&root) {
+                assert!(Instant::now() < deadline, "favorite verification timed out");
+                frame(tree, vec![]);
+                std::thread::yield_now();
+            }
+        };
+        frame(&mut tree, vec![]);
+        tree.request_tree_focus(&ctx, Some(&root));
+        frame(&mut tree, vec![]);
+        assert!(tree.has_keyboard_focus(&ctx));
+        let (_, rect) = tree
+            .navigation_rows
+            .iter()
+            .find(|(path, _)| path == &root)
+            .unwrap();
+        let pos = egui::pos2(rect.right() - 16.0, rect.center().y);
+        frame(&mut tree, vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame(
+                &mut tree,
+                vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+        wait_for_favorite(&mut tree);
+        assert!(tree.has_keyboard_focus(&ctx));
+        assert!(
+            tree.take_choice().is_none(),
+            "star must not open the folder"
+        );
+        frame(&mut tree, key(egui::Key::F));
+        assert!(tree.favorites.is_empty());
+        frame(&mut tree, key(egui::Key::F));
+        wait_for_favorite(&mut tree);
+
+        tree.show_favorites = true;
+        frame(&mut tree, vec![egui::Event::PointerGone]);
+        let remove = *tree.favorite_remove_ids.keys().next().unwrap();
+        assert!(tree.tab_ids(&ctx).contains(&remove));
+        let row = tree.navigation_rows[0].1;
+        let button = ctx.read_response(remove).unwrap().rect;
+        assert_eq!(button.center().y, row.center().y);
+        assert!(row.contains_rect(button));
+        tree.focus_control(&ctx, remove);
+        frame(&mut tree, key(egui::Key::Enter));
+        assert!(tree.favorites.is_empty());
+        assert!(root.is_dir(), "the trash icon only removes the bookmark");
+        assert!(tree.take_choice().is_none());
+    }
+
+    #[test]
     fn visible_folder_rows_discover_branches_before_expansion() {
         let temp = tempfile::tempdir().unwrap();
         let leaf = temp.path().join("photos");
@@ -3194,8 +3416,8 @@ mod tests {
         let mut tree = FolderTree::new(ctx.clone(), unlocked_policy());
         let frame = |tree: &mut FolderTree| {
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                tree.folder_row(ui, &leaf, 0, true);
-                tree.folder_row(ui, &branch, 0, true);
+                tree.folder_row(ui, &leaf, 0, true, true);
+                tree.folder_row(ui, &branch, 0, true, true);
             });
             output.textures_delta.clear();
         };

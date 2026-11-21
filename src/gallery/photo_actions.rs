@@ -36,7 +36,7 @@ pub(crate) struct PhotoAction {
 
 /// One persistent toggle state for both hover and keyboard-selected cards.
 /// Hover controls visibility only; it must never invert the favorite color.
-pub(super) fn paint_favorite(
+pub(crate) fn paint_favorite(
     ui: &egui::Ui,
     id: egui::Id,
     rect: egui::Rect,

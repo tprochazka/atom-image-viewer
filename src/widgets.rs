@@ -210,6 +210,23 @@ pub fn dialog_header(ui: &mut Ui, id: egui::Id, title: &str) -> Response {
 /// Shared remove action for folder lists; the caller decides what is removed.
 pub fn remove_button(ui: &mut Ui, label: &str) -> Response {
     let response = ui.add_sized([32.0, 32.0], egui::Button::new(""));
+    paint_remove_button(ui, response, label)
+}
+
+pub(crate) fn remove_button_at(ui: &Ui, id: egui::Id, rect: egui::Rect, label: &str) -> Response {
+    let response = ui.interact(rect, id, egui::Sense::click());
+    let visual = ui.style().interact(&response);
+    ui.painter().rect(
+        rect,
+        visual.corner_radius,
+        visual.weak_bg_fill,
+        visual.bg_stroke,
+        egui::StrokeKind::Inside,
+    );
+    paint_remove_button(ui, response, label)
+}
+
+fn paint_remove_button(ui: &Ui, response: Response, label: &str) -> Response {
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
     let c = response.rect.center();
     let stroke = egui::Stroke::new(1.5, ui.visuals().text_color());
