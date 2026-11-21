@@ -579,7 +579,19 @@ pub(crate) fn portable_config_dir() -> Option<PathBuf> {
 
 fn portable_config_for_exe(exe: &Path) -> Option<PathBuf> {
     let dir = exe.parent()?.join("config");
-    dir.is_dir().then_some(dir)
+    if !dir.is_dir() {
+        return None;
+    }
+    #[cfg(feature = "gui")]
+    if crate::installation::is_managed_executable(exe)
+        || std::fs::canonicalize(exe)
+            .is_ok_and(|path| crate::installation::is_managed_executable(&path))
+    {
+        // A managed EXE always uses per-account AppData, even if a directory
+        // called config was copied next to it during a manual upgrade.
+        return None;
+    }
+    Some(dir)
 }
 
 pub(crate) fn default_dirs() -> (PathBuf, PathBuf) {

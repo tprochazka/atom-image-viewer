@@ -339,7 +339,7 @@ fn render_product_web_screenshots() {
                 ..Default::default()
             };
             crate::theme::ThemeState::default().update(&ctx, &settings, true);
-            let mut app = crate::install_ui::Setup::new(Vec::new());
+            let mut app = crate::install_ui::Setup::new();
             app.set_visual_paths(
                 crate::installation::InstallPaths {
                     current_user: PathBuf::from(

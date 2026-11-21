@@ -3392,6 +3392,41 @@ fn render_wrap_feedback_notice_offscreen() {
 #[test]
 #[ignore = "offscreen first-run setup and empty association onboarding; no native window"]
 fn render_install_onboarding_offscreen() {
+    fn apply_setup_textures(renderer: &RenderState, output: &mut egui::FullOutput) {
+        let mut graphics = renderer.renderer.write();
+        for (id, deltas) in &output.textures_delta.set {
+            for delta in deltas {
+                graphics.update_texture(&renderer.device, &renderer.queue, *id, delta);
+            }
+        }
+        for id in &output.textures_delta.free {
+            graphics.free_texture(id);
+        }
+        output.textures_delta.clear();
+    }
+
+    fn assert_intro_at_top(ctx: &egui::Context) {
+        let (logo, title, clip) = ctx
+            .data(|data| {
+                data.get_temp::<(egui::Rect, egui::Rect, egui::Rect)>(egui::Id::unique(
+                    "first-run-setup-intro",
+                ))
+            })
+            .expect("visible install heading geometry");
+        let visible = clip.intersect(ctx.content_rect());
+        assert!(
+            visible.contains_rect(logo) && visible.contains_rect(title),
+            "setup intro must be fully visible at the top: {logo:?}, {title:?}, clip {visible:?}"
+        );
+        let (scroll_id, _) = ctx
+            .data(|data| data.get_temp::<(egui::Id, f32)>(egui::Id::unique("first-run-setup-body")))
+            .expect("setup scroll state");
+        assert!(
+            egui::scroll_area::State::load(ctx, scroll_id)
+                .is_some_and(|state| state.clamped_offset().y <= 0.5)
+        );
+    }
+
     let out = std::env::var_os("ATOMIMAGEVIEWER_FIRST_RUN_VISUAL_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(".local/first-run-redesign-visual"));
@@ -3408,11 +3443,15 @@ fn render_install_onboarding_offscreen() {
         RendererOptions::default(),
     ))
     .unwrap();
+    let mut separator_gap = None::<f32>;
     for (width, height, dark) in [
         (1500, 1000, true),
         (1500, 1000, false),
         (900, 900, true),
         (900, 900, false),
+        (900, 764, true),
+        (900, 1400, false),
+        (620, 1600, true),
     ] {
         let zoom = 2.0;
         let ctx = egui::Context::default();
@@ -3428,8 +3467,15 @@ fn render_install_onboarding_offscreen() {
         crate::theme::ThemeState::default().update(&ctx, &settings, true);
         ctx.set_zoom_factor(zoom);
         let theme = if dark { "dark" } else { "light" };
-        let viewport = if width < 1000 { "narrow" } else { "normal" };
-        let mut app = crate::install_ui::Setup::new(Vec::new());
+        let viewport = match (width, height) {
+            (900, 1400) => "narrow-tall",
+            (900, 764) => "compact",
+            (620, _) => "wrapped",
+            (900, _) => "narrow",
+            _ => "normal",
+        };
+        let scrolls = matches!(viewport, "narrow" | "compact");
+        let mut app = crate::install_ui::Setup::new();
         app.set_visual_paths(
             crate::installation::InstallPaths {
                 current_user: PathBuf::from(
@@ -3442,6 +3488,46 @@ fn render_install_onboarding_offscreen() {
             },
             PathBuf::from(r"C:\Users\Demo\AppData\Roaming\ATomSoft\ImageViewer\config"),
         );
+        if scrolls {
+            app.set_test_error(Some(crate::installation::START_SHORTCUT_FAILURE));
+            for _ in 0..3 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width as f32 / zoom, height as f32 / zoom),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let _ = app.ui(ui);
+                    },
+                );
+                apply_setup_textures(&renderer, &mut output);
+                if ctx.data(|data| {
+                    data.get_temp::<(egui::Rect, egui::Rect, egui::Rect)>(egui::Id::unique(
+                        "first-run-setup-intro",
+                    ))
+                    .is_some()
+                }) {
+                    assert_intro_at_top(&ctx);
+                    break;
+                }
+            }
+            assert_intro_at_top(&ctx);
+            render_visual_frame(
+                &ctx,
+                &renderer,
+                width,
+                height,
+                &out.join(format!("wizard-{viewport}-{theme}-fresh-error.png")),
+                |_, ui| {
+                    let _ = app.ui(ui);
+                },
+            );
+            assert_intro_at_top(&ctx);
+            app.set_test_error(None);
+        }
         render_visual_frame(
             &ctx,
             &renderer,
@@ -3452,7 +3538,7 @@ fn render_install_onboarding_offscreen() {
                 let _ = app.ui(ui);
             },
         );
-        if viewport == "narrow" {
+        if scrolls {
             for _ in 0..8 {
                 let mut output = ctx.run_ui(
                     egui::RawInput {
@@ -3482,14 +3568,16 @@ fn render_install_onboarding_offscreen() {
                         let _ = app.ui(ui);
                     },
                 );
-                output.textures_delta.clear();
+                apply_setup_textures(&renderer, &mut output);
             }
             render_visual_frame(
                 &ctx,
                 &renderer,
                 width,
                 height,
-                &out.join(format!("wizard-narrow-{theme}-14pt-zoom2x-scrolled.png")),
+                &out.join(format!(
+                    "wizard-{viewport}-{theme}-14pt-zoom2x-scrolled.png"
+                )),
                 |_, ui| {
                     let _ = app.ui(ui);
                 },
@@ -3518,7 +3606,7 @@ fn render_install_onboarding_offscreen() {
                             let _ = app.ui(ui);
                         },
                     );
-                    output.textures_delta.clear();
+                    apply_setup_textures(&renderer, &mut output);
                 }
             }
             assert!(ctx.memory(|memory| memory.focused()).is_some());
@@ -3528,12 +3616,131 @@ fn render_install_onboarding_offscreen() {
                 width,
                 height,
                 &out.join(format!(
-                    "wizard-narrow-{theme}-14pt-zoom2x-keyboard-focus.png"
+                    "wizard-{viewport}-{theme}-14pt-zoom2x-keyboard-focus.png"
                 )),
                 |_, ui| {
                     let _ = app.ui(ui);
                 },
             );
+        }
+        app.set_test_error(Some(crate::installation::START_SHORTCUT_FAILURE));
+        render_visual_frame(
+            &ctx,
+            &renderer,
+            width,
+            height,
+            &out.join(format!("wizard-{viewport}-{theme}-error.png")),
+            |_, ui| {
+                let _ = app.ui(ui);
+            },
+        );
+        if width < 1000 {
+            let primary = ctx
+                .data(|data| {
+                    data.get_temp::<egui::Rect>(egui::Id::unique("first-run-setup-primary"))
+                })
+                .expect("setup primary action geometry");
+            let clearance = ctx.content_rect().bottom() - primary.bottom();
+            let minimum = ctx.global_style().spacing.item_spacing.y;
+            assert!(
+                clearance >= minimum,
+                "{theme} setup footer needs a standard item gap at the viewport edge, got {clearance:.1} points (need {minimum:.1})"
+            );
+            let separator = ctx
+                .data(|data| {
+                    data.get_temp::<egui::Rect>(
+                        egui::Id::unique("first-run-setup").with("dialog-separator-test"),
+                    )
+                })
+                .expect("painted separator geometry");
+            let gap = primary.top() - separator.center().y;
+            let expected_gap = separator.height() / 2.0 + minimum * 3.0;
+            assert!(
+                (gap - expected_gap).abs() <= 1.0,
+                "{viewport} wizard should use the ordinary shared separator spacing, got {gap:.1} points (need {expected_gap:.1})"
+            );
+            if width == 900 {
+                let reference = *separator_gap.get_or_insert(gap);
+                assert!(
+                    (gap - reference).abs() <= 0.5,
+                    "the separator-to-button gap changes as the wizard height changes"
+                );
+            }
+            let (scroll_id, overflow) = ctx
+                .data(|data| {
+                    data.get_temp::<(egui::Id, f32)>(egui::Id::unique("first-run-setup-body"))
+                })
+                .expect("setup body geometry");
+            if scrolls {
+                assert!(
+                    overflow > 1.0,
+                    "{theme} short setup should have scrollable content"
+                );
+                let (card, _) = ctx
+                    .data(|data| {
+                        data.get_temp::<(egui::Rect, egui::Id)>(egui::Id::unique((
+                            "test-setup-option",
+                            0,
+                        )))
+                    })
+                    .expect("setup card geometry");
+                let scrollbar = ctx
+                    .read_response(scroll_id.with(1_usize))
+                    .expect("scrollbar should be interactive in a short installer");
+                let gap = scrollbar.rect.left() - card.right();
+                let item_gap = ctx.global_style().spacing.item_spacing.x;
+                assert!(
+                    gap >= item_gap / 2.0 - 0.5 && gap < item_gap,
+                    "{theme} setup scrollbar should stay close to the cards without touching, got {gap:.1} points"
+                );
+                assert!(scrollbar.rect.right() <= ctx.content_rect().right());
+                assert!(
+                    egui::scroll_area::State::load(&ctx, scroll_id)
+                        .is_some_and(|state| state.clamped_offset().y > 0.0)
+                );
+                for _ in 0..8 {
+                    let mut output = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(ctx.content_rect()),
+                            events: vec![
+                                egui::Event::PointerMoved(egui::pos2(
+                                    width as f32 / (2.0 * zoom),
+                                    64.0,
+                                )),
+                                egui::Event::MouseWheel {
+                                    unit: egui::MouseWheelUnit::Point,
+                                    delta: egui::vec2(0.0, 480.0),
+                                    modifiers: egui::Modifiers::NONE,
+                                    phase: egui::TouchPhase::Move,
+                                    source: egui::MouseWheelSource::Unknown,
+                                },
+                            ],
+                            ..Default::default()
+                        },
+                        |ui| {
+                            let _ = app.ui(ui);
+                        },
+                    );
+                    apply_setup_textures(&renderer, &mut output);
+                }
+                render_visual_frame(
+                    &ctx,
+                    &renderer,
+                    width,
+                    height,
+                    &out.join(format!("wizard-{viewport}-{theme}-error-back-at-top.png")),
+                    |_, ui| {
+                        let _ = app.ui(ui);
+                    },
+                );
+                assert_intro_at_top(&ctx);
+            } else {
+                assert!(
+                    overflow <= 0.5,
+                    "{theme} tall setup should fit without a scrollbar, got {overflow:.1} points of overflow"
+                );
+                assert!(ctx.read_response(scroll_id.with(1_usize)).is_none());
+            }
         }
         let ctx = egui::Context::default();
         let temp = tempfile::tempdir().unwrap();
@@ -3562,7 +3769,18 @@ fn render_install_onboarding_offscreen() {
                 eframe::App::ui(&mut viewer, ui, &mut frame);
             },
         );
-        assert!(viewer.association_prompt_active && viewer.config.association_prompt_seen);
+        assert!(viewer.association_prompt_active && !viewer.config.association_prompt_seen);
+        viewer.complete_association_onboarding(Err("Systémové nastavení neodpovídá.".into()));
+        render_visual_frame(
+            &ctx,
+            &renderer,
+            width,
+            height,
+            &out.join(format!("first-start-{viewport}-{theme}-error.png")),
+            |_, ui| {
+                eframe::App::ui(&mut viewer, ui, &mut frame);
+            },
+        );
     }
 }
 

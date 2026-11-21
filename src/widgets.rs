@@ -224,22 +224,44 @@ pub fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
 
 /// Separates right-aligned dialog actions from the body.
 pub fn dialog_footer(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
+    dialog_footer_layout(ui, None, add_contents);
+}
+
+pub(crate) fn dialog_footer_with_row_height(
+    ui: &mut Ui,
+    row_height: f32,
+    add_contents: impl FnOnce(&mut Ui),
+) {
+    dialog_footer_layout(ui, Some(row_height), add_contents);
+}
+
+fn dialog_footer_layout(ui: &mut Ui, row_height: Option<f32>, add_contents: impl FnOnce(&mut Ui)) {
     ui.add_space(crate::ui_design::group_gap(ui));
-    ui.separator();
+    let separator = ui.separator();
     ui.add_space(crate::ui_design::group_gap(ui));
-    let footer = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+    let layout = egui::Layout::right_to_left(egui::Align::Center);
+    let contents = |ui: &mut Ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         add_contents(ui);
-    });
+    };
+    let footer = if let Some(height) = row_height {
+        ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), height), layout, contents)
+    } else {
+        ui.with_layout(layout, contents)
+    };
     #[cfg(test)]
     ui.ctx().data_mut(|data| {
         data.insert_temp(
             ui.layer_id().id.with("dialog-footer-test"),
             footer.response.rect,
-        )
+        );
+        data.insert_temp(
+            ui.layer_id().id.with("dialog-separator-test"),
+            separator.rect,
+        );
     });
     #[cfg(not(test))]
-    let _ = footer;
+    let _ = (footer, separator);
 }
 
 fn checkbox_fill(ctx: &egui::Context) -> egui::Color32 {
