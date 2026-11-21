@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::{path::Path, sync::mpsc};
 
 const SHORTCUT_ROW_MIN_WIDTH: f32 = 440.0;
+const FOOTER_ROW_HEIGHT: f32 = 36.0;
 
 pub(crate) fn should_show() -> bool {
     let Ok(exe) = std::env::current_exe() else {
@@ -32,7 +33,7 @@ fn should_show_with(
 }
 
 /// Shared embedded app mark used by both first-run surfaces.
-pub(crate) fn brand_icon(ui: &mut egui::Ui, size: f32) {
+pub(crate) fn brand_icon(ui: &mut egui::Ui, size: f32) -> egui::Response {
     let id = egui::Id::unique("first-run-brand-icon");
     let texture = ui
         .ctx()
@@ -50,7 +51,7 @@ pub(crate) fn brand_icon(ui: &mut egui::Ui, size: f32) {
             .data_mut(|data| data.insert_temp(id, texture.clone()));
         texture
     });
-    ui.add(egui::Image::new((texture.id(), egui::vec2(size, size))));
+    ui.add(egui::Image::new((texture.id(), egui::vec2(size, size))))
 }
 
 fn tint(base: egui::Color32, accent: egui::Color32, amount: f32) -> egui::Color32 {
@@ -459,8 +460,8 @@ impl Setup {
         self.error.as_ref().or(self.selected_path.1.as_ref().err())
     }
     #[cfg(test)]
-    pub(crate) fn set_test_error(&mut self, error: &str) {
-        self.error = Some(error.to_owned());
+    pub(crate) fn set_test_error(&mut self, error: Option<&str>) {
+        self.error = error.map(str::to_owned);
     }
     pub(crate) fn ui(&mut self, ui: &mut egui::Ui) -> Outcome {
         crate::keyboard_navigation::route(ui.ctx(), crate::keyboard_navigation::INSTALL);
@@ -501,18 +502,39 @@ impl Setup {
         let ctx = ui.ctx().clone();
         let mut cancelled = false;
         let bounds = ctx.content_rect();
+        let viewport_padding = ctx.global_style().spacing.item_spacing.y / 2.0;
+        let dialog_bounds = bounds.shrink2(egui::vec2(0.0, viewport_padding));
+        let width = 680.0_f32.min((bounds.width() - 24.0).max(1.0));
+        let area_id = egui::Id::unique("first-run-setup");
+        let same_viewport = ctx.data_mut(|data| {
+            let key = area_id.with("viewport-size");
+            let previous = data.get_temp::<egui::Vec2>(key);
+            data.insert_temp(key, dialog_bounds.size());
+            previous == Some(dialog_bounds.size())
+        });
+        let measured_height = same_viewport
+            .then(|| ctx.memory(|memory| memory.area_rect(area_id).map(|rect| rect.height())))
+            .flatten()
+            .unwrap_or(dialog_bounds.height());
+        // A size from the initial DPI or the previous window can be larger
+        // than the viewport. Start inside the current bounds before centering
+        // the measured content. This keeps scroll offset zero reachable.
+        let top = dialog_bounds.top() + (dialog_bounds.height() - measured_height).max(0.0) / 2.0;
+        let left = bounds.center().x - width / 2.0;
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(ui.visuals().extreme_bg_color))
             .show(ui, |_| {});
-        egui::Area::new(egui::Id::unique("first-run-setup"))
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        egui::Area::new(area_id)
+            .default_width(width)
+            .fixed_pos(egui::pos2(left, top))
+            .constrain(false)
             .show(&ctx, |ui| {
-                let width = 680.0_f32.min((bounds.width() - 24.0).max(1.0));
                 let side_padding = 22;
+                let vertical_padding = 18;
                 egui::Frame::new()
                     .fill(crate::theme::surface(&ctx))
                     .corner_radius(16)
-                    .inner_margin(egui::Margin::symmetric(side_padding, 18))
+                    .inner_margin(egui::Margin::symmetric(side_padding, vertical_padding))
                     .show(ui, |ui| {
                         let content_width = (width - 2.0 * f32::from(side_padding)).max(1.0);
                         ui.set_width(content_width);
@@ -536,10 +558,18 @@ impl Setup {
                                 .y
                                 + crate::ui_design::group_gap(ui)
                         });
-                        let body_height =
-                            (bounds.height() - 100.0 - error_height - footer_clearance).max(70.0);
+                        let fixed_height = 2.0 * f32::from(vertical_padding)
+                            + 2.0 * crate::ui_design::group_gap(ui)
+                            + 2.0 * ui.spacing().item_spacing.y
+                            + FOOTER_ROW_HEIGHT;
+                        let body_height = (dialog_bounds.height()
+                            - fixed_height
+                            - error_height
+                            - footer_clearance)
+                            .max(40.0);
                         let body_rect = ui.available_rect_before_wrap();
-                        let gutter = ((ui.spacing().scroll.bar_width + ui.spacing().item_spacing.x)
+                        let gutter = ((ui.spacing().scroll.floating_width
+                            + ui.spacing().item_spacing.x)
                             .ceil() as i8)
                             .min(side_padding);
                         let body_right = body_rect.left() + content_width;
@@ -552,6 +582,8 @@ impl Setup {
                                 egui::pos2(body_right + f32::from(gutter), body_rect.bottom()),
                             ),
                         ));
+                        body_ui.spacing_mut().scroll.bar_width =
+                            egui::style::ScrollStyle::solid().bar_width;
                         let body = egui::ScrollArea::vertical()
                             .id_salt("setup-body")
                             .content_margin(egui::Margin {
@@ -565,11 +597,11 @@ impl Setup {
                             .auto_shrink([false, true])
                             .show(&mut body_ui, |ui| {
                                 ui.spacing_mut().item_spacing.y = 3.0;
-                                ui.horizontal(|ui| {
-                                    brand_icon(ui, 40.0);
+                                let _heading = ui.horizontal(|ui| {
+                                    let logo = brand_icon(ui, 40.0);
                                     ui.add_space(8.0);
-                                    ui.vertical(|ui| {
-                                        ui.add(
+                                    let heading = ui.vertical(|ui| {
+                                        let title = ui.add(
                                             egui::Label::new(
                                                 egui::RichText::new(
                                                     "Jak chcete aplikaci používat?",
@@ -586,8 +618,19 @@ impl Setup {
                                             .size(14.0)
                                             .color(ui.visuals().weak_text_color()),
                                         );
+                                        title.rect
                                     });
+                                    (logo.rect, heading.inner)
                                 });
+                                #[cfg(test)]
+                                if !ui.is_sizing_pass() {
+                                    ui.ctx().data_mut(|data| {
+                                        data.insert_temp(
+                                            egui::Id::unique("first-run-setup-intro"),
+                                            (_heading.inner.0, _heading.inner.1, ui.clip_rect()),
+                                        )
+                                    });
+                                }
                                 ui.add_space(8.0);
                                 ui.add_enabled_ui(self.pending.is_none(), |ui| {
                                     option_card(
@@ -699,116 +742,124 @@ impl Setup {
                                 .wrap(),
                             );
                         }
-                        crate::widgets::dialog_footer(ui, |ui| {
-                            if self.pending.is_some() {
-                                ui.label("Probíhá instalace…");
-                                ui.spinner();
-                            } else {
-                                let retry = self.error.is_some() || self.selected_path.1.is_err();
-                                if retry || self.preview {
-                                    let cancel = ui.add(
-                                        egui::Button::new("Zrušit")
-                                            .corner_radius(8)
-                                            .min_size(egui::vec2(96.0, 36.0)),
+                        crate::widgets::dialog_footer_with_row_height(
+                            ui,
+                            FOOTER_ROW_HEIGHT,
+                            |ui| {
+                                if self.pending.is_some() {
+                                    ui.label("Probíhá instalace…");
+                                    ui.spinner();
+                                } else {
+                                    let retry =
+                                        self.error.is_some() || self.selected_path.1.is_err();
+                                    if retry || self.preview {
+                                        let cancel = ui.add(
+                                            egui::Button::new("Zrušit")
+                                                .corner_radius(8)
+                                                .min_size(egui::vec2(96.0, FOOTER_ROW_HEIGHT)),
+                                        );
+                                        crate::keyboard_navigation::register(
+                                            &ctx,
+                                            crate::keyboard_navigation::INSTALL,
+                                            2,
+                                            false,
+                                            &cancel,
+                                        );
+                                        if cancel.clicked() {
+                                            cancelled = true;
+                                        }
+                                    }
+                                    let button = ui.add(
+                                        egui::Button::new(
+                                            egui::RichText::new(if retry {
+                                                "Opakovat     "
+                                            } else {
+                                                "Pokračovat     "
+                                            })
+                                            .strong()
+                                            .color(crate::theme::on_accent(&ctx)),
+                                        )
+                                        .fill(crate::theme::accent(&ctx))
+                                        .corner_radius(8)
+                                        .min_size(egui::vec2(152.0, FOOTER_ROW_HEIGHT)),
                                     );
+                                    #[cfg(test)]
+                                    ctx.data_mut(|data| {
+                                        data.insert_temp(
+                                            egui::Id::unique("first-run-setup-primary"),
+                                            button.rect,
+                                        );
+                                    });
                                     crate::keyboard_navigation::register(
                                         &ctx,
                                         crate::keyboard_navigation::INSTALL,
                                         2,
                                         false,
-                                        &cancel,
+                                        &button,
                                     );
-                                    if cancel.clicked() {
-                                        cancelled = true;
-                                    }
-                                }
-                                let button = ui.add(
-                                    egui::Button::new(
-                                        egui::RichText::new(if retry {
-                                            "Opakovat     "
-                                        } else {
-                                            "Pokračovat     "
-                                        })
-                                        .strong()
-                                        .color(crate::theme::on_accent(&ctx)),
-                                    )
-                                    .fill(crate::theme::accent(&ctx))
-                                    .corner_radius(8)
-                                    .min_size(egui::vec2(152.0, 36.0)),
-                                );
-                                #[cfg(test)]
-                                ctx.data_mut(|data| {
-                                    data.insert_temp(
-                                        egui::Id::unique("first-run-setup-primary"),
-                                        button.rect,
+                                    let c = egui::pos2(
+                                        button.rect.right() - 20.0,
+                                        button.rect.center().y,
                                     );
-                                });
-                                crate::keyboard_navigation::register(
-                                    &ctx,
-                                    crate::keyboard_navigation::INSTALL,
-                                    2,
-                                    false,
-                                    &button,
-                                );
-                                let c =
-                                    egui::pos2(button.rect.right() - 20.0, button.rect.center().y);
-                                let stroke = egui::Stroke::new(1.7, crate::theme::on_accent(&ctx));
-                                ui.painter().line_segment(
-                                    [c + egui::vec2(-6.0, 0.0), c + egui::vec2(5.0, 0.0)],
-                                    stroke,
-                                );
-                                ui.painter().line_segment(
-                                    [c + egui::vec2(1.0, -4.0), c + egui::vec2(5.0, 0.0)],
-                                    stroke,
-                                );
-                                ui.painter().line_segment(
-                                    [c + egui::vec2(1.0, 4.0), c + egui::vec2(5.0, 0.0)],
-                                    stroke,
-                                );
-                                if button.clicked() {
-                                    if self.preview {
-                                        // The preview never starts installation or runs its helper.
-                                        if self.error.is_none() {
-                                            self.error =
-                                                Some("V náhledu se instalace neprovede.".into());
+                                    let stroke =
+                                        egui::Stroke::new(1.7, crate::theme::on_accent(&ctx));
+                                    ui.painter().line_segment(
+                                        [c + egui::vec2(-6.0, 0.0), c + egui::vec2(5.0, 0.0)],
+                                        stroke,
+                                    );
+                                    ui.painter().line_segment(
+                                        [c + egui::vec2(1.0, -4.0), c + egui::vec2(5.0, 0.0)],
+                                        stroke,
+                                    );
+                                    ui.painter().line_segment(
+                                        [c + egui::vec2(1.0, 4.0), c + egui::vec2(5.0, 0.0)],
+                                        stroke,
+                                    );
+                                    if button.clicked() {
+                                        if self.preview {
+                                            // The preview never starts installation or runs its helper.
+                                            if self.error.is_none() {
+                                                self.error = Some(
+                                                    "V náhledu se instalace neprovede.".into(),
+                                                );
+                                            }
+                                            return;
                                         }
-                                        return;
+                                        if self.selected_path.1.is_err() {
+                                            self.refresh_selected_path();
+                                        }
+                                        if self.selected_path.1.is_err() {
+                                            return;
+                                        }
+                                        let request = InstallRequest {
+                                            mode: self.mode,
+                                            start_menu_shortcut: self.start_menu,
+                                            desktop_shortcut: self.desktop,
+                                        };
+                                        let (tx, rx) = mpsc::channel();
+                                        let control = InstallControl::default();
+                                        let worker_control = control.clone();
+                                        std::thread::spawn(move || {
+                                            let result =
+                                                installation::perform(&request, &worker_control)
+                                                    .map(|exe| {
+                                                        if request.mode == InstallMode::Portable {
+                                                            Outcome::Portable
+                                                        } else {
+                                                            Outcome::Installed(exe)
+                                                        }
+                                                    });
+                                            let _ = tx.send(result);
+                                        });
+                                        self.pending = Some(PendingInstall {
+                                            result: rx,
+                                            control,
+                                        });
+                                        self.error = None;
                                     }
-                                    if self.selected_path.1.is_err() {
-                                        self.refresh_selected_path();
-                                    }
-                                    if self.selected_path.1.is_err() {
-                                        return;
-                                    }
-                                    let request = InstallRequest {
-                                        mode: self.mode,
-                                        start_menu_shortcut: self.start_menu,
-                                        desktop_shortcut: self.desktop,
-                                    };
-                                    let (tx, rx) = mpsc::channel();
-                                    let control = InstallControl::default();
-                                    let worker_control = control.clone();
-                                    std::thread::spawn(move || {
-                                        let result =
-                                            installation::perform(&request, &worker_control).map(
-                                                |exe| {
-                                                    if request.mode == InstallMode::Portable {
-                                                        Outcome::Portable
-                                                    } else {
-                                                        Outcome::Installed(exe)
-                                                    }
-                                                },
-                                            );
-                                        let _ = tx.send(result);
-                                    });
-                                    self.pending = Some(PendingInstall {
-                                        result: rx,
-                                        control,
-                                    });
-                                    self.error = None;
                                 }
-                            }
-                        });
+                            },
+                        );
                     });
             });
         if cancelled {
