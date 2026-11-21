@@ -4620,6 +4620,12 @@ impl State {
                         0.0
                     };
                     let padding_x = if full { GRID_HORIZONTAL_PADDING } else { padding } + gutter + strip_center;
+                    // The drawer already animates the grid's layout. Follow the
+                    // resulting card rect directly while its cell size changes.
+                    let layout_changed = full && (self.grid_step != step || self.columns != columns);
+                    let follow_card = reduce_motion
+                        || layout_changed
+                        || (!full && self.removal_motion.active());
                     if full {
                         let header_height = ui.text_style_height(&egui::TextStyle::Body) + 14.0;
                         if self.grid_anchor.is_none()
@@ -5389,8 +5395,14 @@ impl State {
                             };
                             let now = ctx.input(|i| i.time);
                             let dt = ctx.input(|i| i.stable_dt).clamp(0.0, 0.05);
+                            #[cfg(test)]
+                            if full {
+                                ctx.data_mut(|d| {
+                                    d.insert_temp(egui::Id::unique("gallery-selected-test-rect"), selected_rect);
+                                });
+                            }
                             let frame_settled = selected_rect.is_some_and(|target| {
-                                self.selection_frame.is_none_or(|frame| {
+                                follow_card || self.selection_frame.is_none_or(|frame| {
                                     let frame = self
                                         .selection_content_origin
                                         .filter(|(was_full, _)| *was_full == full)
@@ -5437,28 +5449,28 @@ impl State {
                                     self.selection_velocity[0].x,
                                     target.min.x,
                                     dt,
-                                    reduce_motion || (!full && self.removal_motion.active()),
+                                    follow_card,
                                 );
                                 let (min_y, vy1) = spring_step(
                                     old.min.y,
                                     self.selection_velocity[0].y,
                                     target.min.y,
                                     dt,
-                                    reduce_motion || (!full && self.removal_motion.active()),
+                                    follow_card,
                                 );
                                 let (max_x, vx2) = spring_step(
                                     old.max.x,
                                     self.selection_velocity[1].x,
                                     target.max.x,
                                     dt,
-                                    reduce_motion || (!full && self.removal_motion.active()),
+                                    follow_card,
                                 );
                                 let (max_y, vy2) = spring_step(
                                     old.max.y,
                                     self.selection_velocity[1].y,
                                     target.max.y,
                                     dt,
-                                    reduce_motion || (!full && self.removal_motion.active()),
+                                    follow_card,
                                 );
                                 self.selection_velocity =
                                     [egui::vec2(vx1, vy1), egui::vec2(vx2, vy2)];
@@ -10444,6 +10456,9 @@ mod tests {
                 }
                 let columns = state.columns;
                 let closed_width = state.grid_step.x;
+                state.selection = Some(columns + 1);
+                state.request_grid_focus();
+                frame(&mut state, 1.06);
                 let selected = state.selection;
                 state.folder_tree.as_mut().unwrap().open = true;
                 for i in 0..24 {
@@ -10488,12 +10503,26 @@ mod tests {
                     .as_mut()
                     .unwrap()
                     .resize_width(420.0, bounds);
-                state.folder_tree.as_mut().unwrap().open = false;
+                state.toggle_folder_tree(&ctx, &policy);
                 for i in 0..24 {
                     frame(&mut state, 1.7 + i as f64 / 60.0);
                     assert_eq!(
                         state.columns, columns,
                         "drawer closing must not reflow cards"
+                    );
+                    assert_eq!(state.selection, selected);
+                    assert!(state.item_focused);
+                    let card = ctx.data(|d| {
+                        d.get_temp::<Option<egui::Rect>>(egui::Id::unique(
+                            "gallery-selected-test-rect",
+                        ))
+                        .flatten()
+                        .expect("visible grid card")
+                    });
+                    assert_eq!(
+                        state.selection_frame,
+                        Some(card),
+                        "frame {i} of drawer closing at {physical_width}/{dpi}, reduced motion {reduce_motion}"
                     );
                 }
                 assert!((state.grid_step.x - closed_width).abs() <= 0.01);
