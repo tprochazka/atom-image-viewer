@@ -1,0 +1,195 @@
+{
+  "date": "2026-11-21",
+  "report_id": "20261121-041141",
+  "status": "pass",
+  "baseline_release_commit": "94b4b231e244dfbc61335b8fa2adfcaf373c1d91",
+  "candidate_release_commit": "2c1de6bf0d76b34c15deee37f5a16cd9e60f3767",
+  "candidate_rewritten_commit": "0a6d134b14fb8f193c1db22288a0c045df726d65",
+  "xnview_version": "1.12.3",
+  "applications": [
+    {
+      "name": "baseline",
+      "exists": true,
+      "sha256": "D0B70FE3B567E04AB2242324C51DAAE89137FCC1D0E7DB8052782BF40F5711FC",
+      "version": "0.1.0"
+    },
+    {
+      "name": "optimized",
+      "exists": true,
+      "sha256": "B556015D1B0AFEADB2FF0DF9DD0CF4022D79B4C925F8AC9BB79C4AA4C6E0D452",
+      "version": "0.1.0"
+    },
+    {
+      "name": "xnview",
+      "exists": true,
+      "sha256": "52E58E90D6BDDE55D9611D3B701EFF0DB9208E583AD2446CE3CAAEE94AC3E789",
+      "version": "1.12.3.0"
+    }
+  ],
+  "cpu": "13th Gen Intel(R) Core(TM) i9-13900K",
+  "os": "Microsoft Windows NT 10.0.26300.0",
+  "cpu_preflight_percent": 6.666666666666667,
+  "fixture_pixels": [
+    4000,
+    3000
+  ],
+  "trial_count": 126,
+  "warmups": 6,
+  "seed": 4711,
+  "cache": "new process; files read before trials, OS cache uncontrolled",
+  "method": "Randomized native trial rounds. Upper time bound from process launch to the first sample with the fully visible synthetic photograph in desktop composition.",
+  "results_ms": [
+    {
+      "app": "baseline",
+      "format": "jpg",
+      "valid": 20,
+      "ready_median_ms": 248.761,
+      "ready_p95_ms": 261.7891
+    },
+    {
+      "app": "baseline",
+      "format": "png",
+      "valid": 20,
+      "ready_median_ms": 243.8988,
+      "ready_p95_ms": 276.284
+    },
+    {
+      "app": "optimized",
+      "format": "jpg",
+      "valid": 20,
+      "ready_median_ms": 242.1728,
+      "ready_p95_ms": 263.2216
+    },
+    {
+      "app": "optimized",
+      "format": "png",
+      "valid": 20,
+      "ready_median_ms": 243.8046,
+      "ready_p95_ms": 263.439
+    },
+    {
+      "app": "xnview",
+      "format": "jpg",
+      "valid": 20,
+      "ready_median_ms": 357.9452,
+      "ready_p95_ms": 476.0007
+    },
+    {
+      "app": "xnview",
+      "format": "png",
+      "valid": 20,
+      "ready_median_ms": 452.7367,
+      "ready_p95_ms": 574.1478
+    }
+  ],
+  "paired_comparison": {
+    "status": "pass",
+    "baseline_exe_sha256": "D0B70FE3B567E04AB2242324C51DAAE89137FCC1D0E7DB8052782BF40F5711FC",
+    "candidate_exe_sha256": "B556015D1B0AFEADB2FF0DF9DD0CF4022D79B4C925F8AC9BB79C4AA4C6E0D452",
+    "fixture_sha256": {
+      "fixture.png": "900D3166DB5B5734DE6CE708D020436AB62A3EB953521C9F33693D21A5C9D475",
+      "fixture.jpg": "3EC6786099616B15AA9D23B7CD6E0421D0EB05FF866245B2549BE114C5D84491"
+    },
+    "context": {
+      "renderer": {
+        "baseline": "NVIDIA GeForce RTX 4090/PCIe/SSE2|Gl|Other",
+        "optimized": "NVIDIA GeForce RTX 4090/PCIe/SSE2|Gl|Other"
+      },
+      "profile": {
+        "baseline": {
+          "renderer": "Auto",
+          "fullscreen": true,
+          "ui_zoom": 1.0,
+          "font_size": 14.0,
+          "animate_opening": false,
+          "reduce_motion": true,
+          "auto_reveal_panels": false
+        },
+        "optimized": {
+          "renderer": "Auto",
+          "fullscreen": true,
+          "ui_zoom": 1.0,
+          "font_size": 14.0,
+          "animate_opening": false,
+          "reduce_motion": true,
+          "auto_reveal_panels": false
+        }
+      },
+      "monitor_id": {
+        "baseline": "\\\\.\\DISPLAY1|0,0,2560,1440|59",
+        "optimized": "\\\\.\\DISPLAY1|0,0,2560,1440|59"
+      },
+      "dpi_scale": {
+        "baseline": 1,
+        "optimized": 1
+      },
+      "animations": {
+        "baseline": "fullscreen;animate_opening=false;reduce_motion=true",
+        "optimized": "fullscreen;animate_opening=false;reduce_motion=true"
+      }
+    },
+    "cases": [
+      {
+        "fixture": "fixture.jpg",
+        "metric": "recognizableEndMs",
+        "samples": 20,
+        "baseline_median_ms": 248.76095,
+        "candidate_median_ms": 242.1728,
+        "paired_median_difference_ms": -2.7475999999999914,
+        "paired_bootstrap_95_ci_ms": [
+          -15.14670000000001,
+          -0.12539999999999907
+        ],
+        "baseline_p95_ms": 261.7891,
+        "candidate_p95_ms": 263.2216,
+        "status": "pass"
+      },
+      {
+        "fixture": "fixture.jpg",
+        "metric": "readyEndMs",
+        "samples": 20,
+        "baseline_median_ms": 248.76095,
+        "candidate_median_ms": 242.1728,
+        "paired_median_difference_ms": -2.7475999999999914,
+        "paired_bootstrap_95_ci_ms": [
+          -15.14670000000001,
+          -0.12539999999999907
+        ],
+        "baseline_p95_ms": 261.7891,
+        "candidate_p95_ms": 263.2216,
+        "status": "pass"
+      },
+      {
+        "fixture": "fixture.png",
+        "metric": "recognizableEndMs",
+        "samples": 20,
+        "baseline_median_ms": 243.89875,
+        "candidate_median_ms": 243.80455,
+        "paired_median_difference_ms": -4.858800000000002,
+        "paired_bootstrap_95_ci_ms": [
+          -14.36999999999999,
+          10.523600000000002
+        ],
+        "baseline_p95_ms": 276.284,
+        "candidate_p95_ms": 263.439,
+        "status": "pass"
+      },
+      {
+        "fixture": "fixture.png",
+        "metric": "readyEndMs",
+        "samples": 20,
+        "baseline_median_ms": 243.89875,
+        "candidate_median_ms": 243.80455,
+        "paired_median_difference_ms": -4.858800000000002,
+        "paired_bootstrap_95_ci_ms": [
+          -14.36999999999999,
+          10.523600000000002
+        ],
+        "baseline_p95_ms": 276.284,
+        "candidate_p95_ms": 263.439,
+        "status": "pass"
+      }
+    ],
+    "limitation": "Pass is not proof of zero regression; confidence intervals and 10-sample P95 are noisy. Onscreen detector measures desktop composition, not physical photons. CPU-ready and upload are not present in this report and are not assessed."
+  }
+}

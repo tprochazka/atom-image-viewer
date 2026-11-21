@@ -329,6 +329,9 @@ try {
             $meta['aborted']=$result.status;
             break
         }
+        # Let the exited process leave the Windows process list and the
+        # compositor settle before validating the next trial's foreground.
+        Start-Sleep -Milliseconds 250
     }
 } catch {
     $meta['aborted']='exception';

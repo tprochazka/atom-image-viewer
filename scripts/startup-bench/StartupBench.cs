@@ -410,8 +410,17 @@ public static class StartupBench
                         if (holdMilliseconds > 0) Thread.Sleep(holdMilliseconds);
                         if (!p.HasExited)
                         {
-                            p.CloseMainWindow();
-                            if (!p.WaitForExit(5000)) r.status = "manual_close_required";
+                            // The first frame can arrive before Process finds its
+                            // main window. Retry graceful close within one budget.
+                            var closeBudget = Stopwatch.StartNew();
+                            while (!p.HasExited && closeBudget.ElapsedMilliseconds < 5000)
+                            {
+                                p.Refresh();
+                                p.CloseMainWindow();
+                                int remaining = Math.Max(1, 5000 - (int)closeBudget.ElapsedMilliseconds);
+                                if (p.WaitForExit(Math.Min(100, remaining))) break;
+                            }
+                            if (!p.HasExited) r.status = "manual_close_required";
                         }
                     }
                 }
