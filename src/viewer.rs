@@ -2052,11 +2052,11 @@ impl Viewer {
     }
     // Convert the currently displayed rectangle to manual geometry before a
     // direct manipulation, so interrupted animation does not jump to its target.
-    fn interrupt_scale_animation(&mut self) {
+    fn interrupt_scale_animation(&mut self, now: Instant) {
         if self.scale_animation.is_none() {
             return;
         }
-        let current = self.current_scale_rect(Instant::now());
+        let current = self.current_scale_rect(now);
         self.scale_animation = None;
         if let (Some(rect), Some(photo)) = (current, self.photo.as_ref()) {
             let native = Vec2::new(photo.original[0] as f32, photo.original[1] as f32)
@@ -2107,7 +2107,7 @@ impl Viewer {
         }
     }
     fn leave_fit(&mut self, dpi: f32) {
-        self.interrupt_scale_animation();
+        self.interrupt_scale_animation(Instant::now());
         if !self.fit {
             return;
         }
@@ -6302,7 +6302,7 @@ impl Viewer {
         }
         if !pressed.is_empty() || !native_steps.is_empty() {
             self.smooth_zoom = None;
-            self.interrupt_scale_animation();
+            self.interrupt_scale_animation(Instant::now());
             let consumed: Vec<_> = pressed
                 .iter()
                 .map(|(held, _)| (held.key, held.modifiers))
@@ -7416,7 +7416,7 @@ impl eframe::App for Viewer {
             {
                 self.keyboard_pan = None;
                 self.smooth_zoom = None;
-                self.interrupt_scale_animation();
+                self.interrupt_scale_animation(Instant::now());
                 self.pan += photo_drag_delta(&r);
             }
             self.tick_detail_zoom();
@@ -13246,11 +13246,12 @@ mod tests {
         assert!(
             (near.width() - target.width()).abs() < (from.width() - target.width()).abs() * 0.01
         );
-        viewer.scale_animation.as_mut().unwrap().started =
-            Instant::now() - Duration::from_millis(90);
-        let before = viewer.current_scale_rect(Instant::now()).unwrap();
-        viewer.interrupt_scale_animation();
-        let after = viewer.current_scale_rect(Instant::now()).unwrap();
+        // Sample both geometries at the same instant so a scheduled pause
+        // between calls cannot move the animation before the interruption.
+        let interruption = start + Duration::from_millis(90);
+        let before = viewer.current_scale_rect(interruption).unwrap();
+        viewer.interrupt_scale_animation(interruption);
+        let after = viewer.current_scale_rect(interruption).unwrap();
         assert!((before.center() - after.center()).length() < 1.0);
         assert!((before.size() - after.size()).length() < 1.0);
         assert!(!viewer.fit && viewer.scale_animation.is_none());
