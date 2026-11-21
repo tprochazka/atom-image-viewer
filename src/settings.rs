@@ -1,4 +1,5 @@
 use crate::slideshow_options::SlideshowOrder;
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use std::{
     io::Write,
@@ -222,8 +223,9 @@ impl Settings {
         }
         let path = Self::path();
         let (mut settings, primary_valid) = load_from(&path);
+        let baseline = settings.clone();
         if settings.merge_slideshow_roots() && primary_valid {
-            let _ = settings.save_to(&path);
+            let _ = settings.merge_save_to(&path, &baseline);
         }
         let warning = !primary_valid
             && (path.exists() || backup_entries(&path).is_ok_and(|entries| !entries.is_empty()));
@@ -252,6 +254,40 @@ impl Settings {
         self.save_to(&Self::path())
     }
     pub fn save_to(&self, path: &std::path::Path) -> anyhow::Result<()> {
+        let _lock = lock_settings(path)?;
+        self.write_snapshot(path)
+    }
+
+    pub(crate) fn merge_save_to(&self, path: &Path, baseline: &Self) -> anyhow::Result<()> {
+        let _lock = lock_settings(path)?;
+        let (mut current, primary_valid) = load_from(path);
+        if !primary_valid && !path.exists() && backup_entries(path)?.is_empty() {
+            current = baseline.clone();
+        }
+        let before = serde_json::to_value(baseline)?;
+        let edited = serde_json::to_value(self)?;
+        let mut current_json = serde_json::to_value(&current)?;
+        let fields = current_json.as_object_mut().expect("settings object");
+        // Persist only fields changed in this window. A stale full snapshot
+        // would also overwrite unrelated updates from another instance.
+        let mut changed = false;
+        for (key, value) in edited.as_object().expect("settings object") {
+            if before.get(key) == Some(value) || fields.get(key) == Some(value) {
+                continue;
+            }
+            if primary_valid && fields.get(key) != before.get(key) {
+                anyhow::bail!("Nastavení „{key}“ se změnilo v jiném okně");
+            }
+            fields.insert(key.clone(), value.clone());
+            changed = true;
+        }
+        if changed || !primary_valid {
+            serde_json::from_value::<Self>(current_json)?.write_snapshot(path)?;
+        }
+        Ok(())
+    }
+
+    fn write_snapshot(&self, path: &Path) -> anyhow::Result<()> {
         let dir = path.parent().unwrap();
         std::fs::create_dir_all(dir)?;
         let bytes = serde_json::to_vec_pretty(self)?;
@@ -290,8 +326,63 @@ impl Settings {
 }
 
 // A valid empty object is a legitimate settings file, not a recovery signal.
+fn lock_settings(path: &Path) -> anyhow::Result<std::fs::File> {
+    let directory = path.parent().context("Chybí složka nastavení")?;
+    std::fs::create_dir_all(directory)?;
+    let mut lock_name = path
+        .file_name()
+        .context("Chybí název nastavení")?
+        .to_os_string();
+    lock_name.push(".lock");
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(directory.join(lock_name))?;
+    lock.lock()?;
+    Ok(lock)
+}
+
 fn parse_settings(bytes: &[u8]) -> Option<Settings> {
     serde_json::from_slice(bytes).ok()
+}
+
+#[cfg(test)]
+#[test]
+fn stale_window_cannot_restore_old_privacy_rules() -> anyhow::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("settings.json");
+    let baseline = Settings::default();
+    baseline.save_to(&path)?;
+    let mut other = baseline.clone();
+    other
+        .privacy
+        .protected_folders
+        .push(directory.path().join("private"));
+    other.merge_save_to(&path, &baseline)?;
+
+    let mut stale = baseline.clone();
+    stale.fullscreen = !stale.fullscreen;
+    stale.merge_save_to(&path, &baseline)?;
+    let (persisted, valid) = load_from(&path);
+    assert!(valid);
+    assert_eq!(persisted.fullscreen, stale.fullscreen);
+    assert_eq!(
+        persisted.privacy.protected_folders,
+        other.privacy.protected_folders
+    );
+
+    stale
+        .privacy
+        .protected_folders
+        .push(directory.path().join("another"));
+    assert!(stale.merge_save_to(&path, &baseline).is_err());
+    assert_eq!(
+        load_from(&path).0.privacy.protected_folders,
+        other.privacy.protected_folders
+    );
+    Ok(())
 }
 
 fn backup_dir(path: &Path) -> PathBuf {

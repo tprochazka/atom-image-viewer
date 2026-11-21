@@ -7,6 +7,16 @@ try {
     & (Join-Path $PSScriptRoot 'Test.ps1')
     if ($Build) { & (Join-Path $PSScriptRoot 'build-release-binary.ps1') }
     $candidate = Join-Path $projectRoot (Join-Path 'target\release' $identity.executable_name)
+    $proofFile = "$candidate.build.json"
+    if (!(Test-Path -LiteralPath $proofFile -PathType Leaf)) { throw 'Candidate provenance is missing. Run a release build.' }
+    $proof = Get-Content -LiteralPath $proofFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    $commit = (& git -C $projectRoot rev-parse HEAD | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-fA-F]{40}$' -or $proof.commit -ne $commit) {
+        throw 'Candidate was built from a different commit. Run a release build.'
+    }
+    & git -C $projectRoot diff --quiet HEAD --
+    if ($LASTEXITCODE -ne 0) { throw 'Tracked working tree changes differ from the packaged source.' }
+    if ($proof.exe_sha256 -ne (Get-FileHash -LiteralPath $candidate).Hash) { throw 'Candidate does not match its build provenance.' }
     & python (Join-Path $PSScriptRoot 'verify_static_crt.py') $candidate
     if ($LASTEXITCODE -ne 0) { throw 'Release executable failed static CRT import validation.' }
     $packageDir = Join-Path $projectRoot 'dist\ATomImageViewer'
@@ -15,8 +25,11 @@ try {
     $obsoleteRuntime = Join-Path $packageDir 'vcruntime140.dll'
     if (Test-Path -LiteralPath $obsoleteRuntime -PathType Leaf) { Remove-Item -LiteralPath $obsoleteRuntime }
     Copy-Item -LiteralPath $candidate -Destination (Join-Path $packageDir $identity.executable_name)
+    if ($proof.exe_sha256 -ne (Get-FileHash -LiteralPath (Join-Path $packageDir $identity.executable_name)).Hash) {
+        throw 'Packaged candidate changed after provenance verification.'
+    }
     Copy-Item -LiteralPath (Join-Path $projectRoot 'LICENSE'), (Join-Path $projectRoot 'THIRD_PARTY_NOTICES.md') -Destination $packageDir
-    & git -C $projectRoot archive --format=zip ('--output=' + (Join-Path $packageDir 'SOURCE.zip')) HEAD
+    & git -C $projectRoot archive --format=zip ('--output=' + (Join-Path $packageDir 'SOURCE.zip')) $commit
     if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
     @'
 ATomImageViewer 0.1.0 · ATomSoft — Windows x64
@@ -62,5 +75,6 @@ Verzované zdroje a sestavovací skripty této aplikace: SOURCE.zip.
     $hashes | Set-Content -LiteralPath (Join-Path $packageDir 'SHA256SUMS.txt') -Encoding ascii
     $archiveFiles = @($identity.executable_name, 'START.txt', 'SHA256SUMS.txt', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'SOURCE.zip') | ForEach-Object { Join-Path $packageDir $_ }
     Compress-Archive -LiteralPath $archiveFiles -DestinationPath (Join-Path $projectRoot 'dist\ATomImageViewer-win-x64.zip') -Force
+    $proof | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $packageDir 'build-provenance.json') -Encoding UTF8
     Get-Item -LiteralPath (Join-Path $projectRoot 'dist\ATomImageViewer-win-x64.zip') | Select-Object Name,Length
 } finally { Pop-Location }

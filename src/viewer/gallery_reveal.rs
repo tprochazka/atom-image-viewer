@@ -245,7 +245,7 @@ mod tests {
         let (send, library) = std::sync::mpsc::channel();
         app.library.tx = send;
         let (send, media) = std::sync::mpsc::channel();
-        app.media.tx = send;
+        app.media.tx = crate::media::RequestSender::single_for_test(send);
         app.gallery =
             crate::gallery::State::visual_fixture(&ctx, policy, temp.path().to_path_buf());
         app.gallery.test_grid_fade(false);

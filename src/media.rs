@@ -61,9 +61,71 @@ pub struct Ready {
     pub photo: Result<Arc<Photo>, String>,
 }
 pub struct Worker {
-    pub tx: mpsc::Sender<Command>,
+    pub tx: RequestSender,
     pub rx: mpsc::Receiver<Ready>,
     context: Arc<RwLock<Option<egui::Context>>>,
+}
+
+pub struct RequestSender {
+    local: mpsc::Sender<Command>,
+    network: mpsc::Sender<Command>,
+    drives: Option<DriveLanes>,
+}
+struct DriveLanes {
+    system: Option<u8>,
+    senders: Mutex<std::collections::HashMap<u8, mpsc::Sender<Command>>>,
+    results: mpsc::Sender<Ready>,
+    context: Arc<RwLock<Option<egui::Context>>>,
+    policy: Arc<RwLock<crate::privacy::PrivacySnapshot>>,
+    cache: Arc<Mutex<Cache>>,
+}
+impl RequestSender {
+    pub fn send(&self, command: Command) -> Result<(), mpsc::SendError<Command>> {
+        use std::path::{Component, Prefix};
+        let path = match &command {
+            Command::Load(request)
+            | Command::LoadOriginal(request)
+            | Command::LoadHighQuality(request)
+            | Command::LoadFresh(request) => &request.path,
+            Command::Prefetch(_) => return self.local.send(command),
+        };
+        // Classify from path syntax alone. A Windows drive-type probe can
+        // block, so isolate each non-system drive without probing it here.
+        let Some(Component::Prefix(prefix)) = path.components().next() else {
+            return self.local.send(command);
+        };
+        match prefix.kind() {
+            Prefix::UNC(..) | Prefix::VerbatimUNC(..) => self.network.send(command),
+            Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)
+                if let Some(drives) = &self.drives
+                    && Some(letter) != drives.system =>
+            {
+                let mut senders = drives.senders.lock().expect("photo drive lanes");
+                senders
+                    .entry(letter)
+                    .or_insert_with(|| {
+                        Worker::start_lane(
+                            "photo-decoder-drive",
+                            drives.results.clone(),
+                            drives.context.clone(),
+                            drives.policy.clone(),
+                            drives.cache.clone(),
+                        )
+                    })
+                    .send(command)
+            }
+            _ => self.local.send(command),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn single_for_test(tx: mpsc::Sender<Command>) -> Self {
+        Self {
+            local: tx.clone(),
+            network: tx,
+            drives: None,
+        }
+    }
 }
 fn source_capabilities(
     path: &Path,
@@ -559,14 +621,59 @@ impl Worker {
         worker
     }
     pub fn start(policy: Arc<RwLock<crate::privacy::PrivacySnapshot>>) -> Self {
-        let (tx, requests) = mpsc::channel::<Command>();
         let (results, rx) = mpsc::channel();
         let context = Arc::new(RwLock::new(None::<egui::Context>));
-        let worker_context = context.clone();
+        let cache = Arc::new(Mutex::new(Cache::default()));
+        // A synchronously blocked network request must not serialize unrelated
+        // local requests. Each lane still coalesces to the latest pending work.
+        let local = Self::start_lane(
+            "photo-decoder",
+            results.clone(),
+            context.clone(),
+            policy.clone(),
+            cache.clone(),
+        );
+        let network = Self::start_lane(
+            "photo-decoder-network",
+            results.clone(),
+            context.clone(),
+            policy.clone(),
+            cache.clone(),
+        );
+        let system = std::env::var("SystemDrive")
+            .ok()
+            .and_then(|drive| drive.as_bytes().first().copied())
+            .map(|letter| letter.to_ascii_uppercase());
+        let drives = DriveLanes {
+            system,
+            senders: Mutex::new(std::collections::HashMap::new()),
+            results,
+            context: context.clone(),
+            policy,
+            cache,
+        };
+        Self {
+            tx: RequestSender {
+                local,
+                network,
+                drives: Some(drives),
+            },
+            rx,
+            context,
+        }
+    }
+
+    fn start_lane(
+        name: &str,
+        results: mpsc::Sender<Ready>,
+        worker_context: Arc<RwLock<Option<egui::Context>>>,
+        policy: Arc<RwLock<crate::privacy::PrivacySnapshot>>,
+        cache: Arc<Mutex<Cache>>,
+    ) -> mpsc::Sender<Command> {
+        let (tx, requests) = mpsc::channel::<Command>();
         std::thread::Builder::new()
-            .name("photo-decoder".into())
+            .name(name.into())
             .spawn(move || {
-                let cache = Arc::new(Mutex::new(Cache::default()));
                 let mut prefetch_tx: Option<PrefetchQueue> = None;
                 while let Ok(mut command) = requests.recv() {
                     while let Ok(new) = requests.try_recv() {
@@ -589,7 +696,12 @@ impl Worker {
                             resolve_media_path(request.path, &policy, Some(request.id));
                         request.path = path;
                         if !allowed {
-                            cache.lock().expect("cache").advance(true);
+                            {
+                                let mut cache = cache.lock().expect("cache");
+                                if cache.generation == generation {
+                                    cache.advance(true);
+                                }
+                            }
                             if results
                                 .send(Ready {
                                     authorization: None,
@@ -684,7 +796,12 @@ impl Worker {
                         let authorization =
                             crate::privacy::authorize_worker(&policy, &request.path);
                         if authorization.is_none() {
-                            cache.lock().expect("cache").advance(true);
+                            {
+                                let mut cache = cache.lock().expect("cache");
+                                if cache.generation == generation {
+                                    cache.advance(true);
+                                }
+                            }
                             if results
                                 .send(Ready {
                                     authorization: None,
@@ -707,14 +824,17 @@ impl Worker {
                             && let (Ok(p), Some(stamp)) = (&photo, before)
                             && cache_stamp(&request.path).ok().as_ref() == Some(&stamp)
                         {
-                            cache.lock().expect("cache").insert(
-                                Cached {
-                                    path: request.path.clone(),
-                                    stamp,
-                                    photo: p.clone(),
-                                },
-                                true,
-                            );
+                            let mut cache = cache.lock().expect("cache");
+                            if cache.generation == generation {
+                                cache.insert(
+                                    Cached {
+                                        path: request.path.clone(),
+                                        stamp,
+                                        photo: p.clone(),
+                                    },
+                                    true,
+                                );
+                            }
                         }
                         crate::startup_profile::mark_request(
                             "photo_ready_channel_send",
@@ -752,7 +872,7 @@ impl Worker {
                 }
             })
             .expect("photo worker");
-        Self { tx, rx, context }
+        tx
     }
     pub fn attach_context(&self, ctx: egui::Context) {
         if let Ok(mut context) = self.context.write() {

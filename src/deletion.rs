@@ -69,14 +69,67 @@ struct Fingerprint {
     len: u64,
     seconds: u64,
     nanos: u32,
+    #[serde(default)]
+    file_id: Option<(u64, u64)>,
 }
-fn fingerprint(meta: &fs::Metadata) -> anyhow::Result<Fingerprint> {
+fn fingerprint(path: &Path) -> anyhow::Result<Fingerprint> {
+    let file = fs::File::open(path)?;
+    let meta = file.metadata()?;
     let modified = meta.modified()?.duration_since(std::time::UNIX_EPOCH)?;
     Ok(Fingerprint {
         len: meta.len(),
         seconds: modified.as_secs(),
         nanos: modified.subsec_nanos(),
+        file_id: stable_file_id(&file, &meta),
     })
+}
+
+#[cfg(windows)]
+fn stable_file_id(file: &fs::File, _: &fs::Metadata) -> Option<(u64, u64)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::{
+        Foundation::HANDLE,
+        Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle},
+    };
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // The handle remains owned by the open File for the duration of the query.
+    unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }.ok()?;
+    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    (index != 0).then_some((u64::from(info.dwVolumeSerialNumber), index))
+}
+
+#[cfg(unix)]
+fn stable_file_id(_: &fs::File, meta: &fs::Metadata) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    Some((meta.dev(), meta.ino()))
+}
+
+#[cfg(not(any(windows, unix)))]
+fn stable_file_id(_: &fs::File, _: &fs::Metadata) -> Option<(u64, u64)> {
+    None
+}
+
+impl Fingerprint {
+    fn matches(&self, path: &Path) -> bool {
+        fingerprint(path).is_ok_and(|current| {
+            self.len == current.len
+                && self.seconds == current.seconds
+                && self.nanos == current.nanos
+                && self.file_id.is_none_or(|id| current.file_id == Some(id))
+        })
+    }
+}
+
+fn verify_staged(entry: &Entry) -> anyhow::Result<()> {
+    // A valid journal path alone does not prove that the queued photo is there.
+    anyhow::ensure!(
+        entry
+            .fingerprint
+            .as_ref()
+            .is_some_and(|expected| expected.matches(&entry.staged)),
+        "Odložená fotografie neodpovídá záznamu mazání"
+    );
+    Ok(())
 }
 struct Pending {
     entry: Entry,
@@ -213,8 +266,10 @@ impl Actor {
         }
         Ok(())
     }
-    fn recover(&mut self) -> anyhow::Result<()> {
-        fs::create_dir_all(&self.session_dir)?;
+    fn ensure_session(&mut self) -> anyhow::Result<()> {
+        if self.session_lock.is_some() {
+            return Ok(());
+        }
         let (journal, session_lock) = loop {
             let name = format!("{:032x}", rand::random::<u128>());
             let lock_path = self.session_dir.join(format!("{name}.lock"));
@@ -233,6 +288,12 @@ impl Actor {
             }
         };
         self.session_lock = Some(session_lock);
+        self.journal = journal;
+        Ok(())
+    }
+
+    fn recover(&mut self) -> anyhow::Result<()> {
+        fs::create_dir_all(&self.session_dir)?;
         for item in fs::read_dir(&self.session_dir)? {
             let path = item?.path();
             if path.extension().and_then(|x| x.to_str()) != Some("json") {
@@ -244,19 +305,34 @@ impl Actor {
                 .write(true)
                 .create(true)
                 .truncate(false)
-                .open(lock_path)?;
+                .open(&lock_path);
+            let lock = match lock {
+                Ok(lock) => lock,
+                Err(error) => {
+                    self.error(None, path, error, false);
+                    continue;
+                }
+            };
             if lock.try_lock().is_err() {
                 continue;
             }
             self.journal = path.clone();
             self.entries.clear();
-            self.recover_one()?;
-            if self.entries.is_empty() {
-                let _ = fs::remove_file(path);
-            }
+            // A corrupt old journal must not block other recoveries or be
+            // mistaken for an empty one and removed.
+            let clear = match self.recover_one() {
+                Ok(()) => self.entries.is_empty() && fs::remove_file(&path).is_ok(),
+                Err(error) => {
+                    self.error(None, path, error, false);
+                    false
+                }
+            };
             drop(lock);
+            if clear {
+                let _ = fs::remove_file(lock_path);
+            }
         }
-        self.journal = journal;
+        self.journal.clear();
         self.entries.clear();
         Ok(())
     }
@@ -279,6 +355,10 @@ impl Actor {
                 continue;
             }
             if entry.staged.exists() {
+                if let Err(error) = verify_staged(&entry) {
+                    self.error(Some(entry.id), entry.original, error, false);
+                    continue;
+                }
                 match rename_no_replace(&entry.staged, &entry.original) {
                     Ok(()) => {
                         if let Err(e) = self.forget(entry.id) {
@@ -292,13 +372,10 @@ impl Actor {
                     Err(e) => self.error(Some(entry.id), entry.original, e, false),
                 }
             } else if entry.original.exists() {
-                let matches = entry.fingerprint.as_ref().is_some_and(|expected| {
-                    fs::metadata(&entry.original)
-                        .ok()
-                        .and_then(|m| fingerprint(&m).ok())
-                        .as_ref()
-                        == Some(expected)
-                });
+                let matches = entry
+                    .fingerprint
+                    .as_ref()
+                    .is_some_and(|expected| expected.matches(&entry.original));
                 if matches {
                     if let Err(e) = self.forget(entry.id) {
                         self.error(Some(entry.id), entry.original.clone(), e, true);
@@ -428,12 +505,9 @@ impl Actor {
         let recycle_unavailable = !permanent
             && (expected_fingerprint.is_some() || !(self.location_validator)(&original)?);
         let permanent = permanent || recycle_unavailable;
-        let fingerprint = Some(fingerprint(&meta)?);
+        let fingerprint = Some(fingerprint(&original)?);
         if let Some(expected) = expected_fingerprint {
-            anyhow::ensure!(
-                fingerprint.as_ref() == Some(expected),
-                "Obnovený soubor se změnil"
-            );
+            anyhow::ensure!(expected.matches(&original), "Obnovený soubor se změnil");
         }
         anyhow::ensure!(
             self.allowed(path) && self.allowed(&original),
@@ -459,6 +533,9 @@ impl Actor {
             permanent,
             fingerprint,
         };
+        // Opening and closing a viewer without deleting anything needs no
+        // journal or lock for a new session.
+        self.ensure_session()?;
         self.entries.push(entry.clone());
         if let Err(e) = self.save() {
             self.entries.pop();
@@ -468,13 +545,13 @@ impl Actor {
             self.forget(id)?;
             anyhow::bail!("Soubor je chráněn");
         }
-        if let Some(expected) = expected_fingerprint {
-            let current = fs::symlink_metadata(&original)
-                .and_then(|meta| self::fingerprint(&meta).map_err(io::Error::other));
-            if current.as_ref().ok() != Some(expected) {
-                self.forget(id)?;
-                anyhow::bail!("Obnovený soubor se změnil");
-            }
+        if !entry
+            .fingerprint
+            .as_ref()
+            .is_some_and(|expected| expected.matches(&original))
+        {
+            self.forget(id)?;
+            anyhow::bail!("Zdrojová fotografie se mezitím změnila");
         }
         if let Some(expected) = expected_source {
             let current = fs::symlink_metadata(&original).ok();
@@ -532,7 +609,7 @@ impl Actor {
             return;
         };
         let entry = self.pending.remove(index).entry;
-        if let Err(e) = validate_entry(&entry) {
+        if let Err(e) = validate_entry(&entry).and_then(|()| verify_staged(&entry)) {
             self.error(Some(id), entry.original, e, false);
             return;
         }
@@ -554,7 +631,7 @@ impl Actor {
             return;
         };
         let entry = self.pending.remove(index).entry;
-        if let Err(e) = validate_entry(&entry) {
+        if let Err(e) = validate_entry(&entry).and_then(|()| verify_staged(&entry)) {
             self.error(Some(id), entry.original, e, false);
             return;
         }
@@ -599,9 +676,25 @@ impl Actor {
                 self.error(Some(id), entry.original, e, true);
                 return;
             }
+            if !entry
+                .fingerprint
+                .as_ref()
+                .is_some_and(|expected| expected.matches(&entry.original))
+                || verify_staged(&entry).is_err()
+            {
+                self.error(
+                    Some(id),
+                    entry.original,
+                    "Fotografie se před přesunem do koše změnila",
+                    false,
+                );
+                return;
+            }
             match (self.recycler)(&entry.original) {
                 Ok(()) => {
-                    if let Err(e) = fs::remove_file(&entry.staged) {
+                    if let Err(e) = verify_staged(&entry)
+                        .and_then(|()| fs::remove_file(&entry.staged).map_err(Into::into))
+                    {
                         self.error(Some(id), entry.original, e, false);
                         return;
                     }
@@ -615,16 +708,16 @@ impl Actor {
                 }
                 Err(e) => {
                     let restored = if !entry.original.exists() {
-                        rename_no_replace(&entry.staged, &entry.original).is_ok()
+                        verify_staged(&entry).is_ok()
+                            && rename_no_replace(&entry.staged, &entry.original).is_ok()
                     } else {
-                        let matches = entry.fingerprint.as_ref().is_some_and(|expected| {
-                            fs::metadata(&entry.original)
-                                .ok()
-                                .and_then(|m| fingerprint(&m).ok())
-                                .as_ref()
-                                == Some(expected)
-                        });
-                        matches && fs::remove_file(&entry.staged).is_ok()
+                        let matches = entry
+                            .fingerprint
+                            .as_ref()
+                            .is_some_and(|expected| expected.matches(&entry.original));
+                        matches
+                            && verify_staged(&entry).is_ok()
+                            && fs::remove_file(&entry.staged).is_ok()
                     };
                     if restored && matches!((self.location_validator)(&entry.original), Ok(false)) {
                         if let Err(save) = self.forget(id) {
@@ -642,14 +735,10 @@ impl Actor {
                             None => Err(anyhow::anyhow!("Chybí identita obnoveného souboru")),
                         };
                         if let Err(stage_error) = result {
-                            let still_restored =
-                                entry.fingerprint.as_ref().is_some_and(|expected| {
-                                    fs::symlink_metadata(&entry.original)
-                                        .ok()
-                                        .and_then(|m| fingerprint(&m).ok())
-                                        .as_ref()
-                                        == Some(expected)
-                                });
+                            let still_restored = entry
+                                .fingerprint
+                                .as_ref()
+                                .is_some_and(|expected| expected.matches(&entry.original));
                             self.error(Some(id), entry.original, stage_error, still_restored);
                         }
                     } else {
@@ -663,6 +752,21 @@ impl Actor {
         }
     }
 }
+impl Drop for Actor {
+    fn drop(&mut self) {
+        if self.entries.is_empty() && self.session_lock.is_some() {
+            let remove_lock = match fs::remove_file(&self.journal) {
+                Ok(()) => true,
+                Err(error) => error.kind() == io::ErrorKind::NotFound,
+            };
+            self.session_lock.take();
+            if remove_lock {
+                let _ = fs::remove_file(self.journal.with_extension("lock"));
+            }
+        }
+    }
+}
+
 fn validate_entry(entry: &Entry) -> anyhow::Result<()> {
     anyhow::ensure!(
         entry.original.is_absolute() && entry.staged.is_absolute(),
@@ -963,6 +1067,52 @@ mod tests {
         assert!(a.entries.is_empty());
     }
     #[test]
+    fn replacement_at_pending_name_is_neither_removed_nor_restored() {
+        for undo in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let original = dir.path().join("photo.jpg");
+            fs::write(&original, b"photo").unwrap();
+            let mut worker = actor(dir.path(), Box::new(|_| Ok(())));
+            worker.try_stage(&original, true).unwrap();
+            let entry = worker.entries[0].clone();
+            let retained = dir.path().join("retained");
+            fs::rename(&entry.staged, &retained).unwrap();
+            fs::write(&entry.staged, b"replacement").unwrap();
+            if undo {
+                worker.undo(entry.id)
+            } else {
+                worker.commit(entry.id)
+            }
+            assert!(!original.exists());
+            assert_eq!(fs::read(&entry.staged).unwrap(), b"replacement");
+            assert_eq!(worker.entries.len(), 1);
+            drop(worker);
+            let recovered = actor(dir.path(), Box::new(|_| Ok(())));
+            assert!(recovered.ready);
+            assert!(!original.exists());
+            assert_eq!(fs::read(&entry.staged).unwrap(), b"replacement");
+            assert_eq!(fs::read(&retained).unwrap(), b"photo");
+        }
+    }
+
+    #[test]
+    fn corrupt_journal_does_not_block_other_recovery_or_allocate_idle_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("photo.jpg");
+        fs::write(&original, b"photo").unwrap();
+        let mut old = actor(dir.path(), Box::new(|_| Ok(())));
+        assert_eq!(fs::read_dir(&old.session_dir).unwrap().count(), 0);
+        let invalid = old.session_dir.join("invalid.json");
+        fs::write(&invalid, b"{").unwrap();
+        old.try_stage(&original, true).unwrap();
+        drop(old);
+        let mut recovered = actor(dir.path(), Box::new(|_| Ok(())));
+        assert_eq!(fs::read(&original).unwrap(), b"photo");
+        assert_eq!(fs::read(invalid).unwrap(), b"{");
+        recovered.try_stage(&original, true).unwrap();
+    }
+
+    #[test]
     fn legacy_pending_name_can_still_be_recovered() {
         let dir = tempfile::tempdir().unwrap();
         let original = dir.path().join("photo.jpg");
@@ -1239,6 +1389,7 @@ mod tests {
             permanent: true,
             fingerprint: None,
         });
+        first.ensure_session().unwrap();
         first.save().unwrap();
         drop(first);
         let _second = actor(dir.path(), Box::new(|_| Ok(())));

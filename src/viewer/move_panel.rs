@@ -524,6 +524,7 @@ impl Viewer {
         let token = self.operation_generation;
         let policy = self.policy.clone();
         let photo_request = self.photo_request;
+        let move_recovery_dir = self.settings_path.with_file_name("moves");
         let origin_session = self.collection_session;
         let origin_root = self
             .view
@@ -670,7 +671,12 @@ impl Viewer {
                     Some(&expected),
                 ),
                 Some((None, target)) => crate::files::move_photo_replace_with_undo(
-                    &source, &folder, &policy, &expected, &target,
+                    &source,
+                    &folder,
+                    &policy,
+                    &expected,
+                    &target,
+                    Some(&move_recovery_dir),
                 )
                 .map(|(destination, identity, backup)| {
                     replacement = Some(backup);
@@ -819,12 +825,12 @@ impl Viewer {
                     || target.pixels.size != target.original.map(|n| n as usize);
                 collision.source_texture = Some(self.ctx.load_texture(
                     "move-collision-source-original",
-                    (*source.pixels).clone(),
+                    egui::ImageData::Color(source.pixels.clone()),
                     egui::TextureOptions::LINEAR,
                 ));
                 collision.target_texture = Some(self.ctx.load_texture(
                     "move-collision-target-original",
-                    (*target.pixels).clone(),
+                    egui::ImageData::Color(target.pixels.clone()),
                     egui::TextureOptions::LINEAR,
                 ));
                 collision.originals_full_ready = !reduced;

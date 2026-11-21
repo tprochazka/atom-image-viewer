@@ -2960,7 +2960,7 @@ fn capture_landscape_portrait_fadezoom_sequence() {
     app.path = Some(old_path.clone());
     app.displayed_path = Some(old_path);
     let (command_tx, commands) = std::sync::mpsc::channel();
-    app.media.tx = command_tx;
+    app.media.tx = crate::media::RequestSender::single_for_test(command_tx);
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     app.media.rx = ready_rx;
     app.request(new_path.clone(), vec![]);

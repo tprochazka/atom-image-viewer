@@ -208,13 +208,14 @@ pub fn move_photo_replace_authorized_expected(
     expected_source: &crate::crop::SourceIdentity,
     expected_target: &crate::crop::SourceIdentity,
 ) -> Result<PathBuf> {
-    move_photo_replace_with_undo(path, folder, policy, expected_source, expected_target)
+    move_photo_replace_with_undo(path, folder, policy, expected_source, expected_target, None)
         .map(|(destination, _, _)| destination)
 }
 
 pub(crate) struct MoveReplacement {
     target_backup: tempfile::TempDir,
     source_backup: tempfile::TempDir,
+    recovery: Option<tempfile::TempPath>,
 }
 
 pub(crate) struct MoveReceipt {
@@ -316,6 +317,9 @@ impl MoveReceipt {
                 let backup = self.replacement.take().unwrap();
                 let original_backup = backup.source_backup.keep();
                 let target_backup = backup.target_backup.keep();
+                if let Some(recovery) = backup.recovery {
+                    let _ = recovery.keep();
+                }
                 anyhow::bail!(
                     "{error:#}; zálohy zůstaly v {} a {}",
                     original_backup.display(),
@@ -334,6 +338,7 @@ pub(crate) fn move_photo_replace_with_undo(
     policy: &SharedPolicy,
     expected_source: &crate::crop::SourceIdentity,
     expected_target: &crate::crop::SourceIdentity,
+    recovery_dir: Option<&Path>,
 ) -> Result<(PathBuf, crate::crop::SourceIdentity, MoveReplacement)> {
     use std::io::Write;
     let dest = folder.join(path.file_name().context("Chybí název")?);
@@ -366,6 +371,12 @@ pub(crate) fn move_photo_replace_with_undo(
         .as_file()
         .set_times(fs::FileTimes::new().set_modified(meta.modified()?))?;
     image.as_file().sync_all()?;
+    // Comparing full images can take a long time on a share. Do it
+    // before acquiring the policy lease and recheck identity at publication.
+    ensure!(
+        same_file_contents(path, image.path()),
+        "Zdrojová fotografie se během kopírování změnila"
+    );
     let published_identity =
         crate::crop::SourceIdentity::from_metadata(&image.as_file().metadata()?);
     ensure!(
@@ -397,10 +408,32 @@ pub(crate) fn move_photo_replace_with_undo(
     let source_image = tombstone.path().join("image");
     let source_side_path = companion_path(path)?;
     let source_side_backup = tombstone.path().join("sidecar");
+    // Record the original names before either rename. Only the profile stores
+    // full paths: a backup on a shared disk must not reveal another location.
+    let recovery = if let Some(directory) = recovery_dir {
+        fs::create_dir_all(directory)?;
+        let mut journal = tempfile::Builder::new()
+            .prefix("move-")
+            .suffix(".json")
+            .tempfile_in(directory)?;
+        serde_json::to_writer_pretty(
+            &mut journal,
+            &serde_json::json!({
+                "version": 1, "original": path, "destination": dest,
+                "source_backup": tombstone.path(), "target_backup": backup.path(),
+                "original_identity": expected_source, "destination_identity": expected_target,
+                "published_identity": published_identity,
+            }),
+        )?;
+        journal.as_file().sync_all()?;
+        Some(journal.into_temp_path())
+    } else {
+        None
+    };
     let mut image_backed = false;
     let mut side_backed = false;
     let mut image_published = false;
-    let mut side_published = false;
+    let mut side_published = None;
     let mut source_backed = false;
     let mut source_side_backed = false;
     let result = authorized_commit(policy, &[path, &dest], || {
@@ -448,17 +481,15 @@ pub(crate) fn move_photo_replace_with_undo(
         image.persist_noclobber(&dest).map_err(|e| e.error)?;
         image_published = true;
         if let Some(tmp) = side_copy.take() {
+            let stamp = crate::crop::SourceIdentity::from_metadata(&tmp.as_file().metadata()?);
             tmp.persist_noclobber(&target_side_path)
                 .map_err(|e| e.error)?;
-            side_published = true;
+            side_published = Some(stamp);
         }
         rename_no_replace(path, &source_image)?;
         source_backed = true;
         verify_move_source(&source_image, expected_source)?;
-        ensure!(
-            same_file_contents(&source_image, &dest),
-            "Zdrojová fotografie se změnila"
-        );
+        verify_move_source(&dest, &published_identity)?;
         if let Some(side) = &source_side {
             rename_no_replace(&source_side_path, &source_side_backup)?;
             source_side_backed = true;
@@ -494,15 +525,18 @@ pub(crate) fn move_photo_replace_with_undo(
         if source_backed {
             restored &= rename_no_replace(&source_image, path).is_ok();
         }
-        if side_published {
+        if let Some(stamp) = side_published {
             restored &= read_companion(&target_side_path)
                 .ok()
                 .flatten()
-                .is_some_and(|s| source_side.as_ref().is_some_and(|old| s.bytes == old.bytes))
+                .is_some_and(|s| {
+                    s.stamp == stamp && source_side.as_ref().is_some_and(|old| s.bytes == old.bytes)
+                })
                 && fs::remove_file(&target_side_path).is_ok();
         }
         if image_published {
-            restored &= crate::crop::source_identity(&dest).ok().as_ref() == Some(expected_source)
+            restored &= crate::crop::source_identity(&dest).ok().as_ref()
+                == Some(&published_identity)
                 && same_file_contents(path, &dest)
                 && fs::remove_file(&dest).is_ok();
         }
@@ -513,6 +547,9 @@ pub(crate) fn move_photo_replace_with_undo(
             restored &= rename_no_replace(&backup_image, &dest).is_ok();
         }
         if !restored {
+            if let Some(recovery) = recovery {
+                let _ = recovery.keep();
+            }
             let retained = backup.keep();
             let retained_source = tombstone.keep();
             anyhow::bail!(
@@ -529,6 +566,7 @@ pub(crate) fn move_photo_replace_with_undo(
         MoveReplacement {
             target_backup: backup,
             source_backup: tombstone,
+            recovery,
         },
     ))
 }
@@ -848,6 +886,11 @@ where
     let source_image = crate::crop::source_identity(source)?;
     let old = read_companion(&old_path)?;
     let new = if let Some(ref old) = old {
+        let edit: OwnedSidecar = serde_json::from_slice(&old.bytes)?;
+        ensure!(
+            edit.source_identity == source_image,
+            "Soubor úprav nepatří k fotografii"
+        );
         let mut tmp =
             tempfile::NamedTempFile::new_in(dest.parent().context("Chybí cílová složka")?)?;
         tmp.write_all(&old.bytes)?;
@@ -862,16 +905,28 @@ where
         None
     };
     before_commit()?;
-    let mut published = false;
+    let mut published = None;
     let result = authorized_commit(policy, &[source, dest], || {
         if let Some(tmp) = new {
+            let stamp = crate::crop::SourceIdentity::from_metadata(&tmp.as_file().metadata()?);
             tmp.persist_noclobber(&new_path).map_err(|e| e.error)?;
-            published = true;
+            published = Some(stamp);
         }
         operation(old.is_some())
     });
-    let new = if published {
-        read_companion(&new_path)?
+    let new = if published.is_some() {
+        match read_companion(&new_path) {
+            Ok(new) => new,
+            Err(_) if result.is_ok() => {
+                // The photo has already moved. Leave both edits for recovery
+                // and report the successful photo operation to the catalog.
+                crate::support_log::record(crate::support_log::Level::Warn, "Files", || {
+                    "Moved image companion could not be verified".into()
+                });
+                None
+            }
+            Err(_) => return result,
+        }
     } else {
         None
     };
@@ -879,12 +934,18 @@ where
         Ok(()) => {
             // If an external process has changed either side, retain both copies.
             if let (Some(old), Some(new)) = (&old, &new)
+                && old.bytes == new.bytes
+                && published.as_ref() == Some(&new.stamp)
                 && unchanged_companion(old)
                 && unchanged_companion(new)
-            {
-                let _ = authorized_commit(policy, &[source, dest], || {
+                && authorized_commit(policy, &[source, dest], || {
                     fs::remove_file(&old.path)?;
                     Ok(())
+                })
+                .is_err()
+            {
+                crate::support_log::record(crate::support_log::Level::Warn, "Files", || {
+                    "Source image companion could not be cleaned up".into()
                 });
             }
             Ok(())
@@ -899,7 +960,10 @@ where
                 && crate::crop::source_identity(source).ok().as_ref() == Some(&source_image)
                 && crate::crop::source_identity(dest).ok().as_ref() == Some(&source_image);
             if !both_images_match
+                && let Some(old) = &old
                 && let Some(new) = &new
+                && old.bytes == new.bytes
+                && published.as_ref() == Some(&new.stamp)
                 && unchanged_companion(new)
             {
                 // This removes only the verified artifact we just created; cleanup
@@ -1010,8 +1074,20 @@ mod tests {
             &policy,
             &crate::crop::source_identity(&original).unwrap(),
             &crate::crop::source_identity(&destination).unwrap(),
+            Some(&temp.path().join("profile").join("moves")),
         )
         .unwrap();
+        assert!(
+            !replacement
+                .target_backup
+                .path()
+                .join("recovery.json")
+                .exists()
+        );
+        let record: serde_json::Value =
+            serde_json::from_slice(&fs::read(replacement.recovery.as_ref().unwrap()).unwrap())
+                .unwrap();
+        assert_eq!(record["original"], serde_json::to_value(&original).unwrap());
         let mut receipt = MoveReceipt {
             original: original.clone(),
             destination: moved,

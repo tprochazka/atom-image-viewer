@@ -1221,11 +1221,11 @@ impl Viewer {
             ui_keyboard_focus: false,
             dock_rect: None,
             settings_warning: false,
+            settings_writer: crate::settings_writer::Writer::for_viewer(config.clone()),
             config,
             theme,
             settings_path,
             privacy_session,
-            settings_writer: crate::settings_writer::Writer::default(),
             renderer_info,
             unlocked: false,
             pending_private_open: None,
@@ -8383,7 +8383,7 @@ mod tests {
             temp.path().join("settings.json"),
         );
         let (tx, commands) = std::sync::mpsc::channel();
-        viewer.media.tx = tx;
+        viewer.media.tx = media::RequestSender::single_for_test(tx);
         let (ready, rx) = std::sync::mpsc::channel();
         viewer.media.rx = rx;
         (temp, viewer, commands, ready)

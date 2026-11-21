@@ -77,12 +77,12 @@ $names = $packageNames + @('deployment.json')
 $versionLine = Select-String -LiteralPath (Join-Path $root 'Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
 if (-not $versionLine) { throw 'Could not determine package version.' }
 $version = $versionLine.Matches[0].Groups[1].Value
-# Drain native output before selecting a line: Select-Object -First can stop git
-# prematurely and report LASTEXITCODE=-1 in Windows PowerShell 5.1.
-$commitOutput = @(& git -C $root rev-parse HEAD 2>$null)
-$commitExit = $LASTEXITCODE
-$commit = $commitOutput | Select-Object -First 1
-if ($commitExit -ne 0 -or $commit -notmatch '^[0-9a-fA-F]{40}$') { throw 'Could not determine Git commit.' }
+$proof = Get-Content -LiteralPath (Join-Path $bundle 'build-provenance.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$commit = $proof.commit
+if ($commit -notmatch '^[0-9a-fA-F]{40}$' -or
+    $proof.exe_sha256 -ne (Get-FileHash -LiteralPath (Join-Path $bundle $identity.executable_name)).Hash) {
+    throw 'Packaged executable does not match its build provenance.'
+}
 New-Item -ItemType Directory -Path $install -Force | Out-Null
 $stage = [IO.Path]::Combine($install, '.stage-' + [Guid]::NewGuid().ToString('N'))
 if ([IO.Path]::GetDirectoryName($stage) -ne $install) { throw 'Invalid staging directory.' }
@@ -121,6 +121,8 @@ try {
     foreach ($name in $packageNames) {
         if ((Get-FileHash -LiteralPath (Join-Path $install $name) -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath (Join-Path $bundle $name) -Algorithm SHA256).Hash) { throw "Installed hash changed during registration: $name" }
     }
+    # Keep the rollback files until the required Start menu entry is ready.
+    & (Join-Path $root 'scripts\install-shortcut.ps1') -ExecutablePath $exe
     Write-Host "Deployed: $exe"
     Write-Host "SHA256: $sourceHash"
 } catch {
@@ -153,7 +155,6 @@ try {
         Remove-Item -LiteralPath $stage -ErrorAction SilentlyContinue
     }
 }
-& (Join-Path $root 'scripts\install-shortcut.ps1') -ExecutablePath $exe
 if ($OpenDefaultApps) {
     $defaults = Start-Process -FilePath $exe -ArgumentList '--default-apps' -Wait -PassThru -WindowStyle Hidden
     if ($defaults.ExitCode -ne 0) { throw "Opening Default Apps failed ($($defaults.ExitCode)); deployment remains installed." }

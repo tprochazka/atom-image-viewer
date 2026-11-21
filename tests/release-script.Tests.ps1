@@ -18,6 +18,8 @@ try {
     Set-Content -LiteralPath (Join-Path $root 'Build-Release.ps1') -Value $script -Encoding UTF8
     $bundle = Join-Path $root 'dist\ATomImageViewer'
     foreach ($name in @('ATomImageViewer.exe','START.txt','SHA256SUMS.txt','LICENSE','THIRD_PARTY_NOTICES.md','SOURCE.zip')) { Set-Content (Join-Path $bundle $name) "new-$name" }
+    @{ commit = '0123456789012345678901234567890123456789'; exe_sha256 = (Get-FileHash (Join-Path $bundle 'ATomImageViewer.exe')).Hash } |
+        ConvertTo-Json | Set-Content (Join-Path $bundle 'build-provenance.json')
     function Get-Process { @() }
     # Like a native process, the producer must finish before its exit code is
     # reliable. Selecting its first output inline would interrupt this function.
@@ -43,6 +45,11 @@ try {
     if ($shortcut.TargetPath -ne (Join-Path $installed 'ATomImageViewer.exe')) { throw 'Start shortcut target is incorrect' }
     [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($shortcut)
     [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell)
+    # A normal update exercises replacing an existing .lnk, not just creating it.
+    & (Join-Path $root 'Build-Release.ps1') -SkipBuild -NoStart
+    if (!(Test-Path -LiteralPath (Join-Path $programs 'ATomSoft\ATomImageViewer.lnk'))) {
+        throw 'Updating the existing Start shortcut failed.'
+    }
     foreach ($name in @('ATomImageViewer.exe','vcruntime140.dll','LICENSE','THIRD_PARTY_NOTICES.md','SOURCE.zip')) { Set-Content (Join-Path $installed $name) "old-$name" }
     $global:registrationCalls = 0; $global:failRegistration = $true
     $failed = $false

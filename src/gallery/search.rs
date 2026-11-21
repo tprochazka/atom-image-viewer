@@ -100,20 +100,28 @@ impl Drop for Worker {
         }
     }
 }
+fn fold_character(character: char) -> std::char::ToLowercase {
+    // Both forms of Greek sigma compare equally, including at the end of words.
+    let normalized = if character == 'ς' { 'σ' } else { character };
+    normalized.to_lowercase()
+}
+
+fn fold(text: &str) -> String {
+    text.chars().flat_map(fold_character).collect()
+}
+
 fn filter(paths: &[PathBuf], query: &str, cancelled: impl Fn() -> bool) -> Option<Vec<usize>> {
-    let query = query.trim().to_lowercase();
+    let query = fold(query.trim());
     let mut positions = Vec::new();
     for (index, path) in paths.iter().enumerate() {
         if index % 256 == 0 && cancelled() {
             return None;
         }
-        if path
+        let name = path
             .file_name()
             .unwrap_or(path.as_os_str())
-            .to_string_lossy()
-            .to_lowercase()
-            .contains(&query)
-        {
+            .to_string_lossy();
+        if fold(&name).contains(&query) {
             positions.push(index);
         }
     }
@@ -121,7 +129,7 @@ fn filter(paths: &[PathBuf], query: &str, cancelled: impl Fn() -> bool) -> Optio
 }
 /// Map lowercased matches back to valid original UTF-8 ranges (including expanding lowercase).
 pub(super) fn matches(name: &str, query: &str) -> Vec<std::ops::Range<usize>> {
-    let query = query.trim().to_lowercase();
+    let query = fold(query.trim());
     if query.is_empty() {
         return Vec::new();
     }
@@ -129,7 +137,7 @@ pub(super) fn matches(name: &str, query: &str) -> Vec<std::ops::Range<usize>> {
     let mut map = Vec::new();
     for (start, ch) in name.char_indices() {
         let end = start + ch.len_utf8();
-        for folded in ch.to_lowercase() {
+        for folded in fold_character(ch) {
             for _ in 0..folded.len_utf8() {
                 map.push(start..end);
             }
@@ -163,6 +171,16 @@ mod tests {
         assert_eq!(filter(&paths, "no match", || false), Some(vec![]));
         assert_eq!(filter(&paths, "jpg", || true), None);
     }
+    #[test]
+    fn final_sigma_filter_and_highlight_use_the_same_ranges() {
+        let name = "ΟΣ.jpg";
+        assert_eq!(
+            filter(&[PathBuf::from(name)], "ος", || false),
+            Some(vec![0])
+        );
+        assert_eq!(&name[matches(name, "ος")[0].clone()], "ΟΣ");
+    }
+
     #[test]
     fn highlight_ranges_are_original_unicode_boundaries() {
         let name = "İmage ŽLUŤOUČKÝ.jpg";

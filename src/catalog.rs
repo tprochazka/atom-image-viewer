@@ -288,6 +288,9 @@ impl Catalog {
             "An unfinished temporary catalog journal exists"
         );
         let replace = present(db);
+        let replaced_identity = replace
+            .then(|| crate::crop::source_identity(db))
+            .transpose()?;
         let prior_path = if db == index_path(root) && !replace {
             existing_index_path(root)
         } else {
@@ -453,6 +456,14 @@ impl Catalog {
         drop(previous);
         if cancel.load(Ordering::Relaxed) {
             bail!("Catalog scan cancelled")
+        }
+        // A scan can take minutes. A file that appeared at the destination
+        // or replaced the recognized catalog cannot be this scan's target.
+        if let Some(expected) = replaced_identity {
+            ensure!(
+                crate::crop::source_identity(db)? == expected,
+                "The catalog changed during the scan"
+            );
         }
         // Persist replaces the previous database only after the complete transaction is closed.
         (if replace {

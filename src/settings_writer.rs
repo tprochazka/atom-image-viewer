@@ -27,6 +27,7 @@ pub struct Writer {
     shared: Arc<(Mutex<State>, Condvar)>,
     worker: Option<JoinHandle<()>>,
     save: Arc<Save>,
+    baseline: Option<Settings>,
 }
 
 impl Default for Writer {
@@ -43,7 +44,14 @@ impl Writer {
             shared: Arc::new((Mutex::new(State::default()), Condvar::new())),
             worker: None,
             save,
+            baseline: None,
         }
+    }
+
+    pub(crate) fn for_viewer(settings: Settings) -> Self {
+        let mut writer = Self::default();
+        writer.baseline = Some(settings);
+        writer
     }
 
     /// Replace any pending snapshot; the current write is allowed to finish.
@@ -51,10 +59,11 @@ impl Writer {
         if self.worker.is_none() {
             let shared = self.shared.clone();
             let save = self.save.clone();
+            let baseline = self.baseline.take();
             self.worker = Some(
                 thread::Builder::new()
                     .name("settings-writer".into())
-                    .spawn(move || run(shared, save))
+                    .spawn(move || run(shared, save, baseline))
                     .expect("settings writer thread creation failed"),
             );
         }
@@ -101,7 +110,7 @@ impl Drop for Writer {
     }
 }
 
-fn run(shared: Arc<(Mutex<State>, Condvar)>, save: Arc<Save>) {
+fn run(shared: Arc<(Mutex<State>, Condvar)>, save: Arc<Save>, mut baseline: Option<Settings>) {
     let mut last_written: Option<(PathBuf, Vec<u8>)> = None;
     loop {
         let pending = {
@@ -127,7 +136,15 @@ fn run(shared: Arc<(Mutex<State>, Condvar)>, save: Arc<Save>) {
                 }) {
                     return Ok(());
                 }
-                save(&pending.settings, &pending.path)?;
+                if let Some(previous) = &mut baseline {
+                    pending
+                        .settings
+                        .merge_save_to(&pending.path, previous)
+                        .map_err(|error| format!("{error:#}"))?;
+                    *previous = pending.settings.clone();
+                } else {
+                    save(&pending.settings, &pending.path)?;
+                }
                 last_written = Some((pending.path, bytes));
                 Ok(())
             });

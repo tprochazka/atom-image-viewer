@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
 from PIL import Image
@@ -57,11 +58,12 @@ def inside(root: Path, value: str) -> Path:
 def read_json(path: Path):
     return json.loads(path.read_text(encoding='utf-8'))
 
-def emit(name: str, value, global_name: str):
-    DATA.mkdir(parents=True, exist_ok=True)
+def emit(name: str, value, global_name: str, target=None):
+    target = DATA if target is None else target
+    target.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(value, ensure_ascii=False, indent=2) + '\n'
-    (DATA / f'{name}.json').write_text(payload, encoding='utf-8')
-    (DATA / f'{name}.js').write_text(f'window.{global_name} = {payload.rstrip()};\n', encoding='utf-8')
+    (target / f'{name}.json').write_text(payload, encoding='utf-8')
+    (target / f'{name}.js').write_text(f'window.{global_name} = {payload.rstrip()};\n', encoding='utf-8')
 
 def photo_data(demo_root: Path):
     manifest = read_json(DATA / 'demo-photos.json')
@@ -178,7 +180,8 @@ def validate_capture_dimensions(rows):
     if len(sizes) != 1:
         raise ValueError(f'product screenshots must share one window size: {sorted(sizes)}')
 
-def screenshot_data(raw_dir: Path):
+def screenshot_data(raw_dir: Path, output_root: Path | None = None):
+    output_root = WEB if output_root is None else output_root
     raw_manifest = raw_dir / 'manifest.json'
     rows = read_json(raw_manifest)
     if not isinstance(rows, list) or {r['scene'] for r in rows} != set(SCENES) or len(rows) != len(SCENES):
@@ -194,7 +197,7 @@ def screenshot_data(raw_dir: Path):
         photo_ids = row.get('photoIds')
         src = inside(raw_dir, row['file'])
         category, cs, en, dcs, den = SCENES[scene]
-        output = WEB / 'assets' / 'screenshots' / f'{scene}.webp'
+        output = output_root / 'assets' / 'screenshots' / f'{scene}.webp'
         thumb = output.with_name(f'{scene}-thumb.webp')
         output.parent.mkdir(parents=True, exist_ok=True)
         with Image.open(src) as original:
@@ -205,7 +208,7 @@ def screenshot_data(raw_dir: Path):
             image.save(output, 'WEBP', quality=88, method=6)
             image.thumbnail((480, 480), Image.Resampling.LANCZOS)
             image.save(thumb, 'WEBP', quality=82, method=6)
-        captures.append({'id': scene, 'src': output.relative_to(WEB).as_posix(), 'thumbnail': thumb.relative_to(WEB).as_posix(),
+        captures.append({'id': scene, 'src': output.relative_to(output_root).as_posix(), 'thumbnail': thumb.relative_to(output_root).as_posix(),
                          'sha256': sha(output), 'thumbnailSha256': sha(thumb), 'category': category,
                          'title': {'cs': cs, 'en': en}, 'description': {'cs': dcs, 'en': den},
                          'alt': {'cs': cs, 'en': en}, 'theme': row['theme'], 'width': row['width'], 'height': row['height'],
@@ -213,10 +216,11 @@ def screenshot_data(raw_dir: Path):
                          'captureMethod': 'offscreen production egui/wgpu', 'provenance': prov})
     return captures
 
-def release_data(skip_download):
+def release_data(skip_download, output_root: Path | None = None):
+    output_root = WEB if output_root is None else output_root
     version = re.search(r'^version\s*=\s*"([^"]+)"', (ROOT / 'Cargo.toml').read_text(encoding='utf-8'), re.M).group(1)
     filename = f'ATomImageViewer-{version}-win-x64.zip'
-    dest = WEB / 'downloads' / filename
+    dest = (WEB if skip_download else output_root) / 'downloads' / filename
     package = ROOT / 'dist' / 'ATomImageViewer-win-x64.zip'
     if not skip_download:
         if not package.is_file():
@@ -291,12 +295,22 @@ def main():
         elif args.check:
             verify_data(args.demo_root)
         else:
-            photos = photo_data(args.demo_root)
-            screenshots = screenshot_data(args.raw_dir)
-            release = release_data(args.skip_download)
-            emit('demo-photos-flat', photos, 'ATOM_DEMO_PHOTOS')
-            emit('screenshots', screenshots, 'ATOM_SCREENSHOTS')
-            emit('release', release, 'ATOM_RELEASE')
+            # Decode and validate all inputs before replacing files in the
+            # product tree. Staging on the same volume makes each replacement atomic.
+            with tempfile.TemporaryDirectory(prefix='.product-update-', dir=WEB.parent) as directory:
+                stage = Path(directory)
+                photos = photo_data(args.demo_root)
+                screenshots = screenshot_data(args.raw_dir, stage)
+                release = release_data(args.skip_download, stage)
+                emit('demo-photos-flat', photos, 'ATOM_DEMO_PHOTOS', stage / 'data')
+                emit('screenshots', screenshots, 'ATOM_SCREENSHOTS', stage / 'data')
+                emit('release', release, 'ATOM_RELEASE', stage / 'data')
+                for section in ('assets', 'downloads', 'data'):
+                    for staged in (stage / section).rglob('*'):
+                        if staged.is_file():
+                            destination = WEB / staged.relative_to(stage)
+                            destination.parent.mkdir(parents=True, exist_ok=True)
+                            staged.replace(destination)
             verify_data(args.demo_root)
         return 0
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError, zipfile.BadZipFile, subprocess.CalledProcessError) as error:
