@@ -3785,7 +3785,7 @@ fn render_install_onboarding_offscreen() {
 }
 
 #[test]
-#[ignore = "offscreen returning-user welcome, view statistics and About dialog"]
+#[ignore = "offscreen returning-user welcome, private canvas, view statistics and About dialog"]
 fn render_returning_welcome_and_about_offscreen() {
     let out = std::env::var_os("ATOMIMAGEVIEWER_WELCOME_ABOUT_VISUAL_DIR")
         .map(PathBuf::from)
@@ -3817,6 +3817,14 @@ fn render_returning_welcome_and_about_offscreen() {
         ("about", false, 1280, 800, 14.0),
         ("about", true, 420, 520, 24.0),
         ("about", false, 420, 520, 24.0),
+        ("private", true, 1280, 800, 14.0),
+        ("private", false, 1280, 800, 14.0),
+        ("private", true, 420, 520, 24.0),
+        ("private", false, 420, 520, 24.0),
+        ("private-grid", true, 1280, 800, 14.0),
+        ("private-grid", false, 420, 520, 24.0),
+        ("empty-favorites", true, 1280, 800, 14.0),
+        ("empty-favorites", false, 420, 520, 24.0),
     ] {
         let temp = tempfile::tempdir().unwrap();
         std::fs::write(
@@ -3825,11 +3833,12 @@ fn render_returning_welcome_and_about_offscreen() {
         )
         .unwrap();
         let ctx = egui::Context::default();
-        let settings = Settings {
+        let mut settings = Settings {
             fullscreen: true,
             font_size: font,
             association_prompt_seen: true,
             controls_hint_learned: true,
+            reduce_motion: matches!(kind, "private-grid" | "empty-favorites"),
             theme_mode: if dark {
                 crate::settings::ThemeMode::Dark
             } else {
@@ -3837,6 +3846,11 @@ fn render_returning_welcome_and_about_offscreen() {
             },
             ..Default::default()
         };
+        let private = temp.path().join("Chráněná složka");
+        if kind == "private-grid" {
+            std::fs::create_dir(&private).unwrap();
+            settings.privacy.protected_folders.push(private.clone());
+        }
         crate::theme::ThemeState::default().update(&ctx, &settings, true);
         let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
         let mut app = Viewer::new_in_context(
@@ -3868,6 +3882,15 @@ fn render_returning_welcome_and_about_offscreen() {
         std::thread::sleep(Duration::from_millis(300));
         if kind == "about" {
             app.dialog = Dialog::About;
+        } else if kind == "private" {
+            app.private_canvas = PrivateCanvas::Hidden;
+        } else if kind == "private-grid" {
+            app.gallery.set_folder_options(Some(private), false);
+            app.gallery.expanded = true;
+            app.gallery.toggle_folder_tree(&ctx, &app.policy);
+        } else if kind == "empty-favorites" {
+            app.gallery.expanded = true;
+            app.gallery_reset(crate::gallery::Context::Favorites);
         }
         let mut frame = eframe::Frame::_new_kittest();
         render_visual_frame(

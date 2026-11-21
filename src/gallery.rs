@@ -29,6 +29,16 @@ pub(crate) struct RevealSnapshot {
 const GRID_PADDING: f32 = 10.0;
 const GRID_HORIZONTAL_PADDING: f32 = 12.0;
 const GRID_HEADER_HEIGHT: f32 = 32.0;
+
+fn grid_header_height(ui: &egui::Ui) -> f32 {
+    let text_height = ui
+        .text_style_height(&egui::TextStyle::Body)
+        .max(ui.text_style_height(&egui::TextStyle::Button));
+    (text_height + 12.0)
+        .max(ui.spacing().interact_size.y)
+        .max(ui.spacing().icon_width)
+        .max(GRID_HEADER_HEIGHT)
+}
 const MAX_VISIBLE_THUMBNAILS: usize = 512;
 const TEXTURE_BUDGET: usize = 96 * 1024 * 1024;
 const CACHE_ADAPTER_ID: &str = "thumbnail-cache-adapter";
@@ -802,6 +812,7 @@ struct FavoritePending {
 }
 
 pub struct State {
+    locked_folder_snapshot: bool,
     photo_actions: std::collections::VecDeque<photo_actions::PhotoAction>,
     favorites: Arc<std::collections::HashSet<PathBuf>>,
     photo_capability: Option<(u64, u64, PathBuf, bool, bool)>,
@@ -1077,6 +1088,7 @@ impl State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            locked_folder_snapshot: false,
             folder_tree: None,
             folder_drag_start: None,
             favorite_folders: Vec::new(),
@@ -1327,6 +1339,7 @@ impl State {
         self.invalidate_internal(true)
     }
     fn invalidate_internal(&mut self, preserve_removal: bool) -> mpsc::Receiver<()> {
+        self.locked_folder_snapshot = false;
         if let Some(worker) = &self.search_worker {
             worker.cancel();
         }
@@ -1803,6 +1816,7 @@ impl State {
         true
     }
     pub fn set_source(&mut self, source: Source) {
+        self.locked_folder_snapshot = false;
         self.favorite_removed_during_verification.clear();
         if self.context == Context::Folder
             && self.folder_recursive
@@ -1820,6 +1834,26 @@ impl State {
         self.requested = None;
         self.center = !(self.expanded
             && (self.pending_grid_removal.is_some() || self.pending_grid_rename.is_some()));
+    }
+    pub(crate) fn set_folder_snapshot(&mut self, source: Source, locked: bool) {
+        self.set_source(source);
+        self.locked_folder_snapshot = locked;
+    }
+
+    fn empty_favorites_message(&self) -> Option<&'static str> {
+        if self.context != Context::Favorites {
+            return None;
+        }
+        if let Some(pending) = &self.favorite_pending {
+            if pending.paths.is_empty() {
+                return Some("Žádné oblíbené fotografie");
+            }
+            return (pending.remaining == 0
+                && matches!(&self.source, Some(Source::VerifiedFavorites(paths)) if paths.is_empty()))
+                .then_some("Soukromý obsah");
+        }
+        matches!(&self.source, Some(Source::Favorites(paths) | Source::VerifiedFavorites(paths)) if paths.is_empty())
+            .then_some("Žádné oblíbené fotografie")
     }
     #[cfg(test)]
     pub(crate) fn visual_search_query(&mut self, query: &str) {
@@ -1862,9 +1896,7 @@ impl State {
         width: f32,
         register: bool,
     ) -> egui::Response {
-        let height = (ui.text_style_height(&egui::TextStyle::Body) + 12.0)
-            .max(ui.spacing().interact_size.y)
-            .max(GRID_HEADER_HEIGHT.max(32.0));
+        let height = grid_header_height(ui);
         let response = ui.add_sized(
             egui::vec2(width.max(40.0), height),
             crate::widgets::text_input(
@@ -1925,9 +1957,8 @@ impl State {
         overflow: bool,
         migrate_focus: bool,
         sort_width: f32,
+        row_height: f32,
     ) {
-        let row_height =
-            (ui.text_style_height(&egui::TextStyle::Body) + 12.0).max(GRID_HEADER_HEIGHT.max(32.0));
         let scale = egui::TextStyle::Body.resolve(ui.style()).size / 14.0;
         let label_width = |text: &str| {
             ui.painter()
@@ -1969,6 +2000,7 @@ impl State {
                     .layout(egui::Layout::left_to_right(egui::Align::Center)),
                 |ui| {
                     ui.set_min_height(row_height);
+                    ui.spacing_mut().interact_size.y = row_height;
                     ui.set_clip_rect(ui.clip_rect().intersect(rect.expand(4.0)));
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                     match control {
@@ -1999,26 +2031,37 @@ impl State {
                                 ui.disable();
                             }
                             let old = self.sort_options;
-                            let sorting = crate::menu_navigation::combo(
-                                ui,
-                                "gallery-sort-navigation",
-                                egui::ComboBox::from_id_salt("gallery-sort")
-                                    .selected_text(format!(
-                                        "Řazení: {}",
-                                        self.sort_options.0.label()
-                                    ))
-                                    .width((width - 38.0 * scale).max(1.0))
-                                    .wrap_mode(egui::TextWrapMode::Truncate),
-                                |ui, menu| {
-                                    for sort in crate::library::Sort::ALL {
-                                        menu.item(ui.selectable_value(
-                                            &mut self.sort_options.0,
-                                            sort,
-                                            sort.label(),
-                                        ));
-                                    }
-                                },
-                            );
+                            // The native combo pads its icon independently of the row.
+                            let content_height = ui
+                                .text_style_height(&egui::TextStyle::Button)
+                                .max(ui.spacing().icon_width);
+                            let max_padding = (row_height - content_height).max(0.0) * 0.5;
+                            let sorting = ui
+                                .scope(|ui| {
+                                    ui.spacing_mut().button_padding.y =
+                                        ui.spacing().button_padding.y.min(max_padding);
+                                    crate::menu_navigation::combo(
+                                        ui,
+                                        "gallery-sort-navigation",
+                                        egui::ComboBox::from_id_salt("gallery-sort")
+                                            .selected_text(format!(
+                                                "Řazení: {}",
+                                                self.sort_options.0.label()
+                                            ))
+                                            .width((width - 38.0 * scale).max(1.0))
+                                            .wrap_mode(egui::TextWrapMode::Truncate),
+                                        |ui, menu| {
+                                            for sort in crate::library::Sort::ALL {
+                                                menu.item(ui.selectable_value(
+                                                    &mut self.sort_options.0,
+                                                    sort,
+                                                    sort.label(),
+                                                ));
+                                            }
+                                        },
+                                    )
+                                })
+                                .inner;
                             #[cfg(test)]
                             ui.ctx().data_mut(|d| {
                                 d.insert_temp(
@@ -2038,8 +2081,18 @@ impl State {
                                 &sorting.response,
                                 header_navigation::Kind::Button,
                             );
-                            let direction =
-                                crate::widgets::sort_direction_button(ui, self.sort_options.1);
+                            let direction = crate::widgets::sort_direction_button(
+                                ui,
+                                self.sort_options.1,
+                                row_height,
+                            );
+                            #[cfg(test)]
+                            ui.ctx().data_mut(|d| {
+                                d.insert_temp(
+                                    egui::Id::unique("gallery-sort-direction-test-rect"),
+                                    direction.rect,
+                                )
+                            });
                             self.register_header_control(
                                 &direction,
                                 header_navigation::Kind::Button,
@@ -2192,8 +2245,7 @@ impl State {
             ui.max_rect().left() + GRID_HORIZONTAL_PADDING + ui.spacing().scroll.allocated_width();
         let width = (cards_right - left).max(1.0);
         let top = ui.cursor().top();
-        let height =
-            (ui.text_style_height(&egui::TextStyle::Body) + 12.0).max(GRID_HEADER_HEIGHT.max(32.0));
+        let height = grid_header_height(ui);
         let font = egui::TextStyle::Body.resolve(ui.style());
         let scale = font.size / 14.0;
         let text_width = |text: &str| {
@@ -2423,7 +2475,7 @@ impl State {
                 .max_rect(controls_rect)
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
             |ui| {
-                self.header_controls(ui, count, overflow, migrate_focus, sort_width);
+                self.header_controls(ui, count, overflow, migrate_focus, sort_width, height);
             },
         );
         let header_rect =
@@ -4236,6 +4288,26 @@ impl State {
                 .and_then(|p| p.parent())
                 .map(PathBuf::from)
         });
+        let locked_root = folder_current.as_deref().and_then(|root| {
+            let policy = policy.read().ok()?;
+            let protected = policy.locked_root_for(root)?;
+            Some(if crate::privacy::is_under(protected, root) {
+                root.to_owned()
+            } else {
+                protected.to_owned()
+            })
+        });
+        let empty_message = if folder_mode && (locked_root.is_some() || self.locked_folder_snapshot)
+        {
+            Some("Soukromý obsah")
+        } else {
+            self.empty_favorites_message()
+        };
+        let header_folder = locked_root.as_deref().or_else(|| {
+            (!self.locked_folder_snapshot)
+                .then_some(folder_current.as_deref())
+                .flatten()
+        });
         let bounds = if folder_mode && self.expanded {
             self.folder_edge(ctx, policy, bounds, reduce_motion)
         } else {
@@ -4283,8 +4355,18 @@ impl State {
                             self.grid_scale,
                             ui.spacing().scroll.allocated_width(),
                         );
-                        self.grid_header(ui, right, folder_current.as_deref());
+                        self.grid_header(ui, right, header_folder);
                         drawer_top = ui.cursor().top();
+                        if let Some(message) = empty_message {
+                            crate::widgets::paint_empty_message(
+                                ui,
+                                egui::Rect::from_min_max(
+                                    egui::pos2(bounds.left(), drawer_top),
+                                    bounds.max,
+                                ),
+                                message,
+                            );
+                        }
                     });
             }
             if self.expanded
@@ -4294,7 +4376,7 @@ impl State {
                 tree.show(
                     ctx,
                     policy,
-                    folder_current.as_deref(),
+                    header_folder,
                     egui::Rect::from_min_max(
                         egui::pos2(original_bounds.left(), drawer_top),
                         original_bounds.max,
@@ -4314,7 +4396,7 @@ impl State {
                     }
                 }
             }
-            if self.expanded {
+            if self.expanded && empty_message.is_none() {
                 let progress = ctx
                     .data(|d| d.get_temp::<u64>(egui::Id::unique("gallery-scan-progress")))
                     .unwrap_or(0);
@@ -4446,9 +4528,15 @@ impl State {
                             self.grid_scale,
                             ui.spacing().scroll.allocated_width(),
                         );
-                        self.grid_header(ui, cards_right, folder_current.as_deref());
+                        self.grid_header(ui, cards_right, header_folder);
                         drawer_top = ui.cursor().top();
                         self.sync_folder_search(ctx);
+                        if let Some(message) = empty_message {
+                            crate::widgets::paint_empty_message(ui,
+                                egui::Rect::from_min_max(egui::pos2(bounds.left(), drawer_top), bounds.max),
+                                message);
+                            return;
+                        }
                     }
                     if let Some(error) = &self.error {
                         ui.label(error);
@@ -5439,7 +5527,7 @@ impl State {
             tree.show(
                 ctx,
                 policy,
-                folder_current.as_deref(),
+                header_folder,
                 egui::Rect::from_min_max(
                     egui::pos2(original_bounds.left(), drawer_top),
                     original_bounds.max,
@@ -7480,6 +7568,55 @@ mod tests {
         assert!(opened.page(&req, &policy).unwrap().items.is_empty());
     }
     #[test]
+    fn locked_favorites_distinguish_empty_private_and_mixed_collections() {
+        use std::time::{Duration, Instant};
+        let dir = tempfile::tempdir().unwrap();
+        let protected = dir.path().join("private");
+        std::fs::create_dir(&protected).unwrap();
+        let private = protected.join("private.png");
+        let public = dir.path().join("public.png");
+        for path in [&private, &public] {
+            std::fs::write(path, []).unwrap();
+        }
+        let ctx = egui::Context::default();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
+            unlocked: false,
+            folders: vec![protected],
+        }));
+        for (paths, expected) in [
+            (vec![], Some("Žádné oblíbené fotografie")),
+            (vec![private.clone()], Some("Soukromý obsah")),
+            (vec![private.clone(), public.clone()], None),
+        ] {
+            let mut state = State {
+                context: Context::Favorites,
+                ..Default::default()
+            };
+            state.set_source(Source::Favorites(Arc::new(paths)));
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                state.advance_favorites_verification(&ctx, &policy);
+                if state
+                    .favorite_pending
+                    .as_ref()
+                    .is_some_and(|p| p.remaining == 0)
+                {
+                    break;
+                }
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(state.empty_favorites_message(), expected);
+            let Some(Source::VerifiedFavorites(paths)) = &state.source else {
+                panic!("favorite privacy verification did not publish a source");
+            };
+            assert!(!paths.contains(&private));
+            assert_eq!(paths.contains(&public), expected.is_none());
+        }
+    }
+
+    #[test]
     fn locked_favorites_publish_local_page_while_network_verification_is_blocked() {
         use std::time::Duration;
         let ctx = egui::Context::default();
@@ -7672,12 +7809,57 @@ mod tests {
                 "gallery-checkbox-test-rect",
                 "gallery-names-test-rect",
                 "gallery-sort-response-rect",
+                "gallery-sort-direction-test-rect",
                 "gallery-count-test-rect",
             ] {
                 let rect = get(name);
                 assert!(
                     (rect.center().y - header.center().y).abs() <= 1.0,
                     "font={font_size}, {name}={rect:?}, row={header:?}"
+                );
+            }
+            for name in [
+                "gallery-search-test-rect",
+                "gallery-checkbox-test-rect",
+                "gallery-names-test-rect",
+                "gallery-sort-response-rect",
+                "gallery-sort-direction-test-rect",
+            ] {
+                let actual = get(name);
+                assert!(
+                    (actual.height() - header.height()).abs() <= 1.0,
+                    "font={font_size}, {name}={actual:?}, row={header:?}"
+                );
+            }
+
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    ..Default::default()
+                },
+                |ui| {
+                    state.grid_header(
+                        ui,
+                        650.0,
+                        Some(std::path::Path::new(
+                            r"C:\Photos\Gallery with a long folder name",
+                        )),
+                    )
+                },
+            );
+            output.textures_delta.clear();
+            let header = get("gallery-header-test-rect");
+            for name in [
+                "gallery-search-icon-test-rect",
+                "gallery-more-test-rect",
+                "gallery-sort-response-rect",
+                "gallery-sort-direction-test-rect",
+            ] {
+                let actual = get(name);
+                assert!(
+                    (actual.height() - header.height()).abs() <= 1.0
+                        && (actual.center().y - header.center().y).abs() <= 1.0,
+                    "compact font={font_size}, {name}={actual:?}, row={header:?}"
                 );
             }
         }
@@ -9853,15 +10035,17 @@ mod tests {
                 library::Command::GalleryFolderSnapshot {
                     path: view.path.clone(),
                     root: Some(root),
+                    recursive: true,
                     sort: library::Sort::Name,
                     descending: false,
                 },
             ))
             .unwrap();
-        let (_, source) = worker
+        let (_, source, locked) = worker
             .gallery_folder_rx
             .recv_timeout(Duration::from_secs(120).saturating_sub(scan_start.elapsed()))
             .expect("snapshot timeout");
+        assert!(!locked);
         let Source::Paths(paths) = &source else {
             panic!("unexpected source");
         };

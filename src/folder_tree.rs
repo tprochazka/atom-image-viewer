@@ -265,6 +265,9 @@ impl FolderTree {
         }
     }
     fn request(&mut self, path: PathBuf) {
+        if self.is_locked_root(&path) {
+            return;
+        }
         #[cfg(test)]
         if let Some(children) = &self.product_children {
             let list = children.get(&path).cloned().unwrap_or_default();
@@ -396,7 +399,11 @@ impl FolderTree {
                                 Ok(t)
                                     if t.is_dir()
                                         && !t.is_symlink()
-                                        && snapshot.as_ref().is_some_and(|p| p.allows(&child)) =>
+                                        && snapshot.as_ref().is_some_and(|p| {
+                                            p.locked_root_for(&child)
+                                                .is_some_and(|root| same_path(root, &child))
+                                                || p.allows(&child)
+                                        }) =>
                                 {
                                     children.push(child)
                                 }
@@ -1020,17 +1027,16 @@ impl FolderTree {
                 .cloned()
                 .collect();
         }
-        let Some(root) = self
-            .root
-            .as_ref()
-            .filter(|p| !self.denied.contains(*p) && !self.failed.contains(*p))
-        else {
+        let Some(root) = self.root.as_ref().filter(|p| {
+            self.is_locked_root(p) || (!self.denied.contains(*p) && !self.failed.contains(*p))
+        }) else {
             return Vec::new();
         };
         let mut result = Vec::new();
         let mut stack = vec![root.clone()];
         while let Some(path) = stack.pop() {
-            if self.expanded.contains(&path)
+            if !self.is_locked_root(&path)
+                && self.expanded.contains(&path)
                 && let Some(children) = self.children.get(&path)
             {
                 stack.extend(children.iter().rev().cloned());
@@ -1130,14 +1136,17 @@ impl FolderTree {
                 egui::Key::ArrowRight
                     if self.show_favorites
                         || self.expanded.contains(&path)
-                        || self.confirmed_leaves.contains(&path) =>
+                        || self.confirmed_leaves.contains(&path)
+                        || self.is_locked_root(&path) =>
                 {
                     if let Some((_, rect)) = self.navigation_rows.iter().find(|(p, _)| *p == path) {
                         self.spatial_exit = Some((key, *rect));
                     }
                 }
                 egui::Key::ArrowRight | egui::Key::Plus
-                    if !self.show_favorites && !self.confirmed_leaves.contains(&path) =>
+                    if !self.show_favorites
+                        && !self.confirmed_leaves.contains(&path)
+                        && !self.is_locked_root(&path) =>
                 {
                     self.expanded.insert(path.clone());
                     self.request(path);
@@ -1216,6 +1225,21 @@ impl FolderTree {
             self.identity = identity;
             self.reset();
         }
+        let current = current.map(|path| {
+            self.identity
+                .as_ref()
+                .filter(|(_, unlocked, _)| !unlocked)
+                .and_then(|(_, _, roots)| {
+                    roots
+                        .iter()
+                        .filter(|root| crate::privacy::is_under(path, root))
+                        .min_by_key(|root| root.components().count())
+                })
+                .filter(|root| !same_path(root, path))
+                .map_or(path, PathBuf::as_path)
+                .to_owned()
+        });
+        let current = current.as_deref();
         if self.current.as_deref() != current {
             self.current = current.map(Path::to_path_buf);
             self.path_input = current
@@ -1641,7 +1665,9 @@ impl FolderTree {
                                 None => {
                                     ui.label("Není vybrána žádná složka.");
                                 }
-                                Some(root) if self.denied.contains(root) => {
+                                Some(root)
+                                    if self.denied.contains(root) && !self.is_locked_root(root) =>
+                                {
                                     ui.label("Složka není přístupná.");
                                 }
                                 Some(root) if self.failed.contains(root) => {
@@ -1873,7 +1899,14 @@ impl FolderTree {
             .add(egui::Shape::line(outline, egui::Stroke::new(1.5, color)));
         response
     }
+    pub(crate) fn is_locked_root(&self, path: &Path) -> bool {
+        self.identity.as_ref().is_some_and(|(_, unlocked, roots)| {
+            !unlocked && roots.iter().any(|root| same_path(root, path))
+        })
+    }
+
     fn folder_row(&mut self, ui: &mut egui::Ui, path: &Path, depth: usize, tree: bool) {
+        let locked = tree && self.is_locked_root(path);
         let expanded = self.expanded.contains(path);
         let row_height = (egui::TextStyle::Body.resolve(ui.style()).size + 6.0).max(28.0);
         let (rect, response) = ui.allocate_exact_size(
@@ -1944,7 +1977,7 @@ impl FolderTree {
             egui::vec2(20.0, row_height),
         );
         let mut arrow_clicked = false;
-        if tree && !self.confirmed_leaves.contains(path) {
+        if tree && !locked && !self.confirmed_leaves.contains(path) {
             let ar = ui.interact(
                 arrow,
                 ui.scope_id().with(("tree-arrow", path)),
@@ -1979,16 +2012,44 @@ impl FolderTree {
         }
         let c = egui::pos2(arrow.right() + 10.0, rect.center().y);
         let color = egui::Color32::from_rgb(225, 177, 91);
-        ui.painter().rect_filled(
-            egui::Rect::from_min_max(c + egui::vec2(-8.0, -4.0), c + egui::vec2(8.0, 6.0)),
-            2.0,
-            color,
-        );
-        ui.painter().rect_filled(
-            egui::Rect::from_min_max(c + egui::vec2(-8.0, -6.0), c + egui::vec2(-1.0, -2.0)),
-            1.0,
-            color,
-        );
+        if locked {
+            let stroke = egui::Stroke::new(
+                1.5,
+                if selected {
+                    crate::theme::on_accent(ui.ctx())
+                } else {
+                    ui.visuals().text_color()
+                },
+            );
+            ui.painter().rect_stroke(
+                egui::Rect::from_center_size(c + egui::vec2(0.0, 2.5), egui::vec2(12.0, 9.0)),
+                2.0,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            ui.painter().add(egui::Shape::line(
+                vec![
+                    c + egui::vec2(-3.0, -2.0),
+                    c + egui::vec2(-3.0, -5.0),
+                    c + egui::vec2(-1.5, -6.5),
+                    c + egui::vec2(1.5, -6.5),
+                    c + egui::vec2(3.0, -5.0),
+                    c + egui::vec2(3.0, -2.0),
+                ],
+                stroke,
+            ));
+        } else {
+            ui.painter().rect_filled(
+                egui::Rect::from_min_max(c + egui::vec2(-8.0, -4.0), c + egui::vec2(8.0, 6.0)),
+                2.0,
+                color,
+            );
+            ui.painter().rect_filled(
+                egui::Rect::from_min_max(c + egui::vec2(-8.0, -6.0), c + egui::vec2(-1.0, -2.0)),
+                1.0,
+                color,
+            );
+        }
         let name = path.file_name().map_or_else(
             || crate::path_display::display_path(path),
             |name| name.to_string_lossy().into_owned(),
@@ -2022,7 +2083,7 @@ impl FolderTree {
     }
     fn node(&mut self, ui: &mut egui::Ui, path: &Path, depth: usize) {
         self.folder_row(ui, path, depth, true);
-        if self.expanded.contains(path) {
+        if !self.is_locked_root(path) && self.expanded.contains(path) {
             self.request(path.to_path_buf());
             if let Some(children) = self.children.get(path).cloned() {
                 for child in children.iter() {
@@ -2033,6 +2094,10 @@ impl FolderTree {
             }
         }
     }
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    crate::privacy::is_under(a, b) && crate::privacy::is_under(b, a)
 }
 
 impl Drop for FolderTree {
@@ -2260,6 +2325,7 @@ mod tests {
         tree.request(dir.path().to_path_buf());
         wait.recv_timeout(Duration::from_secs(5)).unwrap();
         let stale = tree.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let stale_generation = stale.generation;
         assert!(stale.children.contains(&secret));
         *policy.write().unwrap() = PrivacySnapshot {
             epoch: 1,
@@ -2273,7 +2339,14 @@ mod tests {
         gate.1.notify_all();
         tree.request(dir.path().to_path_buf());
         let final_reply = receive_listing_final(&mut tree);
-        assert!(!final_reply.children.contains(&secret));
+        assert!(
+            final_reply.children.contains(&secret),
+            "the protected root remains visible"
+        );
+        assert_ne!(
+            final_reply.generation, stale_generation,
+            "only the new policy generation may publish"
+        );
     }
 
     #[test]
@@ -2816,12 +2889,14 @@ mod tests {
     }
 
     #[test]
-    fn worker_filters_protected_directories_and_denied_roots() {
+    fn worker_lists_protected_roots_without_enumerating_their_children() {
         let dir = tempfile::tempdir().unwrap();
         let public = dir.path().join("public");
         let secret = dir.path().join("secret");
         std::fs::create_dir(&public).unwrap();
         std::fs::create_dir(&secret).unwrap();
+        let nested = secret.join("nested");
+        std::fs::create_dir(&nested).unwrap();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
             epoch: 0,
             unlocked: false,
@@ -2832,7 +2907,8 @@ mod tests {
         let result = tree.rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(result.allowed);
         assert!(result.children.contains(&public));
-        assert!(!result.children.contains(&secret));
+        assert!(result.children.contains(&secret));
+        assert!(!result.children.contains(&nested));
         tree.request(secret);
         let result = tree.rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(!result.allowed);

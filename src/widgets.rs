@@ -1,5 +1,26 @@
 use eframe::egui::{self, IntoAtoms, Response, Ui};
 
+pub(crate) fn paint_empty_message(ui: &Ui, bounds: egui::Rect, text: &str) {
+    let style = ui.ctx().global_style();
+    let painter = ui.painter().with_clip_rect(bounds);
+    painter.rect_filled(bounds, 0, style.visuals.panel_fill);
+    let wrap_width = (bounds.width() - 2.0 * style.spacing.item_spacing.x).max(1.0);
+    let color = style.visuals.weak_text_color();
+    let mut job = egui::text::LayoutJob::simple(
+        text.to_owned(),
+        egui::TextStyle::Heading.resolve(&style),
+        color,
+        wrap_width,
+    );
+    job.halign = egui::Align::Center;
+    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+    painter.galley(
+        bounds.center() - galley.rect.center().to_vec2(),
+        galley,
+        color,
+    );
+}
+
 /// Keep TextEdit's native editing/accessibility while sharing the keyboard focus ring.
 pub fn text_input(edit: egui::TextEdit<'_>) -> impl egui::Widget + '_ {
     move |ui: &mut Ui| {
@@ -344,9 +365,9 @@ fn styled<'a>(
     .inner
 }
 
-pub fn sort_direction_button(ui: &mut Ui, descending: bool) -> egui::Response {
+pub fn sort_direction_button(ui: &mut Ui, descending: bool, height: f32) -> egui::Response {
     let response = ui
-        .add_sized([32.0, 32.0], egui::Button::new(""))
+        .add_sized([32.0, height], egui::Button::new(""))
         .on_hover_text(if descending {
             "Sestupně — změnit na vzestupně"
         } else {

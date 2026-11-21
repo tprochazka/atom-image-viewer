@@ -102,7 +102,7 @@ fn resolve(path: &Path) -> io::Result<PathBuf> {
     }
 }
 
-fn is_under(path: &Path, root: &Path) -> bool {
+pub(crate) fn is_under(path: &Path, root: &Path) -> bool {
     let mut components = path.components();
     root.components().all(|root_component| {
         components.next().is_some_and(|part| {
@@ -156,6 +156,17 @@ fn saved_canonical_root(root: &Path) -> bool {
 }
 
 impl PrivacySnapshot {
+    pub(crate) fn locked_root_for(&self, path: &Path) -> Option<&Path> {
+        if self.unlocked {
+            return None;
+        }
+        self.folders
+            .iter()
+            .filter(|root| is_under(path, root))
+            .min_by_key(|root| root.components().count())
+            .map(PathBuf::as_path)
+    }
+
     pub fn allows(&self, path: &Path) -> bool {
         let allowed = self.check(path).unwrap_or(false);
         #[cfg(feature = "gui")]

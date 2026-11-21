@@ -155,6 +155,7 @@ pub enum Command {
     GalleryFolderSnapshot {
         path: Option<PathBuf>,
         root: Option<PathBuf>,
+        recursive: bool,
         sort: Sort,
         descending: bool,
     },
@@ -327,7 +328,7 @@ pub struct Worker {
     pub playback_preview_rx: mpsc::Receiver<PreviewReply>,
     pub preview_generation: Arc<AtomicU64>,
     pub playback_grid_rx: mpsc::Receiver<PlaybackGridReply>,
-    pub gallery_folder_rx: mpsc::Receiver<(u64, crate::gallery::Source)>,
+    pub gallery_folder_rx: mpsc::Receiver<(u64, crate::gallery::Source, bool)>,
     pub progress: Arc<std::sync::atomic::AtomicU64>,
     pub cancel: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -1599,11 +1600,19 @@ impl Worker {
                     if let Command::GalleryFolderSnapshot {
                         path,
                         root: requested_root,
+                        recursive,
                         sort,
                         descending,
                     } = &command
                     {
-                        let folder = requested_root.clone().or_else(||path.as_ref().and_then(|p| p.parent()).map(Path::to_owned)).map(|root|root.canonicalize().unwrap_or(root));
+                        let requested = requested_root.clone().or_else(|| path.as_ref().and_then(|p| p.parent()).map(Path::to_owned));
+                        let snapshot = policy.read().ok().map(|p| p.clone());
+                        let access = requested.as_ref().map(|folder| {
+                            snapshot.as_ref().and_then(|p| p.check(folder).ok())
+                        });
+                        let locked = access == Some(Some(false));
+                        let folder = requested.filter(|_| access == Some(Some(true)))
+                            .map(|root| root.canonicalize().unwrap_or(root));
                         let entries = match (&session, &folder) {
                             (Session::Folder { root, entries, .. }, Some(folder))
                                 if root == folder =>
@@ -1612,8 +1621,11 @@ impl Worker {
                             }
                             (_, Some(folder)) => {
                                 let cancel = AtomicBool::new(false);
-                                let mut entries = scan_folder(folder, *sort, &policy, &cancel)
-                                    .unwrap_or_default();
+                                let mut entries = if *recursive {
+                                    scan_folder_recursive(folder, *sort, &policy, &cancel, |_| {})
+                                } else {
+                                    scan_folder(folder, *sort, &policy, &cancel)
+                                }.unwrap_or_default();
                                 if *descending {
                                     entries.reverse();
                                 }
@@ -1622,7 +1634,7 @@ impl Worker {
                             _ => vec![],
                         };
                         if gallery_folder_tx
-                            .send((id, crate::gallery::Source::Paths(Arc::new(entries))))
+                            .send((id, crate::gallery::Source::Paths(Arc::new(entries)), locked))
                             .is_err()
                         {
                             break;
@@ -2492,15 +2504,17 @@ mod preview_tests {
                 Command::GalleryFolderSnapshot {
                     path: Some(path),
                     root: Some(temp.path().to_owned()),
+                    recursive: false,
                     sort: Sort::Name,
                     descending: false,
                 },
             ))
             .unwrap();
-        let (_, source) = worker
+        let (_, source, locked) = worker
             .gallery_folder_rx
             .recv_timeout(std::time::Duration::from_secs(3))
             .unwrap();
+        assert!(!locked);
         let crate::gallery::Source::Paths(paths) = source else {
             panic!("folder snapshot expected")
         };
@@ -3816,15 +3830,17 @@ mod preview_tests {
                 Command::GalleryFolderSnapshot {
                     path: Some(nested.clone()),
                     root: Some(root.clone()),
+                    recursive: true,
                     sort: Sort::Name,
                     descending: false,
                 },
             ))
             .unwrap();
-        let (_, source) = worker
+        let (_, source, locked) = worker
             .gallery_folder_rx
             .recv_timeout(Duration::from_secs(10))
             .unwrap();
+        assert!(!locked);
         let crate::gallery::Source::Paths(paths) = source else {
             panic!("expected folder paths")
         };
@@ -3840,6 +3856,87 @@ mod preview_tests {
         assert_eq!(after.path, Some(nested));
         assert_eq!(after.total, 2);
     }
+    #[test]
+    fn private_gallery_filters_descendants_but_keeps_public_photos() {
+        let directory = tempfile::tempdir().unwrap();
+        let parent = directory.path().canonicalize().unwrap();
+        let private = parent.join("private");
+        let nested = private.join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        let visible = parent.join("visible.png");
+        let public = parent.join("public");
+        std::fs::create_dir(&public).unwrap();
+        let nested_visible = public.join("visible.png");
+        std::fs::write(&visible, []).unwrap();
+        std::fs::write(&nested_visible, []).unwrap();
+        std::fs::write(nested.join("hidden.png"), []).unwrap();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
+            unlocked: false,
+            folders: vec![private.clone()],
+        }));
+        let worker = Worker::new(egui::Context::default(), policy);
+        worker
+            .tx
+            .send((
+                1,
+                Command::OpenFolder {
+                    root: parent.clone(),
+                    current: None,
+                    recursive: true,
+                    sort: Sort::Name,
+                    descending: false,
+                },
+            ))
+            .unwrap();
+        let view = worker
+            .rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .result
+            .unwrap();
+        assert_eq!(view.total, 2);
+        // A lock clears the cached collection. Its gallery snapshot still
+        // needs to respect the option to include public subfolders.
+        worker.tx.send((2, Command::Clear)).unwrap();
+        worker
+            .rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .result
+            .unwrap();
+
+        for (root, expected_locked) in [(parent, false), (private, true)] {
+            worker
+                .tx
+                .send((
+                    3,
+                    Command::GalleryFolderSnapshot {
+                        path: None,
+                        root: Some(root),
+                        recursive: true,
+                        sort: Sort::Name,
+                        descending: false,
+                    },
+                ))
+                .unwrap();
+            let (_, source, locked) = worker
+                .gallery_folder_rx
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap();
+            let crate::gallery::Source::Paths(paths) = source else {
+                panic!("expected folder snapshot");
+            };
+            assert_eq!(locked, expected_locked);
+            if locked {
+                assert!(paths.is_empty());
+            } else {
+                assert_eq!(paths.len(), 2);
+                assert!(paths.contains(&visible) && paths.contains(&nested_visible));
+            }
+        }
+    }
+
     #[test]
     fn recursive_folder_reports_cancellation_even_when_filter_stops_walk() {
         let dir = tempfile::tempdir().unwrap();

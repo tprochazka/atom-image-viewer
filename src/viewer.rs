@@ -588,6 +588,10 @@ enum Event {
     Rotated(PathBuf, Result<(), String>),
     Unlocked(u64, bool),
     HelloFinished(u64, bool),
+    LockedPhotoChecked {
+        request: u64,
+        private: bool,
+    },
 }
 pub fn run() -> eframe::Result {
     use crate::support_log::{Level, record};
@@ -968,6 +972,13 @@ enum EmptyCanvas {
     Loading,
     Empty,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PrivateCanvas {
+    None,
+    Checking(u64),
+    Hidden,
+}
 fn empty_canvas_state(content_requested: bool, busy: bool, photo_in_flight: bool) -> EmptyCanvas {
     if busy || photo_in_flight {
         EmptyCanvas::Loading
@@ -1027,7 +1038,9 @@ struct Viewer {
     renderer_info: String,
     unlocked: bool,
     pending_private_open: Option<PathBuf>,
+    pending_private_folder: Option<PathBuf>,
     close_on_startup_unlock_cancel: bool,
+    private_canvas: PrivateCanvas,
     policy: Arc<RwLock<privacy::PrivacySnapshot>>,
     media_authorizations: std::collections::VecDeque<privacy::Authorization>,
     media: media::Worker,
@@ -1337,7 +1350,9 @@ impl Viewer {
             renderer_info,
             unlocked: false,
             pending_private_open: None,
+            pending_private_folder: None,
             close_on_startup_unlock_cancel: false,
+            private_canvas: PrivateCanvas::None,
             policy,
             media_authorizations: std::collections::VecDeque::new(),
             media,
@@ -1542,6 +1557,7 @@ impl Viewer {
             && restored
         {
             self.unlocked = true;
+            self.private_canvas = PrivateCanvas::None;
             *self.policy.write().unwrap() = privacy::snapshot(&self.config.privacy, true);
             self.attempts = 0;
             self.retry_at = Instant::now();
@@ -1550,9 +1566,7 @@ impl Viewer {
             } else {
                 self.pin.clear();
             }
-            if let Some(path) = self.pending_private_open.take() {
-                self.open(path);
-            }
+            self.resume_private_open();
         }
         if self.unlocked && self.privacy_session.expired() {
             let path = self.displayed_path.clone().or_else(|| self.path.clone());
@@ -2703,6 +2717,7 @@ impl Viewer {
                     Command::GalleryFolderSnapshot {
                         path: self.path.clone(),
                         root: self.gallery.folder_root(),
+                        recursive: self.config.folder_recursive,
                         sort: self.sort,
                         descending: self.descending,
                     },
@@ -3608,6 +3623,7 @@ impl Viewer {
         });
     }
     fn request(&mut self, p: PathBuf, next: Vec<PathBuf>) {
+        self.private_canvas = PrivateCanvas::None;
         if self.path.as_ref() != Some(&p) {
             self.keyboard_pan = None;
         }
@@ -3737,6 +3753,8 @@ impl Viewer {
 
     fn clear(&mut self) {
         self.pending_private_open = None;
+        self.pending_private_folder = None;
+        self.private_canvas = PrivateCanvas::None;
         self.smooth_zoom = None;
         self.last_counted_photo = None;
         self.scale_animation = None;
@@ -3770,7 +3788,10 @@ impl Viewer {
     }
     fn open(&mut self, p: PathBuf) {
         self.close_on_startup_unlock_cancel = false;
-        if self.dialog.is_unlock() && self.pending_private_open.is_some() {
+        self.private_canvas = PrivateCanvas::None;
+        if self.dialog.is_unlock()
+            && (self.pending_private_open.is_some() || self.pending_private_folder.is_some())
+        {
             self.cancel_unlock();
             self.finish_unlock_dialog();
         }
@@ -3820,6 +3841,7 @@ impl Viewer {
         }
     }
     fn open_active_folder(&mut self, root: PathBuf, current: Option<PathBuf>) {
+        self.private_canvas = PrivateCanvas::None;
         self.library.cancel.store(true, Ordering::Relaxed);
         self.ui_collection = crate::gallery::Context::Folder;
         self.collection_active = false;
@@ -3840,6 +3862,27 @@ impl Viewer {
     }
     fn open_folder_from_tree(&mut self, folder: PathBuf) {
         self.ui_collection = crate::gallery::Context::Folder;
+        let locked = self
+            .policy
+            .read()
+            .is_ok_and(|policy| policy.locked_root_for(&folder).is_some());
+        if locked {
+            self.clear();
+            self.library.cancel.store(true, Ordering::Relaxed);
+            self.playing = false;
+            self.view = None;
+            self.collection_active = false;
+            self.gallery
+                .set_folder_options(Some(folder.clone()), self.config.folder_recursive);
+            self.gallery.context = crate::gallery::Context::Folder;
+            self.gallery.expanded = true;
+            self.overlay = true;
+            self.command(Command::Clear);
+            self.pending_private_folder = Some(folder);
+            self.private_canvas = PrivateCanvas::Hidden;
+            self.dialog = Dialog::Unlock;
+            return;
+        }
         self.open_active_folder(folder, None);
         self.gallery.request_first_grid_item();
         self.gallery.context = crate::gallery::Context::Folder;
@@ -4313,8 +4356,33 @@ impl Viewer {
         }
     }
     fn lock(&mut self) {
+        let displayed = self.displayed_path.clone();
+        let private_canvas = self.private_canvas;
+        let show_gallery =
+            self.gallery.expanded || self.ui_collection == crate::gallery::Context::Favorites;
         self.privacy_session.revoke();
         self.clear_locked_content();
+        if show_gallery {
+            self.gallery.context = self.ui_collection;
+            self.gallery.expanded = true;
+        }
+        self.private_canvas = private_canvas;
+        if let Some(path) = displayed
+            && !self.config.privacy.protected_folders.is_empty()
+        {
+            // Hide pixels now. Resolving a path through a junction or a share
+            // can block, so classify it away from the UI thread.
+            let snapshot = self.policy.read().unwrap().clone();
+            let request = self.photo_request;
+            self.private_canvas = PrivateCanvas::Checking(request);
+            let send = self.send.clone();
+            let ctx = self.ctx.clone();
+            std::thread::spawn(move || {
+                let private = matches!(snapshot.check_public(&path), Ok(false));
+                let _ = send.send(Event::LockedPhotoChecked { request, private });
+                ctx.request_repaint();
+            });
+        }
     }
     fn clear_locked_content(&mut self) {
         self.close_on_startup_unlock_cancel = false;
@@ -5294,6 +5362,16 @@ impl Viewer {
                     }
                 }
                 Event::HelloFinished(token, verified) => self.finish_hello_unlock(token, verified),
+                Event::LockedPhotoChecked { request, private }
+                    if self.private_canvas == PrivateCanvas::Checking(request)
+                        && !self.unlocked =>
+                {
+                    self.private_canvas = if private {
+                        PrivateCanvas::Hidden
+                    } else {
+                        PrivateCanvas::None
+                    };
+                }
                 _ => {}
             }
         }
@@ -5371,8 +5449,12 @@ impl Viewer {
                         } else {
                             let _ = self.media.tx.send(media::Command::Prefetch(next));
                         }
-                    } else if self.pending_private_open.is_none() {
+                    } else if self.pending_private_open.is_none()
+                        && self.pending_private_folder.is_none()
+                    {
+                        let private_canvas = self.private_canvas;
                         self.clear();
+                        self.private_canvas = private_canvas;
                         self.status = "Žádné dostupné obrázky".into();
                     }
                     if let Some(mut timing) = delete_timing {
@@ -6824,7 +6906,7 @@ impl Viewer {
         // own the key, including an explicit ParentFolder assignment.
         if matches!(self.dialog, Dialog::None | Dialog::PhotoInfo)
             && !self.gallery.expanded
-            && self.path.is_some()
+            && (self.path.is_some() || self.private_canvas == PrivateCanvas::Hidden)
             && !shortcuts::explicitly_claims(&self.config.shortcuts, "Backspace")
             && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Backspace))
         {
@@ -6839,7 +6921,8 @@ impl Viewer {
         if self.dialog == Dialog::None
             && self.ui_collection == crate::gallery::Context::Folder
             && self.gallery.expanded
-            && self.gallery.has_item_focus()
+            && !ctx.text_edit_focused()
+            && (self.gallery.has_item_focus() || self.private_canvas == PrivateCanvas::Hidden)
             && key!(ParentFolder)
         {
             if let Some(parent) = self
@@ -7027,7 +7110,9 @@ impl Viewer {
         if !self.unlocked {
             self.privacy_session.revoke();
         }
-        if self.pending_private_open.take().is_some() {
+        let photo = self.pending_private_open.take();
+        let folder = self.pending_private_folder.take();
+        if photo.is_some() || folder.is_some() {
             self.clear();
         }
         self.operation_generation = self.operation_generation.wrapping_add(1);
@@ -7036,13 +7121,17 @@ impl Viewer {
     fn dismiss_unlock_dialog(&mut self) {
         // Only a launch that was waiting for a specific private photo has
         // nowhere to return. Replacing a pending file is not a dismissal.
+        let content_unlock = self.dialog == Dialog::Unlock
+            && (self.pending_private_open.is_some() || self.pending_private_folder.is_some());
         let close_viewer = std::mem::take(&mut self.close_on_startup_unlock_cancel)
-            && self.dialog == Dialog::Unlock
+            && content_unlock
             && self.pending_private_open.is_some();
         self.cancel_unlock();
         self.finish_unlock_dialog();
         if close_viewer {
             self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else if content_unlock {
+            self.private_canvas = PrivateCanvas::Hidden;
         }
     }
 
@@ -7062,12 +7151,19 @@ impl Viewer {
         self.privacy_session
             .authenticated(&self.config.privacy, &self.ctx);
         self.unlocked = true;
+        self.private_canvas = PrivateCanvas::None;
         *self.policy.write().unwrap() = privacy::snapshot(&self.config.privacy, true);
         self.finish_unlock_dialog();
         self.attempts = 0;
         self.retry_at = Instant::now();
         self.status = "Soukromé složky odemčeny".into();
-        if let Some(path) = self.pending_private_open.take() {
+        self.resume_private_open();
+    }
+
+    fn resume_private_open(&mut self) {
+        if let Some(folder) = self.pending_private_folder.take() {
+            self.open_folder_from_tree(folder);
+        } else if let Some(path) = self.pending_private_open.take() {
             self.open(path);
         }
     }
@@ -7212,12 +7308,12 @@ impl eframe::App for Viewer {
         if self.gallery_open_pending && self.gallery.expanded && !self.busy && !self.gallery_dirty {
             self.gallery_expand();
         }
-        while let Ok((generation, source)) = self.library.gallery_folder_rx.try_recv() {
+        while let Ok((generation, source, locked)) = self.library.gallery_folder_rx.try_recv() {
             if !self.gallery_open_pending
                 && generation == self.gallery.generation
                 && self.gallery.context == crate::gallery::Context::Folder
             {
-                self.gallery.set_source(source);
+                self.gallery.set_folder_snapshot(source, locked);
             }
         }
         // Background cache work begins only after the first photograph and its
@@ -7748,6 +7844,13 @@ impl eframe::App for Viewer {
             // A gallery pick explicitly clears this pending frame, so it still
             // opens from black. Slow loads stop holding it after 150 ms.
         } else if !self.gallery.expanded
+            && self.ui_collection == crate::gallery::Context::Favorites
+            && self.config.favorites.is_empty()
+        {
+            crate::widgets::paint_empty_message(ui, rect, "Žádné oblíbené fotografie");
+        } else if !self.gallery.expanded && self.private_canvas == PrivateCanvas::Hidden {
+            crate::widgets::paint_empty_message(ui, rect, "Soukromý obsah");
+        } else if !self.gallery.expanded
             && empty_canvas_state(self.content_requested, self.busy, self.photo_in_flight)
                 == EmptyCanvas::Loading
         {
@@ -7902,6 +8005,7 @@ impl eframe::App for Viewer {
                 Dialog::None
                     | Dialog::Slideshow
                     | Dialog::Settings
+                    | Dialog::Unlock
                     | Dialog::UnlockSettings
                     | Dialog::PhotoInfo
                     | Dialog::Move
@@ -14647,7 +14751,90 @@ mod tests {
             assert_eq!(closing, opened_at_launch);
             assert!(viewer.dialog == Dialog::None);
             assert!(viewer.pending_private_open.is_none());
+            assert_eq!(
+                viewer.private_canvas == PrivateCanvas::Hidden,
+                !opened_at_launch
+            );
         }
+    }
+
+    #[test]
+    fn lock_labels_private_photos_and_discards_the_result_after_navigation() {
+        let (directory, mut viewer, _, _) = quality_fixture();
+        let private = directory.path().join("private");
+        std::fs::create_dir(&private).unwrap();
+        let private_photo = private.join("photo.png");
+        let public_photo = directory.path().join("photo.png");
+        for path in [&private_photo, &public_photo] {
+            std::fs::write(path, []).unwrap();
+        }
+        viewer.config.privacy.protected_folders = vec![private];
+
+        for (path, private) in [(&private_photo, true), (&public_photo, false)] {
+            viewer.displayed_path = Some(path.clone());
+            viewer.lock();
+            assert!(viewer.displayed_path.is_none());
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while matches!(viewer.private_canvas, PrivateCanvas::Checking(_)) {
+                assert!(Instant::now() < deadline, "lock classification timed out");
+                viewer.drain();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(viewer.private_canvas == PrivateCanvas::Hidden, private);
+        }
+
+        viewer.displayed_path = Some(private_photo);
+        viewer.lock();
+        let PrivateCanvas::Checking(request) = viewer.private_canvas else {
+            panic!("lock must classify the displayed photo");
+        };
+        viewer.open_active_folder(directory.path().to_owned(), None);
+        viewer
+            .send
+            .send(Event::LockedPhotoChecked {
+                request,
+                private: true,
+            })
+            .unwrap();
+        viewer.drain();
+        assert!(viewer.private_canvas == PrivateCanvas::None);
+    }
+
+    #[test]
+    fn private_tree_folder_waits_for_unlock_before_opening() {
+        let (directory, mut viewer, _, _) = quality_fixture();
+        let folder = directory.path().join("private");
+        std::fs::create_dir(&folder).unwrap();
+        viewer.config.privacy.protected_folders = vec![folder.clone()];
+        privacy::set_pin(&mut viewer.config.privacy, "1234").unwrap();
+        *viewer.policy.write().unwrap() = privacy::snapshot(&viewer.config.privacy, false);
+        let (tx, commands) = std::sync::mpsc::channel();
+        viewer.library.tx = tx;
+
+        viewer.open_folder_from_tree(folder.clone());
+        assert!(viewer.dialog == Dialog::Unlock);
+        assert!(viewer.gallery.expanded);
+        assert_eq!(viewer.pending_private_folder.as_ref(), Some(&folder));
+        let Command::GalleryGuarded(clear, _) = commands.try_recv().unwrap().1 else {
+            panic!("locked folder must first clear the previous collection");
+        };
+        assert!(matches!(*clear, Command::Clear));
+        assert!(commands.try_recv().is_err());
+
+        viewer.dismiss_unlock_dialog();
+        assert!(viewer.private_canvas == PrivateCanvas::Hidden);
+        assert!(viewer.gallery.expanded);
+        viewer.open_folder_from_tree(folder.clone());
+        viewer.complete_unlock();
+        let Command::GalleryGuarded(clear, _) = commands.try_recv().unwrap().1 else {
+            panic!("expected clean collection handoff");
+        };
+        assert!(matches!(*clear, Command::Clear));
+        let Command::GalleryGuarded(open, _) = commands.try_recv().unwrap().1 else {
+            panic!("unlock must resume the requested folder");
+        };
+        assert!(matches!(*open, Command::OpenFolder { root, .. } if root == folder));
+        assert!(viewer.unlocked && viewer.gallery.expanded);
     }
 
     #[cfg(windows)]

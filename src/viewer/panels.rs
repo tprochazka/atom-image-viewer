@@ -3223,7 +3223,7 @@ fn slideshow_play_button(ui: &mut egui::Ui, playing: bool) -> egui::Response {
 }
 
 fn source_direction_button(ui: &mut egui::Ui, descending: bool) -> egui::Response {
-    crate::widgets::sort_direction_button(ui, descending)
+    crate::widgets::sort_direction_button(ui, descending, 32.0)
 }
 
 #[cfg(test)]
