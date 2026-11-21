@@ -521,6 +521,8 @@ const SHORTCUT_GROUPS: &[(&str, &[Action])] = &[
     (
         "Zobrazení",
         &[
+            Action::GalleryNames,
+            Action::GalleryRecursive,
             Action::Fit,
             Action::ActualSize,
             Action::CycleImageScale,

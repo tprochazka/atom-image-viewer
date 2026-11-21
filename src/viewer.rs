@@ -3840,6 +3840,13 @@ impl Viewer {
             self.command(Command::Open(p, self.sort, self.descending));
         }
     }
+    fn set_gallery_recursive(&mut self, recursive: bool) {
+        self.config.folder_recursive = recursive;
+        self.save();
+        if let Some(root) = self.gallery.folder_root() {
+            self.open_active_folder(root, self.path.clone());
+        }
+    }
     fn open_active_folder(&mut self, root: PathBuf, current: Option<PathBuf>) {
         self.private_canvas = PrivateCanvas::None;
         self.library.cancel.store(true, Ordering::Relaxed);
@@ -6916,6 +6923,19 @@ impl Viewer {
             self.gallery_expand();
             return;
         }
+        if self.gallery.expanded
+            && matches!(self.dialog, Dialog::None | Dialog::PhotoInfo)
+            && !panels::has_focus(ctx, self.dialog)
+        {
+            if key!(GalleryNames) {
+                self.gallery.restore_show_names(!self.gallery.show_names());
+                return;
+            }
+            if self.gallery.context == crate::gallery::Context::Folder && key!(GalleryRecursive) {
+                self.set_gallery_recursive(!self.config.folder_recursive);
+                return;
+            }
+        }
         if self.gallery.has_tree_focus(ctx) {
             return;
         }
@@ -8085,11 +8105,7 @@ impl eframe::App for Viewer {
                 self.cancel_grid_selection();
             }
             if let Some(recursive) = self.gallery.take_recursive_change() {
-                self.config.folder_recursive = recursive;
-                self.save();
-                if let Some(root) = self.gallery.folder_root() {
-                    self.open_active_folder(root, self.path.clone());
-                }
+                self.set_gallery_recursive(recursive);
             }
             if let Some(folder) = self.gallery.take_folder_choice() {
                 self.open_folder_from_tree(folder);
@@ -11453,6 +11469,93 @@ mod tests {
         assert_eq!(app.displayed_path, Some(next.join("a.png")));
         assert_eq!(app.gallery.selection, Some(0));
         assert!(app.gallery.has_item_focus());
+    }
+
+    #[test]
+    fn gallery_display_shortcuts_follow_context_and_configured_bindings() {
+        use crate::{
+            gallery::Context,
+            shortcuts::{Action, Binding},
+        };
+        let (temp, mut app, _, _) = quality_fixture();
+        app.config.folder_recursive = false;
+        app.gallery
+            .set_folder_options(Some(temp.path().to_path_buf()), false);
+        app.gallery.restore_show_names(false);
+        let (send, commands) = std::sync::mpsc::channel();
+        app.library.tx = send;
+        let ctx = app.ctx.clone();
+        let press = |app: &mut Viewer, key, text_focus| {
+            let mut text = String::new();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events: [true, false]
+                        .map(|pressed| egui::Event::Key {
+                            key,
+                            physical_key: None,
+                            pressed,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        })
+                        .to_vec(),
+                    ..Default::default()
+                },
+                |ui| {
+                    if text_focus {
+                        ui.text_edit_singleline(&mut text).request_focus();
+                        assert!(ui.ctx().text_edit_focused());
+                    }
+                    app.keyboard(ui.ctx());
+                },
+            );
+            output.textures_delta.clear();
+            if text_focus {
+                ctx.memory_mut(|memory| memory.surrender_focus(memory.focused().unwrap()));
+            }
+        };
+        app.gallery.expanded = false;
+        press(&mut app, egui::Key::N, false);
+        press(&mut app, egui::Key::P, false);
+        assert!(!app.gallery.show_names() && !app.config.folder_recursive);
+
+        app.gallery.expanded = true;
+        for context in [Context::Favorites, Context::Slideshow, Context::Playback] {
+            app.gallery.context = context;
+            press(&mut app, egui::Key::N, false);
+            assert!(app.gallery.show_names());
+            press(&mut app, egui::Key::N, false);
+            assert!(!app.gallery.show_names());
+            press(&mut app, egui::Key::P, false);
+            assert!(!app.config.folder_recursive);
+        }
+        app.gallery.context = Context::Folder;
+        press(&mut app, egui::Key::N, true);
+        press(&mut app, egui::Key::P, true);
+        assert!(!app.gallery.show_names() && !app.config.folder_recursive);
+
+        press(&mut app, egui::Key::N, false);
+        assert!(app.gallery.show_names());
+        press(&mut app, egui::Key::P, false);
+        assert!(app.config.folder_recursive);
+        let (_, Command::GalleryGuarded(open, _)) = commands.try_recv().unwrap() else {
+            panic!("expected a guarded folder reload");
+        };
+        assert!(matches!(
+            *open,
+            Command::OpenFolder { root, recursive: true, .. } if root == temp.path()
+        ));
+
+        app.config.shortcuts.insert(
+            Action::GalleryRecursive,
+            vec![Binding {
+                key: "F8".into(),
+                ..Default::default()
+            }],
+        );
+        press(&mut app, egui::Key::P, false);
+        assert!(app.config.folder_recursive);
+        press(&mut app, egui::Key::F8, false);
+        assert!(!app.config.folder_recursive);
     }
 
     #[test]

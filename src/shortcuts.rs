@@ -43,6 +43,8 @@ pub enum Action {
     Crop,
     GalleryUp,
     GalleryDown,
+    GalleryNames,
+    GalleryRecursive,
     Activate,
     FolderSearch,
     ParentFolder,
@@ -57,7 +59,7 @@ pub struct Binding {
 }
 pub type Overrides = BTreeMap<Action, Vec<Binding>>;
 impl Action {
-    pub const ALL: [Action; 42] = [
+    pub const ALL: [Action; 44] = [
         Action::Close,
         Action::Fullscreen,
         Action::OpenImage,
@@ -97,6 +99,8 @@ impl Action {
         Action::Crop,
         Action::GalleryUp,
         Action::GalleryDown,
+        Action::GalleryNames,
+        Action::GalleryRecursive,
         Action::Activate,
         Action::FolderSearch,
         Action::ParentFolder,
@@ -142,6 +146,8 @@ impl Action {
             Self::Crop => "Oříznout",
             Self::GalleryUp => "Galerie nahoru",
             Self::GalleryDown => "Galerie dolů",
+            Self::GalleryNames => "Zobrazovat názvy",
+            Self::GalleryRecursive => "Včetně podsložek",
             Self::Activate => "Potvrdit",
             Self::FolderSearch => "Hledat složku",
             Self::ParentFolder => "Nadřazená složka",
@@ -409,6 +415,14 @@ impl Action {
                 shift: false,
                 alt: false,
             }],
+            Self::GalleryNames => vec![Binding {
+                key: "N".into(),
+                ..Default::default()
+            }],
+            Self::GalleryRecursive => vec![Binding {
+                key: "P".into(),
+                ..Default::default()
+            }],
             Self::Activate => vec![Binding {
                 key: "Enter".into(),
                 ctrl: false,
@@ -446,6 +460,8 @@ pub fn bindings(map: &Overrides, action: &Action) -> Vec<Binding> {
             | Action::CycleImageScale
             | Action::PlaybackFaster
             | Action::PlaybackSlower
+            | Action::GalleryNames
+            | Action::GalleryRecursive
     ) {
         defaults.retain(|candidate| {
             let candidate = normalized(candidate);
