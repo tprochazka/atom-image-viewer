@@ -132,6 +132,14 @@ impl Journal {
 pub(crate) struct Outcome {
     pub restored: usize,
     pub retained: usize,
+    pub restored_paths: Vec<PathBuf>,
+}
+
+#[cfg(feature = "gui")]
+enum Recovered {
+    Ignored,
+    Retained,
+    Restored([PathBuf; 2]),
 }
 
 #[cfg(feature = "gui")]
@@ -164,21 +172,24 @@ pub(crate) fn recover(directory: &Path, policy: &RwLock<PrivacySnapshot>) -> io:
             }
         }
         match recover_one(&path, policy) {
-            Ok(Some(true)) => outcome.restored += 1,
-            Ok(Some(false)) | Err(_) => outcome.retained += 1,
-            Ok(None) => {}
+            Ok(Recovered::Restored(paths)) => {
+                outcome.restored += 1;
+                outcome.restored_paths.extend(paths);
+            }
+            Ok(Recovered::Retained) | Err(_) => outcome.retained += 1,
+            Ok(Recovered::Ignored) => {}
         }
     }
     Ok(outcome)
 }
 
 #[cfg(feature = "gui")]
-fn recover_one(path: &Path, policy: &RwLock<PrivacySnapshot>) -> Result<Option<bool>> {
+fn recover_one(path: &Path, policy: &RwLock<PrivacySnapshot>) -> Result<Recovered> {
     reject_reparse(path)?;
     let mut file = fs::OpenOptions::new().read(true).write(true).open(path)?;
     match file.try_lock() {
         Ok(()) => {}
-        Err(fs::TryLockError::WouldBlock) => return Ok(None),
+        Err(fs::TryLockError::WouldBlock) => return Ok(Recovered::Ignored),
         Err(error) => return Err(error.into()),
     }
     let mut bytes = Vec::new();
@@ -198,14 +209,22 @@ fn recover_one(path: &Path, policy: &RwLock<PrivacySnapshot>) -> Result<Option<b
         match line {
             b"committed" => rollback = false,
             b"rollback" => rollback = true,
-            b"restored" => return Ok(None),
+            b"restored" => return Ok(Recovered::Ignored),
             b"" => {}
             _ => anyhow::bail!("Neplatný stav záznamu přesunu"),
         }
     }
     if !rollback {
         // The move completed. Keep its undo backups for manual inspection.
-        return Ok(Some(false));
+        return Ok(Recovered::Retained);
+    }
+    // A network rename can block while it owns the policy lease. Leave remote
+    // journals intact rather than stop a window from applying a privacy change.
+    if [&entry.original, &entry.destination]
+        .iter()
+        .any(|path| crate::library::network_path(path))
+    {
+        return Ok(Recovered::Retained);
     }
     entry.validate_paths()?;
     let recovery_paths = [
@@ -225,9 +244,8 @@ fn recover_one(path: &Path, policy: &RwLock<PrivacySnapshot>) -> Result<Option<b
         "Zálohy jsou v zamčené složce"
     );
     let moves = entry.rollback_plan()?;
-    let _guard = crate::privacy::commit_guard(policy, &recovery_paths)?;
     for (from, to, expected) in moves {
-        restore_file(&from, &to, &expected)?;
+        restore_file(&from, &to, &expected, policy, &snapshot)?;
     }
     // A rollback never deletes a photo. A verified published copy displaced
     // by restoring the original destination stays in the private journal's
@@ -236,11 +254,17 @@ fn recover_one(path: &Path, policy: &RwLock<PrivacySnapshot>) -> Result<Option<b
     file.sync_all()?;
     let _ = fs::remove_dir(&entry.source_backup);
     let _ = fs::remove_dir(&entry.target_backup);
-    Ok(Some(true))
+    Ok(Recovered::Restored([entry.original, entry.destination]))
 }
 
 #[cfg(feature = "gui")]
-fn restore_file(from: &Path, to: &Path, expected: &Signature) -> Result<()> {
+fn restore_file(
+    from: &Path,
+    to: &Path,
+    expected: &Signature,
+    policy: &RwLock<PrivacySnapshot>,
+    snapshot: &PrivacySnapshot,
+) -> Result<()> {
     reject_reparse(to)?;
     #[cfg(all(windows, feature = "gui"))]
     {
@@ -250,6 +274,7 @@ fn restore_file(from: &Path, to: &Path, expected: &Signature) -> Result<()> {
             Signature::from_file(&file)? == *expected,
             "Záloha se změnila"
         );
+        let _guard = restore_guard(policy, snapshot)?;
         // Keep the verified source handle across the mutation, so a later
         // lookup of the old backup name cannot move a different image.
         crate::file_mutation_windows::rename_no_replace(file, to)
@@ -260,9 +285,25 @@ fn restore_file(from: &Path, to: &Path, expected: &Signature) -> Result<()> {
             read_signature(from)?.as_ref() == Some(expected),
             "Záloha se změnila"
         );
+        let _guard = restore_guard(policy, snapshot)?;
         crate::files::rename_no_replace(from, to)?;
         Ok(())
     }
+}
+
+#[cfg(feature = "gui")]
+fn restore_guard<'a>(
+    policy: &'a RwLock<PrivacySnapshot>,
+    snapshot: &PrivacySnapshot,
+) -> Result<std::sync::RwLockReadGuard<'a, PrivacySnapshot>> {
+    let guard = policy
+        .read()
+        .map_err(|_| anyhow::anyhow!("Soukromí není dostupné"))?;
+    ensure!(
+        crate::privacy::same_policy(snapshot, &guard),
+        "Nastavení soukromí se změnilo"
+    );
+    Ok(guard)
 }
 
 #[cfg(feature = "gui")]

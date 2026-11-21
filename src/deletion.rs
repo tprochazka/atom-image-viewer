@@ -139,7 +139,7 @@ fn verify_staged(entry: &Entry) -> anyhow::Result<()> {
 }
 
 #[cfg(windows)]
-fn remove_staged(entry: &Entry) -> anyhow::Result<()> {
+fn verified_staged_file(entry: &Entry) -> anyhow::Result<fs::File> {
     let file = crate::file_mutation_windows::open(&entry.staged)?;
     let current = fingerprint_of_file(&file)?;
     anyhow::ensure!(
@@ -149,9 +149,30 @@ fn remove_staged(entry: &Entry) -> anyhow::Result<()> {
             .is_some_and(|expected| expected.matches_file(&current)),
         "Odložená fotografie se změnila"
     );
-    // Change the verified file by handle. A path lookup here could resolve to
-    // a different file after the check. The handle also excludes concurrent writes.
-    crate::file_mutation_windows::remove(file)
+    Ok(file)
+}
+
+fn restore_staged(entry: &Entry) -> anyhow::Result<()> {
+    #[cfg(windows)]
+    {
+        // Reuse the checked handle so an intervening path replacement cannot
+        // select a different photograph for the same undo operation.
+        crate::file_mutation_windows::rename_no_replace(
+            verified_staged_file(entry)?,
+            &entry.original,
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        verify_staged(entry)?;
+        rename_no_replace(&entry.staged, &entry.original)?;
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+fn remove_staged(entry: &Entry) -> anyhow::Result<()> {
+    crate::file_mutation_windows::remove(verified_staged_file(entry)?)
 }
 
 #[cfg(not(windows))]
@@ -388,7 +409,7 @@ impl Actor {
                     self.error(Some(entry.id), entry.original, error, false);
                     continue;
                 }
-                match rename_no_replace(&entry.staged, &entry.original) {
+                match restore_staged(&entry) {
                     Ok(()) => {
                         if let Err(e) = self.forget(entry.id) {
                             self.error(Some(entry.id), entry.original.clone(), e, true);
@@ -598,7 +619,7 @@ impl Actor {
             return Err(e.into());
         }
         if !self.allowed(&original) || !self.allowed(&staged) {
-            match rename_no_replace(&staged, &original) {
+            match restore_staged(&entry) {
                 Ok(()) => {
                     self.forget(id)?;
                 }
@@ -642,7 +663,7 @@ impl Actor {
             self.error(Some(id), entry.original, e, false);
             return;
         }
-        match rename_no_replace(&entry.staged, &entry.original) {
+        match restore_staged(&entry) {
             Ok(()) => {
                 if let Err(e) = self.forget(id) {
                     self.error(Some(id), entry.original.clone(), e, true);
@@ -694,7 +715,7 @@ impl Actor {
                 }
             }
         } else {
-            if let Err(e) = rename_no_replace(&entry.staged, &entry.original) {
+            if let Err(e) = restore_staged(&entry) {
                 self.error(Some(id), entry.original, e, false);
                 return;
             }
@@ -735,8 +756,7 @@ impl Actor {
                 }
                 Err(e) => {
                     let restored = if !entry.original.exists() {
-                        verify_staged(&entry).is_ok()
-                            && rename_no_replace(&entry.staged, &entry.original).is_ok()
+                        restore_staged(&entry).is_ok()
                     } else {
                         let matches = entry
                             .fingerprint
