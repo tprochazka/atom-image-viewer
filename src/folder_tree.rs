@@ -14,6 +14,7 @@ use std::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum JobKind {
     Listing,
+    ProbeChildren,
     Favorite,
     Choice,
     Parent,
@@ -26,6 +27,7 @@ struct Queue {
     shutdown: bool,
 }
 type ListingSlot = Arc<(Mutex<Queue>, Condvar)>;
+const VOLUME_LANES: usize = 27;
 #[cfg(test)]
 type WorkerHook = Arc<dyn Fn(&Path, bool) + Send + Sync>;
 #[cfg(test)]
@@ -136,6 +138,11 @@ struct SearchQueue {
 }
 type SearchSlot = Arc<(Mutex<SearchQueue>, Condvar)>;
 
+pub(crate) struct FolderChoice {
+    pub(crate) path: PathBuf,
+    pub(crate) keep_tree_focus: bool,
+}
+
 struct NavigationControl {
     response: egui::Response,
     text_edit: bool,
@@ -158,6 +165,7 @@ pub struct FolderTree {
     children: HashMap<PathBuf, Arc<Vec<PathBuf>>>,
     pending: HashSet<PathBuf>,
     confirmed_leaves: HashSet<PathBuf>,
+    child_probes: HashMap<PathBuf, bool>,
     generation: u64,
     identity: Option<(u64, bool, Vec<PathBuf>)>,
     slots: Vec<Option<ListingSlot>>,
@@ -166,7 +174,7 @@ pub struct FolderTree {
     listing_ctx: egui::Context,
     tx: mpsc::SyncSender<Reply>,
     rx: mpsc::Receiver<Reply>,
-    choice: Option<PathBuf>,
+    choice: Option<FolderChoice>,
     favorites: Vec<PathBuf>,
     favorites_change: Option<Vec<PathBuf>>,
     show_favorites: bool,
@@ -222,9 +230,10 @@ impl FolderTree {
             children: HashMap::new(),
             pending: HashSet::new(),
             confirmed_leaves: HashSet::new(),
+            child_probes: HashMap::new(),
             generation: 0,
             identity: None,
-            slots: vec![None; 27],
+            slots: vec![None; VOLUME_LANES * 2],
             listing_generation: Arc::new(AtomicU64::new(0)),
             listing_policy: policy,
             listing_ctx: ctx,
@@ -248,7 +257,7 @@ impl FolderTree {
             search_generation: Arc::new(AtomicU64::new(0)),
             search_rx,
             search_tx,
-            search_slots: vec![None; 27],
+            search_slots: vec![None; VOLUME_LANES],
             search_policy,
             search_results: Vec::new(),
             search_index: 0,
@@ -317,8 +326,42 @@ impl FolderTree {
         self.root = Some(root);
         self.product_children = Some(children);
     }
+    fn request_child_probe(&mut self, path: &Path) {
+        #[cfg(test)]
+        if let Some(children) = &self.product_children {
+            let has_children = children.get(path).is_some_and(|list| !list.is_empty());
+            self.child_probes.insert(path.to_path_buf(), has_children);
+            if !has_children {
+                self.confirmed_leaves.insert(path.to_path_buf());
+            }
+            return;
+        }
+        if !self.child_probes.contains_key(path)
+            && !self.children.contains_key(path)
+            && !self.pending.contains(path)
+            && !self.confirmed_leaves.contains(path)
+            && !self.denied.contains(path)
+            && !self.failed.contains(path)
+            && self.enqueue(path.to_path_buf(), JobKind::ProbeChildren)
+        {
+            // Hide the arrow until a worker finds a visible child directory.
+            self.child_probes.insert(path.to_path_buf(), false);
+        }
+    }
+    fn has_visible_children(&self, path: &Path) -> bool {
+        self.children.get(path).map_or_else(
+            || self.child_probes.get(path) == Some(&true),
+            |children| !children.is_empty(),
+        )
+    }
     fn enqueue(&mut self, path: PathBuf, kind: JobKind) -> bool {
-        let lane = search_lane(&path);
+        // Probes must not sit ahead of an explicit listing or navigation on the same volume.
+        let lane = search_lane(&path)
+            + if kind == JobKind::ProbeChildren {
+                VOLUME_LANES
+            } else {
+                0
+            };
         if self.slots[lane].is_none() {
             let slot = Arc::new((Mutex::new(Queue::default()), Condvar::new()));
             let work = slot.clone();
@@ -362,11 +405,12 @@ impl FolderTree {
                     if current.load(Ordering::Acquire) != generation {
                         continue;
                     }
-                    let allowed = allowed && (kind == JobKind::Listing || path.is_dir());
+                    let reads_entries = matches!(kind, JobKind::Listing | JobKind::ProbeChildren);
+                    let allowed = allowed && (reads_entries || path.is_dir());
                     if current.load(Ordering::Acquire) != generation {
                         continue;
                     }
-                    let entries = if allowed && kind == JobKind::Listing {
+                    let entries = if allowed && reads_entries {
                         match std::fs::read_dir(&path) {
                             Ok(entries) => Some(entries),
                             Err(_) => {
@@ -405,7 +449,10 @@ impl FolderTree {
                                                 || p.allows(&child)
                                         }) =>
                                 {
-                                    children.push(child)
+                                    children.push(child);
+                                    if kind == JobKind::ProbeChildren {
+                                        break;
+                                    }
                                 }
                                 Ok(_) => {}
                                 Err(_) => failed = true,
@@ -517,6 +564,16 @@ impl FolderTree {
             return;
         }
         match reply.kind {
+            JobKind::ProbeChildren => {
+                if reply.allowed && !self.children.contains_key(&reply.path) {
+                    if !reply.children.is_empty() {
+                        self.child_probes.insert(reply.path, true);
+                    } else if !reply.failed && !self.pending.contains(&reply.path) {
+                        self.confirmed_leaves.insert(reply.path.clone());
+                        self.expanded.remove(&reply.path);
+                    }
+                }
+            }
             JobKind::Listing => {
                 if reply.complete {
                     self.pending.remove(&reply.path);
@@ -527,6 +584,8 @@ impl FolderTree {
                     if reply.complete && reply.children.is_empty() {
                         self.confirmed_leaves.insert(reply.path.clone());
                         self.expanded.remove(&reply.path);
+                    } else if !reply.children.is_empty() {
+                        self.confirmed_leaves.remove(&reply.path);
                     }
                     self.children.insert(reply.path, reply.children);
                 } else {
@@ -547,7 +606,10 @@ impl FolderTree {
                 if self.pending_choice.as_ref() == Some(&reply.path) {
                     self.pending_choice = None;
                     if reply.allowed {
-                        self.choice = Some(reply.path);
+                        self.choice = Some(FolderChoice {
+                            path: reply.path,
+                            keep_tree_focus: false,
+                        });
                     }
                 }
             }
@@ -579,6 +641,7 @@ impl FolderTree {
         self.children.clear();
         self.pending.clear();
         self.confirmed_leaves.clear();
+        self.child_probes.clear();
         self.denied.clear();
         self.failed.clear();
         self.valid_favorites.clear();
@@ -760,7 +823,7 @@ impl FolderTree {
         };
         self.reveal_search_result();
     }
-    pub fn take_choice(&mut self) -> Option<PathBuf> {
+    pub(crate) fn take_choice(&mut self) -> Option<FolderChoice> {
         self.choice.take()
     }
     pub(crate) fn keyboard_id() -> egui::Id {
@@ -768,6 +831,9 @@ impl FolderTree {
     }
     pub fn request_tree_focus(&mut self, ctx: &egui::Context, active: Option<&Path>) {
         self.show_favorites = false;
+        self.focus_folder_rows(ctx, active);
+    }
+    pub(crate) fn focus_folder_rows(&mut self, ctx: &egui::Context, active: Option<&Path>) {
         self.keyboard_cursor = active
             .map(Path::to_path_buf)
             .or_else(|| self.current.clone());
@@ -1160,7 +1226,12 @@ impl FolderTree {
                         self.keyboard_cursor = Some(parent.to_path_buf());
                     }
                 }
-                egui::Key::Enter => self.choice = Some(path),
+                egui::Key::Enter => {
+                    self.choice = Some(FolderChoice {
+                        path,
+                        keep_tree_focus: true,
+                    });
+                }
                 _ => {}
             }
             self.keyboard_scroll = true;
@@ -1977,7 +2048,10 @@ impl FolderTree {
             egui::vec2(20.0, row_height),
         );
         let mut arrow_clicked = false;
-        if tree && !locked && !self.confirmed_leaves.contains(path) {
+        if tree && !locked && !expanded {
+            self.request_child_probe(path);
+        }
+        if tree && !locked && self.has_visible_children(path) {
             let ar = ui.interact(
                 arrow,
                 ui.scope_id().with(("tree-arrow", path)),
@@ -2078,7 +2152,10 @@ impl FolderTree {
         {
             self.keyboard_cursor = Some(path.to_path_buf());
             ui.memory_mut(|memory| memory.request_focus(Self::keyboard_id()));
-            self.choice = Some(path.to_path_buf());
+            self.choice = Some(FolderChoice {
+                path: path.to_path_buf(),
+                keep_tree_focus: false,
+            });
         }
     }
     fn node(&mut self, ui: &mut egui::Ui, path: &Path, depth: usize) {
@@ -2383,7 +2460,9 @@ mod tests {
             .recv_timeout(Duration::from_secs(5))
             .expect("new job completed after cancellation");
         tree.apply_reply(result);
-        assert_eq!(tree.take_choice().as_deref(), Some(dir.path()));
+        let choice = tree.take_choice().unwrap();
+        assert_eq!(choice.path, dir.path());
+        assert!(!choice.keep_tree_focus);
     }
 
     #[test]
@@ -2595,7 +2674,9 @@ mod tests {
             Some((egui::Key::ArrowRight, _))
         ));
         frame(&mut tree, Some(egui::Key::Enter));
-        assert_eq!(tree.take_choice(), Some(second));
+        let choice = tree.take_choice().unwrap();
+        assert_eq!(choice.path, second);
+        assert!(choice.keep_tree_focus);
 
         ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("folder-path-input")));
         frame(&mut tree, None);
@@ -3100,6 +3181,42 @@ mod tests {
         assert!(tree.valid_favorites.is_empty());
     }
     #[test]
+    fn visible_folder_rows_discover_branches_before_expansion() {
+        let temp = tempfile::tempdir().unwrap();
+        let leaf = temp.path().join("photos");
+        let branch = temp.path().join("albums");
+        std::fs::create_dir(&leaf).unwrap();
+        std::fs::write(leaf.join("one.jpg"), []).unwrap();
+        std::fs::create_dir_all(branch.join("trip")).unwrap();
+        std::fs::create_dir_all(branch.join("family")).unwrap();
+
+        let ctx = egui::Context::default();
+        let mut tree = FolderTree::new(ctx.clone(), unlocked_policy());
+        let frame = |tree: &mut FolderTree| {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                tree.folder_row(ui, &leaf, 0, true);
+                tree.folder_row(ui, &branch, 0, true);
+            });
+            output.textures_delta.clear();
+        };
+        frame(&mut tree);
+        assert!(!tree.has_visible_children(&leaf));
+        assert!(!tree.has_visible_children(&branch));
+        for _ in 0..2 {
+            let reply = tree.rx.recv_timeout(Duration::from_secs(3)).unwrap();
+            assert_eq!(reply.kind, JobKind::ProbeChildren);
+            assert_eq!(reply.children.len(), usize::from(reply.path == branch));
+            tree.apply_reply(reply);
+        }
+        frame(&mut tree);
+        assert!(tree.confirmed_leaves.contains(&leaf));
+        assert!(!tree.has_visible_children(&leaf));
+        assert!(tree.has_visible_children(&branch));
+        assert!(tree.children.is_empty());
+        assert!(tree.expanded.is_empty());
+    }
+
+    #[test]
     fn only_successful_complete_empty_listings_confirm_leaves() {
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
             epoch: 0,
@@ -3162,7 +3279,9 @@ mod tests {
             complete: true,
             failed: false,
         });
-        assert_eq!(tree.take_choice(), Some(second));
+        let choice = tree.take_choice().unwrap();
+        assert_eq!(choice.path, second);
+        assert!(!choice.keep_tree_focus);
     }
     #[test]
     fn open_drawer_renders_while_root_is_pending() {

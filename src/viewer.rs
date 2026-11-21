@@ -1038,7 +1038,7 @@ struct Viewer {
     renderer_info: String,
     unlocked: bool,
     pending_private_open: Option<PathBuf>,
-    pending_private_folder: Option<PathBuf>,
+    pending_private_folder: Option<crate::folder_tree::FolderChoice>,
     close_on_startup_unlock_cancel: bool,
     private_canvas: PrivateCanvas,
     policy: Arc<RwLock<privacy::PrivacySnapshot>>,
@@ -3867,7 +3867,7 @@ impl Viewer {
             descending: self.descending,
         });
     }
-    fn open_folder_from_tree(&mut self, folder: PathBuf) {
+    fn open_folder_from_tree(&mut self, folder: PathBuf, keep_tree_focus: bool) {
         self.ui_collection = crate::gallery::Context::Folder;
         let locked = self
             .policy
@@ -3885,15 +3885,22 @@ impl Viewer {
             self.gallery.expanded = true;
             self.overlay = true;
             self.command(Command::Clear);
-            self.pending_private_folder = Some(folder);
+            self.pending_private_folder = Some(crate::folder_tree::FolderChoice {
+                path: folder,
+                keep_tree_focus,
+            });
             self.private_canvas = PrivateCanvas::Hidden;
             self.dialog = Dialog::Unlock;
             return;
         }
         self.open_active_folder(folder, None);
-        self.gallery.request_first_grid_item();
         self.gallery.context = crate::gallery::Context::Folder;
         self.gallery.expanded = true;
+        if keep_tree_focus && self.gallery.has_open_folder_tree() {
+            self.gallery.retain_tree_focus(&self.ctx);
+        } else {
+            self.gallery.request_first_grid_item();
+        }
         self.overlay = true;
     }
     fn open_catalog(&mut self, root: PathBuf, scan: bool) {
@@ -4759,7 +4766,7 @@ impl Viewer {
                         if let Some((path, folder)) = path {
                             if folder {
                                 self.content_requested = true;
-                                self.open_folder_from_tree(path);
+                                self.open_folder_from_tree(path, false);
                             } else {
                                 self.open(path);
                             }
@@ -6958,7 +6965,7 @@ impl Viewer {
                 })
                 .filter(|parent| self.allowed(parent))
             {
-                self.open_folder_from_tree(parent);
+                self.open_folder_from_tree(parent, false);
             }
             return;
         }
@@ -7185,7 +7192,7 @@ impl Viewer {
 
     fn resume_private_open(&mut self) {
         if let Some(folder) = self.pending_private_folder.take() {
-            self.open_folder_from_tree(folder);
+            self.open_folder_from_tree(folder.path, folder.keep_tree_focus);
         } else if let Some(path) = self.pending_private_open.take() {
             self.open(path);
         }
@@ -8108,7 +8115,7 @@ impl eframe::App for Viewer {
                 self.set_gallery_recursive(recursive);
             }
             if let Some(folder) = self.gallery.take_folder_choice() {
-                self.open_folder_from_tree(folder);
+                self.open_folder_from_tree(folder.path, folder.keep_tree_focus);
             }
             if !was_expanded && self.gallery.expanded {
                 self.playback_request = None;
@@ -11404,7 +11411,7 @@ mod tests {
     }
 
     #[test]
-    fn tree_folder_choice_opens_first_photo_and_focuses_first_grid_item() {
+    fn folder_choice_opens_first_photo_and_uses_the_requested_focus() {
         let temp = tempfile::tempdir().unwrap();
         let old = temp.path().join("old");
         let next = temp.path().join("next");
@@ -11445,7 +11452,7 @@ mod tests {
         assert_eq!(app.path, Some(old.join("old.png")));
         app.gallery.expanded = true;
         app.gallery.selection = Some(7);
-        app.open_folder_from_tree(next.clone());
+        app.open_folder_from_tree(next.clone(), false);
         let mut frame = eframe::Frame::_new_kittest();
         while Instant::now() < deadline {
             let mut output = ctx.run_ui(
@@ -11469,6 +11476,41 @@ mod tests {
         assert_eq!(app.displayed_path, Some(next.join("a.png")));
         assert_eq!(app.gallery.selection, Some(0));
         assert!(app.gallery.has_item_focus());
+
+        app.gallery.toggle_folder_tree(&ctx, &app.policy);
+        app.gallery.request_tree_focus(&ctx);
+        app.open_folder_from_tree(old.clone(), true);
+        assert!(app.gallery.has_tree_focus(&ctx));
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while Instant::now() < deadline {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1024.0, 768.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| eframe::App::ui(&mut app, ui, &mut frame),
+            );
+            output.textures_delta.clear();
+            if app.displayed_path.as_ref() == Some(&old.join("old.png"))
+                && app.gallery.test_grid_page_ready()
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(app.displayed_path, Some(old.join("old.png")));
+        assert!(app.gallery.test_grid_page_ready());
+        assert!(
+            app.gallery.has_tree_focus(&ctx),
+            "drawer open={}, focused={:?}, row={:?}",
+            app.gallery.has_open_folder_tree(),
+            ctx.memory(|memory| memory.focused()),
+            ctx.read_response(crate::folder_tree::FolderTree::keyboard_id())
+        );
+        assert!(!app.gallery.has_item_focus());
     }
 
     #[test]
@@ -14947,10 +14989,16 @@ mod tests {
         let (tx, commands) = std::sync::mpsc::channel();
         viewer.library.tx = tx;
 
-        viewer.open_folder_from_tree(folder.clone());
+        viewer.open_folder_from_tree(folder.clone(), false);
         assert!(viewer.dialog == Dialog::Unlock);
         assert!(viewer.gallery.expanded);
-        assert_eq!(viewer.pending_private_folder.as_ref(), Some(&folder));
+        assert_eq!(
+            viewer
+                .pending_private_folder
+                .as_ref()
+                .map(|choice| &choice.path),
+            Some(&folder)
+        );
         let Command::GalleryGuarded(clear, _) = commands.try_recv().unwrap().1 else {
             panic!("locked folder must first clear the previous collection");
         };
@@ -14960,7 +15008,7 @@ mod tests {
         viewer.dismiss_unlock_dialog();
         assert!(viewer.private_canvas == PrivateCanvas::Hidden);
         assert!(viewer.gallery.expanded);
-        viewer.open_folder_from_tree(folder.clone());
+        viewer.open_folder_from_tree(folder.clone(), false);
         viewer.complete_unlock();
         let Command::GalleryGuarded(clear, _) = commands.try_recv().unwrap().1 else {
             panic!("expected clean collection handoff");

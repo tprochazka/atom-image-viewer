@@ -1324,9 +1324,9 @@ impl State {
         let _ = self.invalidate_release();
     }
     pub(crate) fn invalidate_for_refresh(&mut self, ctx: &egui::Context) {
-        let header_focused = self.header_navigation.has_focus(ctx);
+        let control_focused = self.header_navigation.has_focus(ctx) || self.has_tree_focus(ctx);
         self.invalidate();
-        if header_focused {
+        if control_focused {
             self.relinquish_grid_focus();
         }
     }
@@ -3284,6 +3284,11 @@ impl State {
                 if !Self::focus_header_at(ctx, rect.center().x) {
                     self.toolbar_focus = true;
                 }
+            } else if key == egui::Key::ArrowRight && self.page.is_none() {
+                ctx.memory_mut(|memory| {
+                    memory.surrender_focus(crate::folder_tree::FolderTree::keyboard_id());
+                });
+                self.request_first_grid_item();
             } else if key == egui::Key::ArrowRight {
                 self.focus_grid_at(rect.center());
             }
@@ -3415,6 +3420,14 @@ impl State {
         self.selection = Some(0);
         self.center = true;
         self.request_grid_focus();
+    }
+    pub(crate) fn retain_tree_focus(&mut self, ctx: &egui::Context) {
+        self.relinquish_grid_focus();
+        self.tree_focus_pending = true;
+        self.pending_tree_origin = Some(ctx.memory(|memory| memory.focused()));
+        if let Some(tree) = &mut self.folder_tree {
+            tree.focus_folder_rows(ctx, self.folder_root.as_deref());
+        }
     }
     fn region_ids(&self, ctx: &egui::Context) -> Vec<Vec<egui::Id>> {
         let toolbar = ctx
@@ -3741,13 +3754,13 @@ impl State {
         }
         None
     }
-    pub fn take_folder_choice(&mut self) -> Option<PathBuf> {
+    pub(crate) fn take_folder_choice(&mut self) -> Option<crate::folder_tree::FolderChoice> {
         let choice = self
             .folder_tree
             .as_mut()
             .and_then(|tree| tree.take_choice());
-        if let Some(root) = &choice {
-            self.folder_root = Some(root.clone());
+        if let Some(choice) = &choice {
+            self.folder_root = Some(choice.path.clone());
         }
         choice
     }
@@ -4224,8 +4237,11 @@ impl State {
             {
                 self.tree_focus_pending = false;
                 self.pending_tree_origin = None;
-            } else if let Some(tree) = &mut self.folder_tree {
-                tree.request_tree_focus(ctx, self.folder_root.as_deref());
+            } else {
+                self.relinquish_grid_focus();
+                if let Some(tree) = &mut self.folder_tree {
+                    tree.focus_folder_rows(ctx, self.folder_root.as_deref());
+                }
             }
         }
         if self.grid_focus_intent && self.expanded {
