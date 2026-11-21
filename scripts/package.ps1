@@ -17,6 +17,7 @@ try {
     & git -C $projectRoot diff --quiet HEAD --
     if ($LASTEXITCODE -ne 0) { throw 'Tracked working tree changes differ from the packaged source.' }
     if ($proof.exe_sha256 -ne (Get-FileHash -LiteralPath $candidate).Hash) { throw 'Candidate does not match its build provenance.' }
+    if ($proof.source_archive_sha256 -notmatch '^[0-9a-fA-F]{64}$') { throw 'Candidate lacks source archive provenance. Run a release build.' }
     & python (Join-Path $PSScriptRoot 'verify_static_crt.py') $candidate
     if ($LASTEXITCODE -ne 0) { throw 'Release executable failed static CRT import validation.' }
     $packageDir = Join-Path $projectRoot 'dist\ATomImageViewer'
@@ -31,6 +32,9 @@ try {
     Copy-Item -LiteralPath (Join-Path $projectRoot 'LICENSE'), (Join-Path $projectRoot 'THIRD_PARTY_NOTICES.md') -Destination $packageDir
     & git -C $projectRoot archive --format=zip ('--output=' + (Join-Path $packageDir 'SOURCE.zip')) $commit
     if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
+    if ($proof.source_archive_sha256 -ne (Get-FileHash -LiteralPath (Join-Path $packageDir 'SOURCE.zip')).Hash) {
+        throw 'Packaged source archive differs from the release build snapshot.'
+    }
     @'
 ATomImageViewer 0.1.0 · ATomSoft — Windows x64
 

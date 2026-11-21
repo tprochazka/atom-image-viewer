@@ -6,21 +6,40 @@ $revision = (& git -C $root rev-parse HEAD | Out-String).Trim()
 if ($LASTEXITCODE -ne 0 -or $revision -notmatch '^[0-9a-fA-F]{40}$') { throw 'Cannot determine the build commit.' }
 & git -C $root diff --quiet HEAD --
 if ($LASTEXITCODE -ne 0) { throw 'Commit tracked source changes before building a release.' }
-$identity = Get-Content -Raw -Encoding UTF8 (Join-Path $root 'app-identity.json') | ConvertFrom-Json
 $target = 'x86_64-pc-windows-msvc'
-$previous = $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS
+$previousFlags = $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS
+$previousTarget = $env:CARGO_TARGET_DIR
 $previousEpoch = $env:SOURCE_DATE_EPOCH
+$targetRoot = if (!$previousTarget) { Join-Path $root 'target' } elseif ([IO.Path]::IsPathRooted($previousTarget)) {
+    [IO.Path]::GetFullPath($previousTarget)
+} else { [IO.Path]::GetFullPath((Join-Path $root $previousTarget)) }
+$tempRoot = [IO.Path]::GetFullPath((Join-Path ([IO.Path]::GetTempPath()) '.'))
+$stageName = 'atomviewer-source-' + [Guid]::NewGuid().ToString('N')
+$stage = [IO.Path]::GetFullPath((Join-Path $tempRoot $stageName))
+if ((Split-Path -Leaf $stage) -ne $stageName -or [IO.Path]::GetDirectoryName($stage) -ne $tempRoot) {
+    throw 'Invalid release source staging path.'
+}
+New-Item -ItemType Directory -Path $stage | Out-Null
 try {
+    # The tree used by Cargo is an export of this commit, isolated from editor
+    # writes in the main checkout and from untracked project files.
+    $archive = Join-Path $stage 'source.zip'
+    & git -C $root archive --format=zip ("--output=$archive") $revision
+    if ($LASTEXITCODE -ne 0) { throw 'Release source archive failed.' }
+    $sourceDigest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+    $source = Join-Path $stage 'source'
+    Expand-Archive -LiteralPath $archive -DestinationPath $source
+    $identity = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $source 'app-identity.json') | ConvertFrom-Json
     if (-not $previousEpoch) { $env:SOURCE_DATE_EPOCH = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds().ToString() }
     # Target-specific flags leave build scripts and proc macros on the host CRT.
     $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = '-C target-feature=+crt-static'
-    Push-Location $root
+    $env:CARGO_TARGET_DIR = $targetRoot
+    Push-Location $source
     try {
         & cargo build --release --locked --target $target --bin $identity.cargo_binary -j $Jobs
         if ($LASTEXITCODE -ne 0) { throw "Release build failed ($LASTEXITCODE)." }
-        $targetRoot = if ($env:CARGO_TARGET_DIR) { [IO.Path]::GetFullPath($env:CARGO_TARGET_DIR) } else { Join-Path $root 'target' }
         $built = Join-Path $targetRoot "$target\release\$($identity.executable_name)"
-        & python (Join-Path $PSScriptRoot 'verify_static_crt.py') $built
+        & python (Join-Path $source 'scripts\verify_static_crt.py') $built
         if ($LASTEXITCODE -ne 0) { throw 'Built executable failed static CRT import validation.' }
         $canonical = Join-Path $root "target\release\$($identity.executable_name)"
         New-Item -ItemType Directory -Path (Split-Path $canonical) -Force | Out-Null
@@ -32,10 +51,12 @@ try {
         if ($LASTEXITCODE -ne 0 -or $current -ne $revision) { throw 'The source commit changed during the build.' }
         & git -C $root diff --quiet HEAD --
         if ($LASTEXITCODE -ne 0) { throw 'Tracked source changes appeared during the build.' }
-        @{ commit = $revision; exe_sha256 = (Get-FileHash -LiteralPath $canonical).Hash } |
+        @{ commit = $revision; exe_sha256 = (Get-FileHash -LiteralPath $canonical).Hash; source_archive_sha256 = $sourceDigest } |
             ConvertTo-Json | Set-Content -LiteralPath "$canonical.build.json" -Encoding UTF8
     } finally { Pop-Location }
 } finally {
-    $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = $previous
+    $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = $previousFlags
+    $env:CARGO_TARGET_DIR = $previousTarget
     $env:SOURCE_DATE_EPOCH = $previousEpoch
+    Remove-Item -LiteralPath $stage -Recurse -Force
 }
