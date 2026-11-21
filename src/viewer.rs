@@ -1027,6 +1027,7 @@ struct Viewer {
     renderer_info: String,
     unlocked: bool,
     pending_private_open: Option<PathBuf>,
+    close_on_startup_unlock_cancel: bool,
     policy: Arc<RwLock<privacy::PrivacySnapshot>>,
     media_authorizations: std::collections::VecDeque<privacy::Authorization>,
     media: media::Worker,
@@ -1336,6 +1337,7 @@ impl Viewer {
             renderer_info,
             unlocked: false,
             pending_private_open: None,
+            close_on_startup_unlock_cancel: false,
             policy,
             media_authorizations: std::collections::VecDeque::new(),
             media,
@@ -1519,7 +1521,8 @@ impl Viewer {
             if slide {
                 app.open_catalog(p, false)
             } else {
-                app.open(p)
+                app.open(p);
+                app.close_on_startup_unlock_cancel = app.pending_private_open.is_some();
             }
         }
         app
@@ -3766,6 +3769,7 @@ impl Viewer {
         self.pan = Vec2::ZERO;
     }
     fn open(&mut self, p: PathBuf) {
+        self.close_on_startup_unlock_cancel = false;
         if self.dialog.is_unlock() && self.pending_private_open.is_some() {
             self.cancel_unlock();
             self.finish_unlock_dialog();
@@ -4313,6 +4317,7 @@ impl Viewer {
         self.clear_locked_content();
     }
     fn clear_locked_content(&mut self) {
+        self.close_on_startup_unlock_cancel = false;
         self.pending_private_open = None;
         if let Some(loader) = &mut self.photo_info {
             loader.select(None, &self.ctx);
@@ -5441,6 +5446,7 @@ impl Viewer {
                 }
             }
             self.pending_private_open = None;
+            self.close_on_startup_unlock_cancel = false;
             self.photo_in_flight = false;
             let quality_upgrade = std::mem::take(&mut self.quality_in_flight);
             if let Some(started) = self.loading_started
@@ -6587,8 +6593,7 @@ impl Viewer {
                 || (!ctx.text_edit_focused()
                     && shortcuts::consume(ctx, &self.config.shortcuts, Action::Close, false))
             {
-                self.cancel_unlock();
-                self.finish_unlock_dialog();
+                self.dismiss_unlock_dialog();
             }
             return;
         }
@@ -7028,6 +7033,19 @@ impl Viewer {
         self.operation_generation = self.operation_generation.wrapping_add(1);
         self.busy = false;
     }
+    fn dismiss_unlock_dialog(&mut self) {
+        // Only a launch that was waiting for a specific private photo has
+        // nowhere to return. Replacing a pending file is not a dismissal.
+        let close_viewer = std::mem::take(&mut self.close_on_startup_unlock_cancel)
+            && self.dialog == Dialog::Unlock
+            && self.pending_private_open.is_some();
+        self.cancel_unlock();
+        self.finish_unlock_dialog();
+        if close_viewer {
+            self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
     fn finish_unlock_dialog(&mut self) {
         self.dialog = if self.dialog == Dialog::UnlockSettings {
             Dialog::Settings
@@ -7084,7 +7102,15 @@ impl Viewer {
         let hwnd = self.hwnd;
         std::thread::spawn(move || {
             #[cfg(windows)]
-            let verified = privacy::hello_verify(hwnd).unwrap_or(false);
+            let verified = match privacy::hello_verify(hwnd) {
+                Ok(verified) => verified,
+                Err(error) => {
+                    crate::support_log::record(crate::support_log::Level::Warn, "Privacy", || {
+                        format!("Windows Hello request failed: {error:#}")
+                    });
+                    false
+                }
+            };
             #[cfg(not(windows))]
             let verified = {
                 let _ = hwnd;
@@ -14556,6 +14582,74 @@ mod tests {
         assert!(viewer.texture.is_some());
         assert!(viewer.view.as_ref().is_some_and(|v| v.total >= 1));
     }
+    #[test]
+    fn cancelling_private_open_closes_only_the_direct_launch() {
+        let directory = tempfile::tempdir().unwrap();
+        let private = directory.path().join("private");
+        std::fs::create_dir(&private).unwrap();
+        let path = private.join("photo.png");
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 0, 0, 255]))
+            .save(&path)
+            .unwrap();
+        let mut settings = Settings::default();
+        settings.privacy.protected_folders = vec![private];
+        privacy::set_pin(&mut settings.privacy, "1234").unwrap();
+
+        for opened_at_launch in [true, false] {
+            let config_path = directory.path().join(if opened_at_launch {
+                "launch.json"
+            } else {
+                "running.json"
+            });
+            let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
+            let media = media::Worker::start(policy.clone());
+            let ctx = egui::Context::default();
+            let mut viewer = Viewer::new_in_context(
+                ctx.clone(),
+                0,
+                String::new(),
+                opened_at_launch.then(|| path.clone()),
+                false,
+                settings.clone(),
+                policy,
+                media,
+                config_path,
+            );
+            if !opened_at_launch {
+                viewer.open(path.clone());
+            }
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while viewer.dialog != Dialog::Unlock && Instant::now() < deadline {
+                viewer.drain();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(viewer.pending_private_open.as_ref(), Some(&path));
+            assert!(viewer.dialog == Dialog::Unlock);
+
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events: vec![egui::Event::Key {
+                        key: egui::Key::Escape,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                    ..Default::default()
+                },
+                |ui| viewer.keyboard(ui.ctx()),
+            );
+            output.textures_delta.clear();
+            let closing = output
+                .viewport_output
+                .values()
+                .any(|viewport| viewport.commands.contains(&egui::ViewportCommand::Close));
+            assert_eq!(closing, opened_at_launch);
+            assert!(viewer.dialog == Dialog::None);
+            assert!(viewer.pending_private_open.is_none());
+        }
+    }
+
     #[cfg(windows)]
     #[test]
     fn hello_cancel_shows_pin_once_without_counting_a_failed_pin() {

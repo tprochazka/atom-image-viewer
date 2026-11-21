@@ -1034,8 +1034,7 @@ impl Viewer {
             }
         } else if close {
             if self.dialog.is_unlock() {
-                self.cancel_unlock();
-                self.finish_unlock_dialog();
+                self.dismiss_unlock_dialog();
                 return;
             }
             self.dialog = Dialog::None;

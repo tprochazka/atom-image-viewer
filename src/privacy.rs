@@ -248,7 +248,11 @@ pub fn hello_verify(hwnd: isize) -> anyhow::Result<bool> {
             &HSTRING::from("Odemknout chráněné složky"),
         )?
     };
-    Ok(pollster::block_on(operation)? == UserConsentVerificationResult::Verified)
+    let result = pollster::block_on(operation)?;
+    crate::support_log::record(crate::support_log::Level::Info, "Privacy", || {
+        format!("Windows Hello verification result: {result:?}")
+    });
+    Ok(result == UserConsentVerificationResult::Verified)
 }
 
 /// Worker-issued proof for one path. It permits UI display, never filesystem access.
