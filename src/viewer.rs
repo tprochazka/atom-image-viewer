@@ -6902,13 +6902,16 @@ impl Viewer {
             }
             return;
         }
-        // Backspace opens the grid from photo detail only. Explicit user bindings
-        // own the key, including an explicit ParentFolder assignment.
+        // Backspace is a detail-only fallback; explicit bindings own that key.
+        // Activate (Enter by default) acts on the photo only when no widget has focus.
         if matches!(self.dialog, Dialog::None | Dialog::PhotoInfo)
             && !self.gallery.expanded
             && (self.path.is_some() || self.private_canvas == PrivateCanvas::Hidden)
-            && !shortcuts::explicitly_claims(&self.config.shortcuts, "Backspace")
-            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Backspace))
+            && ((!shortcuts::explicitly_claims(&self.config.shortcuts, "Backspace")
+                && ctx.input_mut(|input| {
+                    input.consume_key(egui::Modifiers::NONE, egui::Key::Backspace)
+                }))
+                || (ctx.memory(|memory| memory.focused().is_none()) && key!(Activate)))
         {
             self.gallery_expand();
             return;
@@ -11569,6 +11572,33 @@ mod tests {
         );
         key(&mut app, egui::Key::G);
         assert!(!app.gallery.expanded, "G remains a toggle");
+        let control = egui::Id::unique("focused-detail-control");
+        ctx.memory_mut(|memory| memory.request_focus(control));
+        key(&mut app, egui::Key::Enter);
+        assert!(
+            !app.gallery.expanded,
+            "Enter belongs to the focused control"
+        );
+        ctx.memory_mut(|memory| memory.surrender_focus(control));
+        key(&mut app, egui::Key::Enter);
+        assert!(app.gallery.expanded, "Enter opens the grid from detail");
+        key(&mut app, egui::Key::G);
+        app.config.shortcuts.insert(
+            Action::Activate,
+            vec![Binding {
+                key: "F8".into(),
+                ..Default::default()
+            }],
+        );
+        key(&mut app, egui::Key::Enter);
+        assert!(!app.gallery.expanded, "the Activate binding was reassigned");
+        key(&mut app, egui::Key::F8);
+        assert!(
+            app.gallery.expanded,
+            "detail uses the configured Activate binding"
+        );
+        key(&mut app, egui::Key::G);
+        app.config.shortcuts.clear();
         app.dialog = Dialog::PhotoInfo;
         key(&mut app, egui::Key::Backspace);
         assert!(
