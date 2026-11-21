@@ -626,12 +626,13 @@ impl FolderTree {
                 }
             }
             JobKind::AddFavorite => {
-                if self.pending_add_favorites.remove(&reply.path) {
-                    if reply.allowed && !self.favorites.contains(&reply.path) {
-                        self.valid_favorites.insert(reply.path.clone());
-                        self.favorites.push(reply.path);
-                        self.favorites_change = Some(self.favorites.clone());
-                    }
+                if self.pending_add_favorites.remove(&reply.path)
+                    && reply.allowed
+                    && !self.favorites.contains(&reply.path)
+                {
+                    self.valid_favorites.insert(reply.path.clone());
+                    self.favorites.push(reply.path);
+                    self.favorites_change = Some(self.favorites.clone());
                 }
             }
         }
