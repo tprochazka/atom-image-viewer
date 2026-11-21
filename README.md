@@ -14,8 +14,8 @@ Aktuální stabilní Rust ověřený 10. 11. 2026: **1.99.1**. Toolchain je při
 
 ```powershell
 cargo build --release --locked --bin ATomImageViewer
-# Lokální ZIP s potřebným MSVC runtime:
-./scripts/package.ps1
+# Lokální distribuční ZIP ze zdrojů aktuálního commitu:
+./scripts/package.ps1 -Build
 cargo run --release --bin ATomImageViewer -- "C:\Fotky\obrazek.jpg"
 cargo run --release --bin ATomImageViewer -- --slideshow "D:\Fotky"
 ```
@@ -25,6 +25,8 @@ cargo run --release --bin ATomImageViewer -- --slideshow "D:\Fotky"
 Každý zdroj obnovuje vlastní poslední spotřebovaný index uložený lokálně atomicky. Zpětná historie obsahuje nejvýše 512 skutečně smíchaných položek a `Další` ji přehraje před spotřebou nových. Po restartu se zachovají kurzory rootů, ale nikoli historie ani kredity plánovače, takže se neobnovuje přesně poslední smíchaná relace. Recept a konkrétní smíchaný seznam pro opětovné otevření zůstávají budoucím úkolem. SQLite index `.atomviewer-slideshow.sqlite` zůstává v každém rootu; živé procházení používá streamované bodové dotazy a jednu SQLite connection na zdroj.
 
 ## Release instalace a asociace Windows
+
+Distribuční sestavení čte zdroje z dočasného archivu vybraného Git commitu. Balíček ověří, že jeho `SOURCE.zip` má stejný SHA-256 jako archiv použitý při sestavení. Nástroje a uzamčené závislosti poskytuje místní sestavovací prostředí. Kontroly projektu běží v pracovním stromu.
 
 Po úspěšném dokončení testování změn kódu se release vždy automaticky sestaví a nasadí přes `Build-Release.ps1`, bez další rutinní žádosti o potvrzení. Je-li třeba prohlížeč zavřít, zavře se běžně se zachováním nastavení. Po nasazení se ověří shoda instalovaného EXE se sestavením a balíčkem; skutečný blok instalace se výslovně oznámí. Samotná změna dokumentace nevyžaduje rebuild shodného programu. Trvalé pravidlo je v [AGENTS.md](AGENTS.md).
 

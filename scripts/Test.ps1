@@ -17,7 +17,7 @@ try {
     Invoke-Checked -Command cargo -Arguments @('fmt', '--all', '--', '--check')
     Invoke-Checked -Command cargo -Arguments @('clippy', '--locked', '--all-targets', '-j', "$Jobs", '--', '-D', 'warnings')
     Invoke-Checked -Command cargo -Arguments @('test', '--locked', '--all-targets', '-j', "$Jobs")
-    foreach ($test in @('pipeline.Tests.ps1', 'release-script.Tests.ps1', 'startup-summary.Tests.ps1', 'photo-companion-migration.Tests.ps1')) {
+    foreach ($test in @('pipeline.Tests.ps1', 'release-script.Tests.ps1', 'release-provenance.Tests.ps1', 'startup-summary.Tests.ps1', 'photo-companion-migration.Tests.ps1')) {
         & (Join-Path $root "tests\$test")
     }
     foreach ($test in @('backend-summary.py', 'startup-cold.py', 'startup-phases.py')) {
