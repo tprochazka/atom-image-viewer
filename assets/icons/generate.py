@@ -1,4 +1,4 @@
-"""Package generated artwork as Windows ICO/PNG; requires Pillow 12.1.1."""
+"""Package generated artwork as Windows ICO/PNG using scripts/visual-requirements.txt."""
 from io import BytesIO
 from pathlib import Path
 import struct
@@ -23,3 +23,7 @@ for name in ("app", "file"):
         offset += len(png)
     (ROOT / f"{name}.ico").write_bytes(struct.pack("<HHH", 0, 1, len(images)) + b"".join(entries) + b"".join(png for _, png in images))
     (ROOT / f"{name}-64.png").write_bytes(next(png for size, png in images if size == 64))
+
+# The caption draws at 20 logical points. Keep enough pixels for high DPI
+# without embedding the full-resolution source artwork in the executable.
+(ROOT / "app-caption.png").write_bytes(render(ROOT / "app-small.png", 96))

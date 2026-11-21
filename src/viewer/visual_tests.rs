@@ -1572,7 +1572,14 @@ fn render_header_and_folder_tree_offscreen() {
             metadata: Default::default(),
             elapsed_ms: 0.0,
         }));
-        for mode in ["photo-before", "gallery", "photo-after", "folders"] {
+        for mode in [
+            "photo-before",
+            "gallery",
+            "photo-after",
+            "folders",
+            "window-title",
+        ] {
+            app.config.fullscreen = mode != "window-title";
             app.gallery.expanded = matches!(mode, "gallery" | "folders");
             let mut tree = crate::folder_tree::FolderTree::new(ctx.clone(), policy.clone());
             tree.open = true;

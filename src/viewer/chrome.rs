@@ -792,7 +792,7 @@ fn app_icon(ui: &mut egui::Ui) {
         .ctx()
         .data_mut(|data| data.get_temp::<egui::TextureHandle>(id));
     let texture = texture.unwrap_or_else(|| {
-        let image = image::load_from_memory(include_bytes!("../../assets/icons/app-small.png"))
+        let image = image::load_from_memory(include_bytes!("../../assets/icons/app-caption.png"))
             .expect("bundled application icon must be valid")
             .to_rgba8();
         let size = [image.width() as usize, image.height() as usize];
