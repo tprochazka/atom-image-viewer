@@ -3414,6 +3414,7 @@ fn render_install_onboarding_offscreen() {
         (900, 900, true),
         (900, 900, false),
         (900, 1400, false),
+        (620, 1400, true),
     ] {
         let zoom = 2.0;
         let ctx = egui::Context::default();
@@ -3431,6 +3432,7 @@ fn render_install_onboarding_offscreen() {
         let theme = if dark { "dark" } else { "light" };
         let viewport = match (width, height) {
             (900, 1400) => "narrow-tall",
+            (620, _) => "wrapped",
             (900, _) => "narrow",
             _ => "normal",
         };
@@ -3540,7 +3542,7 @@ fn render_install_onboarding_offscreen() {
                 },
             );
         }
-        app.set_test_error("Aplikace je připravená, ale zástupce Start se nepodařilo uložit. Můžete to zkusit znovu nebo volbu vypnout.");
+        app.set_test_error(crate::installation::START_SHORTCUT_FAILURE);
         render_visual_frame(
             &ctx,
             &renderer,
@@ -3563,9 +3565,9 @@ fn render_install_onboarding_offscreen() {
                 clearance >= minimum,
                 "{theme} setup footer needs a standard item gap at the viewport edge, got {clearance:.1} points (need {minimum:.1})"
             );
-            let overflow = ctx
+            let (scroll_id, overflow) = ctx
                 .data(|data| {
-                    data.get_temp::<f32>(egui::Id::unique("first-run-setup-body-overflow"))
+                    data.get_temp::<(egui::Id, f32)>(egui::Id::unique("first-run-setup-body"))
                 })
                 .expect("setup body geometry");
             if viewport == "narrow" {
@@ -3573,11 +3575,33 @@ fn render_install_onboarding_offscreen() {
                     overflow > 1.0,
                     "{theme} short setup should have scrollable content"
                 );
+                let (card, _) = ctx
+                    .data(|data| {
+                        data.get_temp::<(egui::Rect, egui::Id)>(egui::Id::unique((
+                            "test-setup-option",
+                            0,
+                        )))
+                    })
+                    .expect("setup card geometry");
+                let scrollbar = ctx
+                    .read_response(scroll_id.with(1_usize))
+                    .expect("scrollbar should be interactive in a short installer");
+                let gap = scrollbar.rect.left() - card.right();
+                assert!(
+                    gap >= ctx.global_style().spacing.item_spacing.x - 0.5,
+                    "{theme} setup scrollbar should have an item gap beside the cards, got {gap:.1} points"
+                );
+                assert!(scrollbar.rect.right() <= ctx.content_rect().right());
+                assert!(
+                    egui::scroll_area::State::load(&ctx, scroll_id)
+                        .is_some_and(|state| state.clamped_offset().y > 0.0)
+                );
             } else {
                 assert!(
                     overflow <= 0.5,
                     "{theme} tall setup should fit without a scrollbar, got {overflow:.1} points of overflow"
                 );
+                assert!(ctx.read_response(scroll_id.with(1_usize)).is_none());
             }
         }
         let ctx = egui::Context::default();

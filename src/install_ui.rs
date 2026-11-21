@@ -62,6 +62,56 @@ fn tint(base: egui::Color32, accent: egui::Color32, amount: f32) -> egui::Color3
     )
 }
 
+fn paint_mode_icon(p: &egui::Painter, icon: usize, center: egui::Pos2, stroke: egui::Stroke) {
+    if icon == 2 {
+        // USB connector and rounded drive body.
+        let body =
+            egui::Rect::from_center_size(center + egui::vec2(0.0, 2.5), egui::vec2(15.0, 17.0));
+        p.rect_stroke(body, 3, stroke, egui::StrokeKind::Inside);
+        let plug = egui::Rect::from_min_max(
+            body.min + egui::vec2(3.0, -5.0),
+            body.min + egui::vec2(12.0, 0.0),
+        );
+        p.rect_stroke(plug, 1, stroke, egui::StrokeKind::Inside);
+        p.line_segment(
+            [
+                plug.min + egui::vec2(3.0, 1.0),
+                plug.min + egui::vec2(3.0, 3.0),
+            ],
+            stroke,
+        );
+        p.line_segment(
+            [
+                plug.min + egui::vec2(6.0, 1.0),
+                plug.min + egui::vec2(6.0, 3.0),
+            ],
+            stroke,
+        );
+    } else {
+        let person = |center: egui::Pos2, scale: f32| {
+            let center = center + egui::vec2(0.0, scale);
+            p.circle_stroke(center + egui::vec2(0.0, -6.0 * scale), 4.0 * scale, stroke);
+            p.add(egui::Shape::line(
+                vec![
+                    center + egui::vec2(-7.0 * scale, 8.0 * scale),
+                    center + egui::vec2(-6.0 * scale, 3.0 * scale),
+                    center + egui::vec2(-3.0 * scale, 1.0 * scale),
+                    center + egui::vec2(3.0 * scale, 1.0 * scale),
+                    center + egui::vec2(6.0 * scale, 3.0 * scale),
+                    center + egui::vec2(7.0 * scale, 8.0 * scale),
+                ],
+                stroke,
+            ));
+        };
+        if icon == 1 {
+            person(center + egui::vec2(-5.0, 0.0), 0.78);
+            person(center + egui::vec2(6.0, 0.0), 0.78);
+        } else {
+            person(center, 1.0);
+        }
+    }
+}
+
 fn option_card(
     ui: &mut egui::Ui,
     mode: &mut InstallMode,
@@ -106,116 +156,81 @@ fn option_card(
     let shown = frame.show(ui, |ui| {
         ui.set_min_width(ui.available_width().max(1.0));
         ui.set_min_height(38.0);
-        ui.horizontal(|ui| {
-            let (r, _) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::hover());
-            let stroke = egui::Stroke::new(
-                1.6,
-                if selected {
-                    accent
+        let icon_x = ui
+            .horizontal(|ui| {
+                let (column, _) =
+                    ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::hover());
+                ui.add_space(8.0);
+                let remaining = ui.available_width();
+                badge_on_own_row = recommended && remaining < badge_size.x + 100.0;
+                let text_width = if recommended && !badge_on_own_row {
+                    (remaining - badge_size.x - 12.0).max(1.0)
                 } else {
-                    ui.visuals().weak_text_color()
-                },
-            );
-            let p = ui.painter();
-            if icon == 2 {
-                // USB connector and rounded drive body.
-                let body = egui::Rect::from_center_size(
-                    r.center() + egui::vec2(0.0, 3.0),
-                    egui::vec2(15.0, 17.0),
-                );
-                p.rect_stroke(body, 3, stroke, egui::StrokeKind::Inside);
-                let plug = egui::Rect::from_min_max(
-                    body.min + egui::vec2(3.0, -5.0),
-                    body.min + egui::vec2(12.0, 0.0),
-                );
-                p.rect_stroke(plug, 1, stroke, egui::StrokeKind::Inside);
-                p.line_segment(
-                    [
-                        plug.min + egui::vec2(3.0, 1.0),
-                        plug.min + egui::vec2(3.0, 3.0),
-                    ],
-                    stroke,
-                );
-                p.line_segment(
-                    [
-                        plug.min + egui::vec2(6.0, 1.0),
-                        plug.min + egui::vec2(6.0, 3.0),
-                    ],
-                    stroke,
-                );
-            } else {
-                let person = |center: egui::Pos2, scale: f32| {
-                    p.circle_stroke(center + egui::vec2(0.0, -6.0 * scale), 4.0 * scale, stroke);
-                    p.add(egui::Shape::line(
-                        vec![
-                            center + egui::vec2(-7.0 * scale, 8.0 * scale),
-                            center + egui::vec2(-6.0 * scale, 3.0 * scale),
-                            center + egui::vec2(-3.0 * scale, 1.0 * scale),
-                            center + egui::vec2(3.0 * scale, 1.0 * scale),
-                            center + egui::vec2(6.0 * scale, 3.0 * scale),
-                            center + egui::vec2(7.0 * scale, 8.0 * scale),
-                        ],
-                        stroke,
-                    ));
+                    remaining.max(1.0)
                 };
-                if icon == 1 {
-                    person(r.center() + egui::vec2(-5.0, 1.0), 0.78);
-                    person(r.center() + egui::vec2(6.0, 1.0), 0.78);
-                } else {
-                    person(r.center(), 1.0);
-                }
-            }
-            ui.add_space(8.0);
-            let remaining = ui.available_width();
-            badge_on_own_row = recommended && remaining < badge_size.x + 100.0;
-            let text_width = if recommended && !badge_on_own_row {
-                (remaining - badge_size.x - 12.0).max(1.0)
-            } else {
-                remaining.max(1.0)
-            };
-            let text_height = ui
-                .painter()
-                .layout(
-                    title.to_owned(),
-                    egui::FontId::proportional(15.0),
-                    ui.visuals().text_color(),
-                    text_width,
-                )
-                .size()
-                .y
-                + ui.spacing().item_spacing.y
-                + ui.painter()
+                let text_height = ui
+                    .painter()
                     .layout(
-                        description.to_owned(),
-                        egui::FontId::proportional(14.0),
-                        ui.visuals().weak_text_color(),
+                        title.to_owned(),
+                        egui::FontId::proportional(15.0),
+                        ui.visuals().text_color(),
                         text_width,
                     )
                     .size()
-                    .y;
-            ui.allocate_ui_with_layout(
-                egui::vec2(text_width, text_height),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    ui.set_max_width(text_width);
-                    ui.add(egui::Label::new(egui::RichText::new(title).size(15.0).strong()).wrap());
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(description)
-                                .size(14.0)
-                                .color(ui.visuals().weak_text_color()),
+                    .y
+                    + ui.spacing().item_spacing.y
+                    + ui.painter()
+                        .layout(
+                            description.to_owned(),
+                            egui::FontId::proportional(14.0),
+                            ui.visuals().weak_text_color(),
+                            text_width,
                         )
-                        .wrap(),
-                    );
-                },
-            );
-        });
+                        .size()
+                        .y;
+                ui.allocate_ui_with_layout(
+                    egui::vec2(text_width, text_height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_max_width(text_width);
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(title).size(15.0).strong()).wrap(),
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(description)
+                                    .size(14.0)
+                                    .color(ui.visuals().weak_text_color()),
+                            )
+                            .wrap(),
+                        );
+                    },
+                );
+                column.center().x
+            })
+            .inner;
         if badge_on_own_row {
             ui.add_space(badge_size.y + 3.0);
         }
+        icon_x
     });
+    let card = shown.response.rect;
+    let painter = ui.painter().with_clip_rect(card);
+    let stroke = egui::Stroke::new(
+        1.6,
+        if selected {
+            accent
+        } else {
+            ui.visuals().weak_text_color()
+        },
+    );
+    paint_mode_icon(
+        &painter,
+        icon,
+        egui::pos2(shown.inner, card.center().y),
+        stroke,
+    );
     if recommended {
-        let card = shown.response.rect;
         let badge_center_y = if badge_on_own_row {
             card.bottom() - 5.0 - badge_size.y / 2.0
         } else {
@@ -225,7 +240,6 @@ fn option_card(
             egui::pos2(card.right() - 14.0 - badge_size.x / 2.0, badge_center_y),
             badge_size,
         );
-        let painter = ui.painter().with_clip_rect(card);
         painter.rect_filled(badge_rect, 4, tint(base, accent, 0.20));
         painter.galley(
             badge_rect.min + egui::vec2(6.0, 2.0),
@@ -273,6 +287,86 @@ fn option_card(
     }
 }
 
+fn install_path_row(ui: &mut egui::Ui, label: &str, path: &Path) {
+    let display = crate::path_display::display_path(path);
+    ui.horizontal_top(|ui| {
+        ui.add_sized(
+            [75.0, 18.0],
+            egui::Label::new(
+                egui::RichText::new(label)
+                    .size(14.0)
+                    .strong()
+                    .color(ui.visuals().weak_text_color()),
+            ),
+        );
+        let available = ui.available_width().max(1.0);
+        let font = egui::FontId::proportional(12.0);
+        let color = ui.visuals().text_color();
+        let layout = |text| ui.painter().layout_no_wrap(text, font.clone(), color);
+        let full = layout(display.clone());
+        let galley = if full.size().x <= available {
+            full
+        } else {
+            let chars: Vec<_> = display.chars().collect();
+            let shortened = |kept: usize| {
+                let left = kept / 2;
+                let right = kept - left;
+                format!(
+                    "{}…{}",
+                    chars[..left].iter().collect::<String>(),
+                    chars[chars.len() - right..].iter().collect::<String>(),
+                )
+            };
+            let mut low = 0usize;
+            let mut high = chars.len().saturating_sub(1);
+            while low < high {
+                let mid = (low + high).div_ceil(2);
+                if layout(shortened(mid)).size().x <= available {
+                    low = mid;
+                } else {
+                    high = mid - 1;
+                }
+            }
+            layout(shortened(low))
+        };
+        let (value, response) =
+            ui.allocate_exact_size(egui::vec2(available, 18.0), egui::Sense::hover());
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), &display)
+        });
+        let top = value.center().y - galley.size().y / 2.0;
+        ui.painter()
+            .with_clip_rect(value)
+            .galley(egui::pos2(value.left(), top), galley, color);
+        #[cfg(test)]
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(
+                egui::Id::unique(("setup-path-value", label)),
+                (value, response.id),
+            )
+        });
+        response.on_hover_ui(|ui| {
+            let mut job = egui::text::LayoutJob::simple(
+                display,
+                egui::TextStyle::Body.resolve(ui.style()),
+                ui.visuals().text_color(),
+                ui.available_width(),
+            );
+            // A Windows path may contain no spaces or include a long filename.
+            job.wrap.break_anywhere = true;
+            let galley = ui.painter().layout_job(job);
+            #[cfg(test)]
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(
+                    egui::Id::unique(("setup-path-tooltip", label)),
+                    (galley.text().to_owned(), galley.rows.len()),
+                )
+            });
+            ui.add(egui::Label::new(galley).selectable(true));
+        });
+    });
+}
+
 pub(crate) enum Outcome {
     Pending,
     Portable,
@@ -292,6 +386,7 @@ pub(crate) struct Setup {
     selected_path: (InstallMode, Result<PathBuf, String>),
     pending: Option<PendingInstall>,
     error: Option<String>,
+    preview: bool,
     #[cfg(test)]
     visual_paths: Option<installation::InstallPaths>,
     #[cfg(test)]
@@ -309,11 +404,20 @@ impl Setup {
             ),
             pending: None,
             error: None,
+            preview: false,
             #[cfg(test)]
             visual_paths: None,
             #[cfg(test)]
             visual_data_dir: None,
         }
+    }
+    pub(crate) fn preview(with_error: bool) -> Self {
+        let mut setup = Self::new();
+        setup.preview = true;
+        if with_error {
+            setup.error = Some(installation::START_SHORTCUT_FAILURE.into());
+        }
+        setup
     }
     #[cfg(test)]
     pub(crate) fn set_visual_paths(
@@ -404,12 +508,13 @@ impl Setup {
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(&ctx, |ui| {
                 let width = 680.0_f32.min((bounds.width() - 24.0).max(1.0));
+                let side_padding = 22;
                 egui::Frame::new()
                     .fill(crate::theme::surface(&ctx))
                     .corner_radius(16)
-                    .inner_margin(egui::Margin::symmetric(22, 18))
+                    .inner_margin(egui::Margin::symmetric(side_padding, 18))
                     .show(ui, |ui| {
-                        let content_width = (width - 44.0).max(1.0);
+                        let content_width = (width - 2.0 * f32::from(side_padding)).max(1.0);
                         ui.set_width(content_width);
                         let compact = content_width < SHORTCUT_ROW_MIN_WIDTH;
                         // Preserve breathing room for the pinned footer when
@@ -433,14 +538,32 @@ impl Setup {
                         });
                         let body_height =
                             (bounds.height() - 100.0 - error_height - footer_clearance).max(70.0);
+                        let body_rect = ui.available_rect_before_wrap();
+                        let gutter = ((ui.spacing().scroll.bar_width + ui.spacing().item_spacing.x)
+                            .ceil() as i8)
+                            .min(side_padding);
+                        let body_right = body_rect.left() + content_width;
+                        // The native floating scrollbar uses the frame padding.
+                        // Reserve the same gutter in the scroller so the cards
+                        // keep the same width and align with the pinned footer.
+                        let mut body_ui = ui.new_child(egui::UiBuilder::new().max_rect(
+                            egui::Rect::from_min_max(
+                                body_rect.min,
+                                egui::pos2(body_right + f32::from(gutter), body_rect.bottom()),
+                            ),
+                        ));
                         let body = egui::ScrollArea::vertical()
                             .id_salt("setup-body")
+                            .content_margin(egui::Margin {
+                                right: gutter,
+                                ..egui::Margin::ZERO
+                            })
                             .scroll_bar_visibility(
                                 egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
                             )
                             .max_height(body_height)
                             .auto_shrink([false, true])
-                            .show(ui, |ui| {
+                            .show(&mut body_ui, |ui| {
                                 ui.spacing_mut().item_spacing.y = 3.0;
                                 ui.horizontal(|ui| {
                                     brand_icon(ui, 40.0);
@@ -547,88 +670,20 @@ impl Setup {
                                                 ("Aplikace", exe.as_path()),
                                                 ("Nastavení", data.as_path()),
                                             ] {
-                                                let display =
-                                                    crate::path_display::display_path(path);
-                                                let font = egui::FontId::proportional(14.0);
-                                                let chars: Vec<_> = display.chars().collect();
-                                                let available =
-                                                    (ui.available_width() - 90.0).max(1.0);
-                                                let measure = |text: String| {
-                                                    ui.painter()
-                                                        .layout_no_wrap(
-                                                            text,
-                                                            font.clone(),
-                                                            ui.visuals().text_color(),
-                                                        )
-                                                        .size()
-                                                        .x
-                                                };
-                                                let shortened = if measure(display.clone())
-                                                    <= available
-                                                {
-                                                    display.clone()
-                                                } else {
-                                                    let mut low = 0usize;
-                                                    let mut high = chars.len();
-                                                    while low < high {
-                                                        let mid = (low + high).div_ceil(2);
-                                                        let left = mid / 2;
-                                                        let right = mid - left;
-                                                        let candidate = format!(
-                                                            "{}…{}",
-                                                            chars[..left]
-                                                                .iter()
-                                                                .collect::<String>(),
-                                                            chars[chars.len() - right..]
-                                                                .iter()
-                                                                .collect::<String>()
-                                                        );
-                                                        if measure(candidate) <= available {
-                                                            low = mid;
-                                                        } else {
-                                                            high = mid - 1;
-                                                        }
-                                                    }
-                                                    let left = low / 2;
-                                                    let right = low - left;
-                                                    format!(
-                                                        "{}…{}",
-                                                        chars[..left].iter().collect::<String>(),
-                                                        chars[chars.len() - right..]
-                                                            .iter()
-                                                            .collect::<String>()
-                                                    )
-                                                };
-                                                ui.horizontal_top(|ui| {
-                                                    ui.add_sized(
-                                                        [75.0, 18.0],
-                                                        egui::Label::new(
-                                                            egui::RichText::new(label)
-                                                                .size(14.0)
-                                                                .strong()
-                                                                .color(
-                                                                    ui.visuals().weak_text_color(),
-                                                                ),
-                                                        ),
-                                                    );
-                                                    ui.add(
-                                                        egui::Label::new(
-                                                            egui::RichText::new(&shortened)
-                                                                .size(14.0),
-                                                        )
-                                                        .truncate(),
-                                                    )
-                                                    .on_hover_text(&display);
-                                                });
+                                                install_path_row(ui, label, path);
                                             }
                                         });
                                 }
                             });
+                        ui.advance_cursor_after_rect(egui::Rect::from_min_max(
+                            body_rect.min,
+                            egui::pos2(body_right, body_ui.min_rect().bottom()),
+                        ));
                         #[cfg(test)]
                         ctx.data_mut(|data| {
                             data.insert_temp(
-                                egui::Id::unique("first-run-setup-body-overflow"),
-                                body.content_size.y - body.inner_rect.height(),
+                                egui::Id::unique("first-run-setup-body"),
+                                (body.id, body.content_size.y - body.inner_rect.height()),
                             );
                         });
                         #[cfg(not(test))]
@@ -650,7 +705,7 @@ impl Setup {
                                 ui.spinner();
                             } else {
                                 let retry = self.error.is_some() || self.selected_path.1.is_err();
-                                if retry {
+                                if retry || self.preview {
                                     let cancel = ui.add(
                                         egui::Button::new("Zrušit")
                                             .corner_radius(8)
@@ -711,6 +766,14 @@ impl Setup {
                                     stroke,
                                 );
                                 if button.clicked() {
+                                    if self.preview {
+                                        // The preview never starts installation or runs its helper.
+                                        if self.error.is_none() {
+                                            self.error =
+                                                Some("V náhledu se instalace neprovede.".into());
+                                        }
+                                        return;
+                                    }
                                     if self.selected_path.1.is_err() {
                                         self.refresh_selected_path();
                                     }
@@ -759,6 +822,69 @@ impl Setup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn path_tooltip_uses_the_whole_value_area_and_wraps_the_full_display_path() {
+        let ctx = egui::Context::default();
+        ctx.all_styles_mut(|style| {
+            style.interaction.tooltip_delay = 0.0;
+            style.interaction.show_tooltips_only_when_still = false;
+        });
+        let short = Path::new(r"\\?\C:\app.exe");
+        let long = Path::new(
+            r"\\?\UNC\server\share\folder\a-very-long-installation-directory-name-with-no-spaces\ATomSoft\ImageViewer\ATomImageViewer.exe",
+        );
+        let render = |events, time| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(500.0, 400.0),
+                    )),
+                    events,
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(250.0);
+                        install_path_row(ui, "Aplikace", short);
+                        install_path_row(ui, "Nastavení", long);
+                    });
+                },
+            );
+            output.textures_delta.clear();
+        };
+        render(vec![], 0.0);
+        for (label, path, rows) in [("Aplikace", short, 1), ("Nastavení", long, 2)] {
+            let (value, _) = ctx
+                .data(|data| {
+                    data.get_temp::<(egui::Rect, egui::Id)>(egui::Id::unique((
+                        "setup-path-value",
+                        label,
+                    )))
+                })
+                .unwrap();
+            // Hover the blank space to the right of the short label.
+            let pointer = egui::pos2(value.right() - 2.0, value.center().y);
+            for step in 1..=4 {
+                render(
+                    vec![egui::Event::PointerMoved(pointer)],
+                    f64::from(step) + if rows == 1 { 0.0 } else { 10.0 },
+                );
+            }
+            let (shown, wrapped_rows) = ctx
+                .data(|data| {
+                    data.get_temp::<(String, usize)>(egui::Id::unique((
+                        "setup-path-tooltip",
+                        label,
+                    )))
+                })
+                .expect("full hover tooltip");
+            assert_eq!(shown, crate::path_display::display_path(path));
+            assert!(wrapped_rows >= rows);
+        }
+    }
 
     #[test]
     fn installation_options_remain_clickable_and_keyboard_accessible() {
@@ -835,6 +961,7 @@ mod tests {
                 control: InstallControl::default(),
             }),
             error: None,
+            preview: false,
             visual_paths: None,
             visual_data_dir: None,
         };

@@ -599,8 +599,13 @@ pub fn run() -> eframe::Result {
         }
         return Ok(());
     }
-    if crate::install_ui::should_show() {
-        return run_setup(args, started);
+    let setup_preview = match args.first() {
+        Some(arg) if arg == "--preview-setup" => Some(false),
+        Some(arg) if arg == "--preview-setup-error" => Some(true),
+        _ => None,
+    };
+    if setup_preview.is_some() || crate::install_ui::should_show() {
+        return run_setup(args, started, setup_preview);
     }
     let slide = args.first().is_some_and(|s| s == "--slideshow");
     let path = args.get(usize::from(slide)).map(PathBuf::from);
@@ -812,15 +817,30 @@ impl eframe::App for SetupApp {
         }
     }
 }
-fn run_setup(args: Vec<std::ffi::OsString>, started: Instant) -> eframe::Result {
+fn run_setup(
+    args: Vec<std::ffi::OsString>,
+    started: Instant,
+    preview: Option<bool>,
+) -> eframe::Result {
     let preference = crate::settings::RendererPreference::Auto;
+    let name = &crate::identity::app().display_name;
+    let title = if preview.is_some() {
+        format!("{name} · Náhled instalace")
+    } else {
+        name.clone()
+    };
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         wgpu_options: crate::gpu_options::configuration(preference),
+        persist_window: preview.is_none(),
         viewport: egui::ViewportBuilder::default()
             .with_icon(crate::icons::app_icon())
-            .with_title(&crate::identity::app().display_name)
-            .with_inner_size([760.0, 560.0])
+            .with_title(title)
+            .with_inner_size(if preview == Some(true) {
+                [900.0, 900.0]
+            } else {
+                [760.0, 560.0]
+            })
             .with_min_inner_size([700.0, 500.0]),
         ..Default::default()
     };
@@ -841,8 +861,14 @@ fn run_setup(args: Vec<std::ffi::OsString>, started: Instant) -> eframe::Result 
                 .unwrap_or(0);
             let mut theme = crate::theme::ThemeState::default();
             theme.update(&cc.egui_ctx, &Settings::default(), true);
+            if preview == Some(true) {
+                cc.egui_ctx.set_zoom_factor(2.0);
+            }
             Ok(Box::new(SetupApp {
-                setup: crate::install_ui::Setup::new(),
+                setup: preview.map_or_else(
+                    crate::install_ui::Setup::new,
+                    crate::install_ui::Setup::preview,
+                ),
                 theme,
                 viewer: None,
                 args: launch_args,

@@ -5,6 +5,8 @@ use std::sync::{
     atomic::{AtomicU8, Ordering},
 };
 
+pub(crate) const START_SHORTCUT_FAILURE: &str = "Aplikace je připravená, ale zástupce Start se nepodařilo uložit. Můžete to zkusit znovu nebo volbu vypnout.";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InstallMode {
     CurrentUser,
@@ -61,9 +63,7 @@ impl Stage {
         match self {
             Self::Prepare => "Instalaci se nepodařilo připravit.",
             Self::PublishApplication => "Aplikaci se nepodařilo uložit do cíle.",
-            Self::PublishStart => {
-                "Aplikace je připravená, ale zástupce Start se nepodařilo uložit. Můžete to zkusit znovu nebo volbu vypnout."
-            }
+            Self::PublishStart => START_SHORTCUT_FAILURE,
             Self::PublishDesktop => {
                 "Aplikace je připravená, ale zástupce na ploše se nepodařilo uložit. Můžete to zkusit znovu nebo volbu vypnout."
             }
