@@ -253,6 +253,14 @@ struct MoveUndo {
     destination_was_favorite: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum HelloUnlock {
+    #[default]
+    Ready,
+    Pending(u64),
+    PinFallback,
+}
+
 #[derive(Clone)]
 enum UndoNotice {
     Delete(DeleteNotice),
@@ -579,7 +587,7 @@ enum Event {
     MoveUndone(Box<MoveUndo>, Result<(), String>),
     Rotated(PathBuf, Result<(), String>),
     Unlocked(u64, bool),
-    UnlockError(u64, String),
+    HelloFinished(u64, bool),
 }
 pub fn run() -> eframe::Result {
     use crate::support_log::{Level, record};
@@ -1128,6 +1136,7 @@ struct Viewer {
     grid_rotation_serial: u64,
     grid_crop_pending: Option<(PathBuf, u64, crate::crop::SourceIdentity)>,
     pin: String,
+    hello_unlock: HelloUnlock,
     pin_confirm: String,
     change_pin: bool,
     pin_error: Option<String>,
@@ -1439,6 +1448,7 @@ impl Viewer {
             grid_rotation_serial: 0,
             grid_crop_pending: None,
             pin: String::new(),
+            hello_unlock: HelloUnlock::Ready,
             pin_confirm: String::new(),
             change_pin: false,
             pin_error: None,
@@ -4336,6 +4346,7 @@ impl Viewer {
         self.view = None;
         self.command(Command::Clear);
         self.dialog = Dialog::None;
+        self.hello_unlock = HelloUnlock::Ready;
         self.pin.clear();
         self.pin_confirm.clear();
         self.rename.clear();
@@ -5260,17 +5271,7 @@ impl Viewer {
                 Event::Unlocked(token, ok) if token == self.operation_generation => {
                     self.busy = false;
                     if ok {
-                        self.privacy_session
-                            .authenticated(&self.config.privacy, &self.ctx);
-                        self.unlocked = true;
-                        *self.policy.write().unwrap() =
-                            privacy::snapshot(&self.config.privacy, true);
-                        self.finish_unlock_dialog();
-                        self.attempts = 0;
-                        self.status = "Soukromé složky odemčeny".into();
-                        if let Some(path) = self.pending_private_open.take() {
-                            self.open(path);
-                        }
+                        self.complete_unlock();
                     } else {
                         self.attempts += 1;
                         self.retry_at = Instant::now()
@@ -5287,14 +5288,7 @@ impl Viewer {
                         self.pin.clear();
                     }
                 }
-                Event::UnlockError(token, error) if token == self.operation_generation => {
-                    self.busy = false;
-                    if self.dialog.is_unlock() {
-                        self.ctx.data_mut(|data| {
-                            data.insert_temp(egui::Id::unique("unlock-dialog-error"), error)
-                        });
-                    }
-                }
+                Event::HelloFinished(token, verified) => self.finish_hello_unlock(token, verified),
                 _ => {}
             }
         }
@@ -7040,12 +7034,102 @@ impl Viewer {
         } else {
             Dialog::None
         };
+        self.hello_unlock = HelloUnlock::Ready;
         self.pin.clear();
         self.ctx
             .data_mut(|data| data.remove::<String>(egui::Id::unique("unlock-dialog-error")));
     }
+
+    fn complete_unlock(&mut self) {
+        self.privacy_session
+            .authenticated(&self.config.privacy, &self.ctx);
+        self.unlocked = true;
+        *self.policy.write().unwrap() = privacy::snapshot(&self.config.privacy, true);
+        self.finish_unlock_dialog();
+        self.attempts = 0;
+        self.retry_at = Instant::now();
+        self.status = "Soukromé složky odemčeny".into();
+        if let Some(path) = self.pending_private_open.take() {
+            self.open(path);
+        }
+    }
+
+    fn can_use_hello(&self) -> bool {
+        cfg!(windows)
+            && self.hwnd != 0
+            && !self.unlocked
+            && self.config.privacy.pin_hash.is_some()
+            && self.config.privacy.use_windows_hello
+    }
+
+    fn prepare_hello_unlock(&mut self) -> Option<u64> {
+        if !self.dialog.is_unlock()
+            || !self.can_use_hello()
+            || self.privacy_session.restoring()
+            || matches!(self.hello_unlock, HelloUnlock::Pending(_))
+        {
+            return None;
+        }
+        let token = self.operation_generation;
+        self.hello_unlock = HelloUnlock::Pending(token);
+        Some(token)
+    }
+
+    fn start_hello_unlock(&mut self) {
+        let Some(token) = self.prepare_hello_unlock() else {
+            return;
+        };
+        let send = self.send.clone();
+        let ctx = self.ctx.clone();
+        let hwnd = self.hwnd;
+        std::thread::spawn(move || {
+            #[cfg(windows)]
+            let verified = privacy::hello_verify(hwnd).unwrap_or(false);
+            #[cfg(not(windows))]
+            let verified = {
+                let _ = hwnd;
+                false
+            };
+            let _ = send.send(Event::HelloFinished(token, verified));
+            ctx.request_repaint();
+        });
+    }
+
+    #[cfg(windows)]
+    fn hello_owner_visible(&self) -> bool {
+        use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::IsWindowVisible};
+        // Eframe shows the owner only after presenting its first frame.
+        unsafe { IsWindowVisible(HWND(self.hwnd as *mut _)) }.as_bool()
+    }
+
+    #[cfg(not(windows))]
+    fn hello_owner_visible(&self) -> bool {
+        false
+    }
+
+    fn finish_hello_unlock(&mut self, token: u64, verified: bool) {
+        // An old system prompt cannot unlock a newer request after cancellation
+        // or after another window changed the rules for this profile.
+        if self.hello_unlock != HelloUnlock::Pending(token)
+            || token != self.operation_generation
+            || !self.dialog.is_unlock()
+        {
+            return;
+        }
+        if verified && self.can_use_hello() {
+            self.complete_unlock();
+        } else {
+            // The system verifier manages its own retries. Cancel or failure
+            // leaves the pending photo and the separate app PIN limit intact.
+            self.hello_unlock = HelloUnlock::PinFallback;
+        }
+    }
+
     fn unlock(&mut self) {
-        if self.busy || Instant::now() < self.retry_at {
+        if self.busy
+            || matches!(self.hello_unlock, HelloUnlock::Pending(_))
+            || Instant::now() < self.retry_at
+        {
             return;
         }
         self.busy = true;
@@ -14472,6 +14556,77 @@ mod tests {
         assert!(viewer.texture.is_some());
         assert!(viewer.view.as_ref().is_some_and(|v| v.total >= 1));
     }
+    #[cfg(windows)]
+    #[test]
+    fn hello_cancel_shows_pin_once_without_counting_a_failed_pin() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        privacy::set_pin(&mut viewer.config.privacy, "1234").unwrap();
+        viewer.config.privacy.use_windows_hello = true;
+        viewer.hwnd = 1;
+        viewer.dialog = Dialog::Unlock;
+        let path = temp.path().join("protected.png");
+        viewer.pending_private_open = Some(path.clone());
+        // Supply the native result ourselves so the test never invokes Windows Hello.
+        let token = viewer.prepare_hello_unlock().unwrap();
+        assert!(viewer.prepare_hello_unlock().is_none());
+        let ctx = viewer.ctx.clone();
+        let pin = egui::Id::unique("viewer-auxiliary-dialog").with("pin");
+        ctx.run_ui(Default::default(), |_| viewer.dialogs(&ctx))
+            .textures_delta
+            .clear();
+        assert!(ctx.read_response(pin).is_none());
+
+        viewer
+            .send
+            .send(Event::HelloFinished(token, false))
+            .unwrap();
+        viewer.drain();
+        assert_eq!(viewer.hello_unlock, HelloUnlock::PinFallback);
+        assert_eq!(viewer.attempts, 0);
+        assert!(Instant::now() >= viewer.retry_at);
+        assert_eq!(viewer.pending_private_open.as_ref(), Some(&path));
+        assert!(!viewer.unlocked);
+        for _ in 0..2 {
+            ctx.run_ui(Default::default(), |_| viewer.dialogs(&ctx))
+                .textures_delta
+                .clear();
+        }
+        assert!(ctx.read_response(pin).is_some());
+        assert_eq!(viewer.hello_unlock, HelloUnlock::PinFallback);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn hello_ignores_stale_success_and_verified_result_reopens_photo() {
+        let (temp, mut viewer, media, _) = quality_fixture();
+        privacy::set_pin(&mut viewer.config.privacy, "1234").unwrap();
+        viewer.config.privacy.use_windows_hello = true;
+        viewer.hwnd = 1;
+        viewer.dialog = Dialog::UnlockSettings;
+        let stale = viewer.prepare_hello_unlock().unwrap();
+        viewer.cancel_unlock();
+        viewer.finish_unlock_dialog();
+        assert!(viewer.dialog == Dialog::Settings);
+
+        viewer.dialog = Dialog::Unlock;
+        let path = temp.path().join("protected.png");
+        viewer.pending_private_open = Some(path.clone());
+        let token = viewer.prepare_hello_unlock().unwrap();
+        assert_ne!(token, stale);
+        viewer.send.send(Event::HelloFinished(stale, true)).unwrap();
+        viewer.drain();
+        assert!(!viewer.unlocked);
+        assert_eq!(viewer.hello_unlock, HelloUnlock::Pending(token));
+
+        viewer.send.send(Event::HelloFinished(token, true)).unwrap();
+        viewer.drain();
+        assert!(viewer.unlocked);
+        assert!(viewer.dialog == Dialog::None);
+        assert!(
+            matches!(media.try_recv().unwrap(), media::Command::Load(request) if request.path == path)
+        );
+    }
+
     #[cfg(windows)]
     fn remembered_fixture() -> (tempfile::TempDir, Settings, PathBuf, PathBuf, PathBuf) {
         let temp = tempfile::tempdir().unwrap();

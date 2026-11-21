@@ -885,6 +885,29 @@ impl Viewer {
             Dialog::Browse => "Otevřít",
             _ => return,
         };
+        if let HelloUnlock::Pending(token) = self.hello_unlock
+            && token != self.operation_generation
+        {
+            self.hello_unlock = HelloUnlock::PinFallback;
+        }
+        if self.dialog.is_unlock() && self.can_use_hello() {
+            if self.hello_unlock == HelloUnlock::Ready && !self.privacy_session.restoring() {
+                if self.hello_owner_visible() {
+                    self.start_hello_unlock();
+                } else {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(16));
+                }
+            }
+            if self.hello_unlock != HelloUnlock::PinFallback || self.privacy_session.restoring() {
+                // Keep parent-window input modal without drawing a PIN form
+                // underneath the system prompt or while restoring a token.
+                egui::Modal::new(id)
+                    .frame(egui::Frame::NONE)
+                    .backdrop_color(Color32::TRANSPARENT)
+                    .show(ctx, |_| {});
+                return;
+            }
+        }
         let width = 510.0_f32.min((ctx.content_rect().width() - 32.0).max(1.0));
         let mut close = false;
         let mut unlock = false;
@@ -935,7 +958,7 @@ impl Viewer {
                             crate::widgets::dialog_footer(ui, |ui| {
                                 if ui.button("Zrušit").clicked() { close = true; }
                                 if ui.add_enabled(!self.busy && Instant::now() >= self.retry_at, egui::Button::new("Odemknout")).clicked() { unlock = true; }
-                                if self.config.privacy.use_windows_hello && ui.add_enabled(!self.busy, egui::Button::new("Windows Hello")).clicked() { hello = true; }
+                                if self.can_use_hello() && ui.add_enabled(!self.busy, egui::Button::new("Windows Hello")).clicked() { hello = true; }
                                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                                     ui.add(egui::Label::new(egui::RichText::new(if self.config.privacy.session_minutes > 0 { "Časově omezené odemčení." } else { "Jen pro tuto relaci." }).color(ui.visuals().weak_text_color())).wrap());
                                 });
@@ -996,19 +1019,7 @@ impl Viewer {
         }
         if hello {
             ctx.data_mut(|d| d.remove::<String>(egui::Id::unique("unlock-dialog-error")));
-            self.busy = true;
-            let send = self.send.clone();
-            let ctx = ctx.clone();
-            let hwnd = self.hwnd;
-            let token = self.operation_generation;
-            std::thread::spawn(move || {
-                let result = privacy::hello_verify(hwnd);
-                let _ = send.send(match result {
-                    Ok(value) => Event::Unlocked(token, value),
-                    Err(error) => Event::UnlockError(token, format!("Windows Hello: {error}")),
-                });
-                ctx.request_repaint();
-            });
+            self.start_hello_unlock();
         }
         if open_settings {
             self.dialog = Dialog::Settings;
@@ -2024,7 +2035,7 @@ impl Viewer {
                     if settings_checkbox(
                         ui,
                         &mut self.config.privacy.use_windows_hello,
-                        "Nabízet Windows Hello",
+                        "Odemknout nejdřív přes Windows Hello",
                     )
                     .changed()
                     {
