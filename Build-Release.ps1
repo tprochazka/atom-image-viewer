@@ -74,10 +74,9 @@ try {
 $bundle = Join-Path $root 'dist\ATomImageViewer'
 $packageNames = @($identity.executable_name, 'START.txt', 'SHA256SUMS.txt', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'SOURCE.zip')
 $names = $packageNames + @('deployment.json')
-$versionLine = Select-String -LiteralPath (Join-Path $root 'Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
-if (-not $versionLine) { throw 'Could not determine package version.' }
-$version = $versionLine.Matches[0].Groups[1].Value
 $proof = Get-Content -LiteralPath (Join-Path $bundle 'build-provenance.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$version = $proof.version
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Could not determine the packaged production version.' }
 $commit = $proof.commit
 if ($commit -notmatch '^[0-9a-fA-F]{40}$' -or
     $proof.exe_sha256 -ne (Get-FileHash -LiteralPath (Join-Path $bundle $identity.executable_name)).Hash) {

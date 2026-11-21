@@ -1,0 +1,16 @@
+ATomImageViewer · Testovací licence / Test licence
+Copyright © 2026 ATomSoft
+
+ATomSoft uděluje účastníkům veřejného testování nevýhradní oprávnění tento build
+instalovat a používat pro testování a předávání zpětné vazby ATomSoft.
+Toto oprávnění nezahrnuje další šíření částí programu od ATomSoft.
+Testovací build se poskytuje bez záruky v rozsahu dovoleném zákonem.
+Licence komponent třetích stran a práva stanovená zákonem zůstávají v platnosti.
+
+ATomSoft grants participants in the public beta test a non-exclusive permission to install and
+use this build for testing and providing feedback to ATomSoft.
+This permission does not cover redistribution of the ATomSoft portions.
+The test build is provided without warranty to the extent permitted by law.
+Third-party licences and statutory rights continue to apply.
+
+ATomSoft · Tomáš Procházka · support@atomsoft.cz

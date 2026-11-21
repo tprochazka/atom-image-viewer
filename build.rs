@@ -1,4 +1,14 @@
 fn main() {
+    println!("cargo:rerun-if-env-changed=ATOM_BUILD_VERSION");
+    let version = std::env::var("ATOM_BUILD_VERSION")
+        .unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_owned());
+    println!("cargo:rustc-env=ATOM_BUILD_VERSION={version}");
+    if cfg!(feature = "qa-distribution") {
+        println!("cargo:rerun-if-env-changed=ATOM_QA_NOTICES_PATH");
+        let notices = std::env::var("ATOM_QA_NOTICES_PATH")
+            .expect("Generate the QA license notices with scripts/Build-QA.ps1");
+        println!("cargo:rerun-if-changed={notices}");
+    }
     println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
     let timestamp = std::env::var("SOURCE_DATE_EPOCH")
         .ok()
@@ -20,6 +30,20 @@ fn main() {
         serde_json::from_str(include_str!("app-identity.json")).expect("app-identity.json");
     let text = |key| identity[key].as_str().expect("identity string");
     let mut resource = winresource::WindowsResource::new();
+    let components = version
+        .split('.')
+        .map(str::parse::<u16>)
+        .collect::<Result<Vec<_>, _>>()
+        .expect("version with three numeric Windows-compatible components");
+    let [major, minor, patch] = components.as_slice() else {
+        panic!("Expected major.minor.patch");
+    };
+    let packed_version =
+        (u64::from(*major) << 48) | (u64::from(*minor) << 32) | (u64::from(*patch) << 16);
+    resource.set_version_info(winresource::VersionInfo::FILEVERSION, packed_version);
+    resource.set_version_info(winresource::VersionInfo::PRODUCTVERSION, packed_version);
+    resource.set("FileVersion", &version);
+    resource.set("ProductVersion", &version);
     // Opening user photographs must never implicitly elevate the viewer.
     // The narrowly scoped installation helper requests UAC explicitly.
     resource.set_manifest(

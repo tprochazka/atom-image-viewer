@@ -10,6 +10,7 @@ $target = 'x86_64-pc-windows-msvc'
 $previousFlags = $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS
 $previousTarget = $env:CARGO_TARGET_DIR
 $previousEpoch = $env:SOURCE_DATE_EPOCH
+$previousVersion = $env:ATOM_BUILD_VERSION
 $targetRoot = if (!$previousTarget) { Join-Path $root 'target' } elseif ([IO.Path]::IsPathRooted($previousTarget)) {
     [IO.Path]::GetFullPath($previousTarget)
 } else { [IO.Path]::GetFullPath((Join-Path $root $previousTarget)) }
@@ -34,6 +35,8 @@ try {
     # Target-specific flags leave build scripts and proc macros on the host CRT.
     $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = '-C target-feature=+crt-static'
     $env:CARGO_TARGET_DIR = $targetRoot
+    $env:ATOM_BUILD_VERSION = & (Join-Path $source 'scripts\next-production-version.ps1') -ProjectRoot $root
+    Write-Host "Production version $env:ATOM_BUILD_VERSION"
     Push-Location $source
     try {
         & cargo build --release --locked --target $target --bin $identity.cargo_binary -j $Jobs
@@ -51,12 +54,13 @@ try {
         if ($LASTEXITCODE -ne 0 -or $current -ne $revision) { throw 'The source commit changed during the build.' }
         & git -C $root diff --quiet HEAD --
         if ($LASTEXITCODE -ne 0) { throw 'Tracked source changes appeared during the build.' }
-        @{ commit = $revision; exe_sha256 = (Get-FileHash -LiteralPath $canonical).Hash; source_archive_sha256 = $sourceDigest } |
+        @{ commit = $revision; version = $env:ATOM_BUILD_VERSION; exe_sha256 = (Get-FileHash -LiteralPath $canonical).Hash; source_archive_sha256 = $sourceDigest } |
             ConvertTo-Json | Set-Content -LiteralPath "$canonical.build.json" -Encoding UTF8
     } finally { Pop-Location }
 } finally {
     $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = $previousFlags
     $env:CARGO_TARGET_DIR = $previousTarget
     $env:SOURCE_DATE_EPOCH = $previousEpoch
+    $env:ATOM_BUILD_VERSION = $previousVersion
     Remove-Item -LiteralPath $stage -Recurse -Force
 }

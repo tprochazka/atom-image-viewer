@@ -980,8 +980,12 @@ impl Viewer {
                             });
                             ui.label("Myš: levé / pravé tlačítko přechází na předchozí / další fotografii; kolečko a tažení ovládají zoom a posun. Mediální tlačítka přechází na předchozí / další fotografii.");
                             ui.label("ATomImageViewer · ATomSoft · bez záruky");
-                            ui.hyperlink_to("GPL-3.0-or-later", "https://www.gnu.org/licenses/gpl-3.0.html");
-                            ui.label("Zdrojové soubory a sestavení: SOURCE.zip vedle aplikace.");
+                            if cfg!(feature = "qa-distribution") {
+                                ui.label("Testovací vydání · licence v nabídce O aplikaci.");
+                            } else {
+                                ui.hyperlink_to("GPL-3.0-or-later", "https://www.gnu.org/licenses/gpl-3.0.html");
+                                ui.label("Zdrojové soubory a sestavení: SOURCE.zip vedle aplikace.");
+                            }
                         });
                         crate::widgets::dialog_footer(ui, |ui| { if ui.button("Zavřít").clicked() { close = true; } });
                     }

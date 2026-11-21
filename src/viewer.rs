@@ -635,7 +635,7 @@ pub fn run() -> eframe::Result {
     record(Level::Info, "Startup", || {
         format!(
             "Version {} · settings ready in {} ms · image argument: {}",
-            env!("CARGO_PKG_VERSION"),
+            env!("ATOM_BUILD_VERSION"),
             started.elapsed().as_millis(),
             path.is_some() && !slide
         )

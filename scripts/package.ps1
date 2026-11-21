@@ -17,6 +17,9 @@ try {
     & git -C $projectRoot diff --quiet HEAD --
     if ($LASTEXITCODE -ne 0) { throw 'Tracked working tree changes differ from the packaged source.' }
     if ($proof.exe_sha256 -ne (Get-FileHash -LiteralPath $candidate).Hash) { throw 'Candidate does not match its build provenance.' }
+    if ($proof.version -notmatch '^\d+\.\d+\.\d+$' -or (Get-Item -LiteralPath $candidate).VersionInfo.ProductVersion -ne $proof.version) {
+        throw 'Candidate production version does not match its build provenance.'
+    }
     if ($proof.source_archive_sha256 -notmatch '^[0-9a-fA-F]{64}$') { throw 'Candidate lacks source archive provenance. Run a release build.' }
     & python (Join-Path $PSScriptRoot 'verify_static_crt.py') $candidate
     if ($LASTEXITCODE -ne 0) { throw 'Release executable failed static CRT import validation.' }
@@ -35,8 +38,8 @@ try {
     if ($proof.source_archive_sha256 -ne (Get-FileHash -LiteralPath (Join-Path $packageDir 'SOURCE.zip')).Hash) {
         throw 'Packaged source archive differs from the release build snapshot.'
     }
-    @'
-ATomImageViewer 0.1.0 · ATomSoft — Windows x64
+    $instructions = @'
+ATomImageViewer {version} · ATomSoft — Windows x64
 
 Spusťte ATomImageViewer.exe, otevřete fotografii nebo ji přetáhněte do okna.
 
@@ -71,7 +74,8 @@ Výchozí renderer je OpenGL; v Nastavení lze pro další start zvolit DirectX 
 
 Licence aplikace: GPL-3.0-or-later (LICENSE). Původ kódu: THIRD_PARTY_NOTICES.md.
 Verzované zdroje a sestavovací skripty této aplikace: SOURCE.zip.
-'@ | Set-Content -LiteralPath (Join-Path $packageDir 'START.txt') -Encoding utf8
+'@
+    $instructions.Replace('{version}', $proof.version) | Set-Content -LiteralPath (Join-Path $packageDir 'START.txt') -Encoding utf8
     $hashes = $identity.executable_name,'START.txt','LICENSE','THIRD_PARTY_NOTICES.md','SOURCE.zip' | ForEach-Object {
         $digest = Get-FileHash -LiteralPath (Join-Path $packageDir $_) -Algorithm SHA256
         "$($digest.Hash.ToLowerInvariant())  $_"

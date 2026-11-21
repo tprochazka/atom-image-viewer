@@ -1,0 +1,112 @@
+"""Assemble the attributions for the locked Windows QA executable."""
+
+from html import unescape
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+
+TARGET = "x86_64-pc-windows-msvc"
+ROOT = Path(__file__).resolve().parents[1]
+UPSTREAM = ROOT / "docs/licenses/qa-upstream"
+UPSTREAM_REVISIONS = {
+    "accesskit": ("0.25.2", "f3026222559c7f5f46d8f25cb7404de68eb149f0"),
+    "accesskit_consumer": ("0.39.2", "f3026222559c7f5f46d8f25cb7404de68eb149f0"),
+    "accesskit_windows": ("0.35.2", "f3026222559c7f5f46d8f25cb7404de68eb149f0"),
+    "accesskit_winit": ("0.34.2", "f3026222559c7f5f46d8f25cb7404de68eb149f0"),
+    "clipboard-win": ("5.4.3", "ed27008ae5d1f10cfbb266de039f0fb35fd05a56"),
+    "profiling": ("1.0.18", "8271551172eb6fa4cba47369aedd93790c623df9"),
+}
+EGUI = {"ecolor", "eframe", "egui", "egui-wgpu", "egui-winit", "emath", "epaint", "epaint_default_fonts"}
+NOTICE_FILE = re.compile(r"^(licen[sc]e|notice|copying|unlicense|copyright)([._-]|$)", re.I)
+
+
+def cargo(*args):
+    return subprocess.check_output(["cargo", *args], cwd=ROOT, encoding="utf-8")
+
+
+def rust_library_notices():
+    sysroot = subprocess.check_output(["rustc", "--print", "sysroot"], cwd=ROOT, encoding="utf-8")
+    docs = Path(sysroot.strip()) / "share/doc/rust"
+    copyright_html = (docs / "COPYRIGHT-library.html").read_text(encoding="utf-8")
+    copyright_text = unescape(re.sub(r"<[^>]+>", "", copyright_html))
+    licenses = ("Apache-2.0.txt", "MIT.txt", "BSD-2-Clause.txt", "Unicode-3.0.txt", "LLVM-exception.txt")
+    return [copyright_text.strip()] + [
+        f"{name}\n{(docs / 'licenses' / name).read_text(encoding='utf-8').strip()}"
+        for name in licenses
+    ]
+
+
+def files_for(package, location):
+    name, version = package["name"], package["version"]
+    paths = sorted(p for p in location.iterdir() if p.is_file() and NOTICE_FILE.match(p.name))
+    if package["license_file"]:
+        paths.append(location / package["license_file"])
+    if name == "epaint_default_fonts":
+        paths += sorted((location / "fonts").glob("*.txt"))
+    if not paths or name == "epaint_default_fonts":
+        if name in EGUI and version == "0.37.0":
+            paths += sorted((UPSTREAM / "egui").glob("LICENSE-*"))
+        elif name in UPSTREAM_REVISIONS:
+            expected_version, expected_revision = UPSTREAM_REVISIONS[name]
+            revision = json.loads((location / ".cargo_vcs_info.json").read_text())["git"]["sha1"]
+            if (version, revision) != (expected_version, expected_revision):
+                raise ValueError(f"Review upstream notices for {name} {version}")
+            family = "accesskit" if name.startswith("accesskit") else name
+            paths += sorted((UPSTREAM / family).glob("LICENSE*"))
+    if not paths:
+        raise ValueError(f"No verified license files for {name} {version}")
+    return dict.fromkeys(paths)
+
+
+def main(destination):
+    package_ids = {
+        line.split(" (", 1)[0]
+        for line in cargo(
+            "tree", "--locked", "--offline", "--target", TARGET, "--features",
+            "qa-distribution", "--edges", "normal", "--prefix", "none", "--format", "{p}"
+        ).splitlines()
+    }
+    packages = json.loads(cargo(
+        "metadata", "--format-version", "1", "--locked", "--offline",
+        "--filter-platform", TARGET, "--features", "qa-distribution"
+    ))["packages"]
+    selected = [
+        p for p in packages
+        if p["source"] and f'{p["name"]} v{p["version"]}' in package_ids
+    ]
+    if len(selected) + 1 != len(package_ids):
+        raise ValueError("Cargo's dependency list did not match its package metadata")
+    chunks = [
+        "ATomImageViewer · Third-party notices",
+        "This software is based in part on the work of the Independent JPEG Group.",
+        "SQLite is in the public domain. https://sqlite.org/copyright.html",
+        "Google Material Symbols Outlined, first_page and last_page, adapted to egui vectors. "
+        "Copyright Google LLC. Apache-2.0. https://github.com/google/material-design-icons",
+        (ROOT / "docs/licenses/material-symbols/LICENSE").read_text(encoding="utf-8").strip(),
+    ]
+    chunks.extend(rust_library_notices())
+    for package in sorted(selected, key=lambda p: (p["name"], p["version"])):
+        name, version = package["name"], package["version"]
+        location = Path(package["manifest_path"]).parent
+        if not package["source"].startswith("registry+https://github.com/rust-lang/crates.io-index"):
+            raise ValueError(f"Review source and licence for {name} {version}")
+        section = f'{name} {version}\nDeclared license: {package["license"]}'
+        if name == "self_cell":
+            section += "\nThis distribution uses the Apache-2.0 option."
+        if package["license"] == "MPL-2.0":
+            section += (
+                "\nOriginal, unmodified source is available at "
+                f"https://static.crates.io/crates/{name}/{name}-{version}.crate"
+            )
+        chunks.append(section)
+        for path in files_for(package, location):
+            chunks.append(f"{path.name}\n{path.read_text(encoding='utf-8-sig').strip()}")
+    destination.write_text("\n\n".join(chunks) + "\n", encoding="utf-8")
+    print(f"Included notices for {len(selected)} Cargo packages and bundled icons.")
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]))

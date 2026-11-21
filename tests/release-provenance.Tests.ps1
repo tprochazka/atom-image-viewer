@@ -7,6 +7,8 @@ New-Item -ItemType Directory -Path $sources -Force | Out-Null
 $oldTarget = $env:CARGO_TARGET_DIR
 try {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\scripts\build-release-binary.ps1') -Destination $sources
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\scripts\next-production-version.ps1') -Destination $sources
+    'version = "1.2.3"' | Set-Content (Join-Path $fixture 'Cargo.toml')
     '' | Set-Content (Join-Path $sources 'verify_static_crt.py')
     '{"executable_name":"ATomImageViewer.exe", "cargo_binary":"ATomImageViewer"}' | Set-Content (Join-Path $fixture 'app-identity.json')
     'committed fixture' | Set-Content (Join-Path $fixture 'tracked.txt')
@@ -43,6 +45,10 @@ try {
     $proof = Get-Content -Raw -LiteralPath "$candidate.build.json" | ConvertFrom-Json
     if ($proof.commit -ne $revision -or $proof.exe_sha256 -ne (Get-FileHash -LiteralPath $candidate).Hash) {
         throw 'Executable proof does not match the recorded build.'
+    }
+    if ($proof.version -ne '1.2.4') { throw 'Production build did not reserve the next patch version.' }
+    if ((& (Join-Path $sources 'next-production-version.ps1') -ProjectRoot $fixture) -ne '1.2.5') {
+        throw 'Production version was not advanced across invocations.'
     }
     $packagedSource = Join-Path $fixture 'regenerated.zip'
     & git -C $fixture archive --format=zip "--output=$packagedSource" $revision

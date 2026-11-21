@@ -8,7 +8,7 @@ try {
     $script = $script.Replace('$local = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)', ('$local = ' + "'" + $local.Replace("'", "''") + "'"))
     Set-Content -LiteralPath (Join-Path $root 'Build-Release.ps1') -Value $script -Encoding UTF8
     '{"manufacturer":"ATomSoft","app_id":"ATomSoft.ATomImageViewer","prog_id":"ATomSoft.ATomImageViewer.Image","executable_name":"ATomImageViewer.exe","install_folder":"ImageViewer","cargo_binary":"ATomImageViewer"}' | Set-Content (Join-Path $root 'app-identity.json')
-    'version = "1.2.3"' | Set-Content (Join-Path $root 'Cargo.toml')
+    'version = "1.2.0"' | Set-Content (Join-Path $root 'Cargo.toml')
     '' | Set-Content (Join-Path $root 'scripts\package.ps1')
     'param($Jobs); if ($global:atomReleaseQualityFailure) { throw "Simulated quality failure" }' | Set-Content (Join-Path $root 'scripts\Test.ps1')
     $shortcutScript = Join-Path $root 'scripts\install-shortcut.ps1'
@@ -18,7 +18,7 @@ try {
     Set-Content -LiteralPath (Join-Path $root 'Build-Release.ps1') -Value $script -Encoding UTF8
     $bundle = Join-Path $root 'dist\ATomImageViewer'
     foreach ($name in @('ATomImageViewer.exe','START.txt','SHA256SUMS.txt','LICENSE','THIRD_PARTY_NOTICES.md','SOURCE.zip')) { Set-Content (Join-Path $bundle $name) "new-$name" }
-    @{ commit = '0123456789012345678901234567890123456789'; exe_sha256 = (Get-FileHash (Join-Path $bundle 'ATomImageViewer.exe')).Hash } |
+    @{ commit = '0123456789012345678901234567890123456789'; version = '1.2.3'; exe_sha256 = (Get-FileHash (Join-Path $bundle 'ATomImageViewer.exe')).Hash } |
         ConvertTo-Json | Set-Content (Join-Path $bundle 'build-provenance.json')
     function Get-Process { @() }
     # Like a native process, the producer must finish before its exit code is

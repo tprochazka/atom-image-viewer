@@ -45,7 +45,7 @@ impl Viewer {
                                 });
                             });
                             ui.add_space(12.0);
-                            ui.label(format!("Verze {}", env!("CARGO_PKG_VERSION")));
+                            ui.label(format!("Verze {}", env!("ATOM_BUILD_VERSION")));
                             let timestamp = env!("ATOM_BUILD_TIMESTAMP").parse::<i64>().ok();
                             if let Some(date) = timestamp.and_then(|value| {
                                 time::UtcDateTime::from_unix_timestamp(value).ok()
@@ -58,6 +58,20 @@ impl Viewer {
                                 ));
                             }
                             ui.hyperlink_to("support@atomsoft.cz", "mailto:support@atomsoft.cz");
+                            #[cfg(feature = "qa-distribution")]
+                            {
+                                ui.collapsing("Testovací licence", |ui| {
+                                    ui.label(include_str!("../../docs/licenses/qa-evaluation.txt"));
+                                });
+                                ui.collapsing("Licence knihoven", |ui| {
+                                    ui.label("Úplný text oznámení je součástí tohoto EXE.");
+                                    if ui.button("Zkopírovat licenční oznámení").clicked() {
+                                        ctx.copy_text(
+                                            include_str!(env!("ATOM_QA_NOTICES_PATH")).to_owned(),
+                                        );
+                                    }
+                                });
+                            }
                         });
                     crate::widgets::dialog_footer(ui, |ui| {
                         close |= ui.button("Zavřít").clicked();

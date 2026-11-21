@@ -9,6 +9,7 @@ default-run = "ATomImageViewer"
 
 [features]
 default = ["gui"]
+qa-distribution = ["gui"]
 benchmark-backends = ["gui", "wgpu/vulkan"]
 motion-benchmark = ["gui"]
 startup-profiling = ["gui", "dep:profiling", "profiling/profile-with-tracing", "dep:tracing"]
