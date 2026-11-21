@@ -379,6 +379,45 @@ mod tests {
         }
     }
     #[test]
+    fn viewer_paints_the_captured_grid_on_every_frame_before_upload() {
+        let mut h = fixture();
+        capture(&mut h);
+        let thumbnail = h
+            .app
+            .gallery_reveal
+            .as_ref()
+            .unwrap()
+            .snapshot
+            .thumbnail
+            .id();
+        let ctx = h.app.ctx.clone();
+        h.app.path = Some(h.item.path.clone());
+        h.app.photo_in_flight = true;
+        let mut frame = eframe::Frame::_new_kittest();
+        for pass in 0..3 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 720.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| eframe::App::ui(&mut h.app, ui, &mut frame),
+            );
+            assert!(h.app.gallery_reveal.is_some() && !h.app.gallery.expanded);
+            assert!(h.app.texture.is_none());
+            assert!(
+                output.shapes.iter().any(|shape| matches!(
+                    &shape.shape,
+                    egui::Shape::Rect(rect) if rect.fill_texture_id() == thumbnail
+                )),
+                "the detail canvas dropped the gallery snapshot on pending frame {pass}"
+            );
+            output.textures_delta.clear();
+        }
+    }
+    #[test]
     fn toolbar_surface_stays_identical_through_gallery_reveal_completion() {
         let mut h = fixture();
         capture(&mut h);

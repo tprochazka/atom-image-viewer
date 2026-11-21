@@ -7843,9 +7843,12 @@ impl eframe::App for Viewer {
                 }
                 self.note_photo_view();
             }
+        } else if !self.gallery.expanded
+            && self.paint_gallery_reveal(ui, photo_viewport) == Some(true)
+        {
+            // Keep the captured grid visible while the destination texture loads.
         } else if !self.gallery.expanded && self.paint_pending_photo(ui, photo_viewport) {
-            // A gallery pick explicitly clears this pending frame, so it still
-            // opens from black. Slow loads stop holding it after 150 ms.
+            // Normal navigation can hold the previous photo briefly.
         } else if !self.gallery.expanded
             && self.ui_collection == crate::gallery::Context::Favorites
             && self.config.favorites.is_empty()
