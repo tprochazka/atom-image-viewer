@@ -41,15 +41,26 @@ try {
     if ((Get-Content (Join-Path $installed 'ATomImageViewer.exe') -Raw).Trim() -ne 'new-ATomImageViewer.exe') { throw 'First install failed' }
     if ((Get-Content (Join-Path $installed 'deployment.json') -Raw | ConvertFrom-Json).version -ne '1.2.3') { throw 'Manifest missing' }
     $shell = New-Object -ComObject WScript.Shell
-    $shortcut = $shell.CreateShortcut((Join-Path $programs 'ATomSoft\ATomImageViewer.lnk'))
-    if ($shortcut.TargetPath -ne (Join-Path $installed 'ATomImageViewer.exe')) { throw 'Start shortcut target is incorrect' }
+    $target = Join-Path $installed 'ATomImageViewer.exe'
+    $shortcut = $shell.CreateShortcut((Join-Path $programs 'ATomSoft\Atom Image Viewer.lnk'))
+    if ($shortcut.TargetPath -ne $target) { throw 'Start shortcut target is incorrect' }
     [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($shortcut)
+    $legacy = Join-Path $programs 'ATomSoft\ATomImageViewer.lnk'
+    $unrelated = Join-Path $programs 'ATomImageViewer.lnk'
+    foreach ($path in $legacy, $unrelated) {
+        $link = $shell.CreateShortcut($path)
+        $link.TargetPath = if ($path -eq $legacy) { $target } else { Join-Path $base 'unrelated.exe' }
+        $link.Save()
+        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($link)
+    }
     [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell)
     # A normal update exercises replacing an existing .lnk, not just creating it.
     & (Join-Path $root 'Build-Release.ps1') -SkipBuild -NoStart
-    if (!(Test-Path -LiteralPath (Join-Path $programs 'ATomSoft\ATomImageViewer.lnk'))) {
+    if (!(Test-Path -LiteralPath (Join-Path $programs 'ATomSoft\Atom Image Viewer.lnk'))) {
         throw 'Updating the existing Start shortcut failed.'
     }
+    if (Test-Path -LiteralPath $legacy) { throw 'Old shortcut to this application was not removed.' }
+    if (!(Test-Path -LiteralPath $unrelated)) { throw 'Unrelated shortcut was removed.' }
     foreach ($name in @('ATomImageViewer.exe','vcruntime140.dll','LICENSE','THIRD_PARTY_NOTICES.md','SOURCE.zip')) { Set-Content (Join-Path $installed $name) "old-$name" }
     $global:registrationCalls = 0; $global:failRegistration = $true
     $failed = $false
