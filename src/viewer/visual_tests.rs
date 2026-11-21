@@ -3413,6 +3413,7 @@ fn render_install_onboarding_offscreen() {
         (1500, 1000, false),
         (900, 900, true),
         (900, 900, false),
+        (900, 1400, false),
     ] {
         let zoom = 2.0;
         let ctx = egui::Context::default();
@@ -3428,7 +3429,11 @@ fn render_install_onboarding_offscreen() {
         crate::theme::ThemeState::default().update(&ctx, &settings, true);
         ctx.set_zoom_factor(zoom);
         let theme = if dark { "dark" } else { "light" };
-        let viewport = if width < 1000 { "narrow" } else { "normal" };
+        let viewport = match (width, height) {
+            (900, 1400) => "narrow-tall",
+            (900, _) => "narrow",
+            _ => "normal",
+        };
         let mut app = crate::install_ui::Setup::new();
         app.set_visual_paths(
             crate::installation::InstallPaths {
@@ -3546,6 +3551,35 @@ fn render_install_onboarding_offscreen() {
                 let _ = app.ui(ui);
             },
         );
+        if width < 1000 {
+            let primary = ctx
+                .data(|data| {
+                    data.get_temp::<egui::Rect>(egui::Id::unique("first-run-setup-primary"))
+                })
+                .expect("setup primary action geometry");
+            let clearance = ctx.content_rect().bottom() - primary.bottom();
+            let minimum = ctx.global_style().spacing.item_spacing.y;
+            assert!(
+                clearance >= minimum,
+                "{theme} setup footer needs a standard item gap at the viewport edge, got {clearance:.1} points (need {minimum:.1})"
+            );
+            let overflow = ctx
+                .data(|data| {
+                    data.get_temp::<f32>(egui::Id::unique("first-run-setup-body-overflow"))
+                })
+                .expect("setup body geometry");
+            if viewport == "narrow" {
+                assert!(
+                    overflow > 1.0,
+                    "{theme} short setup should have scrollable content"
+                );
+            } else {
+                assert!(
+                    overflow <= 0.5,
+                    "{theme} tall setup should fit without a scrollbar, got {overflow:.1} points of overflow"
+                );
+            }
+        }
         let ctx = egui::Context::default();
         let temp = tempfile::tempdir().unwrap();
         let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));

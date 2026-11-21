@@ -3,6 +3,8 @@ use eframe::egui;
 use std::path::PathBuf;
 use std::{path::Path, sync::mpsc};
 
+const SHORTCUT_ROW_MIN_WIDTH: f32 = 440.0;
+
 pub(crate) fn should_show() -> bool {
     let Ok(exe) = std::env::current_exe() else {
         return false;
@@ -407,7 +409,16 @@ impl Setup {
                     .corner_radius(16)
                     .inner_margin(egui::Margin::symmetric(22, 18))
                     .show(ui, |ui| {
-                        ui.set_width((width - 44.0).max(1.0));
+                        let content_width = (width - 44.0).max(1.0);
+                        ui.set_width(content_width);
+                        let compact = content_width < SHORTCUT_ROW_MIN_WIDTH;
+                        // Preserve breathing room for the pinned footer when
+                        // the body has to scroll at a narrow UI scale.
+                        let footer_clearance = if compact {
+                            crate::ui_design::section_gap(ui)
+                        } else {
+                            0.0
+                        };
                         let error_height = self.visible_error().map_or(0.0, |error| {
                             ui.painter()
                                 .layout(
@@ -420,9 +431,13 @@ impl Setup {
                                 .y
                                 + crate::ui_design::group_gap(ui)
                         });
-                        let body_height = (bounds.height() - 100.0 - error_height).max(70.0);
-                        egui::ScrollArea::vertical()
+                        let body_height =
+                            (bounds.height() - 100.0 - error_height - footer_clearance).max(70.0);
+                        let body = egui::ScrollArea::vertical()
                             .id_salt("setup-body")
+                            .scroll_bar_visibility(
+                                egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
+                            )
                             .max_height(body_height)
                             .auto_shrink([false, true])
                             .show(ui, |ui| {
@@ -483,7 +498,7 @@ impl Setup {
                                     );
                                     ui.add_space(11.0);
                                     ui.label(egui::RichText::new("Zástupci").size(15.0).strong());
-                                    if ui.available_width() >= 440.0 {
+                                    if !compact {
                                         ui.horizontal(|ui| {
                                             crate::widgets::checkbox(
                                                 ui,
@@ -609,6 +624,15 @@ impl Setup {
                                         });
                                 }
                             });
+                        #[cfg(test)]
+                        ctx.data_mut(|data| {
+                            data.insert_temp(
+                                egui::Id::unique("first-run-setup-body-overflow"),
+                                body.content_size.y - body.inner_rect.height(),
+                            );
+                        });
+                        #[cfg(not(test))]
+                        let _ = body;
                         if let Some(error) = self.visible_error() {
                             // Keep the reason for a retry visible even when the
                             // install options need to scroll at high DPI.
@@ -657,6 +681,13 @@ impl Setup {
                                     .corner_radius(8)
                                     .min_size(egui::vec2(152.0, 36.0)),
                                 );
+                                #[cfg(test)]
+                                ctx.data_mut(|data| {
+                                    data.insert_temp(
+                                        egui::Id::unique("first-run-setup-primary"),
+                                        button.rect,
+                                    );
+                                });
                                 crate::keyboard_navigation::register(
                                     &ctx,
                                     crate::keyboard_navigation::INSTALL,
