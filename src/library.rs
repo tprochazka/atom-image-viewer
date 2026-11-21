@@ -848,7 +848,7 @@ impl Drop for ProgressReader {
 fn progress_allowed(policy: &RwLock<PrivacySnapshot>, path: &Path) -> bool {
     crate::privacy::allows_worker(policy, path)
 }
-fn network_path(path: &Path) -> bool {
+pub(crate) fn network_path(path: &Path) -> bool {
     #[cfg(windows)]
     {
         let text = path.as_os_str().to_string_lossy();

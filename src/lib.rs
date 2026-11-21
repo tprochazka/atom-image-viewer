@@ -20,6 +20,8 @@ mod deletion_windows;
 mod favorite_verify;
 #[cfg(feature = "gui")]
 mod favorites_metadata;
+#[cfg(all(windows, feature = "gui"))]
+mod file_mutation_windows;
 pub mod files;
 #[cfg(feature = "gui")]
 pub mod gallery;
@@ -52,6 +54,7 @@ pub mod metadata;
 pub mod motion;
 #[cfg(feature = "motion-benchmark")]
 pub mod motion_probe;
+mod move_recovery;
 #[cfg(feature = "gui")]
 pub mod native_dialog;
 pub mod number_format;

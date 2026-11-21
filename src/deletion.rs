@@ -74,18 +74,22 @@ struct Fingerprint {
 }
 fn fingerprint(path: &Path) -> anyhow::Result<Fingerprint> {
     let file = fs::File::open(path)?;
+    fingerprint_of_file(&file)
+}
+
+fn fingerprint_of_file(file: &fs::File) -> anyhow::Result<Fingerprint> {
     let meta = file.metadata()?;
     let modified = meta.modified()?.duration_since(std::time::UNIX_EPOCH)?;
     Ok(Fingerprint {
         len: meta.len(),
         seconds: modified.as_secs(),
         nanos: modified.subsec_nanos(),
-        file_id: stable_file_id(&file, &meta),
+        file_id: stable_file_id(file, &meta),
     })
 }
 
 #[cfg(windows)]
-fn stable_file_id(file: &fs::File, _: &fs::Metadata) -> Option<(u64, u64)> {
+pub(crate) fn stable_file_id(file: &fs::File, _: &fs::Metadata) -> Option<(u64, u64)> {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::{
         Foundation::HANDLE,
@@ -111,12 +115,14 @@ fn stable_file_id(_: &fs::File, _: &fs::Metadata) -> Option<(u64, u64)> {
 
 impl Fingerprint {
     fn matches(&self, path: &Path) -> bool {
-        fingerprint(path).is_ok_and(|current| {
-            self.len == current.len
-                && self.seconds == current.seconds
-                && self.nanos == current.nanos
-                && self.file_id.is_none_or(|id| current.file_id == Some(id))
-        })
+        fingerprint(path).is_ok_and(|current| self.matches_file(&current))
+    }
+
+    fn matches_file(&self, current: &Self) -> bool {
+        self.len == current.len
+            && self.seconds == current.seconds
+            && self.nanos == current.nanos
+            && self.file_id.is_none_or(|id| current.file_id == Some(id))
     }
 }
 
@@ -129,6 +135,50 @@ fn verify_staged(entry: &Entry) -> anyhow::Result<()> {
             .is_some_and(|expected| expected.matches(&entry.staged)),
         "Odložená fotografie neodpovídá záznamu mazání"
     );
+    Ok(())
+}
+
+#[cfg(windows)]
+fn verified_staged_file(entry: &Entry) -> anyhow::Result<fs::File> {
+    let file = crate::file_mutation_windows::open(&entry.staged)?;
+    let current = fingerprint_of_file(&file)?;
+    anyhow::ensure!(
+        entry
+            .fingerprint
+            .as_ref()
+            .is_some_and(|expected| expected.matches_file(&current)),
+        "Odložená fotografie se změnila"
+    );
+    Ok(file)
+}
+
+fn restore_staged(entry: &Entry) -> anyhow::Result<()> {
+    #[cfg(windows)]
+    {
+        // Reuse the checked handle so an intervening path replacement cannot
+        // select a different photograph for the same undo operation.
+        crate::file_mutation_windows::rename_no_replace(
+            verified_staged_file(entry)?,
+            &entry.original,
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        verify_staged(entry)?;
+        rename_no_replace(&entry.staged, &entry.original)?;
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+fn remove_staged(entry: &Entry) -> anyhow::Result<()> {
+    crate::file_mutation_windows::remove(verified_staged_file(entry)?)
+}
+
+#[cfg(not(windows))]
+fn remove_staged(entry: &Entry) -> anyhow::Result<()> {
+    verify_staged(entry)?;
+    fs::remove_file(&entry.staged)?;
     Ok(())
 }
 struct Pending {
@@ -359,7 +409,7 @@ impl Actor {
                     self.error(Some(entry.id), entry.original, error, false);
                     continue;
                 }
-                match rename_no_replace(&entry.staged, &entry.original) {
+                match restore_staged(&entry) {
                     Ok(()) => {
                         if let Err(e) = self.forget(entry.id) {
                             self.error(Some(entry.id), entry.original.clone(), e, true);
@@ -569,7 +619,7 @@ impl Actor {
             return Err(e.into());
         }
         if !self.allowed(&original) || !self.allowed(&staged) {
-            match rename_no_replace(&staged, &original) {
+            match restore_staged(&entry) {
                 Ok(()) => {
                     self.forget(id)?;
                 }
@@ -613,7 +663,7 @@ impl Actor {
             self.error(Some(id), entry.original, e, false);
             return;
         }
-        match rename_no_replace(&entry.staged, &entry.original) {
+        match restore_staged(&entry) {
             Ok(()) => {
                 if let Err(e) = self.forget(id) {
                     self.error(Some(id), entry.original.clone(), e, true);
@@ -644,7 +694,7 @@ impl Actor {
             return;
         }
         if entry.permanent {
-            match fs::remove_file(&entry.staged) {
+            match remove_staged(&entry) {
                 Ok(()) => {
                     if let Err(e) = self.forget(id) {
                         self.error(Some(id), entry.original.clone(), e, false);
@@ -665,7 +715,7 @@ impl Actor {
                 }
             }
         } else {
-            if let Err(e) = rename_no_replace(&entry.staged, &entry.original) {
+            if let Err(e) = restore_staged(&entry) {
                 self.error(Some(id), entry.original, e, false);
                 return;
             }
@@ -692,9 +742,7 @@ impl Actor {
             }
             match (self.recycler)(&entry.original) {
                 Ok(()) => {
-                    if let Err(e) = verify_staged(&entry)
-                        .and_then(|()| fs::remove_file(&entry.staged).map_err(Into::into))
-                    {
+                    if let Err(e) = remove_staged(&entry) {
                         self.error(Some(id), entry.original, e, false);
                         return;
                     }
@@ -708,16 +756,13 @@ impl Actor {
                 }
                 Err(e) => {
                     let restored = if !entry.original.exists() {
-                        verify_staged(&entry).is_ok()
-                            && rename_no_replace(&entry.staged, &entry.original).is_ok()
+                        restore_staged(&entry).is_ok()
                     } else {
                         let matches = entry
                             .fingerprint
                             .as_ref()
                             .is_some_and(|expected| expected.matches(&entry.original));
-                        matches
-                            && verify_staged(&entry).is_ok()
-                            && fs::remove_file(&entry.staged).is_ok()
+                        matches && remove_staged(&entry).is_ok()
                     };
                     if restored && matches!((self.location_validator)(&entry.original), Ok(false)) {
                         if let Err(save) = self.forget(id) {

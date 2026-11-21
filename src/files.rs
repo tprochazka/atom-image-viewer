@@ -215,7 +215,7 @@ pub fn move_photo_replace_authorized_expected(
 pub(crate) struct MoveReplacement {
     target_backup: tempfile::TempDir,
     source_backup: tempfile::TempDir,
-    recovery: Option<tempfile::TempPath>,
+    recovery: Option<crate::move_recovery::Journal>,
 }
 
 pub(crate) struct MoveReceipt {
@@ -245,7 +245,7 @@ impl MoveReceipt {
             )?;
             return Ok(());
         }
-        let backup = self.replacement.as_ref().unwrap();
+        let backup = self.replacement.as_mut().unwrap();
         let source_image = backup.source_backup.path().join("image");
         let source_side = backup.source_backup.path().join("sidecar");
         let target_image = backup.target_backup.path().join("image");
@@ -280,6 +280,9 @@ impl MoveReceipt {
         steps.push((&target_image, destination));
         if read_companion(&target_side)?.is_some() {
             steps.push((&target_side, &destination_side));
+        }
+        if let Some(recovery) = &mut backup.recovery {
+            recovery.begin_undo()?;
         }
         let mut completed = 0;
         let result = authorized_commit(
@@ -318,13 +321,18 @@ impl MoveReceipt {
                 let original_backup = backup.source_backup.keep();
                 let target_backup = backup.target_backup.keep();
                 if let Some(recovery) = backup.recovery {
-                    let _ = recovery.keep();
+                    recovery.keep();
                 }
                 anyhow::bail!(
                     "{error:#}; zálohy zůstaly v {} a {}",
                     original_backup.display(),
                     target_backup.display()
                 );
+            }
+            if let Some(recovery) = &mut backup.recovery {
+                // The attempt failed, but all completed steps were reversed.
+                // A later crash should preserve the committed original move.
+                recovery.commit()?;
             }
             return Err(error);
         }
@@ -410,23 +418,33 @@ pub(crate) fn move_photo_replace_with_undo(
     let source_side_backup = tombstone.path().join("sidecar");
     // Record the original names before either rename. Only the profile stores
     // full paths: a backup on a shared disk must not reveal another location.
-    let recovery = if let Some(directory) = recovery_dir {
-        fs::create_dir_all(directory)?;
-        let mut journal = tempfile::Builder::new()
-            .prefix("move-")
-            .suffix(".json")
-            .tempfile_in(directory)?;
-        serde_json::to_writer_pretty(
-            &mut journal,
-            &serde_json::json!({
-                "version": 1, "original": path, "destination": dest,
-                "source_backup": tombstone.path(), "target_backup": backup.path(),
-                "original_identity": expected_source, "destination_identity": expected_target,
-                "published_identity": published_identity,
-            }),
-        )?;
-        journal.as_file().sync_all()?;
-        Some(journal.into_temp_path())
+    let mut recovery = if let Some(directory) = recovery_dir {
+        use crate::move_recovery::{Journal, Signature, Versions};
+        let capture = |companion: &Option<Companion>| {
+            companion
+                .as_ref()
+                .map(|side| Signature::read(&side.path))
+                .transpose()
+        };
+        Some(Journal::create(
+            directory,
+            [path, &dest],
+            [&source_side_path, &target_side_path],
+            [tombstone.path(), backup.path()],
+            Versions {
+                original: Some(Signature::read(path)?),
+                destination: Some(Signature::read(&dest)?),
+                published: Some(Signature::from_file(image.as_file())?),
+            },
+            Versions {
+                original: capture(&source_side)?,
+                destination: capture(&target_side)?,
+                published: side_copy
+                    .as_ref()
+                    .map(|side| Signature::from_file(side.as_file()))
+                    .transpose()?,
+            },
+        )?)
     } else {
         None
     };
@@ -513,6 +531,9 @@ pub(crate) fn move_photo_replace_with_undo(
                 "Cílový soubor úprav se změnil"
             );
         }
+        if let Some(recovery) = &mut recovery {
+            recovery.commit()?;
+        }
         Ok(())
     });
     if let Err(error) = result {
@@ -548,7 +569,7 @@ pub(crate) fn move_photo_replace_with_undo(
         }
         if !restored {
             if let Some(recovery) = recovery {
-                let _ = recovery.keep();
+                recovery.keep();
             }
             let retained = backup.keep();
             let retained_source = tombstone.keep();
@@ -721,7 +742,28 @@ pub fn move_photo(path: &Path, folder: &Path) -> Result<PathBuf> {
 // Publish a validated companion first. A collision or malformed source companion
 // stops the operation before the original image is touched.
 fn companion_path(path: &Path) -> Result<PathBuf> {
-    crate::crop_edits::sidecar_path(path)
+    Ok(sidecar_metadata(path)?.0)
+}
+pub(crate) fn sidecar_metadata(source: &Path) -> Result<(PathBuf, std::io::Result<fs::Metadata>)> {
+    let current = path_with_suffix(
+        source,
+        &format!(".{}.json", crate::identity::PHOTO_FILE_NAMESPACE),
+    )?;
+    let current_metadata = fs::symlink_metadata(&current);
+    let missing = |result: &std::io::Result<_>| matches!(result, Err(error) if error.kind() == std::io::ErrorKind::NotFound);
+    if missing(&current_metadata) {
+        let legacy = path_with_suffix(source, ".atomimage.json")?;
+        let legacy_metadata = fs::symlink_metadata(&legacy);
+        if !missing(&legacy_metadata) {
+            return Ok((legacy, legacy_metadata));
+        }
+    }
+    Ok((current, current_metadata))
+}
+pub(crate) fn path_with_suffix(path: &Path, suffix: &str) -> Result<PathBuf> {
+    let mut name = path.file_name().context("Zdroj nemá název")?.to_os_string();
+    name.push(suffix);
+    Ok(path.with_file_name(name))
 }
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -920,6 +962,7 @@ where
             Err(_) if result.is_ok() => {
                 // The photo has already moved. Leave both edits for recovery
                 // and report the successful photo operation to the catalog.
+                #[cfg(feature = "gui")]
                 crate::support_log::record(crate::support_log::Level::Warn, "Files", || {
                     "Moved image companion could not be verified".into()
                 });
@@ -944,6 +987,7 @@ where
                 })
                 .is_err()
             {
+                #[cfg(feature = "gui")]
                 crate::support_log::record(crate::support_log::Level::Warn, "Files", || {
                     "Source image companion could not be cleaned up".into()
                 });
@@ -1084,10 +1128,13 @@ mod tests {
                 .join("recovery.json")
                 .exists()
         );
-        let record: serde_json::Value =
-            serde_json::from_slice(&fs::read(replacement.recovery.as_ref().unwrap()).unwrap())
-                .unwrap();
-        assert_eq!(record["original"], serde_json::to_value(&original).unwrap());
+        assert!(replacement.recovery.is_some());
+        assert_eq!(
+            fs::read_dir(temp.path().join("profile").join("moves"))
+                .unwrap()
+                .count(),
+            1
+        );
         let mut receipt = MoveReceipt {
             original: original.clone(),
             destination: moved,

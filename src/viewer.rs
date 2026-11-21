@@ -542,6 +542,7 @@ enum Event {
         Result<Option<(PathBuf, privacy::Authorization)>, String>,
     ),
     MoveDestinationUsed(PathBuf),
+    RecoveredMoves(std::io::Result<crate::move_recovery::Outcome>),
     GridRotated {
         id: u64,
         operation: u64,
@@ -774,6 +775,7 @@ impl eframe::App for SetupApp {
                     media,
                     Settings::path(),
                 );
+                viewer.start_profile_services();
                 viewer.backdrop.set_state(self.render_state.clone());
                 if let Some(state) = &self.render_state {
                     let info = state.adapter.get_info();
@@ -978,6 +980,7 @@ struct Viewer {
     generation: u64,
     collection_session: u64,
     maintenance_refresh_pending: Option<u64>,
+    recovery_refresh_pending: Option<(u64, PathBuf)>,
     photo_request: u64,
     photo_in_flight: bool,
     quality_in_flight: bool,
@@ -1141,12 +1144,30 @@ impl Viewer {
             media,
             Settings::path(),
         );
+        viewer.start_profile_services();
         viewer.backdrop.set_state(cc.wgpu_render_state.clone());
         if let Some(state) = &cc.wgpu_render_state {
             let info = state.adapter.get_info();
             crate::gallery::State::set_cache_adapter(&cc.egui_ctx, info.vendor, info.device);
         }
         viewer
+    }
+
+    fn start_profile_services(&mut self) {
+        self.settings_writer
+            .watch_privacy(self.settings_path.clone(), self.ctx.clone());
+        let directory = self.settings_path.with_file_name("moves");
+        let policy = self.policy.clone();
+        let send = self.send.clone();
+        let ctx = self.ctx.clone();
+        // Recovery may have to inspect network folders from a previous run.
+        // Keep it independent of opening the first photo and of ordinary moves.
+        std::thread::spawn(move || {
+            let _ = send.send(Event::RecoveredMoves(crate::move_recovery::recover(
+                &directory, &policy,
+            )));
+            ctx.request_repaint();
+        });
     }
     #[allow(clippy::too_many_arguments)]
     fn new_in_context(
@@ -1269,6 +1290,7 @@ impl Viewer {
             generation: 0,
             collection_session: 0,
             maintenance_refresh_pending: None,
+            recovery_refresh_pending: None,
             photo_request: 0,
             photo_in_flight: false,
             quality_in_flight: false,
@@ -1416,6 +1438,16 @@ impl Viewer {
         app
     }
     fn tick_private_session(&mut self) {
+        if let Some(privacy) = self.settings_writer.poll_privacy()
+            && privacy != self.config.privacy
+        {
+            self.config.privacy = privacy;
+            self.privacy_session.external_config(&self.config.privacy);
+            // Run the same synchronous invalidation of UI proofs as an explicit
+            // lock, before an old decode or PIN reply can reach this frame.
+            self.clear_locked_content();
+            self.status = "Pravidla soukromí se změnila v jiném okně".into();
+        }
         if let Some(restored) = self.privacy_session.poll()
             && restored
         {
@@ -4191,6 +4223,9 @@ impl Viewer {
     }
     fn lock(&mut self) {
         self.privacy_session.revoke();
+        self.clear_locked_content();
+    }
+    fn clear_locked_content(&mut self) {
         self.pending_private_open = None;
         if let Some(loader) = &mut self.photo_info {
             loader.select(None, &self.ctx);
@@ -4764,6 +4799,35 @@ impl Viewer {
                     Settings::remember(&mut self.config.move_folders, folder);
                     self.save();
                 }
+                Event::RecoveredMoves(result) => match result {
+                    Ok(outcome) if outcome.restored > 0 || outcome.retained > 0 => {
+                        for path in &outcome.restored_paths {
+                            self.gallery.invalidate_photo_thumbnail(path);
+                        }
+                        // The gallery already records the requested root before
+                        // the first asynchronous folder listing creates a View.
+                        if self.ui_collection == crate::gallery::Context::Folder
+                            && self
+                                .view
+                                .as_ref()
+                                .is_none_or(|view| !view.catalog && !view.mixed)
+                            && let Some(root) = self.gallery.folder_root()
+                            && outcome
+                                .restored_paths
+                                .iter()
+                                .any(|path| path.starts_with(&root))
+                        {
+                            self.recovery_refresh_pending = Some((self.collection_session, root));
+                        }
+                        self.status = format!(
+                            "Obnovené přesuny: {} · Zálohy ke kontrole: {}",
+                            crate::number_format::integer(outcome.restored as u64),
+                            crate::number_format::integer(outcome.retained as u64)
+                        );
+                    }
+                    Err(_) => self.status = "Zálohy po přesunu se nepodařilo zkontrolovat".into(),
+                    Ok(_) => {}
+                },
                 Event::PrivateFolderPicked(token, epoch, result) => {
                     self.apply_private_folder_picker(token, epoch, result)
                 }
@@ -5500,6 +5564,27 @@ impl Viewer {
         {
             self.maintenance_refresh_pending = None;
             self.command(Command::RefreshCurrent);
+        }
+        if self
+            .recovery_refresh_pending
+            .as_ref()
+            .is_some_and(|(session, _)| *session != self.collection_session)
+        {
+            self.recovery_refresh_pending = None;
+        }
+        if !self.busy
+            && !self.photo_in_flight
+            && !self.delete_pending
+            && self.dialog == Dialog::None
+            && let Some((_, root)) = self.recovery_refresh_pending.take()
+        {
+            self.command(Command::OpenFolder {
+                root,
+                current: self.path.clone(),
+                recursive: self.config.folder_recursive,
+                sort: self.sort,
+                descending: self.descending,
+            });
         }
         if !self.busy && !self.photo_in_flight {
             self.loading_started = None;
@@ -8387,6 +8472,34 @@ mod tests {
         let (ready, rx) = std::sync::mpsc::channel();
         viewer.media.rx = rx;
         (temp, viewer, commands, ready)
+    }
+
+    #[test]
+    fn move_recovery_during_initial_listing_schedules_a_folder_rescan() {
+        let (directory, mut viewer, _commands, _ready) = quality_fixture();
+        let root = directory.path().to_path_buf();
+        viewer.gallery.set_folder_options(Some(root.clone()), false);
+        viewer.busy = true;
+        assert!(viewer.view.is_none());
+        viewer
+            .send
+            .send(Event::RecoveredMoves(Ok(crate::move_recovery::Outcome {
+                restored: 1,
+                restored_paths: vec![root.join("restored.jpg")],
+                ..Default::default()
+            })))
+            .unwrap();
+        viewer.drain();
+        assert_eq!(
+            viewer.recovery_refresh_pending,
+            Some((viewer.collection_session, root))
+        );
+
+        let original_generation = viewer.generation;
+        viewer.busy = false;
+        viewer.drain();
+        assert!(viewer.recovery_refresh_pending.is_none());
+        assert_eq!(viewer.generation, original_generation + 1);
     }
 
     fn fixture_photo(reduced_preview: bool) -> Arc<media::Photo> {
@@ -14368,6 +14481,35 @@ mod tests {
             viewer.displayed_path.as_ref(),
             Some(&public.canonicalize().unwrap())
         );
+    }
+    #[cfg(windows)]
+    #[test]
+    fn external_privacy_locks_visible_photo_and_rejects_previous_authentication_reply() {
+        let (_temp, settings, settings_path, _, public) = remembered_fixture();
+        settings.save_to(&settings_path).unwrap();
+        let mut viewer = remembered_viewer(&settings, &settings_path, Some(public.clone()));
+        viewer
+            .settings_writer
+            .watch_privacy(settings_path.clone(), viewer.ctx.clone());
+        remembered_pump(&mut viewer, |v| v.texture.is_some());
+        let previous_operation = viewer.operation_generation;
+        let mut changed = settings.clone();
+        changed
+            .privacy
+            .protected_folders
+            .push(public.parent().unwrap().canonicalize().unwrap());
+        changed.merge_save_to(&settings_path, &settings).unwrap();
+        remembered_pump(&mut viewer, |v| v.config.privacy == changed.privacy);
+        assert!(viewer.photo.is_none() && viewer.texture.is_none());
+        assert!(viewer.displayed_path.is_none());
+        assert!(!viewer.policy.read().unwrap().allows(&public));
+        viewer
+            .send
+            .send(Event::Unlocked(previous_operation, true))
+            .unwrap();
+        viewer.drain();
+        assert!(!viewer.unlocked);
+        assert!(!viewer.policy.read().unwrap().allows(&public));
     }
     #[cfg(windows)]
     #[test]

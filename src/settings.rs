@@ -258,7 +258,11 @@ impl Settings {
         self.write_snapshot(path)
     }
 
-    pub(crate) fn merge_save_to(&self, path: &Path, baseline: &Self) -> anyhow::Result<()> {
+    pub(crate) fn merge_save_to(
+        &self,
+        path: &Path,
+        baseline: &Self,
+    ) -> anyhow::Result<crate::privacy::PrivacyConfig> {
         let _lock = lock_settings(path)?;
         let (mut current, primary_valid) = load_from(path);
         if !primary_valid && !path.exists() && backup_entries(path)?.is_empty() {
@@ -282,9 +286,22 @@ impl Settings {
             changed = true;
         }
         if changed || !primary_valid {
-            serde_json::from_value::<Self>(current_json)?.write_snapshot(path)?;
+            current = serde_json::from_value(current_json)?;
+            current.write_snapshot(path)?;
         }
-        Ok(())
+        Ok(current.privacy)
+    }
+
+    #[cfg(feature = "gui")]
+    pub(crate) fn stored_privacy(path: &Path) -> Option<crate::privacy::PrivacyConfig> {
+        #[derive(Deserialize)]
+        struct PrivacyField {
+            #[serde(default)]
+            privacy: crate::privacy::PrivacyConfig,
+        }
+        let file = std::fs::File::open(path).ok()?;
+        let settings: PrivacyField = serde_json::from_reader(std::io::BufReader::new(file)).ok()?;
+        Some(settings.privacy)
     }
 
     fn write_snapshot(&self, path: &Path) -> anyhow::Result<()> {
