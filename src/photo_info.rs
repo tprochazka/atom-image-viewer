@@ -211,10 +211,9 @@ fn lane_index(path: &Path) -> usize {
 fn read(path: &Path) -> Result<Info, String> {
     let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
     let time = |v: std::io::Result<std::time::SystemTime>| {
-        v.map(|v| {
-            crate::date_format::wall_clock(chrono::DateTime::<chrono::Local>::from(v).naive_local())
-        })
-        .unwrap_or_else(|_| "Nedostupné".into())
+        v.ok()
+            .and_then(crate::date_format::local_file_time)
+            .unwrap_or_else(|| "Nedostupné".into())
     };
     let mut basic = vec![
         (

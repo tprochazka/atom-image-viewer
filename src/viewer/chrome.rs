@@ -7,12 +7,19 @@ fn detail_metadata_line(
     view: Option<&library::View>,
     displayed: Option<&std::path::Path>,
 ) -> String {
-    use chrono::Datelike;
+    let short_date = |date: time::Date| {
+        format!(
+            "{}. {}. {}",
+            date.day(),
+            u8::from(date.month()),
+            date.year()
+        )
+    };
     let taken = photo
         .metadata
         .taken
-        .and_then(|value| chrono::DateTime::from_timestamp(value, 0))
-        .map(|date| format!("{}. {}. {}", date.day(), date.month(), date.year()));
+        .and_then(|value| time::UtcDateTime::from_unix_timestamp(value).ok())
+        .map(|date| short_date(date.date()));
     let modified = || {
         let nanos = photo
             .source_identity
@@ -20,10 +27,8 @@ fn detail_metadata_line(
             .as_ref()?
             .parse::<i128>()
             .ok()?;
-        let seconds = i64::try_from(nanos.div_euclid(1_000_000_000)).ok()?;
-        let subsec = nanos.rem_euclid(1_000_000_000) as u32;
-        let date = chrono::DateTime::from_timestamp(seconds, subsec)?.with_timezone(&chrono::Local);
-        Some(format!("{}. {}. {}", date.day(), date.month(), date.year()))
+        let utc = time::UtcDateTime::from_unix_timestamp_nanos(nanos).ok()?;
+        Some(short_date(crate::date_format::local_datetime(utc).date()))
     };
     let mut pieces = Vec::new();
     if let Some(date) = taken.or_else(modified) {
@@ -2486,13 +2491,9 @@ mod shortcut_hint_tests {
 
     #[test]
     fn detail_line_uses_camera_date_then_local_modified_and_matching_source_position() {
-        use chrono::{Datelike, NaiveDate};
-        let taken = NaiveDate::from_ymd_opt(2021, 3, 14)
-            .unwrap()
-            .and_hms_opt(0, 15, 0)
-            .unwrap()
-            .and_utc()
-            .timestamp();
+        let taken = time::macros::datetime!(2021-03-14 00:15:00)
+            .assume_utc()
+            .unix_timestamp();
         let mut photo = media::Photo {
             pixels: Arc::new(egui::ColorImage::filled([1, 1], Color32::WHITE)),
             crop_supported: true,
@@ -2535,10 +2536,14 @@ mod shortcut_hint_tests {
         view.path = Some(PathBuf::from("other.jpg"));
         assert!(!detail_metadata_line(&photo, Some(&view), Some(&path)).contains("3 / 15"));
         photo.metadata.taken = None;
-        let local = chrono::DateTime::from_timestamp(1_609_502_400, 0)
-            .unwrap()
-            .with_timezone(&chrono::Local);
-        let expected = format!("{}. {}. {}", local.day(), local.month(), local.year());
+        let utc = time::UtcDateTime::from_unix_timestamp(1_609_502_400).unwrap();
+        let local = crate::date_format::local_datetime(utc);
+        let expected = format!(
+            "{}. {}. {}",
+            local.day(),
+            u8::from(local.month()),
+            local.year()
+        );
         assert!(detail_metadata_line(&photo, None, Some(&path)).starts_with(&expected));
         photo.source_identity.modified_ns = Some("invalid".into());
         assert_eq!(

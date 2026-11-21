@@ -1,4 +1,3 @@
-use chrono::{DateTime, Days, NaiveDate, Utc};
 use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
@@ -11,6 +10,7 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+use time::{Date, UtcDateTime, macros::format_description};
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static PHOTO_NAMES: AtomicBool = AtomicBool::new(false);
@@ -18,7 +18,7 @@ static WRITE_FAILED: AtomicBool = AtomicBool::new(false);
 static WORKER: Mutex<Option<Worker>> = Mutex::new(None);
 static DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
 static PANIC_HOOK: Once = Once::new();
-const RETAIN_DAYS: u64 = 3;
+const RETAIN_DAYS: i64 = 3;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Level {
@@ -72,7 +72,7 @@ impl DeleteTiming {
 }
 
 struct Record {
-    at: DateTime<Utc>,
+    at: UtcDateTime,
     level: Level,
     area: &'static str,
     message: String,
@@ -152,7 +152,7 @@ pub fn finish() {
         let _ = thread.join();
     } else {
         // Preserve the no-I/O startup path for profiles with logging off.
-        let _ = prune(&directory(), Utc::now().date_naive());
+        let _ = prune(&directory(), UtcDateTime::now().date());
     }
 }
 
@@ -255,7 +255,7 @@ pub(crate) fn phase_finish(name: &str, request: Option<u64>, started: Instant) {
 impl Record {
     fn new(level: Level, area: &'static str, message: String) -> Self {
         Self {
-            at: Utc::now(),
+            at: UtcDateTime::now(),
             level,
             area,
             message,
@@ -268,9 +268,14 @@ impl Record {
             Level::Warn => "WARN",
             Level::Error => "ERROR",
         };
+        let at = self.at;
         format!(
-            "{} {level}/{} [{}] {}\n",
-            self.at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            "{}T{:02}:{:02}:{:02}.{:03}Z {level}/{} [{}] {}\n",
+            at.date(),
+            at.hour(),
+            at.minute(),
+            at.second(),
+            at.millisecond(),
             self.area,
             std::process::id(),
             self.message.replace(['\r', '\n'], " "),
@@ -278,7 +283,7 @@ impl Record {
     }
 }
 
-fn daily_name(date: NaiveDate) -> String {
+fn daily_name(date: Date) -> String {
     format!("diagnostics-{date}.log")
 }
 
@@ -287,13 +292,13 @@ fn append(dir: &Path, record: Record) -> io::Result<()> {
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)
-        .open(dir.join(daily_name(record.at.date_naive())))?;
+        .open(dir.join(daily_name(record.at.date())))?;
     file.write_all(record.line().as_bytes())
 }
 
-fn prune(dir: &Path, today: NaiveDate) -> io::Result<()> {
+fn prune(dir: &Path, today: Date) -> io::Result<()> {
     let oldest = today
-        .checked_sub_days(Days::new(RETAIN_DAYS - 1))
+        .checked_sub(time::Duration::days(RETAIN_DAYS - 1))
         .unwrap_or(today);
     let entries = match fs::read_dir(dir) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -305,7 +310,7 @@ fn prune(dir: &Path, today: NaiveDate) -> io::Result<()> {
             .to_str()
             .and_then(|s| s.strip_prefix("diagnostics-")?.strip_suffix(".log"))
             .filter(|s| s.len() == 10)
-            .and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok())
+            .and_then(|s| Date::parse(s, &format_description!("[year]-[month]-[day]")).ok())
             .is_some_and(|date| date < oldest);
         if expired && entry.file_type().is_ok_and(|kind| kind.is_file()) {
             match fs::remove_file(entry.path()) {
@@ -320,7 +325,7 @@ fn prune(dir: &Path, today: NaiveDate) -> io::Result<()> {
 fn write_records(dir: &Path, receiver: Receiver<Record>) {
     let mut last_pruned = None;
     loop {
-        let today = Utc::now().date_naive();
+        let today = UtcDateTime::now().date();
         if last_pruned != Some(today) {
             if let Err(error) = prune(dir, today) {
                 eprintln!("Could not prune diagnostic logs: {}", error.kind());
@@ -360,7 +365,7 @@ mod tests {
         let dir = temp.path().to_owned();
         let worker = thread::spawn(move || write_records(&dir, rx));
         let event = Record::new(Level::Error, "Media", "Decode failed".into());
-        let file = temp.path().join(daily_name(event.at.date_naive()));
+        let file = temp.path().join(daily_name(event.at.date()));
         tx.send(event).unwrap();
         drop(tx);
         worker.join().unwrap();
@@ -421,9 +426,10 @@ mod tests {
     fn rotates_by_record_date_and_retains_only_three_days_of_own_logs() {
         let temp = tempfile::tempdir().unwrap();
         for day in 16..=19 {
-            let at = DateTime::parse_from_rfc3339(&format!("2026-11-{day}T23:59:59Z"))
-                .unwrap()
-                .to_utc();
+            let at = UtcDateTime::new(
+                Date::from_calendar_date(2026, time::Month::November, day).unwrap(),
+                time::macros::time!(23:59:59.123456),
+            );
             append(
                 temp.path(),
                 Record {
@@ -436,13 +442,13 @@ mod tests {
             .unwrap();
         }
         fs::write(temp.path().join("manual-2026-11-15.log"), "keep").unwrap();
-        prune(temp.path(), NaiveDate::from_ymd_opt(2026, 11, 19).unwrap()).unwrap();
+        prune(temp.path(), time::macros::date!(2026 - 11 - 19)).unwrap();
         assert!(!temp.path().join("diagnostics-2026-11-16.log").exists());
         for day in 17..=19 {
             let line =
                 fs::read_to_string(temp.path().join(format!("diagnostics-2026-11-{day}.log")))
                     .unwrap();
-            assert!(line.starts_with(&format!("2026-11-{day}T23:59:59.000Z WARN/Media")));
+            assert!(line.starts_with(&format!("2026-11-{day}T23:59:59.123Z WARN/Media")));
             assert!(line.ends_with("Slow request continued\n"));
             assert_eq!(line.lines().count(), 1);
         }

@@ -47,13 +47,13 @@ impl Viewer {
                             ui.add_space(12.0);
                             ui.label(format!("Verze {}", env!("CARGO_PKG_VERSION")));
                             let timestamp = env!("ATOM_BUILD_TIMESTAMP").parse::<i64>().ok();
-                            if let Some(date) = timestamp
-                                .and_then(|value| chrono::DateTime::from_timestamp(value, 0))
-                            {
+                            if let Some(date) = timestamp.and_then(|value| {
+                                time::UtcDateTime::from_unix_timestamp(value).ok()
+                            }) {
                                 ui.label(format!(
                                     "Sestavení: {}",
                                     crate::date_format::wall_clock(
-                                        date.with_timezone(&chrono::Local).naive_local()
+                                        crate::date_format::local_datetime(date)
                                     )
                                 ));
                             }

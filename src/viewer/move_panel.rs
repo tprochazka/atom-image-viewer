@@ -72,10 +72,7 @@ fn collision_image(
     let modified = meta
         .modified()
         .ok()
-        .map(|time| {
-            let date: chrono::DateTime<chrono::Local> = time.into();
-            crate::date_format::wall_clock(date.naive_local())
-        })
+        .and_then(crate::date_format::local_file_time)
         .unwrap_or_else(|| "Neznámé".into());
     // Match the gallery's privacy-aware thumbnail path, including Shell cache
     // avoidance for protected folders and the bounded fallback decoder.

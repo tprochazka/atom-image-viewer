@@ -1,29 +1,76 @@
-use chrono::NaiveDateTime;
-#[cfg(all(windows, feature = "gui"))]
-use chrono::{Datelike, Timelike};
+use std::time::{SystemTime, UNIX_EPOCH};
+use time::{PlainDateTime, UtcDateTime};
+#[cfg(windows)]
+use windows::Win32::Foundation::SYSTEMTIME;
+
+pub(crate) fn local_datetime(utc: UtcDateTime) -> PlainDateTime {
+    let plain = PlainDateTime::new(utc.date(), utc.time());
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Time::SystemTimeToTzSpecificLocalTimeEx;
+
+        if let Some(source) = systemtime(plain) {
+            let mut local = SYSTEMTIME::default();
+            // Use the system time zone's rules for this year, including historic
+            // daylight-saving rules for photos created under an older schedule.
+            if unsafe { SystemTimeToTzSpecificLocalTimeEx(None, &source, &mut local) }.is_ok()
+                && let Ok(month) = time::Month::try_from(local.wMonth as u8)
+                && let Ok(date) =
+                    time::Date::from_calendar_date(local.wYear.into(), month, local.wDay as u8)
+                && let Ok(clock) = time::Time::from_hms_nano(
+                    local.wHour as u8,
+                    local.wMinute as u8,
+                    local.wSecond as u8,
+                    utc.nanosecond(),
+                )
+            {
+                return PlainDateTime::new(date, clock);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if let Ok(offset) = time::UtcOffset::local_offset_at(utc.into())
+            && let Some(local) = utc.checked_to_offset(offset)
+        {
+            return PlainDateTime::new(local.date(), local.time());
+        }
+    }
+    plain
+}
+
+pub(crate) fn local_file_time(value: SystemTime) -> Option<String> {
+    let nanos = match value.duration_since(UNIX_EPOCH) {
+        Ok(duration) => duration.as_nanos() as i128,
+        Err(error) => -(error.duration().as_nanos() as i128),
+    };
+    let utc = UtcDateTime::from_unix_timestamp_nanos(nanos).ok()?;
+    Some(wall_clock(local_datetime(utc)))
+}
+
+#[cfg(windows)]
+fn systemtime(value: PlainDateTime) -> Option<SYSTEMTIME> {
+    Some(SYSTEMTIME {
+        wYear: u16::try_from(value.year()).ok()?,
+        wMonth: u8::from(value.month()).into(),
+        wDayOfWeek: value.weekday().number_days_from_sunday().into(),
+        wDay: value.day().into(),
+        wHour: value.hour().into(),
+        wMinute: value.minute().into(),
+        wSecond: value.second().into(),
+        wMilliseconds: value.millisecond(),
+    })
+}
 
 /// Formats a wall-clock value without applying a timezone conversion.
-pub(crate) fn wall_clock(value: NaiveDateTime) -> String {
-    #[cfg(all(windows, feature = "gui"))]
-    {
+pub(crate) fn wall_clock(value: PlainDateTime) -> String {
+    #[cfg(windows)]
+    if let Some(time) = systemtime(value) {
         use windows::{
-            Win32::{
-                Foundation::SYSTEMTIME,
-                Globalization::{
-                    ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx, GetTimeFormatEx, TIME_FORMAT_FLAGS,
-                },
+            Win32::Globalization::{
+                ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx, GetTimeFormatEx, TIME_FORMAT_FLAGS,
             },
             core::PCWSTR,
-        };
-        let time = SYSTEMTIME {
-            wYear: value.year() as u16,
-            wMonth: value.month() as u16,
-            wDayOfWeek: value.weekday().num_days_from_sunday() as u16,
-            wDay: value.day() as u16,
-            wHour: value.hour() as u16,
-            wMinute: value.minute() as u16,
-            wSecond: value.second() as u16,
-            wMilliseconds: 0,
         };
         let mut date = [0u16; 128];
         let mut clock = [0u16; 128];
@@ -55,13 +102,24 @@ pub(crate) fn wall_clock(value: NaiveDateTime) -> String {
             );
         }
     }
-    value.format("%Y-%m-%d %H:%M:%S").to_string()
+    calendar_text(value, value.second())
+}
+
+fn calendar_text(value: PlainDateTime, second: u8) -> String {
+    format!(
+        "{} {:02}:{:02}:{second:02}",
+        value.date(),
+        value.hour(),
+        value.minute(),
+    )
 }
 
 pub(crate) fn exif_datetime(raw: &str) -> String {
-    NaiveDateTime::parse_from_str(raw, "%Y:%m:%d %H:%M:%S")
-        .map(wall_clock)
-        .unwrap_or_else(|_| raw.to_owned())
+    match crate::metadata::parse_exif_datetime(raw) {
+        Some((date, false)) => wall_clock(date),
+        Some((date, true)) => calendar_text(date, 60),
+        None => raw.to_owned(),
+    }
 }
 
 #[cfg(test)]
@@ -78,10 +136,7 @@ mod tests {
             },
             core::PCWSTR,
         };
-        let sample = chrono::NaiveDate::from_ymd_opt(2024, 2, 29)
-            .unwrap()
-            .and_hms_opt(13, 4, 5)
-            .unwrap();
+        let sample = time::macros::datetime!(2024-02-29 13:04:05);
         let time = SYSTEMTIME {
             wYear: 2024,
             wMonth: 2,
@@ -131,5 +186,72 @@ mod tests {
         let valid = super::exif_datetime("2024:02:29 13:04:05");
         assert!(!valid.is_empty());
         assert_ne!(valid, "2024:02:29 13:04:05");
+    }
+
+    #[test]
+    fn exif_keeps_previous_sort_keys_and_leap_second_display() {
+        for (raw, expected, leap_second) in [
+            ("2024:02:29 13:04:05", 1_709_211_845, false),
+            (" 2024:02:29  13:04:05", 1_709_211_845, false),
+            ("2024:2:9 1:4:5", 1_707_440_645, false),
+            ("1969:12:31 23:59:59", -1, false),
+            ("2024:02:29 13:04:60", 1_709_211_899, true),
+        ] {
+            let (date, leap) = crate::metadata::parse_exif_datetime(raw).unwrap();
+            assert_eq!(date.assume_utc().unix_timestamp(), expected, "{raw}");
+            assert_eq!(leap, leap_second, "{raw}");
+        }
+        assert_eq!(
+            super::exif_datetime("2024:02:29 13:04:60"),
+            "2024-02-29 13:04:60"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn local_file_time_uses_the_windows_rules_for_each_year() {
+        use super::*;
+        use time::macros::datetime;
+        use windows::Win32::System::Time::{
+            GetTimeZoneInformationForYear, SystemTimeToTzSpecificLocalTime, TIME_ZONE_INFORMATION,
+        };
+
+        for utc in [
+            datetime!(1969-12-31 23:59:59.123 UTC).to_utc(),
+            datetime!(2006-03-31 23:59:59.123 UTC).to_utc(),
+            datetime!(2024-07-01 23:59:59.123 UTC).to_utc(),
+        ] {
+            let source = systemtime(PlainDateTime::new(utc.date(), utc.time())).unwrap();
+            let mut rules = TIME_ZONE_INFORMATION::default();
+            let mut expected = SYSTEMTIME::default();
+            unsafe {
+                GetTimeZoneInformationForYear(source.wYear, None, &mut rules).unwrap();
+                SystemTimeToTzSpecificLocalTime(Some(&rules), &source, &mut expected).unwrap();
+            }
+            let local = local_datetime(utc);
+            let actual = systemtime(local).unwrap();
+            assert_eq!(
+                (
+                    actual.wYear,
+                    actual.wMonth,
+                    actual.wDay,
+                    actual.wHour,
+                    actual.wMinute,
+                    actual.wSecond,
+                    actual.wMilliseconds
+                ),
+                (
+                    expected.wYear,
+                    expected.wMonth,
+                    expected.wDay,
+                    expected.wHour,
+                    expected.wMinute,
+                    expected.wSecond,
+                    expected.wMilliseconds
+                ),
+                "{utc}"
+            );
+            assert_eq!(local_file_time(utc.into()), Some(wall_clock(local)));
+        }
     }
 }

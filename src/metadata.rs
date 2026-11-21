@@ -1,11 +1,39 @@
 //! EXIF reads and lossless JPEG orientation edits. Compressed image bytes are untouched.
 use anyhow::{Context, Result, bail, ensure};
-use chrono::NaiveDateTime;
 use std::{
     fs,
     io::{BufReader, Read, Write},
     path::Path,
 };
+use time::{PlainDateTime, macros::format_description};
+
+pub(crate) fn parse_exif_datetime(raw: &str) -> Option<(PlainDateTime, bool)> {
+    let format = format_description!(
+        "[year padding:none]:[month padding:none]:[day padding:none] [hour padding:none]:[minute padding:none]:[second padding:none]"
+    );
+    let raw = raw.trim_start();
+    if let Ok(date) = PlainDateTime::parse(raw, &format) {
+        return Some((date, false));
+    }
+
+    // Older camera metadata can omit padding or add whitespace before numbers.
+    // Keep the existing index key for a leap second, which shares second 59.
+    let mut parts = raw.splitn(5, ':');
+    let year = parts.next()?;
+    let month = parts.next()?.trim_start();
+    let (day, hour) = parts.next()?.trim_start().split_once(char::is_whitespace)?;
+    let minute = parts.next()?.trim_start();
+    let second = parts.next()?.trim_start();
+    let leap_second = second == "60";
+    let second = if leap_second { "59" } else { second };
+    let normalized = format!(
+        "{year}:{month}:{day} {}:{minute}:{second}",
+        hour.trim_start()
+    );
+    PlainDateTime::parse(&normalized, &format)
+        .ok()
+        .map(|date| (date, leap_second))
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct PhotoMetadata {
@@ -41,8 +69,10 @@ pub fn read(path: &Path) -> PhotoMetadata {
         taken: text(exif::Tag::DateTimeOriginal)
             .or_else(|| text(exif::Tag::DateTimeDigitized))
             .or_else(|| text(exif::Tag::DateTime))
-            .and_then(|s| NaiveDateTime::parse_from_str(&s, "%Y:%m:%d %H:%M:%S").ok())
-            .map(|d| d.and_utc().timestamp()),
+            .and_then(|s| parse_exif_datetime(&s))
+            // Folder sorting uses the camera's calendar time as epoch seconds.
+            // A local offset would shift dates from their previous sort keys.
+            .map(|(date, _)| date.assume_utc().unix_timestamp()),
         camera: text(exif::Tag::Model).unwrap_or_default(),
     }
 }
