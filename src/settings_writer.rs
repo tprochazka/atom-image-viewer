@@ -160,12 +160,17 @@ impl Writer {
 impl Drop for Writer {
     fn drop(&mut self) {
         if let Some(worker) = self.worker.take() {
-            {
+            let has_writes = {
                 let mut state = self.shared.0.lock().unwrap_or_else(|e| e.into_inner());
                 state.stopping = true;
                 self.shared.1.notify_all();
+                state.active || state.pending.is_some()
+            };
+            // Preserve actual settings writes on close. An idle privacy read
+            // may be waiting on an offline portable profile, so do not join it.
+            if has_writes {
+                let _ = worker.join();
             }
-            let _ = worker.join();
         }
     }
 }

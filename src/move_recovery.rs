@@ -143,15 +143,25 @@ pub(crate) fn recover(directory: &Path, policy: &RwLock<PrivacySnapshot>) -> io:
     };
     let mut outcome = Outcome::default();
     for file in entries {
-        let file = file?;
+        let Ok(file) = file else {
+            outcome.retained += 1;
+            continue;
+        };
         let path = file.path();
-        if !file.file_type()?.is_file()
-            || !path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("move-") && name.ends_with(".json"))
+        if !path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("move-") && name.ends_with(".json"))
         {
             continue;
+        }
+        match file.file_type() {
+            Ok(kind) if kind.is_file() => {}
+            Ok(_) => continue,
+            Err(_) => {
+                outcome.retained += 1;
+                continue;
+            }
         }
         match recover_one(&path, policy) {
             Ok(Some(true)) => outcome.restored += 1,
