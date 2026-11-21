@@ -3429,7 +3429,7 @@ fn render_install_onboarding_offscreen() {
         ctx.set_zoom_factor(zoom);
         let theme = if dark { "dark" } else { "light" };
         let viewport = if width < 1000 { "narrow" } else { "normal" };
-        let mut app = crate::install_ui::Setup::new(Vec::new());
+        let mut app = crate::install_ui::Setup::new();
         app.set_visual_paths(
             crate::installation::InstallPaths {
                 current_user: PathBuf::from(
@@ -3535,6 +3535,17 @@ fn render_install_onboarding_offscreen() {
                 },
             );
         }
+        app.set_test_error("Aplikace je připravená, ale zástupce Start se nepodařilo uložit. Můžete to zkusit znovu nebo volbu vypnout.");
+        render_visual_frame(
+            &ctx,
+            &renderer,
+            width,
+            height,
+            &out.join(format!("wizard-{viewport}-{theme}-error.png")),
+            |_, ui| {
+                let _ = app.ui(ui);
+            },
+        );
         let ctx = egui::Context::default();
         let temp = tempfile::tempdir().unwrap();
         let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
@@ -3562,7 +3573,18 @@ fn render_install_onboarding_offscreen() {
                 eframe::App::ui(&mut viewer, ui, &mut frame);
             },
         );
-        assert!(viewer.association_prompt_active && viewer.config.association_prompt_seen);
+        assert!(viewer.association_prompt_active && !viewer.config.association_prompt_seen);
+        viewer.complete_association_onboarding(Err("Systémové nastavení neodpovídá.".into()));
+        render_visual_frame(
+            &ctx,
+            &renderer,
+            width,
+            height,
+            &out.join(format!("first-start-{viewport}-{theme}-error.png")),
+            |_, ui| {
+                eframe::App::ui(&mut viewer, ui, &mut frame);
+            },
+        );
     }
 }
 

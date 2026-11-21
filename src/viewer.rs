@@ -628,12 +628,6 @@ pub fn run() -> eframe::Result {
         });
     }
     let renderer_preference = config.renderer;
-    let renderer_override = std::env::var_os("ATOMIMAGEVIEWER_RENDERER").is_some();
-    let fallback_marker = std::env::var_os("ATOMIMAGEVIEWER_RENDERER_FALLBACK").is_some();
-    let benchmark_override = cfg!(feature = "benchmark-backends")
-        && std::env::var_os("ATOMIMAGEVIEWER_BENCH_BACKEND").is_some();
-    let created = Arc::new(AtomicBool::new(false));
-    let created_in_closure = created.clone();
     let policy = {
         let _s = crate::startup_profile::span("privacy_snapshot");
         Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)))
@@ -674,8 +668,9 @@ pub fn run() -> eframe::Result {
     record(Level::Info, "Renderer", || {
         "Initializing native window and renderer".into()
     });
-    let result = eframe::run_native(
-        &crate::identity::app().app_id,
+    run_with_renderer_fallback(
+        renderer_preference,
+        &args,
         options,
         Box::new(move |cc| {
             record(Level::Info, "Renderer", || {
@@ -688,13 +683,35 @@ pub fn run() -> eframe::Result {
                     started.elapsed().as_millis()
                 )
             });
-            created_in_closure.store(true, Ordering::Release);
             crate::startup_profile::mark("creation_context_ready");
             let mut app = Viewer::new(cc, path, slide, config, policy, media);
             app.settings_warning = settings_warning;
             crate::startup_profile::mark("viewer_construct_end_closure");
             app.started = started;
             Ok(Box::new(app))
+        }),
+    )
+}
+
+fn run_with_renderer_fallback(
+    preference: crate::settings::RendererPreference,
+    args: &[std::ffi::OsString],
+    options: eframe::NativeOptions,
+    create: eframe::AppCreator<'_>,
+) -> eframe::Result {
+    use crate::support_log::{Level, record};
+    let renderer_override = std::env::var_os("ATOMIMAGEVIEWER_RENDERER").is_some();
+    let fallback_marker = std::env::var_os("ATOMIMAGEVIEWER_RENDERER_FALLBACK").is_some();
+    let benchmark_override = cfg!(feature = "benchmark-backends")
+        && std::env::var_os("ATOMIMAGEVIEWER_BENCH_BACKEND").is_some();
+    let created = Arc::new(AtomicBool::new(false));
+    let created_in_closure = created.clone();
+    let result = eframe::run_native(
+        &crate::identity::app().app_id,
+        options,
+        Box::new(move |context| {
+            created_in_closure.store(true, Ordering::Release);
+            create(context)
         }),
     );
     if result.is_err() {
@@ -703,14 +720,14 @@ pub fn run() -> eframe::Result {
         });
     }
     if crate::gpu_options::should_fallback(
-        renderer_preference,
+        preference,
         renderer_override,
         benchmark_override,
         fallback_marker,
         created.load(Ordering::Acquire),
         result.is_err(),
     ) && let Ok(executable) = std::env::current_exe()
-        && crate::gpu_options::fallback_command(&executable, &args)
+        && crate::gpu_options::fallback_command(&executable, args)
             .spawn()
             .is_ok()
     {
@@ -736,8 +753,16 @@ impl eframe::App for SetupApp {
         self.theme.update(ui.ctx(), &Settings::default(), true);
         match self.setup.ui(ui) {
             crate::install_ui::Outcome::Pending => {}
-            crate::install_ui::Outcome::Launched => {
+            crate::install_ui::Outcome::Cancelled => {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close)
+            }
+            crate::install_ui::Outcome::Installed(exe) => {
+                // Relaunch only while the wizard still owns the result. A
+                // detached elevated helper can finish without reopening the UI.
+                match std::process::Command::new(exe).args(&self.args).spawn() {
+                    Ok(_) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
+                    Err(error) => self.setup.launch_failed(error),
+                }
             }
             crate::install_ui::Outcome::Portable => {
                 let (config, warning) = Settings::load_with_warning();
@@ -788,9 +813,10 @@ impl eframe::App for SetupApp {
     }
 }
 fn run_setup(args: Vec<std::ffi::OsString>, started: Instant) -> eframe::Result {
+    let preference = crate::settings::RendererPreference::Auto;
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
-        wgpu_options: crate::gpu_options::configuration(crate::settings::RendererPreference::Auto),
+        wgpu_options: crate::gpu_options::configuration(preference),
         viewport: egui::ViewportBuilder::default()
             .with_icon(crate::icons::app_icon())
             .with_title(&crate::identity::app().display_name)
@@ -798,8 +824,10 @@ fn run_setup(args: Vec<std::ffi::OsString>, started: Instant) -> eframe::Result 
             .with_min_inner_size([700.0, 500.0]),
         ..Default::default()
     };
-    eframe::run_native(
-        &crate::identity::app().app_id,
+    let launch_args = args.clone();
+    let result = run_with_renderer_fallback(
+        preference,
+        &args,
         options,
         Box::new(move |cc| {
             use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -814,16 +842,37 @@ fn run_setup(args: Vec<std::ffi::OsString>, started: Instant) -> eframe::Result 
             let mut theme = crate::theme::ThemeState::default();
             theme.update(&cc.egui_ctx, &Settings::default(), true);
             Ok(Box::new(SetupApp {
-                setup: crate::install_ui::Setup::new(args.clone()),
+                setup: crate::install_ui::Setup::new(),
                 theme,
                 viewer: None,
-                args,
+                args: launch_args,
                 hwnd,
                 render_state: cc.wgpu_render_state.clone(),
                 started,
             }))
         }),
-    )
+    );
+    #[cfg(windows)]
+    if let Err(error) = &result {
+        use windows::{
+            Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW},
+            core::{PCWSTR, w},
+        };
+        let text: Vec<_> = format!("Průvodce instalací se nepodařilo spustit.\n{error}")
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        // Graphics initialization can fail before egui can show any controls.
+        unsafe {
+            MessageBoxW(
+                None,
+                PCWSTR(text.as_ptr()),
+                w!("ATomImageViewer"),
+                MB_OK | MB_ICONERROR,
+            )
+        };
+    }
+    result
 }
 fn planned_grid_requested(collection_active: bool, mixed: bool) -> bool {
     collection_active && mixed
@@ -916,6 +965,7 @@ enum DeletePhase {
 
 struct Viewer {
     association_prompt_active: bool,
+    association_prompt_error: Option<String>,
     view_stats: crate::view_stats::ViewStats,
     last_counted_photo: Option<PathBuf>,
     pending_views: u64,
@@ -1197,6 +1247,7 @@ impl Viewer {
         let association_prompt_active = !config.association_prompt_seen;
         let mut app = Self {
             association_prompt_active,
+            association_prompt_error: None,
             view_stats: crate::view_stats::ViewStats::new(
                 settings_path
                     .parent()
@@ -6401,6 +6452,20 @@ impl Viewer {
             && empty_canvas_state(self.content_requested, self.busy, self.photo_in_flight)
                 == EmptyCanvas::Welcome
     }
+    fn complete_association_onboarding(&mut self, result: Result<(), String>) {
+        match result {
+            Ok(()) => {
+                self.association_prompt_active = false;
+                self.association_prompt_error = None;
+                self.config.association_prompt_seen = true;
+                self.save();
+            }
+            Err(error) => {
+                self.association_prompt_error =
+                    Some(format!("Nastavení se nepodařilo otevřít: {error}"));
+            }
+        }
+    }
     fn keyboard(&mut self, ctx: &egui::Context) {
         use crate::shortcuts::{self, Action};
         shortcuts::publish(ctx, &self.config.shortcuts);
@@ -7478,10 +7543,6 @@ impl eframe::App for Viewer {
         {
             self.loading_started = None;
             if self.association_prompt_active {
-                if !self.config.association_prompt_seen {
-                    self.config.association_prompt_seen = true;
-                    self.save();
-                }
                 egui::Area::new(egui::Id::unique("association-onboarding"))
                     .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                     .show(&ctx, |ui| {
@@ -7494,14 +7555,17 @@ impl eframe::App for Viewer {
                                 ui.add(egui::Label::new(egui::RichText::new("Otevírejte obrázky v ATomImageVieweru").size(24.0).strong()).wrap());
                                 ui.add_space(8.0);
                                 ui.add(egui::Label::new(egui::RichText::new("Vyberte aplikaci jako výchozí pro obrázky v nastavení Windows.").size(14.0).color(ui.visuals().weak_text_color())).wrap());
+                                if let Some(error) = &self.association_prompt_error {
+                                    ui.add_space(8.0);
+                                    ui.colored_label(ui.visuals().error_fg_color, error);
+                                }
                             });
                             crate::widgets::dialog_footer(ui, |ui| {
-                                if ui.add(egui::Button::new("Přeskočit").corner_radius(8).min_size(egui::vec2(120.0, 38.0))).clicked() { self.association_prompt_active = false; }
+                                if ui.add(egui::Button::new("Přeskočit").corner_radius(8).min_size(egui::vec2(120.0, 38.0))).clicked() {
+                                    self.complete_association_onboarding(Ok(()));
+                                }
                                 if ui.add(egui::Button::new(egui::RichText::new("Nastavit ve Windows").strong().color(crate::theme::on_accent(&ctx))).fill(crate::theme::accent(&ctx)).corner_radius(8).min_size(egui::vec2(178.0, 38.0))).clicked() {
-                                    match crate::windows::register().and_then(|()| crate::windows::open_default_apps()) {
-                                        Ok(()) => { self.association_prompt_active = false; }
-                                        Err(error) => self.status = format!("Nastavení se nezdařilo: {error}"),
-                                    }
+                                    self.complete_association_onboarding(crate::windows::register().and_then(|()| crate::windows::open_default_apps()).map_err(|e| e.to_string()));
                                 }
                             });
                         });
@@ -9055,6 +9119,26 @@ mod tests {
         viewer.association_prompt_active = false;
         viewer.acknowledge_controls_hint();
         assert!(viewer.config.controls_hint_learned);
+    }
+
+    #[test]
+    fn failed_association_handoff_keeps_onboarding_available() {
+        let (_temp, mut viewer, _, _) = quality_fixture();
+        viewer.config.association_prompt_seen = false;
+        viewer.association_prompt_active = true;
+        viewer.complete_association_onboarding(Err("Test systémového nastavení".into()));
+        assert!(!viewer.config.association_prompt_seen);
+        assert!(viewer.association_prompt_active);
+        assert!(
+            viewer
+                .association_prompt_error
+                .as_deref()
+                .is_some_and(|text| text.contains("Test systémového nastavení"))
+        );
+        viewer.complete_association_onboarding(Ok(()));
+        assert!(viewer.config.association_prompt_seen);
+        assert!(!viewer.association_prompt_active);
+        assert!(viewer.association_prompt_error.is_none());
     }
 
     #[test]
