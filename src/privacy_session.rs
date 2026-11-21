@@ -245,6 +245,16 @@ impl Manager {
     }
     pub(crate) fn revoke(&mut self) {
         self.ensure_worker();
+        self.reset_local();
+        let _ = self.tx.send(Work::Remove(self.revision, self.ctx.clone()));
+    }
+    pub(crate) fn external_config(&mut self, config: &PrivacyConfig) {
+        self.config = config.clone();
+        // An in-flight restore for the old configuration must not unlock this
+        // window. Leave a fresh remembered grant from the other process alone.
+        self.reset_local();
+    }
+    fn reset_local(&mut self) {
         self.revision = self.revision.wrapping_add(1);
         self.restoring = false;
         self.lease = None;
@@ -252,7 +262,6 @@ impl Manager {
         self.authenticated_at = None;
         self.can_persist = false;
         self.error = None;
-        let _ = self.tx.send(Work::Remove(self.revision, self.ctx.clone()));
     }
     /// None = no restore event; Some(true) = verified remembered grant.
     pub(crate) fn poll(&mut self) -> Option<bool> {

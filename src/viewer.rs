@@ -542,6 +542,7 @@ enum Event {
         Result<Option<(PathBuf, privacy::Authorization)>, String>,
     ),
     MoveDestinationUsed(PathBuf),
+    RecoveredMoves(std::io::Result<crate::move_recovery::Outcome>),
     GridRotated {
         id: u64,
         operation: u64,
@@ -1141,6 +1142,21 @@ impl Viewer {
             media,
             Settings::path(),
         );
+        viewer
+            .settings_writer
+            .watch_privacy(viewer.settings_path.clone(), viewer.ctx.clone());
+        let directory = viewer.settings_path.with_file_name("moves");
+        let policy = viewer.policy.clone();
+        let send = viewer.send.clone();
+        let ctx = viewer.ctx.clone();
+        // Recovery may have to inspect network folders from a previous run.
+        // Keep it independent of opening the first photo and of ordinary moves.
+        std::thread::spawn(move || {
+            let _ = send.send(Event::RecoveredMoves(crate::move_recovery::recover(
+                &directory, &policy,
+            )));
+            ctx.request_repaint();
+        });
         viewer.backdrop.set_state(cc.wgpu_render_state.clone());
         if let Some(state) = &cc.wgpu_render_state {
             let info = state.adapter.get_info();
@@ -1416,6 +1432,16 @@ impl Viewer {
         app
     }
     fn tick_private_session(&mut self) {
+        if let Some(privacy) = self.settings_writer.poll_privacy()
+            && privacy != self.config.privacy
+        {
+            self.config.privacy = privacy;
+            self.privacy_session.external_config(&self.config.privacy);
+            // Run the same synchronous invalidation of UI proofs as an explicit
+            // lock, before an old decode or PIN reply can reach this frame.
+            self.clear_locked_content();
+            self.status = "Pravidla soukromí se změnila v jiném okně".into();
+        }
         if let Some(restored) = self.privacy_session.poll()
             && restored
         {
@@ -4191,6 +4217,9 @@ impl Viewer {
     }
     fn lock(&mut self) {
         self.privacy_session.revoke();
+        self.clear_locked_content();
+    }
+    fn clear_locked_content(&mut self) {
         self.pending_private_open = None;
         if let Some(loader) = &mut self.photo_info {
             loader.select(None, &self.ctx);
@@ -4764,6 +4793,17 @@ impl Viewer {
                     Settings::remember(&mut self.config.move_folders, folder);
                     self.save();
                 }
+                Event::RecoveredMoves(result) => match result {
+                    Ok(outcome) if outcome.restored > 0 || outcome.retained > 0 => {
+                        self.status = format!(
+                            "Obnovené přesuny: {} · Zálohy ke kontrole: {}",
+                            crate::number_format::integer(outcome.restored as u64),
+                            crate::number_format::integer(outcome.retained as u64)
+                        );
+                    }
+                    Err(_) => self.status = "Zálohy po přesunu se nepodařilo zkontrolovat".into(),
+                    Ok(_) => {}
+                },
                 Event::PrivateFolderPicked(token, epoch, result) => {
                     self.apply_private_folder_picker(token, epoch, result)
                 }
@@ -14368,6 +14408,35 @@ mod tests {
             viewer.displayed_path.as_ref(),
             Some(&public.canonicalize().unwrap())
         );
+    }
+    #[cfg(windows)]
+    #[test]
+    fn external_privacy_locks_visible_photo_and_rejects_previous_authentication_reply() {
+        let (_temp, settings, settings_path, _, public) = remembered_fixture();
+        settings.save_to(&settings_path).unwrap();
+        let mut viewer = remembered_viewer(&settings, &settings_path, Some(public.clone()));
+        viewer
+            .settings_writer
+            .watch_privacy(settings_path.clone(), viewer.ctx.clone());
+        remembered_pump(&mut viewer, |v| v.texture.is_some());
+        let previous_operation = viewer.operation_generation;
+        let mut changed = settings.clone();
+        changed
+            .privacy
+            .protected_folders
+            .push(public.parent().unwrap().canonicalize().unwrap());
+        changed.merge_save_to(&settings_path, &settings).unwrap();
+        remembered_pump(&mut viewer, |v| v.config.privacy == changed.privacy);
+        assert!(viewer.photo.is_none() && viewer.texture.is_none());
+        assert!(viewer.displayed_path.is_none());
+        assert!(!viewer.policy.read().unwrap().allows(&public));
+        viewer
+            .send
+            .send(Event::Unlocked(previous_operation, true))
+            .unwrap();
+        viewer.drain();
+        assert!(!viewer.unlocked);
+        assert!(!viewer.policy.read().unwrap().allows(&public));
     }
     #[cfg(windows)]
     #[test]

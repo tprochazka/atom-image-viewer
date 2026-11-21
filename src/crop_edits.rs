@@ -29,19 +29,9 @@ pub fn sidecar_path(source: &Path) -> Result<PathBuf> {
     Ok(sidecar_metadata(source)?.0)
 }
 
-pub(crate) fn sidecar_metadata(source: &Path) -> Result<(PathBuf, std::io::Result<fs::Metadata>)> {
-    let current = new_sidecar_path(source)?;
-    let current_metadata = fs::symlink_metadata(&current);
-    let missing = |result: &std::io::Result<_>| matches!(result, Err(error) if error.kind() == std::io::ErrorKind::NotFound);
-    if missing(&current_metadata) {
-        let legacy = path_with_suffix(source, ".atomimage.json")?;
-        let legacy_metadata = fs::symlink_metadata(&legacy);
-        if !missing(&legacy_metadata) {
-            return Ok((legacy, legacy_metadata));
-        }
-    }
-    Ok((current, current_metadata))
-}
+#[cfg(test)]
+use crate::files::path_with_suffix;
+pub(crate) use crate::files::sidecar_metadata;
 
 pub(crate) fn has_sidecar(source: &Path) -> Result<bool> {
     Ok(!sidecar_metadata(source)?
@@ -49,21 +39,6 @@ pub(crate) fn has_sidecar(source: &Path) -> Result<bool> {
         .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound))
 }
 
-fn path_with_suffix(source: &Path, suffix: &str) -> Result<PathBuf> {
-    let mut name = source
-        .file_name()
-        .context("Zdroj nemá název")?
-        .to_os_string();
-    name.push(suffix);
-    Ok(source.with_file_name(name))
-}
-
-fn new_sidecar_path(source: &Path) -> Result<PathBuf> {
-    path_with_suffix(
-        source,
-        &format!(".{}.json", crate::identity::PHOTO_FILE_NAMESPACE),
-    )
-}
 /// Permit only real JPEG or non-animated PNG. The PNG pre-IDAT scan is bounded;
 /// APNG requires acTL before IDAT. A malformed or excessive header fails closed.
 pub fn is_supported_static(source: &Path) -> Result<bool> {

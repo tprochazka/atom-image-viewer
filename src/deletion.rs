@@ -74,18 +74,22 @@ struct Fingerprint {
 }
 fn fingerprint(path: &Path) -> anyhow::Result<Fingerprint> {
     let file = fs::File::open(path)?;
+    fingerprint_of_file(&file)
+}
+
+fn fingerprint_of_file(file: &fs::File) -> anyhow::Result<Fingerprint> {
     let meta = file.metadata()?;
     let modified = meta.modified()?.duration_since(std::time::UNIX_EPOCH)?;
     Ok(Fingerprint {
         len: meta.len(),
         seconds: modified.as_secs(),
         nanos: modified.subsec_nanos(),
-        file_id: stable_file_id(&file, &meta),
+        file_id: stable_file_id(file, &meta),
     })
 }
 
 #[cfg(windows)]
-fn stable_file_id(file: &fs::File, _: &fs::Metadata) -> Option<(u64, u64)> {
+pub(crate) fn stable_file_id(file: &fs::File, _: &fs::Metadata) -> Option<(u64, u64)> {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::{
         Foundation::HANDLE,
@@ -111,12 +115,14 @@ fn stable_file_id(_: &fs::File, _: &fs::Metadata) -> Option<(u64, u64)> {
 
 impl Fingerprint {
     fn matches(&self, path: &Path) -> bool {
-        fingerprint(path).is_ok_and(|current| {
-            self.len == current.len
-                && self.seconds == current.seconds
-                && self.nanos == current.nanos
-                && self.file_id.is_none_or(|id| current.file_id == Some(id))
-        })
+        fingerprint(path).is_ok_and(|current| self.matches_file(&current))
+    }
+
+    fn matches_file(&self, current: &Self) -> bool {
+        self.len == current.len
+            && self.seconds == current.seconds
+            && self.nanos == current.nanos
+            && self.file_id.is_none_or(|id| current.file_id == Some(id))
     }
 }
 
@@ -129,6 +135,29 @@ fn verify_staged(entry: &Entry) -> anyhow::Result<()> {
             .is_some_and(|expected| expected.matches(&entry.staged)),
         "Odložená fotografie neodpovídá záznamu mazání"
     );
+    Ok(())
+}
+
+#[cfg(windows)]
+fn remove_staged(entry: &Entry) -> anyhow::Result<()> {
+    let file = crate::file_mutation_windows::open(&entry.staged)?;
+    let current = fingerprint_of_file(&file)?;
+    anyhow::ensure!(
+        entry
+            .fingerprint
+            .as_ref()
+            .is_some_and(|expected| expected.matches_file(&current)),
+        "Odložená fotografie se změnila"
+    );
+    // Change the verified file by handle. A path lookup here could resolve to
+    // a different file after the check. The handle also excludes concurrent writes.
+    crate::file_mutation_windows::remove(file)
+}
+
+#[cfg(not(windows))]
+fn remove_staged(entry: &Entry) -> anyhow::Result<()> {
+    verify_staged(entry)?;
+    fs::remove_file(&entry.staged)?;
     Ok(())
 }
 struct Pending {
@@ -644,7 +673,7 @@ impl Actor {
             return;
         }
         if entry.permanent {
-            match fs::remove_file(&entry.staged) {
+            match remove_staged(&entry) {
                 Ok(()) => {
                     if let Err(e) = self.forget(id) {
                         self.error(Some(id), entry.original.clone(), e, false);
@@ -692,9 +721,7 @@ impl Actor {
             }
             match (self.recycler)(&entry.original) {
                 Ok(()) => {
-                    if let Err(e) = verify_staged(&entry)
-                        .and_then(|()| fs::remove_file(&entry.staged).map_err(Into::into))
-                    {
+                    if let Err(e) = remove_staged(&entry) {
                         self.error(Some(id), entry.original, e, false);
                         return;
                     }
@@ -715,9 +742,7 @@ impl Actor {
                             .fingerprint
                             .as_ref()
                             .is_some_and(|expected| expected.matches(&entry.original));
-                        matches
-                            && verify_staged(&entry).is_ok()
-                            && fs::remove_file(&entry.staged).is_ok()
+                        matches && remove_staged(&entry).is_ok()
                     };
                     if restored && matches!((self.location_validator)(&entry.original), Ok(false)) {
                         if let Err(save) = self.forget(id) {

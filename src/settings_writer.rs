@@ -1,17 +1,48 @@
 //! A single, lazy settings writer with one replaceable pending snapshot.
-use crate::settings::Settings;
+use crate::{privacy::PrivacyConfig, settings::Settings};
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex},
     thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
 
 type Save = dyn Fn(&Settings, &Path) -> Result<(), String> + Send + Sync;
+const PRIVACY_CHECK_INTERVAL: Duration = Duration::from_millis(500);
 
 struct Pending {
     settings: Settings,
     path: PathBuf,
     ctx: eframe::egui::Context,
+    privacy_revision: u64,
+}
+
+struct Watch {
+    path: PathBuf,
+    ctx: eframe::egui::Context,
+    next_check: Instant,
+    revision: u64,
+}
+
+impl Watch {
+    fn observe(
+        &mut self,
+        privacy: PrivacyConfig,
+        baseline: &mut Settings,
+        shared: &(Mutex<State>, Condvar),
+    ) {
+        if privacy == baseline.privacy {
+            return;
+        }
+        baseline.privacy = privacy.clone();
+        self.revision = self.revision.wrapping_add(1);
+        shared
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .external_privacy = Some((self.revision, privacy));
+        self.ctx.request_repaint();
+    }
 }
 
 #[derive(Default)]
@@ -21,6 +52,7 @@ struct State {
     stopping: bool,
     error: Option<String>,
     success: bool,
+    external_privacy: Option<(u64, PrivacyConfig)>,
 }
 
 pub struct Writer {
@@ -28,6 +60,7 @@ pub struct Writer {
     worker: Option<JoinHandle<()>>,
     save: Arc<Save>,
     baseline: Option<Settings>,
+    privacy_revision: u64,
 }
 
 impl Default for Writer {
@@ -45,6 +78,7 @@ impl Writer {
             worker: None,
             save,
             baseline: None,
+            privacy_revision: 0,
         }
     }
 
@@ -54,8 +88,7 @@ impl Writer {
         writer
     }
 
-    /// Replace any pending snapshot; the current write is allowed to finish.
-    pub fn queue(&mut self, settings: Settings, path: PathBuf, ctx: eframe::egui::Context) {
+    fn ensure_worker(&mut self, watch: Option<Watch>) {
         if self.worker.is_none() {
             let shared = self.shared.clone();
             let save = self.save.clone();
@@ -63,15 +96,42 @@ impl Writer {
             self.worker = Some(
                 thread::Builder::new()
                     .name("settings-writer".into())
-                    .spawn(move || run(shared, save, baseline))
+                    .spawn(move || run(shared, save, baseline, watch))
                     .expect("settings writer thread creation failed"),
             );
         }
+    }
+
+    pub(crate) fn watch_privacy(&mut self, path: PathBuf, ctx: eframe::egui::Context) {
+        self.ensure_worker(Some(Watch {
+            path,
+            ctx,
+            next_check: Instant::now(),
+            revision: 0,
+        }));
+    }
+
+    pub(crate) fn poll_privacy(&mut self) -> Option<PrivacyConfig> {
+        let (revision, privacy) = self
+            .shared
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .external_privacy
+            .take()?;
+        self.privacy_revision = revision;
+        Some(privacy)
+    }
+
+    /// Replace any pending snapshot; the current write is allowed to finish.
+    pub fn queue(&mut self, settings: Settings, path: PathBuf, ctx: eframe::egui::Context) {
+        self.ensure_worker(None);
         let mut state = self.shared.0.lock().unwrap_or_else(|e| e.into_inner());
         state.pending = Some(Pending {
             settings,
             path,
             ctx,
+            privacy_revision: self.privacy_revision,
         });
         self.shared.1.notify_all();
     }
@@ -110,22 +170,59 @@ impl Drop for Writer {
     }
 }
 
-fn run(shared: Arc<(Mutex<State>, Condvar)>, save: Arc<Save>, mut baseline: Option<Settings>) {
+fn run(
+    shared: Arc<(Mutex<State>, Condvar)>,
+    save: Arc<Save>,
+    mut baseline: Option<Settings>,
+    mut watch: Option<Watch>,
+) {
     let mut last_written: Option<(PathBuf, Vec<u8>)> = None;
     loop {
-        let pending = {
+        if let Some(watch) = &mut watch
+            && Instant::now() >= watch.next_check
+        {
+            if let Some(previous) = &mut baseline
+                && let Some(privacy) = Settings::stored_privacy(&watch.path)
+            {
+                watch.observe(privacy, previous, &shared);
+            }
+            watch.next_check = Instant::now() + PRIVACY_CHECK_INTERVAL;
+        }
+        let mut pending = {
             let mut state = shared.0.lock().unwrap_or_else(|e| e.into_inner());
             while state.pending.is_none() && !state.stopping {
-                state = shared.1.wait(state).unwrap_or_else(|e| e.into_inner());
+                if let Some(watch) = &watch {
+                    let (next, timeout) = shared
+                        .1
+                        .wait_timeout(
+                            state,
+                            watch.next_check.saturating_duration_since(Instant::now()),
+                        )
+                        .unwrap_or_else(|e| e.into_inner());
+                    state = next;
+                    if timeout.timed_out() {
+                        break;
+                    }
+                } else {
+                    state = shared.1.wait(state).unwrap_or_else(|e| e.into_inner());
+                }
             }
             match state.pending.take() {
                 Some(pending) => {
                     state.active = true;
                     pending
                 }
-                None => return,
+                None if state.stopping => return,
+                None => continue,
             }
         };
+        // A snapshot queued before the UI saw a new revision can still save
+        // unrelated edits, but cannot undo the newly persisted privacy rules.
+        if let (Some(watch), Some(previous)) = (&watch, &baseline)
+            && pending.privacy_revision != watch.revision
+        {
+            pending.settings.privacy = previous.privacy.clone();
+        }
         let result = serde_json::to_vec_pretty(&pending.settings)
             .map_err(|error| error.to_string())
             .and_then(|bytes| {
@@ -137,11 +234,29 @@ fn run(shared: Arc<(Mutex<State>, Condvar)>, save: Arc<Save>, mut baseline: Opti
                     return Ok(());
                 }
                 if let Some(previous) = &mut baseline {
-                    pending
+                    let persisted = pending
                         .settings
                         .merge_save_to(&pending.path, previous)
-                        .map_err(|error| format!("{error:#}"))?;
-                    *previous = pending.settings.clone();
+                        .map_err(|error| format!("{error:#}"));
+                    match persisted {
+                        Ok(privacy) => {
+                            *previous = pending.settings.clone();
+                            if let Some(watch) = &mut watch {
+                                // The same thread observes external writes and
+                                // records its own writes, so a local save is not
+                                // mistaken for a policy change in another window.
+                                watch.observe(privacy, previous, &shared);
+                            }
+                        }
+                        Err(error) => {
+                            if let Some(watch) = &mut watch
+                                && let Some(privacy) = Settings::stored_privacy(&watch.path)
+                            {
+                                watch.observe(privacy, previous, &shared);
+                            }
+                            return Err(error);
+                        }
+                    }
                 } else {
                     save(&pending.settings, &pending.path)?;
                 }
@@ -313,5 +428,53 @@ mod tests {
                 .ui_zoom,
             1.5
         );
+    }
+
+    #[test]
+    fn external_privacy_wins_over_queued_old_snapshot_and_local_save_is_not_echoed() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("settings.json");
+        let ctx = eframe::egui::Context::default();
+        let original = snapshot(1.0);
+        original.save_to(&path).unwrap();
+        let mut writer = Writer::for_viewer(original.clone());
+        writer.watch_privacy(path.clone(), ctx.clone());
+
+        let mut changed = original.clone();
+        changed
+            .privacy
+            .protected_folders
+            .push(directory.path().join("private"));
+        changed.merge_save_to(&path, &original).unwrap();
+        wait_for_privacy(&writer);
+
+        // The window is still holding the earlier revision when it saves.
+        let mut stale = original.clone();
+        stale.ui_zoom = 1.25;
+        stale.privacy.use_windows_hello = true;
+        writer.queue(stale, path.clone(), ctx.clone());
+        writer.flush();
+        assert_eq!(writer.poll_privacy(), Some(changed.privacy.clone()));
+        let saved: Settings = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved.ui_zoom, 1.25);
+        assert_eq!(saved.privacy, changed.privacy);
+
+        let mut local = saved;
+        local.privacy.use_windows_hello = true;
+        writer.queue(local.clone(), path.clone(), ctx);
+        writer.flush();
+        assert_eq!(Settings::stored_privacy(&path), Some(local.privacy));
+        assert!(writer.poll_privacy().is_none());
+    }
+
+    fn wait_for_privacy(writer: &Writer) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if writer.shared.0.lock().unwrap().external_privacy.is_some() {
+                return;
+            }
+            assert!(Instant::now() < deadline, "no external privacy update");
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 }
