@@ -3310,7 +3310,7 @@ mod shortcut_hint_tests {
             let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
             for overlay in [false, true] {
                 app.overlay = overlay;
-                let _ = ctx.run_ui(
+                let mut output = ctx.run_ui(
                     egui::RawInput {
                         screen_rect: Some(bounds),
                         ..Default::default()
@@ -3320,6 +3320,7 @@ mod shortcut_hint_tests {
                         app.toolbar(ui.ctx(), bounds, None);
                     },
                 );
+                output.textures_delta.clear();
                 assert_eq!(app.top_controls_alpha(), 1.0);
                 assert!(app.dock_rect.is_none());
             }

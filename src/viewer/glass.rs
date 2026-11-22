@@ -106,6 +106,7 @@ mod tests {
             elapsed_ms: 0.0,
         }));
         viewer.first_drawn = true;
+        viewer.content_requested = true;
         viewer.overlay = false;
         let mut frame = eframe::Frame::_new_kittest();
         let mut now = 0.0;
