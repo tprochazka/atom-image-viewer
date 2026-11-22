@@ -8,8 +8,11 @@ impl Viewer {
         }
         let mut open_image = false;
         let mut open_folder = false;
-        let width = (ctx.content_rect().width() - 32.0).clamp(1.0, 620.0);
+        let mut bounds = ctx.content_rect();
+        bounds.min.y = (bounds.min.y + chrome::HEADER + 24.0).min(bounds.max.y);
+        let width = (bounds.width() - 32.0).clamp(1.0, 620.0);
         egui::Area::new(egui::Id::unique("welcome-content"))
+            .constrain_to(bounds)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
                 ui.set_width(width);
