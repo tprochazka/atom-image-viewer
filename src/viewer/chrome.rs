@@ -1285,6 +1285,7 @@ impl Viewer {
     }
     pub(super) fn top_controls_visible(&self) -> bool {
         self.overlay
+            || !self.content_requested
             || self.gallery.expanded
             || self.dialog != Dialog::None
             || self.hover_panels.top
@@ -1823,8 +1824,12 @@ impl Viewer {
                     )
                 });
             }
-            if self.bottom_controls_alpha() > 0.0 {
+            if self.bottom_controls_alpha() > 0.0
+                && (self.photo.is_some() || self.photo_in_flight && self.pending_previous.is_some())
+            {
                 self.photo_dock(ctx, rect);
+            } else {
+                self.dock_rect = None;
             }
         }
     }
@@ -3290,6 +3295,38 @@ mod shortcut_hint_tests {
         assert!(!saved.show_controls_button);
     }
     #[test]
+    fn welcome_shows_the_header_without_the_photo_dock() {
+        for fullscreen in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let (ctx, mut app) = hint_viewer(
+                Settings {
+                    fullscreen,
+                    auto_reveal_panels: false,
+                    reduce_motion: true,
+                    ..Settings::default()
+                },
+                temp.path().join("settings.json"),
+            );
+            let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
+            for overlay in [false, true] {
+                app.overlay = overlay;
+                let _ = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(bounds),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        app.update_hover_panels(ui.ctx(), bounds);
+                        app.toolbar(ui.ctx(), bounds, None);
+                    },
+                );
+                assert_eq!(app.top_controls_alpha(), 1.0);
+                assert!(app.dock_rect.is_none());
+            }
+        }
+    }
+
+    #[test]
     fn labeled_dock_stays_inside_narrow_window_in_one_row() {
         for width in [760.0, 1280.0] {
             let temp = tempfile::tempdir().unwrap();
@@ -3614,6 +3651,7 @@ mod shortcut_hint_tests {
             media,
             temp.path().join("settings.json"),
         );
+        app.content_requested = true;
         let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
         let mut run = |time, position| {
             let mut output = ctx.run_ui(
@@ -3662,6 +3700,7 @@ mod shortcut_hint_tests {
             media,
             temp.path().join("settings.json"),
         );
+        app.content_requested = true;
         let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
         let run = |app: &mut Viewer, time, position, h| {
             let mut events = vec![egui::Event::PointerMoved(position)];

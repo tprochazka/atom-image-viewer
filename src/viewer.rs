@@ -8031,7 +8031,7 @@ impl eframe::App for Viewer {
         {
             self.native_header(&ctx, canvas_rect, false);
         }
-        if (self.gallery.expanded || self.strip_controls_alpha() > 0.0)
+        if (self.gallery.expanded || self.content_requested && self.strip_controls_alpha() > 0.0)
             && self.crop_session.is_none()
             && matches!(
                 self.dialog,
@@ -13966,6 +13966,7 @@ mod tests {
     #[test]
     fn fit_between_panels_reserves_only_shown_toolbars_not_info_bubble() {
         let (_temp, mut viewer, _, _) = quality_fixture();
+        viewer.content_requested = true;
         viewer.config.fullscreen = true;
         viewer.config.auto_reveal_panels = true;
         viewer.fit_between_visible_panels = true;
