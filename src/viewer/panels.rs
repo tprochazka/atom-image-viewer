@@ -2895,7 +2895,6 @@ impl Viewer {
                         Some(_) => "Index není připravený nebo dostupný".into(),
                         None => "Zjišťování počtu fotografií…".into(),
                     }};
-                    let status = if current { format!("Aktuální zdroj · {status}") } else { status };
                     ui.add(egui::Label::new(status).truncate());
                     let fraction = rows[i].as_ref().and_then(|row| row.total.map(|count| {
                         if count == 0 { 0.0 } else { row.position as f32 / count as f32 }
