@@ -1,4 +1,5 @@
 use super::*;
+use crate::localization::{format as trf, text as tr};
 
 impl Viewer {
     pub(super) fn about_panel(&mut self, ctx: &egui::Context) {
@@ -10,7 +11,7 @@ impl Viewer {
             |ui| {
                 crate::widgets::dialog_frame(ctx).show(ui, |ui| {
                     ui.set_width((width - 40.0).max(1.0));
-                    close |= crate::widgets::dialog_header(ui, panel_id, "O aplikaci").clicked();
+                    close |= crate::widgets::dialog_header(ui, panel_id, tr("about")).clicked();
                     ui.add_space(12.0);
                     egui::ScrollArea::vertical()
                         .max_height((ctx.content_rect().height() - 160.0).max(40.0))
@@ -45,27 +46,34 @@ impl Viewer {
                                 });
                             });
                             ui.add_space(12.0);
-                            ui.label(format!("Verze {}", env!("ATOM_BUILD_VERSION")));
+                            ui.label(trf(
+                                "version",
+                                &[("a", (env!("ATOM_BUILD_VERSION")).to_string())],
+                            ));
                             let timestamp = env!("ATOM_BUILD_TIMESTAMP").parse::<i64>().ok();
                             if let Some(date) = timestamp.and_then(|value| {
                                 time::UtcDateTime::from_unix_timestamp(value).ok()
                             }) {
-                                ui.label(format!(
-                                    "Sestavení: {}",
-                                    crate::date_format::wall_clock(
-                                        crate::date_format::local_datetime(date)
-                                    )
+                                ui.label(trf(
+                                    "build",
+                                    &[(
+                                        "a",
+                                        (crate::date_format::wall_clock(
+                                            crate::date_format::local_datetime(date),
+                                        ))
+                                        .to_string(),
+                                    )],
                                 ));
                             }
                             ui.hyperlink_to("support@atomsoft.cz", "mailto:support@atomsoft.cz");
                             #[cfg(feature = "qa-distribution")]
                             {
-                                ui.collapsing("Testovací licence", |ui| {
+                                ui.collapsing(tr("test-license"), |ui| {
                                     ui.label(include_str!("../../docs/licenses/qa-evaluation.txt"));
                                 });
-                                ui.collapsing("Licence knihoven", |ui| {
-                                    ui.label("Úplný text oznámení je součástí tohoto EXE.");
-                                    if ui.button("Zkopírovat licenční oznámení").clicked() {
+                                ui.collapsing(tr("third-party-licenses"), |ui| {
+                                    ui.label(tr("the-full-notices-are-included-in-this-exe"));
+                                    if ui.button(tr("copy-license-notices")).clicked() {
                                         ctx.copy_text(
                                             include_str!(env!("ATOM_QA_NOTICES_PATH")).to_owned(),
                                         );
@@ -74,7 +82,7 @@ impl Viewer {
                             }
                         });
                     crate::widgets::dialog_footer(ui, |ui| {
-                        close |= ui.button("Zavřít").clicked();
+                        close |= ui.button(tr("close")).clicked();
                     });
                 });
             },

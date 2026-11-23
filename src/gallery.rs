@@ -1,4 +1,5 @@
 //! Bounded asynchronous gallery access. Filesystem, privacy and SQLite stay off UI.
+use crate::localization::{count as trn, format as trf, text as tr};
 use crate::{catalog::Catalog, privacy::PrivacySnapshot};
 mod group_layout;
 mod header_navigation;
@@ -76,15 +77,7 @@ fn grid_cards_right(left: f32, width: f32, scale: f32, scrollbar: f32) -> f32 {
 }
 
 fn file_count(count: u64) -> String {
-    format!(
-        "{} {}",
-        crate::number_format::integer(count),
-        match count {
-            1 => "soubor",
-            2..=4 => "soubory",
-            _ => "souborů",
-        }
-    )
+    trn("file-count", count)
 }
 
 fn show_thumbnail_tooltip(
@@ -332,7 +325,7 @@ impl OpenGallery {
         let groups = if let Some(root) = &r.group_root {
             let snapshot = policy
                 .read()
-                .map_err(|_| anyhow::anyhow!("Privacy policy unavailable"))?
+                .map_err(|_| anyhow::anyhow!(tr("privacy-policy-unavailable")))?
                 .clone();
             let permitted = |parent: &std::path::Path| {
                 snapshot.unlocked || snapshot.folders.is_empty() || snapshot.allows(parent)
@@ -340,7 +333,7 @@ impl OpenGallery {
             let index = match &source {
                 OpenSource::Paths(paths, _) => Some(
                     group_layout::GroupIndex::build(paths.iter(), root, permitted, cancelled)
-                        .ok_or_else(|| anyhow::anyhow!("Grouping cancelled"))?,
+                        .ok_or_else(|| anyhow::anyhow!(tr("grouping-cancelled")))?,
                 ),
                 OpenSource::FolderMatches { paths, positions } => Some(
                     group_layout::GroupIndex::build(
@@ -349,18 +342,18 @@ impl OpenGallery {
                         permitted,
                         cancelled,
                     )
-                    .ok_or_else(|| anyhow::anyhow!("Grouping cancelled"))?,
+                    .ok_or_else(|| anyhow::anyhow!(tr("grouping-cancelled")))?,
                 ),
                 _ => None,
             };
             let current = policy
                 .read()
-                .map_err(|_| anyhow::anyhow!("Privacy policy unavailable"))?;
+                .map_err(|_| anyhow::anyhow!(tr("privacy-policy-unavailable")))?;
             anyhow::ensure!(
                 current.epoch == snapshot.epoch
                     && current.unlocked == snapshot.unlocked
                     && current.folders == snapshot.folders,
-                "Privacy policy changed while grouping"
+                tr("privacy-policy-changed-while-grouping")
             );
             index.filter(|index| !index.groups.is_empty()).map(Arc::new)
         } else {
@@ -1848,14 +1841,14 @@ impl State {
         }
         if let Some(pending) = &self.favorite_pending {
             if pending.paths.is_empty() {
-                return Some("Žádné oblíbené fotografie");
+                return Some(tr("no-favorite-photos"));
             }
             return (pending.remaining == 0
                 && matches!(&self.source, Some(Source::VerifiedFavorites(paths)) if paths.is_empty()))
-                .then_some("Soukromý obsah");
+                .then_some(tr("private-content"));
         }
         matches!(&self.source, Some(Source::Favorites(paths) | Source::VerifiedFavorites(paths)) if paths.is_empty())
-            .then_some("Žádné oblíbené fotografie")
+            .then_some(tr("no-favorite-photos"))
     }
     #[cfg(test)]
     pub(crate) fn visual_search_query(&mut self, query: &str) {
@@ -1904,7 +1897,7 @@ impl State {
             crate::widgets::text_input(
                 egui::TextEdit::singleline(&mut self.search_query)
                     .id(egui::Id::unique("gallery-filename-query"))
-                    .hint_text("Hledat podle názvu")
+                    .hint_text(tr("search-by-filename"))
                     .font(egui::TextStyle::Body)
                     .align(egui::Align2::LEFT_CENTER)
                     .margin(egui::vec2(27.0, 5.0)),
@@ -1929,7 +1922,7 @@ impl State {
             let clear = ui
                 .put(rect, egui::Button::new("×").frame(false))
                 .on_hover_cursor(egui::CursorIcon::Default)
-                .on_hover_text("Vymazat hledání");
+                .on_hover_text(tr("clear-search"));
             #[cfg(test)]
             ui.ctx().data_mut(|d| {
                 d.insert_temp(
@@ -1977,13 +1970,13 @@ impl State {
         if self.context == Context::Folder {
             controls.push(("sort", sort_width));
             if !overflow {
-                controls.push(("recursive", label_width("Včetně podsložek")));
+                controls.push(("recursive", label_width(tr("include-subfolders"))));
             }
         }
         if overflow {
             controls.push(("more", 40.0));
         } else {
-            controls.push(("names", label_width("Zobrazovat názvy")));
+            controls.push(("names", label_width(tr("show-filenames"))));
         }
         let left = ui.max_rect().left();
         let right = ui.max_rect().right();
@@ -2046,9 +2039,9 @@ impl State {
                                         ui,
                                         "gallery-sort-navigation",
                                         egui::ComboBox::from_id_salt("gallery-sort")
-                                            .selected_text(format!(
-                                                "Řazení: {}",
-                                                self.sort_options.0.label()
+                                            .selected_text(trf(
+                                                "sort-by",
+                                                &[("a", (self.sort_options.0.label()).to_string())],
                                             ))
                                             .width((width - 38.0 * scale).max(1.0))
                                             .wrap_mode(egui::TextWrapMode::Truncate),
@@ -2120,7 +2113,7 @@ impl State {
                             let response = crate::widgets::checkbox(
                                 ui,
                                 &mut self.folder_recursive,
-                                "Včetně podsložek",
+                                tr("include-subfolders"),
                             );
                             self.register_header_control(
                                 &response,
@@ -2149,7 +2142,7 @@ impl State {
                         "more" => {
                             let response = ui
                                 .add_sized(egui::vec2(width, row_height), egui::Button::new("•••"))
-                                .on_hover_text("Další možnosti galerie");
+                                .on_hover_text(tr("more-gallery-options"));
                             ui.ctx().data_mut(|d| {
                                 d.insert_temp(
                                     egui::Id::unique("gallery-more-focus-id"),
@@ -2177,7 +2170,7 @@ impl State {
                                     let response = menu.item(crate::widgets::checkbox(
                                         ui,
                                         &mut self.folder_recursive,
-                                        "Včetně podsložek",
+                                        tr("include-subfolders"),
                                     ));
                                     if response.changed() {
                                         self.recursive_change = Some(self.folder_recursive);
@@ -2186,7 +2179,7 @@ impl State {
                                 menu.item(crate::widgets::checkbox(
                                     ui,
                                     &mut self.show_names,
-                                    "Zobrazovat názvy",
+                                    tr("show-filenames"),
                                 ));
                             });
                         }
@@ -2194,7 +2187,7 @@ impl State {
                             let response = crate::widgets::checkbox(
                                 ui,
                                 &mut self.show_names,
-                                "Zobrazovat názvy",
+                                tr("show-filenames"),
                             );
                             self.register_header_control(
                                 &response,
@@ -2264,14 +2257,14 @@ impl State {
             text_width(&file_count(self.page.as_ref().map_or(0, |page| page.total))) + 12.0;
         let mut count = (text_width(&file_count(100_000_000)) + 12.0).max(count_actual);
         let count_min = text_width("…") + 2.0;
-        let search_desired = (220.0 * scale).max(text_width("Hledat podle názvu") + 54.0);
+        let search_desired = (220.0 * scale).max(text_width(tr("search-by-filename")) + 54.0);
         let search_icon = 32.0;
         let gap = ui.spacing().item_spacing.x;
         let is_folder = self.context == Context::Folder;
         let sort_full = if is_folder { 204.0 * scale } else { 0.0 };
-        let names = text_width("Zobrazovat názvy") + 38.0;
+        let names = text_width(tr("show-filenames")) + 38.0;
         let recursive = if is_folder {
-            text_width("Včetně podsložek") + 38.0
+            text_width(tr("include-subfolders")) + 38.0
         } else {
             0.0
         };
@@ -2408,7 +2401,7 @@ impl State {
                             egui::WidgetInfo::labeled(
                                 egui::Role::Button,
                                 ui.is_enabled(),
-                                "Hledat podle názvu",
+                                tr("search-by-filename"),
                             )
                         });
                         let color = if self.search_query.is_empty() {
@@ -2433,9 +2426,9 @@ impl State {
                             );
                         });
                         let response = response.on_hover_text(if self.search_query.is_empty() {
-                            "Hledat podle názvu".to_owned()
+                            tr("search-by-filename").to_owned()
                         } else {
-                            format!("Hledání: {}", self.search_query)
+                            trf("search", &[("a", (self.search_query).to_string())])
                         });
                         let clicked = response.clicked() || move_to_popup;
                         let escape = egui::Popup::is_id_open(ui.ctx(), popup_id)
@@ -3927,9 +3920,12 @@ impl State {
         .collect::<Vec<_>>()
         .join(" / ");
         let panel_help = if shortcut_label.is_empty() {
-            "Strom složek".to_owned()
+            tr("folder-tree").to_owned()
         } else {
-            format!("Strom složek · {shortcut_label}")
+            trf(
+                "folder-tree-2",
+                &[("shortcut-label", (shortcut_label).to_string())],
+            )
         };
         egui::Area::new(egui::Id::unique("folder-edge"))
             .order(egui::Order::Foreground)
@@ -3975,7 +3971,10 @@ impl State {
                     );
                 }
                 let response = response.on_hover_text(if tree_open {
-                    format!("Tažením změnit šířku · {shortcut_label}")
+                    trf(
+                        "drag-to-resize",
+                        &[("shortcut-label", (shortcut_label).to_string())],
+                    )
                 } else {
                     panel_help
                 });
@@ -4323,7 +4322,7 @@ impl State {
         let empty_message = if slideshow_locked
             || folder_mode && (locked_root.is_some() || self.locked_folder_snapshot)
         {
-            Some("Soukromý obsah")
+            Some(tr("private-content"))
         } else {
             self.empty_favorites_message()
         };
@@ -4401,7 +4400,7 @@ impl State {
                                         .max_rect(button_area)
                                         .layout(egui::Layout::top_down(egui::Align::Center)),
                                     |ui| {
-                                        if ui.button("Odemknout").clicked() {
+                                        if ui.button(tr("unlock")).clicked() {
                                             self.slideshow_unlock_requested = true;
                                         }
                                     },
@@ -4442,14 +4441,11 @@ impl State {
                     .data(|d| d.get_temp::<u64>(egui::Id::unique("gallery-scan-progress")))
                     .unwrap_or(0);
                 let message = if self.context == Context::Playback {
-                    "Načítání pořadí přehrávání…".to_owned()
+                    tr("loading-playback-order").to_owned()
                 } else if folder_mode && self.folder_recursive {
-                    format!(
-                        "Načítání podsložek… · {} fotografií",
-                        crate::number_format::integer(progress)
-                    )
+                    trn("loading-subfolders", progress)
                 } else {
-                    "Načítání fotografií…".to_owned()
+                    tr("loading-photos").to_owned()
                 };
                 egui::Area::new(egui::Id::unique("gallery-grid-loading"))
                     .order(egui::Order::Foreground)
@@ -4582,9 +4578,9 @@ impl State {
                     if let Some(error) = &self.error {
                         ui.label(error);
                         let retry = if self.playback_grid {
-                            "Zavřít a obnovit pořadí"
+                            tr("close-and-reload-playback-order")
                         } else {
-                            "Zkusit znovu"
+                            tr("try-again")
                         };
                         if ui.button(retry).clicked() {
                             if self.playback_grid {
@@ -4601,7 +4597,7 @@ impl State {
                         if !full && self.removal_motion.active() {
                             self.removal_motion.paint_fallback(ui, current.as_deref());
                         } else {
-                            ui.label("Načítání…");
+                            ui.label(tr("loading"));
                             if full { self.removal_motion.paint_ghosts(ui); }
                         }
                         return;
@@ -5113,10 +5109,7 @@ impl State {
                                 );
                                 let response = card_ui.put(
                                     rect,
-                                    egui::Button::new(format!(
-                                        "Fotografie {}",
-                                        crate::number_format::integer(item.index + 1)
-                                    ))
+                                    egui::Button::new(trf("photos", &[("a", (crate::number_format::integer(item.index + 1)).to_string())]))
                                     .frame(false),
                                 );
                                 if !full { crate::keyboard_navigation::register(ctx, crate::keyboard_navigation::PHOTO, 2, true, &response); }
@@ -5267,8 +5260,8 @@ impl State {
                                     || prepared && item.index == self.virtual_origin
                                 {
                                     let label = match full {
-                                        _ if full => "Po spuštění".to_owned(),
-                                        _ => "Teď".to_owned(),
+                                        _ if full => tr("on-start").to_owned(),
+                                        _ => tr("now").to_owned(),
                                     };
                                     let badge_font = egui::FontId::proportional(
                                         crate::theme::font_size(ctx, 13.0),
@@ -5313,7 +5306,7 @@ impl State {
                                 let star_response = card_ui.interact(star_rect, response.id.with("favorite"), egui::Sense::CLICK);
                                 if !full { crate::keyboard_navigation::register(ctx, crate::keyboard_navigation::PHOTO, 2, true, &star_response); }
                                 if star_response.hovered() {
-                                    let label = if favorite { "Odebrat z oblíbených" } else { "Přidat do oblíbených" };
+                                    let label = if favorite { tr("remove-from-favorites") } else { tr("add-to-favorites") };
                                     let hint = crate::shortcuts::bindings(&crate::shortcuts::current(ctx), &crate::shortcuts::Action::Favorite)
                                         .iter().map(crate::shortcuts::Binding::display).collect::<Vec<_>>().join(" / ");
                                     let tooltip = if hint.is_empty() { label.to_owned() } else { format!("{label} · {hint}") };

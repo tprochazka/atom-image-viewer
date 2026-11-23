@@ -1,4 +1,5 @@
 //! Asynchronous, count-only photo viewing statistics.
+use crate::localization::{format as trf, text as tr};
 use std::{
     io::Write,
     path::{Path, PathBuf},
@@ -120,7 +121,10 @@ fn load(path: &Path) -> Result<u64, String> {
     } else if let Err(error) = &primary
         && error.kind() != std::io::ErrorKind::NotFound
     {
-        return Err(format!("Statistiky nelze načíst: {error}"));
+        return Err(trf(
+            "could-not-load-statistics",
+            &[("error", (error).to_string())],
+        ));
     }
     let backup = std::fs::read(backup_path(path));
     if let Ok(bytes) = &backup
@@ -137,7 +141,7 @@ fn load(path: &Path) -> Result<u64, String> {
     {
         return Ok(0);
     }
-    Err("Statistiky ani jejich zálohu nelze načíst; původní data zůstala zachována.".into())
+    Err(tr("could-not-load-the-statistics-or-their-backup").into())
 }
 
 fn atomic_write(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
@@ -256,7 +260,10 @@ fn run(
                     ctx.request_repaint();
                 }
                 Err(error) => {
-                    state.lock().unwrap().error = Some(format!("Statistiky nelze uložit: {error}"));
+                    state.lock().unwrap().error = Some(trf(
+                        "could-not-save-statistics",
+                        &[("error", (error).to_string())],
+                    ));
                     ctx.request_repaint();
                 }
             }

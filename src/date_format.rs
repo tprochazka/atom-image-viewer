@@ -74,10 +74,10 @@ pub(crate) fn wall_clock(value: PlainDateTime) -> String {
         };
         let mut date = [0u16; 128];
         let mut clock = [0u16; 128];
-        // Null locale selects the user's configured locale, including overrides.
+        let locale = crate::localization::windows_locale();
         let date_len = unsafe {
             GetDateFormatEx(
-                PCWSTR::null(),
+                locale,
                 ENUM_DATE_FORMATS_FLAGS(0),
                 Some(&time),
                 PCWSTR::null(),
@@ -87,7 +87,7 @@ pub(crate) fn wall_clock(value: PlainDateTime) -> String {
         };
         let time_len = unsafe {
             GetTimeFormatEx(
-                PCWSTR::null(),
+                locale,
                 TIME_FORMAT_FLAGS(0),
                 Some(&time),
                 PCWSTR::null(),
@@ -103,6 +103,19 @@ pub(crate) fn wall_clock(value: PlainDateTime) -> String {
         }
     }
     calendar_text(value, value.second())
+}
+
+pub(crate) fn short_date(date: time::Date) -> String {
+    if crate::localization::english() {
+        format!("{}/{}/{}", u8::from(date.month()), date.day(), date.year())
+    } else {
+        format!(
+            "{}. {}. {}",
+            date.day(),
+            u8::from(date.month()),
+            date.year()
+        )
+    }
 }
 
 fn calendar_text(value: PlainDateTime, second: u8) -> String {
@@ -126,7 +139,7 @@ pub(crate) fn exif_datetime(raw: &str) -> String {
 mod tests {
     #[cfg(windows)]
     #[test]
-    fn wall_clock_matches_windows_user_locale_api() {
+    fn wall_clock_matches_windows_locale_for_the_app_language() {
         use windows::{
             Win32::{
                 Foundation::SYSTEMTIME,
@@ -149,9 +162,10 @@ mod tests {
         };
         let mut date = [0u16; 128];
         let mut clock = [0u16; 128];
+        let locale = crate::localization::windows_locale();
         let date_len = unsafe {
             GetDateFormatEx(
-                PCWSTR::null(),
+                locale,
                 ENUM_DATE_FORMATS_FLAGS(0),
                 Some(&time),
                 PCWSTR::null(),
@@ -161,7 +175,7 @@ mod tests {
         };
         let time_len = unsafe {
             GetTimeFormatEx(
-                PCWSTR::null(),
+                locale,
                 TIME_FORMAT_FLAGS(0),
                 Some(&time),
                 PCWSTR::null(),

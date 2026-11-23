@@ -63,17 +63,19 @@ impl Grouping {
     }
 }
 
-fn locale_grouping() -> Grouping {
+fn locale_grouping(english: bool) -> Grouping {
     #[cfg(all(windows, feature = "gui"))]
     {
-        use windows::{
-            Win32::Globalization::{GetLocaleInfoEx, LOCALE_SGROUPING, LOCALE_STHOUSAND},
-            core::PCWSTR,
-        };
+        use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_SGROUPING, LOCALE_STHOUSAND};
         fn query(kind: u32) -> Option<String> {
-            // A null locale name means the user's current locale, including overrides.
             let mut buffer = [0u16; 128];
-            let len = unsafe { GetLocaleInfoEx(PCWSTR::null(), kind, Some(&mut buffer)) };
+            let len = unsafe {
+                GetLocaleInfoEx(
+                    crate::localization::windows_locale(),
+                    kind,
+                    Some(&mut buffer),
+                )
+            };
             (len > 0).then(|| String::from_utf16_lossy(&buffer[..len as usize - 1]))
         }
         if let (Some(pattern), Some(separator)) = (query(LOCALE_SGROUPING), query(LOCALE_STHOUSAND))
@@ -82,35 +84,43 @@ fn locale_grouping() -> Grouping {
             return grouping;
         }
     }
-    Grouping::parse("3;0", " ".into()).unwrap()
+    Grouping::parse("3;0", if english { "," } else { "\u{a0}" }.into()).unwrap()
 }
 
 /// Formats one decimal using the user's configured decimal separator.
 #[cfg(feature = "gui")]
 pub fn one_decimal(value: f32) -> String {
-    #[cfg(windows)]
-    let separator = {
-        use windows::{
-            Win32::Globalization::{GetLocaleInfoEx, LOCALE_SDECIMAL},
-            core::PCWSTR,
-        };
-        let mut buffer = [0u16; 32];
-        let len = unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_SDECIMAL, Some(&mut buffer)) };
-        if len > 0 {
-            String::from_utf16_lossy(&buffer[..len as usize - 1])
-        } else {
-            ".".into()
-        }
-    };
-    #[cfg(not(windows))]
-    let separator = ".".to_owned();
-    format!("{value:.1}").replace('.', &separator)
+    decimal(f64::from(value), 1)
 }
 
-/// Formats an integer using the user's Windows grouping preferences, cached once.
+#[cfg(feature = "gui")]
+pub(crate) fn decimal(value: f64, decimals: usize) -> String {
+    let formatted = format!("{value:.decimals$}");
+    if crate::localization::english() {
+        formatted
+    } else {
+        formatted.replace('.', ",")
+    }
+}
+
+#[cfg(feature = "gui")]
+pub(crate) fn parse_decimal(value: &str) -> Option<f64> {
+    value.trim().parse().ok().or_else(|| {
+        (!crate::localization::english())
+            .then(|| value.trim().replace(',', ".").parse().ok())
+            .flatten()
+    })
+}
+
+/// Formats an integer using the current language's grouping.
 pub fn integer(value: u64) -> String {
-    static GROUPING: OnceLock<Grouping> = OnceLock::new();
-    GROUPING.get_or_init(locale_grouping).format(value)
+    static CZECH: OnceLock<Grouping> = OnceLock::new();
+    static ENGLISH: OnceLock<Grouping> = OnceLock::new();
+    let english = crate::localization::english();
+    let grouping = if english { &ENGLISH } else { &CZECH };
+    grouping
+        .get_or_init(|| locale_grouping(english))
+        .format(value)
 }
 
 #[cfg(test)]

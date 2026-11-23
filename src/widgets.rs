@@ -1,3 +1,4 @@
+use crate::localization::text as tr;
 use eframe::egui::{self, IntoAtoms, Response, Ui};
 
 pub(crate) fn paint_empty_message(ui: &Ui, bounds: egui::Rect, text: &str) -> egui::Rect {
@@ -385,9 +386,9 @@ pub fn sort_direction_button(ui: &mut Ui, descending: bool, height: f32) -> egui
     let response = ui
         .add_sized([32.0, height], egui::Button::new(""))
         .on_hover_text(if descending {
-            "Sestupně — změnit na vzestupně"
+            tr("descending-switch-to-ascending")
         } else {
-            "Vzestupně — změnit na sestupně"
+            tr("ascending-switch-to-descending")
         });
     let c = response.rect.center();
     let direction = if descending { 1.0 } else { -1.0 };

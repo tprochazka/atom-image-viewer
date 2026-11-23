@@ -1,4 +1,5 @@
 //! Mixed slideshow scheduling. All catalog and filesystem operations belong on the library worker.
+use crate::localization::text as tr;
 use crate::{
     catalog::{Catalog, CatalogOrder},
     privacy::PrivacySnapshot,
@@ -112,7 +113,7 @@ fn apply_order(
 ) -> Result<bool> {
     anyhow::ensure!(
         !reshuffle || order == SlideshowOrder::Random,
-        "Zamíchat lze pouze náhodné pořadí"
+        tr("only-random-order-can-be-reshuffled")
     );
     let previous = last.map(|position| db.get(position)).transpose()?.flatten();
     let changed = if reshuffle {
@@ -376,7 +377,7 @@ impl PlaybackGridPlanner {
         let end = start + count as i64;
         anyhow::ensure!(
             start >= -(i32::MAX as i64) + 1024 && end <= i32::MAX as i64 - 1024,
-            "Příliš vzdálená pozice"
+            tr("the-requested-position-is-too-far-away")
         );
         let mut items = Vec::new();
         let (mut pending, mut truncated, mut complete) = (false, false, false);
@@ -431,10 +432,10 @@ impl PlaybackGridPlanner {
         let photo = mix
             .history
             .get(mix.index)
-            .context("Prezentace neobsahuje fotografie")?;
+            .context(tr("the-slideshow-contains-no-photos"))?;
         anyhow::ensure!(
             visible_photo(photo, policy),
-            "Aktuální fotografie není dostupná"
+            tr("the-current-photo-is-unavailable")
         );
         let cursor = GridCursor {
             next_index: 1,
@@ -604,7 +605,7 @@ impl PlaybackGridPlanner {
     ) -> Result<PlaybackGridPage> {
         anyhow::ensure!(
             start >= 1 && start <= i32::MAX as u64 - 128,
-            "Příliš vzdálená pozice"
+            tr("the-requested-position-is-too-far-away")
         );
         let reverse = self.reverse.get_or_insert_with(|| {
             let cursor = ReverseCursor {
@@ -707,7 +708,10 @@ impl PlaybackGridPlanner {
         policy: &RwLock<PrivacySnapshot>,
     ) -> Result<PlaybackGridPage> {
         let count = count.clamp(1, 128);
-        anyhow::ensure!(start <= i32::MAX as u64 - 128, "Příliš vzdálená pozice");
+        anyhow::ensure!(
+            start <= i32::MAX as u64 - 128,
+            tr("the-requested-position-is-too-far-away")
+        );
         let requested_end = start.saturating_add(count as u64);
         let cache_start = self
             .cache
@@ -1176,7 +1180,7 @@ impl MixedSlideshow {
         progress: impl Fn(u64),
     ) -> Result<()> {
         if !sources.iter().any(|s| s.enabled && s.weight > 0) {
-            bail!("Žádná složka nemá nenulovou váhu")
+            bail!(tr("no-folder-has-a-nonzero-weight"))
         }
         let mut requested = Vec::new();
         for mut spec in sources {
@@ -1272,7 +1276,7 @@ impl MixedSlideshow {
                 })
             });
         if !usable {
-            bail!("Žádná dostupná složka neobsahuje odemčené fotografie")
+            bail!(tr("no-available-folder-contains-unlocked-photos"))
         }
         self.sources
             .retain(|s| requested.iter().any(|spec| spec.root == s.root));
@@ -1385,7 +1389,7 @@ impl MixedSlideshow {
                         return Ok(());
                     }
                 }
-                bail!("Žádná dostupná složka neobsahuje odemčené fotografie")
+                bail!(tr("no-available-folder-contains-unlocked-photos"))
             };
             match Self::candidate(&self.sources[winner], policy, self.repeat) {
                 Ok(Some((pos, path))) => break (winner, pos, path),
@@ -1607,10 +1611,10 @@ impl MixedSlideshow {
         let current = self
             .history
             .get(self.index)
-            .context("Prezentace neobsahuje fotografie")?;
+            .context(tr("the-slideshow-contains-no-photos"))?;
         anyhow::ensure!(
             visible_photo(current, policy),
-            "Aktuální fotografie není dostupná"
+            tr("the-current-photo-is-unavailable")
         );
         let mut previous = Vec::new();
         for photo in self.history.iter().take(self.index).rev() {
@@ -1779,7 +1783,7 @@ impl MixedSlideshow {
             .sources
             .iter()
             .find(|s| s.root == p.root)
-            .context("Složka již není dostupná")?;
+            .context(tr("the-folder-is-no-longer-available"))?;
         let path = (allowed(policy, &p.root) && allowed(policy, &p.path) && p.path.is_file())
             .then(|| p.path.clone());
         let next = [self.index.checked_add(1), self.index.checked_sub(1)]
@@ -1891,7 +1895,7 @@ impl MixedSlideshow {
         };
         anyhow::ensure!(
             allowed(policy, &source.root),
-            "Složka je zamčená nebo nedostupná"
+            tr("the-folder-is-locked-or-unavailable")
         );
         clear_cursor(&source.root)?;
         source.last = None;
@@ -1909,7 +1913,7 @@ impl MixedSlideshow {
         let current = self
             .history
             .get(self.index)
-            .context("Prezentace neobsahuje fotografie")?;
+            .context(tr("the-slideshow-contains-no-photos"))?;
         let root = current.root.clone();
         self.jump_source(&root, value, None, policy)
     }
@@ -1926,7 +1930,7 @@ impl MixedSlideshow {
                 }
             }
         }
-        let root = root.context("Položka není v aktivním zdroji prezentace")?;
+        let root = root.context(tr("the-item-is-not-part-of-the-active"))?;
         self.jump_source(&root, 0, Some(path), policy)
     }
     pub fn jump_source(
@@ -1940,16 +1944,16 @@ impl MixedSlideshow {
             .sources
             .iter_mut()
             .find(|s| s.root == root)
-            .context("Složka již není dostupná")?;
+            .context(tr("the-folder-is-no-longer-available"))?;
         let len = source.db.len();
         if len == 0 {
-            bail!("Složka je prázdná")
+            bail!(tr("the-folder-is-empty"))
         }
         let start = if let Some(path) = expected {
             source
                 .db
                 .position_of(path)?
-                .context("Položka již není v indexu")?
+                .context(tr("the-item-is-no-longer-in-the-index"))?
         } else {
             value.min(len - 1)
         };
@@ -1965,10 +1969,10 @@ impl MixedSlideshow {
                 break;
             }
         }
-        let (pos, path) = selected.context("Složka neobsahuje odemčené fotografie")?;
+        let (pos, path) = selected.context(tr("the-folder-contains-no-unlocked-photos"))?;
         anyhow::ensure!(
             expected.is_none_or(|expected| expected == path.as_path()),
-            "Položka se mezitím změnila"
+            tr("the-item-changed-in-the-meantime")
         );
         save_cursor(&source.root, pos)?;
         source.last = Some(pos);
@@ -2024,7 +2028,7 @@ impl MixedSlideshow {
         };
         anyhow::ensure!(
             allowed(policy, &source.root),
-            "Složka je zamčená nebo nedostupná"
+            tr("the-folder-is-locked-or-unavailable")
         );
         let changed = apply_order(
             &mut source.db,

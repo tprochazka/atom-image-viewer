@@ -1,3 +1,4 @@
+use crate::localization::text as tr;
 use std::{
     fs::{File, OpenOptions},
     os::windows::{
@@ -25,7 +26,7 @@ pub(crate) fn open(path: &Path) -> anyhow::Result<File> {
     let metadata = file.metadata()?;
     anyhow::ensure!(
         metadata.is_file() && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0,
-        "Ověřovaný soubor není běžný soubor"
+        tr("the-file-being-verified-is-not-a-regular")
     );
     Ok(file)
 }
@@ -47,10 +48,13 @@ pub(crate) fn remove(file: File) -> anyhow::Result<()> {
 pub(crate) fn rename_no_replace(file: File, destination: &Path) -> anyhow::Result<()> {
     anyhow::ensure!(
         destination.is_absolute(),
-        "Cíl přesunu musí být úplná cesta"
+        tr("the-destination-must-be-an-absolute-path")
     );
     let name: Vec<u16> = destination.as_os_str().encode_wide().collect();
-    anyhow::ensure!(!name.contains(&0), "Neplatný znak v názvu cíle");
+    anyhow::ensure!(
+        !name.contains(&0),
+        tr("invalid-character-in-the-destination-name")
+    );
     let length = name.len() * std::mem::size_of::<u16>();
     let name_start = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
     let size = (name_start + length + 2).max(std::mem::size_of::<FILE_RENAME_INFO>());

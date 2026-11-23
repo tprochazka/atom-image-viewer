@@ -1,4 +1,5 @@
 use super::*;
+use crate::localization::{format as trf, text as tr};
 impl Viewer {
     pub(super) fn close_photo_info(&mut self) {
         self.dialog = Dialog::None;
@@ -15,38 +16,43 @@ impl Viewer {
             return;
         };
         if !loader.has_path() {
-            ui.label("Vyberte fotografii.");
+            ui.label(tr("select-a-photo"));
             return;
         }
         match &loader.result {
             None => {
                 if loader.loading_visible() {
                     ui.spinner();
-                    ui.label("Načítám informace o fotografii…");
+                    ui.label(tr("loading-photo-information"));
                 }
             }
             Some(Err(error)) => {
-                ui.label(format!("Informace nelze načíst: {error}"));
+                ui.label(trf(
+                    "could-not-load-photo-information",
+                    &[("error", (error).to_string())],
+                ));
             }
             Some(Ok(info)) => {
                 // Keep the label/value split stable across the basic and EXIF
                 // blocks, even when one block contains a longer wrapped label.
                 let row_layout = info_row_layout(ui.available_width());
-                ui.heading("Soubor");
+                ui.heading(tr("file"));
                 info_rows(ui, "photo-info-basic", &info.basic, row_layout);
                 ui.add_space(12.0);
                 ui.separator();
                 ui.heading("EXIF");
                 match &info.exif {
                     Ok(fields) if fields.is_empty() => {
-                        ui.label("Fotografie neobsahuje EXIF metadata.");
+                        ui.label(tr("the-photo-contains-no-exif-metadata"));
                     }
                     Ok(sections) => {
                         for section in sections {
                             let heading = match section.ifd {
-                                0 => "Fotografie".to_owned(),
-                                1 => "Vložený náhled".to_owned(),
-                                number => format!("Ostatní obrazová data {number}"),
+                                0 => tr("photos-2").to_owned(),
+                                1 => tr("embedded-thumbnail").to_owned(),
+                                number => {
+                                    trf("other-image-data", &[("number", (number).to_string())])
+                                }
                             };
                             ui.add_space(8.0);
                             ui.label(egui::RichText::new(heading).strong());
@@ -56,7 +62,10 @@ impl Viewer {
                         }
                     }
                     Err(error) => {
-                        ui.label(format!("EXIF nelze načíst: {error}"));
+                        ui.label(trf(
+                            "could-not-load-exif",
+                            &[("error", (error).to_string())],
+                        ));
                     }
                 }
             }

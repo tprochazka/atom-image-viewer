@@ -1,4 +1,5 @@
 use crate::installation::{self, InstallControl, InstallMode, InstallRequest};
+use crate::localization::{format as trf, text as tr};
 use eframe::egui;
 use std::path::PathBuf;
 use std::{path::Path, sync::mpsc};
@@ -146,7 +147,7 @@ fn option_card(
         .stroke(border)
         .corner_radius(10)
         .inner_margin(egui::Margin::symmetric(14, 5));
-    let badge_text = "Doporučeno";
+    let badge_text = tr("recommended");
     let badge_galley = ui.painter().layout_no_wrap(
         badge_text.to_owned(),
         egui::FontId::proportional(14.0),
@@ -416,7 +417,7 @@ impl Setup {
         let mut setup = Self::new();
         setup.preview = true;
         if with_error {
-            setup.error = Some(installation::START_SHORTCUT_FAILURE.into());
+            setup.error = Some(tr(installation::START_SHORTCUT_FAILURE).into());
         }
         setup
     }
@@ -452,8 +453,9 @@ impl Setup {
         self.selected_path = (self.mode, installation::path(self.mode));
     }
     pub(crate) fn launch_failed(&mut self, error: std::io::Error) {
-        self.error = Some(format!(
-            "Instalace byla dokončena, ale aplikaci se nepodařilo spustit: {error}"
+        self.error = Some(trf(
+            "installation-finished-but-the-app-could-not-start",
+            &[("error", (error).to_string())],
         ));
     }
     fn visible_error(&self) -> Option<&String> {
@@ -492,7 +494,7 @@ impl Setup {
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.pending = None;
-                    self.error = Some("Instalace byla přerušena.".into());
+                    self.error = Some(tr("installation-was-interrupted").into());
                 }
                 Err(mpsc::TryRecvError::Empty) => ui
                     .ctx()
@@ -603,18 +605,18 @@ impl Setup {
                                     let heading = ui.vertical(|ui| {
                                         let title = ui.add(
                                             egui::Label::new(
-                                                egui::RichText::new(
-                                                    "Jak chcete aplikaci používat?",
-                                                )
+                                                egui::RichText::new(tr(
+                                                    "how-would-you-like-to-use-the-app",
+                                                ))
                                                 .size(24.0)
                                                 .strong(),
                                             )
                                             .wrap(),
                                         );
                                         ui.label(
-                                            egui::RichText::new(
-                                                "Vyberte způsob instalace a nastavení zástupců.",
-                                            )
+                                            egui::RichText::new(tr(
+                                                "choose-an-installation-type-and-shortcuts",
+                                            ))
                                             .size(14.0)
                                             .color(ui.visuals().weak_text_color()),
                                         );
@@ -637,8 +639,8 @@ impl Setup {
                                         ui,
                                         &mut self.mode,
                                         InstallMode::CurrentUser,
-                                        "Aktuální uživatel",
-                                        "Instalace pro váš uživatelský účet",
+                                        tr("current-user"),
+                                        tr("install-for-your-user-account"),
                                         0,
                                         true,
                                     );
@@ -647,8 +649,8 @@ impl Setup {
                                         ui,
                                         &mut self.mode,
                                         InstallMode::AllUsers,
-                                        "Pro všechny uživatele",
-                                        "Vyžaduje oprávnění správce",
+                                        tr("all-users"),
+                                        tr("administrator-permission-required"),
                                         1,
                                         false,
                                     );
@@ -657,34 +659,40 @@ impl Setup {
                                         ui,
                                         &mut self.mode,
                                         InstallMode::Portable,
-                                        "Přenosná verze (aktuální složka)",
-                                        "Aplikace a nastavení zůstanou ve stejné složce",
+                                        tr("portable-current-folder"),
+                                        tr("the-app-and-settings-stay-in-the-same"),
                                         2,
                                         false,
                                     );
                                     ui.add_space(11.0);
-                                    ui.label(egui::RichText::new("Zástupci").size(15.0).strong());
+                                    ui.label(
+                                        egui::RichText::new(tr("shortcuts")).size(15.0).strong(),
+                                    );
                                     if !compact {
                                         ui.horizontal(|ui| {
                                             crate::widgets::checkbox(
                                                 ui,
                                                 &mut self.start_menu,
-                                                "Nabídka Start",
+                                                tr("start-menu"),
                                             );
                                             ui.add_space(20.0);
                                             crate::widgets::checkbox(
                                                 ui,
                                                 &mut self.desktop,
-                                                "Plocha",
+                                                tr("desktop"),
                                             );
                                         });
                                     } else {
                                         crate::widgets::checkbox(
                                             ui,
                                             &mut self.start_menu,
-                                            "Nabídka Start",
+                                            tr("start-menu"),
                                         );
-                                        crate::widgets::checkbox(ui, &mut self.desktop, "Plocha");
+                                        crate::widgets::checkbox(
+                                            ui,
+                                            &mut self.desktop,
+                                            tr("desktop"),
+                                        );
                                     }
                                 });
                                 ui.add_space(14.0);
@@ -710,8 +718,8 @@ impl Setup {
                                         .show(ui, |ui| {
                                             ui.set_min_width(ui.available_width().max(1.0));
                                             for (label, path) in [
-                                                ("Aplikace", exe.as_path()),
-                                                ("Nastavení", data.as_path()),
+                                                (tr("application"), exe.as_path()),
+                                                (tr("settings"), data.as_path()),
                                             ] {
                                                 install_path_row(ui, label, path);
                                             }
@@ -747,14 +755,14 @@ impl Setup {
                             FOOTER_ROW_HEIGHT,
                             |ui| {
                                 if self.pending.is_some() {
-                                    ui.label("Probíhá instalace…");
+                                    ui.label(tr("installing"));
                                     ui.spinner();
                                 } else {
                                     let retry =
                                         self.error.is_some() || self.selected_path.1.is_err();
                                     if retry || self.preview {
                                         let cancel = ui.add(
-                                            egui::Button::new("Zrušit")
+                                            egui::Button::new(tr("cancel"))
                                                 .corner_radius(8)
                                                 .min_size(egui::vec2(96.0, FOOTER_ROW_HEIGHT)),
                                         );
@@ -772,9 +780,9 @@ impl Setup {
                                     let button = ui.add(
                                         egui::Button::new(
                                             egui::RichText::new(if retry {
-                                                "Opakovat     "
+                                                tr("retry")
                                             } else {
-                                                "Pokračovat     "
+                                                tr("continue")
                                             })
                                             .strong()
                                             .color(crate::theme::on_accent(&ctx)),
@@ -820,7 +828,8 @@ impl Setup {
                                             // The preview never starts installation or runs its helper.
                                             if self.error.is_none() {
                                                 self.error = Some(
-                                                    "V náhledu se instalace neprovede.".into(),
+                                                    tr("this-preview-does-not-install-the-app")
+                                                        .into(),
                                                 );
                                             }
                                             return;

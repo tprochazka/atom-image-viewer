@@ -1,3 +1,4 @@
+use crate::localization::{format as trf, text as tr};
 use crate::slideshow_options::SlideshowOrder;
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
@@ -46,7 +47,7 @@ pub enum RendererPreference {
 impl RendererPreference {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Auto => "Automaticky (OpenGL)",
+            Self::Auto => tr("automatic-opengl"),
             Self::OpenGL => "OpenGL",
             Self::DirectX12 => "DirectX 12",
         }
@@ -87,6 +88,7 @@ fn deserialize_font_size<'de, D: serde::Deserializer<'de>>(
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(default)]
 pub struct Settings {
+    pub language: crate::localization::LanguagePreference,
     #[serde(default = "legacy_association_prompt_seen")]
     pub association_prompt_seen: bool,
     pub renderer: RendererPreference,
@@ -142,6 +144,7 @@ fn legacy_association_prompt_seen() -> bool {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            language: Default::default(),
             association_prompt_seen: false,
             renderer: RendererPreference::Auto,
             fullscreen: true,
@@ -280,7 +283,10 @@ impl Settings {
                 continue;
             }
             if primary_valid && fields.get(key) != before.get(key) {
-                anyhow::bail!("Nastavení „{key}“ se změnilo v jiném okně");
+                anyhow::bail!(trf(
+                    "the-setting-changed-in-another-window",
+                    &[("key", (key).to_string())]
+                ));
             }
             fields.insert(key.clone(), value.clone());
             changed = true;
@@ -344,11 +350,13 @@ impl Settings {
 
 // A valid empty object is a legitimate settings file, not a recovery signal.
 fn lock_settings(path: &Path) -> anyhow::Result<std::fs::File> {
-    let directory = path.parent().context("Chybí složka nastavení")?;
+    let directory = path
+        .parent()
+        .context(tr("the-settings-folder-is-missing"))?;
     std::fs::create_dir_all(directory)?;
     let mut lock_name = path
         .file_name()
-        .context("Chybí název nastavení")?
+        .context(tr("the-settings-filename-is-missing"))?
         .to_os_string();
     lock_name.push(".lock");
     let lock = std::fs::OpenOptions::new()

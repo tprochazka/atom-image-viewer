@@ -1,3 +1,4 @@
+use crate::localization::text as tr;
 use std::{
     io,
     path::{Path, PathBuf},
@@ -39,7 +40,7 @@ pub fn snapshot(config: &PrivacyConfig, unlocked: bool) -> PrivacySnapshot {
 pub fn set_pin(config: &mut PrivacyConfig, pin: &str) -> anyhow::Result<()> {
     anyhow::ensure!(
         (4..=128).contains(&pin.len()) && pin.bytes().all(|b| b.is_ascii_digit()),
-        "PIN musí obsahovat 4 až 128 číslic"
+        tr("the-pin-must-contain-4-to-128-digits")
     );
     let hash = Argon2::default()
         .hash_password(pin.as_bytes())
@@ -256,7 +257,7 @@ pub fn hello_verify(hwnd: isize) -> anyhow::Result<bool> {
     let operation: IAsyncOperation<UserConsentVerificationResult> = unsafe {
         interop.RequestVerificationForWindowAsync(
             HWND(hwnd as *mut _),
-            &HSTRING::from("Odemknout chráněné složky"),
+            &HSTRING::from(tr("unlock-protected-folders")),
         )?
     };
     let result = pollster::block_on(operation)?;
@@ -346,18 +347,18 @@ pub(crate) fn commit_guard<'a>(
 ) -> anyhow::Result<std::sync::RwLockReadGuard<'a, PrivacySnapshot>> {
     let expected = policy
         .read()
-        .map_err(|_| anyhow::anyhow!("Soukromí není dostupné"))?
+        .map_err(|_| anyhow::anyhow!(tr("privacy-protection-is-unavailable")))?
         .clone();
     anyhow::ensure!(
         paths.iter().all(|path| expected.allows(path)),
-        "Přístup je blokován ochranou soukromí"
+        tr("access-is-blocked-by-privacy-protection")
     );
     let guard = policy
         .read()
-        .map_err(|_| anyhow::anyhow!("Soukromí není dostupné"))?;
+        .map_err(|_| anyhow::anyhow!(tr("privacy-protection-is-unavailable")))?;
     anyhow::ensure!(
         same_policy(&expected, &guard),
-        "Nastavení soukromí se změnilo"
+        tr("privacy-settings-have-changed")
     );
     Ok(guard)
 }

@@ -1,5 +1,6 @@
 //! Explicit gallery targets. The viewer validates the originating generation before dispatch.
 use super::{Context, Item};
+use crate::localization::text as tr;
 use crate::shortcuts::Action;
 use eframe::egui;
 use std::collections::VecDeque;
@@ -156,38 +157,43 @@ pub(super) fn context_menu(
                 ui.close();
             }
         };
-        row(ui, "Informace", ActionKind::Info, Some(Action::PhotoInfo));
+        row(
+            ui,
+            tr("information"),
+            ActionKind::Info,
+            Some(Action::PhotoInfo),
+        );
         ui.separator();
         row(
             ui,
             if favorite {
-                "Odebrat z oblíbených"
+                tr("remove-from-favorites")
             } else {
-                "Přidat do oblíbených"
+                tr("add-to-favorites")
             },
             ActionKind::Favorite,
             Some(Action::Favorite),
         );
-        row(ui, "Přejmenovat", ActionKind::Rename, Some(Action::Rename));
-        row(ui, "Přesunout", ActionKind::Move, Some(Action::Move));
-        row(ui, "Smazat", ActionKind::Delete, Some(Action::Delete));
+        row(ui, tr("rename"), ActionKind::Rename, Some(Action::Rename));
+        row(ui, tr("move"), ActionKind::Move, Some(Action::Move));
+        row(ui, tr("delete"), ActionKind::Delete, Some(Action::Delete));
         ui.separator();
         row(
             ui,
-            "Otočit doprava",
+            tr("rotate-clockwise"),
             ActionKind::RotateClockwise,
             Some(Action::RotateClockwise),
         );
         row(
             ui,
-            "Otočit doleva",
+            tr("rotate-counterclockwise"),
             ActionKind::RotateCounterclockwise,
             Some(Action::RotateCounterclockwise),
         );
-        row(ui, "Oříznout", ActionKind::Crop, Some(Action::Crop));
+        row(ui, tr("crop"), ActionKind::Crop, Some(Action::Crop));
         ui.separator();
-        row(ui, "Kopírovat", ActionKind::Copy, Some(Action::Copy));
-        row(ui, "Otevřít v", ActionKind::OpenWith, None);
+        row(ui, tr("copy"), ActionKind::Copy, Some(Action::Copy));
+        row(ui, tr("open-with"), ActionKind::OpenWith, None);
     });
 }
 

@@ -1,4 +1,5 @@
 //! Streaming GIF/APNG/WebP: at most two queued frames, never collect_frames().
+use crate::localization::text as tr;
 use anyhow::{Result, ensure};
 use eframe::egui;
 use image::{AnimationDecoder, ImageDecoder};
@@ -37,7 +38,7 @@ fn gif_plays(path: &Path) -> Result<Option<u32>> {
     let mut f = File::open(path)?;
     let mut header = [0; 13];
     f.read_exact(&mut header)?;
-    ensure!(header.starts_with(b"GIF"), "Neplatný GIF");
+    ensure!(header.starts_with(b"GIF"), tr("invalid-gif"));
     if header[10] & 128 != 0 {
         f.seek(SeekFrom::Current(3 * (1i64 << ((header[10] & 7) + 1))))?;
     }
@@ -88,7 +89,7 @@ fn frames(path: &Path) -> Result<Option<(image::Frames<'static>, Option<u32>)>> 
         let (w, h) = d.dimensions();
         ensure!(
             u64::from(w) * u64::from(h) <= 16 * 1024 * 1024,
-            "Animovaný snímek překračuje limit 16 Mpx"
+            tr("the-animated-frame-exceeds-the-16-mp-limit")
         );
         Ok(())
     };

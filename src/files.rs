@@ -1,3 +1,4 @@
+use crate::localization::{format as trf, text as tr};
 use anyhow::{Context, Result, ensure};
 use std::{
     fs,
@@ -84,14 +85,14 @@ pub fn is_image(path: &Path) -> bool {
 pub fn renamed_path(path: &Path, name: &str) -> Result<PathBuf> {
     ensure!(
         !name.trim().is_empty() && name == name.trim(),
-        "Název nesmí být prázdný ani končit mezerou"
+        tr("the-name-must-not-be-empty-or-end")
     );
     ensure!(
         !name
             .chars()
             .any(|c| c.is_control() || "<>:\"/\\|?*".contains(c))
             && !name.ends_with('.'),
-        "Neplatné znaky v názvu"
+        tr("the-name-contains-invalid-characters")
     );
     let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
     ensure!(
@@ -100,12 +101,12 @@ pub fn renamed_path(path: &Path, name: &str) -> Result<PathBuf> {
             "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
         ]
         .contains(&stem.as_str()),
-        "Vyhrazený název Windows"
+        tr("reserved-windows-name")
     );
     let target = path.with_file_name(name);
     ensure!(
         is_image(&target),
-        "Zachovejte podporovanou obrazovou příponu"
+        tr("use-a-supported-image-file-extension")
     );
     Ok(target)
 }
@@ -114,11 +115,11 @@ type SharedPolicy = Arc<RwLock<crate::privacy::PrivacySnapshot>>;
 fn authorize(policy: &SharedPolicy, paths: &[&Path]) -> Result<crate::privacy::PrivacySnapshot> {
     let snapshot = policy
         .read()
-        .map_err(|_| anyhow::anyhow!("Soukromí není dostupné"))?
+        .map_err(|_| anyhow::anyhow!(tr("privacy-protection-is-unavailable")))?
         .clone();
     ensure!(
         paths.iter().all(|path| snapshot.allows(path)),
-        "Soubor nebo složka je zamčená"
+        tr("the-file-or-folder-is-locked")
     );
     Ok(snapshot)
 }
@@ -130,10 +131,10 @@ fn authorized_commit<T>(
     let snapshot = authorize(policy, paths)?;
     let current = policy
         .read()
-        .map_err(|_| anyhow::anyhow!("Soukromí není dostupné"))?;
+        .map_err(|_| anyhow::anyhow!(tr("privacy-protection-is-unavailable")))?;
     ensure!(
         crate::privacy::same_policy(&current, &snapshot),
-        "Nastavení soukromí se změnilo"
+        tr("privacy-settings-have-changed")
     );
     commit()
 }
@@ -160,7 +161,7 @@ fn rename_photo_checked(
     let source = fs::symlink_metadata(path)?;
     ensure!(
         source.is_file() && !source.file_type().is_symlink(),
-        "Nelze přejmenovat adresář nebo odkaz"
+        tr("cannot-rename-a-folder-or-link")
     );
     if let Some(expected) = expected {
         verify_move_source(path, expected)?;
@@ -168,12 +169,12 @@ fn rename_photo_checked(
     if dest == path {
         return Ok(dest);
     }
-    ensure!(!dest.exists(), "Cílový soubor už existuje");
+    ensure!(!dest.exists(), tr("the-destination-file-already-exists-2"));
     with_companion_authorized(path, &dest, policy, |_| {
         if let Some(expected) = expected {
             verify_move_source(path, expected)?;
         }
-        rename_no_replace(path, &dest).context("Přejmenování se nezdařilo")
+        rename_no_replace(path, &dest).context(tr("could-not-rename-the-file"))
     })?;
     Ok(dest)
 }
@@ -230,12 +231,17 @@ impl MoveReceipt {
         let original = &self.original;
         let destination = &self.destination;
         if self.replacement.is_none() {
-            let folder = original.parent().context("Chybí původní složka")?;
+            let folder = original
+                .parent()
+                .context(tr("the-original-folder-is-missing"))?;
             let name = original
                 .file_name()
                 .and_then(|name| name.to_str())
-                .context("Chybí původní název")?;
-            ensure!(original != destination, "Zdroj a cíl jsou shodné");
+                .context(tr("the-original-name-is-missing"))?;
+            ensure!(
+                original != destination,
+                tr("the-source-and-destination-are-the-same")
+            );
             move_photo_named_authorized_expected(
                 destination,
                 folder,
@@ -260,14 +266,14 @@ impl MoveReceipt {
         )?;
         ensure!(
             same_file_contents(&source_image, destination),
-            "Přesunutá fotografie se změnila"
+            tr("the-moved-photo-has-changed")
         );
         let expected_side = read_companion(&source_side)?;
         let current_side = read_companion(&destination_side)?;
         ensure!(
             expected_side.as_ref().map(|side| &side.bytes)
                 == current_side.as_ref().map(|side| &side.bytes),
-            "Soubor úprav přesunuté fotografie se změnil"
+            tr("the-moved-photo-s-edit-file-has-changed")
         );
         let mut steps: Vec<(&Path, &Path)> = vec![(destination, &moved_image)];
         if current_side.is_some() {
@@ -295,13 +301,13 @@ impl MoveReceipt {
                         .as_ref()
                         .map(|side| &side.bytes)
                         == current_side.as_ref().map(|side| &side.bytes),
-                    "Soubor úprav se změnil"
+                    tr("the-edit-file-has-changed")
                 );
                 for path in [original, &original_side] {
                     ensure!(
                         fs::symlink_metadata(path)
                             .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound),
-                        "Původní název nebo soubor úprav už existuje"
+                        tr("the-original-name-or-edit-file-already-exists")
                     );
                 }
                 for (from, to) in &steps {
@@ -323,11 +329,14 @@ impl MoveReceipt {
                 if let Some(recovery) = backup.recovery {
                     recovery.keep();
                 }
-                anyhow::bail!(
-                    "{error:#}; zálohy zůstaly v {} a {}",
-                    original_backup.display(),
-                    target_backup.display()
-                );
+                anyhow::bail!(trf(
+                    "backups-remain-in-and",
+                    &[
+                        ("error", format!("{:#}", error)),
+                        ("a", (original_backup.display()).to_string()),
+                        ("b", (target_backup.display()).to_string())
+                    ]
+                ));
             }
             if let Some(recovery) = &mut backup.recovery {
                 // The attempt failed, but all completed steps were reversed.
@@ -349,10 +358,10 @@ pub(crate) fn move_photo_replace_with_undo(
     recovery_dir: Option<&Path>,
 ) -> Result<(PathBuf, crate::crop::SourceIdentity, MoveReplacement)> {
     use std::io::Write;
-    let dest = folder.join(path.file_name().context("Chybí název")?);
+    let dest = folder.join(path.file_name().context(tr("the-name-is-missing"))?);
     ensure!(
         dest != path && fs::canonicalize(path)? != fs::canonicalize(&dest)?,
-        "Zdroj a cíl jsou shodné"
+        tr("the-source-and-destination-are-the-same")
     );
     authorize(policy, &[path, &dest])?;
     verify_move_source(path, expected_source)?;
@@ -368,7 +377,7 @@ pub(crate) fn move_photo_replace_with_undo(
             let edit: OwnedSidecar = serde_json::from_slice(&side.bytes)?;
             ensure!(
                 &edit.source_identity == identity,
-                "Soubor úprav nepatří k fotografii"
+                tr("the-edit-file-does-not-belong-to-this")
             );
         }
     }
@@ -383,13 +392,13 @@ pub(crate) fn move_photo_replace_with_undo(
     // before acquiring the policy lease and recheck identity at publication.
     ensure!(
         same_file_contents(path, image.path()),
-        "Zdrojová fotografie se během kopírování změnila"
+        tr("the-source-photo-changed-during-copying")
     );
     let published_identity =
         crate::crop::SourceIdentity::from_metadata(&image.as_file().metadata()?);
     ensure!(
         source_side.is_none() || published_identity == *expected_source,
-        "Cílový svazek nedokáže zachovat čas souboru"
+        tr("the-destination-volume-cannot-preserve-the-file-timestamp")
     );
     let mut side_copy = if let Some(side) = &source_side {
         let mut tmp = tempfile::NamedTempFile::new_in(folder)?;
@@ -412,7 +421,7 @@ pub(crate) fn move_photo_replace_with_undo(
             ".{}-move-source-",
             crate::identity::PHOTO_FILE_NAMESPACE
         ))
-        .tempdir_in(path.parent().context("Chybí zdrojová složka")?)?;
+        .tempdir_in(path.parent().context(tr("the-source-folder-is-missing"))?)?;
     let source_image = tombstone.path().join("image");
     let source_side_path = companion_path(path)?;
     let source_side_backup = tombstone.path().join("sidecar");
@@ -459,22 +468,22 @@ pub(crate) fn move_photo_replace_with_undo(
         verify_move_source(&dest, expected_target)?;
         ensure!(
             source_side.as_ref().is_none_or(unchanged_companion),
-            "Zdrojový soubor úprav se změnil"
+            tr("the-source-edit-file-has-changed")
         );
         ensure!(
             target_side.as_ref().is_none_or(unchanged_companion),
-            "Cílový soubor úprav se změnil"
+            tr("the-destination-edit-file-has-changed")
         );
         if source_side.is_none() {
             ensure!(
                 read_companion(&companion_path(path)?)?.is_none(),
-                "Zdrojový soubor úprav vznikl během operace"
+                tr("a-source-edit-file-appeared-during-the-operation")
             );
         }
         if target_side.is_none() {
             ensure!(
                 read_companion(&target_side_path)?.is_none(),
-                "Cílový soubor úprav vznikl během operace"
+                tr("a-destination-edit-file-appeared-during-the-operation")
             );
         }
         rename_no_replace(&dest, &backup_image)?;
@@ -483,17 +492,18 @@ pub(crate) fn move_photo_replace_with_undo(
         if target_side.is_some() {
             rename_no_replace(&target_side_path, &backup_side)?;
             side_backed = true;
-            let backed = read_companion(&backup_side)?.context("Cílový soubor úprav zmizel")?;
+            let backed = read_companion(&backup_side)?
+                .context(tr("the-destination-edit-file-disappeared"))?;
             ensure!(
                 target_side
                     .as_ref()
                     .is_some_and(|old| backed.stamp == old.stamp && backed.bytes == old.bytes),
-                "Cílový soubor úprav se změnil"
+                tr("the-destination-edit-file-has-changed")
             );
         } else {
             ensure!(
                 read_companion(&target_side_path)?.is_none(),
-                "Cílový soubor úprav vznikl během operace"
+                tr("a-destination-edit-file-appeared-during-the-operation")
             );
         }
         image.persist_noclobber(&dest).map_err(|e| e.error)?;
@@ -511,24 +521,25 @@ pub(crate) fn move_photo_replace_with_undo(
         if let Some(side) = &source_side {
             rename_no_replace(&source_side_path, &source_side_backup)?;
             source_side_backed = true;
-            let backed =
-                read_companion(&source_side_backup)?.context("Zdrojový soubor úprav zmizel")?;
+            let backed = read_companion(&source_side_backup)?
+                .context(tr("the-source-edit-file-disappeared"))?;
             ensure!(
                 backed.stamp == side.stamp && backed.bytes == side.bytes,
-                "Zdrojový soubor úprav se změnil"
+                tr("the-source-edit-file-has-changed")
             );
         } else {
             ensure!(
                 read_companion(&source_side_path)?.is_none(),
-                "Zdrojový soubor úprav vznikl během operace"
+                tr("a-source-edit-file-appeared-during-the-operation")
             );
         }
         verify_move_source(&backup_image, expected_target)?;
         if let Some(side) = &target_side {
-            let backed = read_companion(&backup_side)?.context("Cílový soubor úprav zmizel")?;
+            let backed = read_companion(&backup_side)?
+                .context(tr("the-destination-edit-file-disappeared"))?;
             ensure!(
                 backed.stamp == side.stamp && backed.bytes == side.bytes,
-                "Cílový soubor úprav se změnil"
+                tr("the-destination-edit-file-has-changed")
             );
         }
         if let Some(recovery) = &mut recovery {
@@ -573,11 +584,14 @@ pub(crate) fn move_photo_replace_with_undo(
             }
             let retained = backup.keep();
             let retained_source = tombstone.keep();
-            anyhow::bail!(
-                "{error:#}; zálohy zůstaly v {} a {}",
-                retained.display(),
-                retained_source.display()
-            );
+            anyhow::bail!(trf(
+                "backups-remain-in-and",
+                &[
+                    ("error", format!("{:#}", error)),
+                    ("a", (retained.display()).to_string()),
+                    ("b", (retained_source.display()).to_string())
+                ]
+            ));
         }
         return Err(error);
     }
@@ -598,15 +612,15 @@ pub fn first_available_move_name(path: &Path, folder: &Path) -> Result<String> {
     let stem = path
         .file_stem()
         .and_then(|s| s.to_str())
-        .context("Neplatný název")?;
+        .context(tr("invalid-name"))?;
     let ext = path
         .extension()
         .and_then(|s| s.to_str())
-        .context("Chybí přípona")?;
+        .context(tr("the-file-extension-is-missing"))?;
     for number in 1..=u32::MAX {
         let name = format!("{stem}({number}).{ext}");
         let candidate = renamed_path(
-            &folder.join(path.file_name().context("Chybí název")?),
+            &folder.join(path.file_name().context(tr("the-name-is-missing"))?),
             &name,
         )?;
         let sidecar = companion_path(&candidate)?;
@@ -621,7 +635,7 @@ pub fn first_available_move_name(path: &Path, folder: &Path) -> Result<String> {
             return Ok(name);
         }
     }
-    anyhow::bail!("Nepodařilo se najít volný název")
+    anyhow::bail!(tr("could-not-find-an-available-name"))
 }
 
 fn verify_move_source(path: &Path, expected: &crate::crop::SourceIdentity) -> Result<()> {
@@ -630,7 +644,7 @@ fn verify_move_source(path: &Path, expected: &crate::crop::SourceIdentity) -> Re
         meta.is_file()
             && !meta.file_type().is_symlink()
             && crate::crop::SourceIdentity::from_metadata(&meta) == *expected,
-        "Zdrojová fotografie se změnila; operace byla zrušena"
+        tr("the-source-photo-changed-the-operation-was-cancelled")
     );
     Ok(())
 }
@@ -641,14 +655,14 @@ pub(crate) fn move_photo_checked(
     policy: &SharedPolicy,
     expected: Option<&crate::crop::SourceIdentity>,
 ) -> Result<(PathBuf, crate::crop::SourceIdentity)> {
-    let dest = folder.join(path.file_name().context("Chybí název")?);
+    let dest = folder.join(path.file_name().context(tr("the-name-is-missing"))?);
     let dest = if let Some(name) = name {
         renamed_path(&dest, name)?
     } else {
         dest
     };
     authorize(policy, &[path, &dest])?;
-    ensure!(folder.is_dir(), "Cílová složka neexistuje");
+    ensure!(folder.is_dir(), tr("the-destination-folder-does-not-exist"));
     if let Some(expected) = expected {
         verify_move_source(path, expected)?;
     }
@@ -656,11 +670,11 @@ pub(crate) fn move_photo_checked(
         let identity = crate::crop::SourceIdentity::from_metadata(&fs::symlink_metadata(path)?);
         return Ok((dest, identity));
     }
-    ensure!(!dest.exists(), "Cílový soubor už existuje");
+    ensure!(!dest.exists(), tr("the-destination-file-already-exists-2"));
     let meta = fs::symlink_metadata(path)?;
     ensure!(
         meta.is_file() && !meta.file_type().is_symlink(),
-        "Nelze přesouvat odkaz nebo adresář"
+        tr("cannot-move-a-link-or-folder")
     );
     // Try the constant-time same-volume operation first. It never copies data.
     let fast = with_companion_authorized(path, &dest, policy, |_| {
@@ -680,7 +694,7 @@ pub(crate) fn move_photo_checked(
     }
     // A lock or collision aborts before creating a potentially large staging copy.
     authorize(policy, &[path, &dest])?;
-    ensure!(!dest.exists(), "Cílový soubor už existuje");
+    ensure!(!dest.exists(), tr("the-destination-file-already-exists-2"));
     let identity = move_photo_copy(path, &dest, folder, &meta, policy, || {})?;
     Ok((dest, identity))
 }
@@ -706,7 +720,7 @@ fn move_photo_copy(
             let current = fs::metadata(path)?;
             ensure!(
                 current.len() == meta.len() && current.modified()? == meta.modified()?,
-                "Zdroj se změnil; původní soubor zachován"
+                tr("the-source-changed-the-original-file-was-kept")
             );
             before_commit();
             Ok(())
@@ -715,11 +729,10 @@ fn move_photo_copy(
             verify_move_source(path, &crate::crop::SourceIdentity::from_metadata(meta))?;
             ensure!(
                 !has_companion || staged == crate::crop::SourceIdentity::from_metadata(meta),
-                "Cílový svazek nedokáže zachovat čas souboru"
+                tr("the-destination-volume-cannot-preserve-the-file-timestamp")
             );
             tmp.persist_noclobber(dest).map_err(|e| e.error)?;
-            fs::remove_file(path)
-                .context("Kopie je uložena, ale původní soubor se nepodařilo odstranit")?;
+            fs::remove_file(path).context(tr("the-copy-was-saved-but-the-original-could"))?;
             Ok(())
         },
     )?;
@@ -761,7 +774,10 @@ pub(crate) fn sidecar_metadata(source: &Path) -> Result<(PathBuf, std::io::Resul
     Ok((current, current_metadata))
 }
 pub(crate) fn path_with_suffix(path: &Path, suffix: &str) -> Result<PathBuf> {
-    let mut name = path.file_name().context("Zdroj nemá název")?.to_os_string();
+    let mut name = path
+        .file_name()
+        .context(tr("the-source-has-no-name"))?
+        .to_os_string();
     name.push(suffix);
     Ok(path.with_file_name(name))
 }
@@ -789,31 +805,34 @@ fn read_companion(path: &Path) -> Result<Option<Companion>> {
     };
     ensure!(
         meta.is_file() && !meta.file_type().is_symlink() && meta.len() <= 64 * 1024,
-        "Soubor úprav není běžný soubor nebo je příliš velký"
+        tr("the-edit-file-is-too-large-or-is")
     );
     let stamp = crate::crop::SourceIdentity::from_metadata(&meta);
-    ensure!(stamp.modified_ns.is_some(), "Nelze ověřit soubor úprav");
+    ensure!(
+        stamp.modified_ns.is_some(),
+        tr("could-not-verify-the-edit-file")
+    );
     let mut file = fs::File::open(path)?;
     ensure!(
         crate::crop::SourceIdentity::from_metadata(&file.metadata()?) == stamp,
-        "Soubor úprav se změnil"
+        tr("the-edit-file-has-changed")
     );
     let mut bytes = Vec::new();
     (&mut file).take(64 * 1024 + 1).read_to_end(&mut bytes)?;
     ensure!(
         bytes.len() as u64 <= 64 * 1024
             && crate::crop::SourceIdentity::from_metadata(&file.metadata()?) == stamp,
-        "Soubor úprav se změnil"
+        tr("the-edit-file-has-changed")
     );
     let now = fs::symlink_metadata(path)?;
     ensure!(
         now.is_file()
             && !now.file_type().is_symlink()
             && crate::crop::SourceIdentity::from_metadata(&now) == stamp,
-        "Soubor úprav se změnil"
+        tr("the-edit-file-has-changed")
     );
     let json: serde_json::Value =
-        serde_json::from_slice(&bytes).context("Soubor úprav není platný")?;
+        serde_json::from_slice(&bytes).context(tr("the-edit-file-is-invalid"))?;
     let exact = |v: &serde_json::Value, keys: &[&str]| {
         v.as_object()
             .is_some_and(|o| o.len() == keys.len() && keys.iter().all(|k| o.contains_key(*k)))
@@ -831,9 +850,10 @@ fn read_companion(path: &Path) -> Result<Option<Companion>> {
             ]
         ) && exact(&json["source_identity"], &["len", "modified_ns"])
             && exact(&json["crop"], &["x", "y", "width", "height"]),
-        "Soubor úprav má neznámá pole"
+        tr("the-edit-file-contains-unknown-fields")
     );
-    let edit: OwnedSidecar = serde_json::from_value(json).context("Soubor úprav není platný")?;
+    let edit: OwnedSidecar =
+        serde_json::from_value(json).context(tr("the-edit-file-is-invalid"))?;
     let b = edit.crop;
     ensure!(
         edit.app == "ATomImageViewer"
@@ -848,7 +868,7 @@ fn read_companion(path: &Path) -> Result<Option<Companion>> {
             && b.y
                 .checked_add(b.height)
                 .is_some_and(|v| v <= edit.original[1]),
-        "Soubor úprav není platný nebo patří jiné aplikaci"
+        tr("the-edit-file-is-invalid-or-belongs-to")
     );
     Ok(Some(Companion {
         path: path.to_owned(),
@@ -870,7 +890,9 @@ pub(crate) fn compare_file_contents(a: &Path, b: &Path) -> Result<bool, std::io:
     use std::io::Read;
     for path in [a, b] {
         if !fs::symlink_metadata(path)?.is_file() {
-            return Err(std::io::Error::other("Cesta nevede na běžný soubor"));
+            return Err(std::io::Error::other(tr(
+                "the-path-does-not-point-to-a-regular",
+            )));
         }
     }
     let mut a = fs::File::open(a)?;
@@ -878,7 +900,9 @@ pub(crate) fn compare_file_contents(a: &Path, b: &Path) -> Result<bool, std::io:
     let am = a.metadata()?;
     let bm = b.metadata()?;
     if !am.is_file() || !bm.is_file() {
-        return Err(std::io::Error::other("Cesta nevede na běžný soubor"));
+        return Err(std::io::Error::other(tr(
+            "the-path-does-not-point-to-a-regular",
+        )));
     }
     if am.len() != bm.len() {
         return Ok(false);
@@ -923,7 +947,7 @@ where
     let new_path = companion_path(dest)?;
     ensure!(
         fs::symlink_metadata(&new_path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
-        "Cílový soubor úprav již existuje nebo není přístupný"
+        tr("the-destination-edit-file-already-exists-or-is")
     );
     let source_image = crate::crop::source_identity(source)?;
     let old = read_companion(&old_path)?;
@@ -931,16 +955,18 @@ where
         let edit: OwnedSidecar = serde_json::from_slice(&old.bytes)?;
         ensure!(
             edit.source_identity == source_image,
-            "Soubor úprav nepatří k fotografii"
+            tr("the-edit-file-does-not-belong-to-this")
         );
-        let mut tmp =
-            tempfile::NamedTempFile::new_in(dest.parent().context("Chybí cílová složka")?)?;
+        let mut tmp = tempfile::NamedTempFile::new_in(
+            dest.parent()
+                .context(tr("the-destination-folder-is-missing"))?,
+        )?;
         tmp.write_all(&old.bytes)?;
         tmp.flush()?;
         tmp.as_file().sync_all()?;
         ensure!(
             unchanged_companion(old) && crate::crop::source_identity(source)? == source_image,
-            "Zdroj nebo soubor úprav se změnil"
+            tr("the-source-photo-or-edit-file-has-changed")
         );
         Some(tmp)
     } else {

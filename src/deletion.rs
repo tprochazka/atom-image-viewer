@@ -1,3 +1,4 @@
+use crate::localization::{format as trf, text as tr};
 use crate::{files::rename_no_replace, privacy::PrivacySnapshot};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
@@ -133,7 +134,7 @@ fn verify_staged(entry: &Entry) -> anyhow::Result<()> {
             .fingerprint
             .as_ref()
             .is_some_and(|expected| expected.matches(&entry.staged)),
-        "Odložená fotografie neodpovídá záznamu mazání"
+        tr("the-staged-photo-does-not-match-the-deletion")
     );
     Ok(())
 }
@@ -147,7 +148,7 @@ fn verified_staged_file(entry: &Entry) -> anyhow::Result<fs::File> {
             .fingerprint
             .as_ref()
             .is_some_and(|expected| expected.matches_file(&current)),
-        "Odložená fotografie se změnila"
+        tr("the-staged-photo-has-changed")
     );
     Ok(file)
 }
@@ -229,7 +230,7 @@ impl Drop for Worker {
 
 #[cfg(not(windows))]
 fn recycle(_path: &Path) -> anyhow::Result<()> {
-    anyhow::bail!("Bezpečné přesunutí do koše není dostupné")
+    anyhow::bail!(tr("a-safe-move-to-the-recycle-bin-is"))
 }
 
 #[cfg(windows)]
@@ -298,7 +299,7 @@ impl Actor {
         let parent = self
             .journal
             .parent()
-            .ok_or_else(|| anyhow::anyhow!("Chybí složka záznamu mazání"))?;
+            .ok_or_else(|| anyhow::anyhow!(tr("the-deletion-record-folder-is-missing")))?;
         fs::create_dir_all(parent)?;
         let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
         serde_json::to_writer(&mut tmp, &self.entries)?;
@@ -438,7 +439,7 @@ impl Actor {
                     self.error(
                         Some(entry.id),
                         entry.original,
-                        "Původní soubor neodpovídá záznamu mazání",
+                        tr("the-original-file-does-not-match-the-deletion"),
                         false,
                     );
                 }
@@ -537,17 +538,17 @@ impl Actor {
         expected_fingerprint: Option<&Fingerprint>,
         expected_source: Option<&crate::crop::SourceIdentity>,
     ) -> anyhow::Result<()> {
-        anyhow::ensure!(self.ready, "Záznam mazání nelze načíst");
-        anyhow::ensure!(self.allowed(path), "Soubor je chráněn");
+        anyhow::ensure!(self.ready, tr("could-not-read-the-deletion-record"));
+        anyhow::ensure!(self.allowed(path), tr("the-file-is-protected"));
         let meta = fs::symlink_metadata(path)?;
         anyhow::ensure!(
             meta.is_file() && !meta.file_type().is_symlink(),
-            "Nelze smazat odkaz nebo adresář"
+            tr("cannot-delete-a-link-or-folder")
         );
         if let Some(expected) = expected_source {
             anyhow::ensure!(
                 crate::crop::SourceIdentity::from_metadata(&meta) == *expected,
-                "Zdrojová fotografie se změnila; mazání bylo zrušeno"
+                tr("the-source-photo-has-changed-deletion-was-cancelled")
             );
         }
         reject_reparse(path)?;
@@ -557,15 +558,18 @@ impl Actor {
         let permanent = permanent || recycle_unavailable;
         let fingerprint = Some(fingerprint(&original)?);
         if let Some(expected) = expected_fingerprint {
-            anyhow::ensure!(expected.matches(&original), "Obnovený soubor se změnil");
+            anyhow::ensure!(
+                expected.matches(&original),
+                tr("the-restored-file-has-changed")
+            );
         }
         anyhow::ensure!(
             self.allowed(path) && self.allowed(&original),
-            "Soubor je chráněn"
+            tr("the-file-is-protected")
         );
         let parent = original
             .parent()
-            .ok_or_else(|| anyhow::anyhow!("Chybí složka souboru"))?;
+            .ok_or_else(|| anyhow::anyhow!(tr("the-file-s-parent-folder-is-missing")))?;
         let staged = parent.join(format!(
             ".{}-delete-{:032x}.pending",
             crate::identity::PHOTO_FILE_NAMESPACE,
@@ -575,7 +579,7 @@ impl Actor {
         self.next = self
             .next
             .checked_add(1)
-            .ok_or_else(|| anyhow::anyhow!("Vyčerpána ID mazání"))?;
+            .ok_or_else(|| anyhow::anyhow!(tr("no-deletion-ids-remain")))?;
         let entry = Entry {
             id,
             original: original.clone(),
@@ -593,7 +597,7 @@ impl Actor {
         }
         if !self.allowed(&original) || !self.allowed(&staged) {
             self.forget(id)?;
-            anyhow::bail!("Soubor je chráněn");
+            anyhow::bail!(tr("the-file-is-protected"));
         }
         if !entry
             .fingerprint
@@ -601,7 +605,7 @@ impl Actor {
             .is_some_and(|expected| expected.matches(&original))
         {
             self.forget(id)?;
-            anyhow::bail!("Zdrojová fotografie se mezitím změnila");
+            anyhow::bail!(tr("the-source-photo-changed-in-the-meantime"));
         }
         if let Some(expected) = expected_source {
             let current = fs::symlink_metadata(&original).ok();
@@ -611,7 +615,7 @@ impl Actor {
                     || crate::crop::SourceIdentity::from_metadata(meta) != *expected
             }) {
                 self.forget(id)?;
-                anyhow::bail!("Zdrojová fotografie se změnila; mazání bylo zrušeno");
+                anyhow::bail!(tr("the-source-photo-has-changed-deletion-was-cancelled"));
             }
         }
         if let Err(e) = rename_no_replace(&original, &staged) {
@@ -623,9 +627,12 @@ impl Actor {
                 Ok(()) => {
                     self.forget(id)?;
                 }
-                Err(e) => anyhow::bail!("Soubor je chráněn a obnova selhala: {e}"),
+                Err(e) => anyhow::bail!(trf(
+                    "the-file-is-protected-and-could-not-be",
+                    &[("e", (e).to_string())]
+                )),
             }
-            anyhow::bail!("Soubor je chráněn");
+            anyhow::bail!(tr("the-file-is-protected"));
         }
         let expires =
             Instant::now() + Duration::from_secs(if recycle_unavailable { 30 } else { 10 });
@@ -649,7 +656,7 @@ impl Actor {
             return;
         };
         if !self.allowed(&entry.original) || !self.allowed(&entry.staged) {
-            self.error(Some(id), entry.original, "Soubor je chráněn", false);
+            self.error(Some(id), entry.original, tr("the-file-is-protected"), false);
             return;
         }
         self.restore(id);
@@ -735,7 +742,7 @@ impl Actor {
                 self.error(
                     Some(id),
                     entry.original,
-                    "Fotografie se před přesunem do koše změnila",
+                    tr("the-photo-changed-before-it-could-be-moved"),
                     false,
                 );
                 return;
@@ -777,7 +784,9 @@ impl Actor {
                                 Some(expected),
                                 None,
                             ),
-                            None => Err(anyhow::anyhow!("Chybí identita obnoveného souboru")),
+                            None => {
+                                Err(anyhow::anyhow!(tr("the-restored-file-identity-is-missing")))
+                            }
                         };
                         if let Err(stage_error) = result {
                             let still_restored = entry
@@ -815,33 +824,33 @@ impl Drop for Actor {
 fn validate_entry(entry: &Entry) -> anyhow::Result<()> {
     anyhow::ensure!(
         entry.original.is_absolute() && entry.staged.is_absolute(),
-        "Neplatný záznam mazání"
+        tr("invalid-deletion-record")
     );
     anyhow::ensure!(
         entry.original.parent() == entry.staged.parent(),
-        "Neplatná složka zálohy"
+        tr("invalid-backup-folder")
     );
     let name = entry
         .staged
         .file_name()
         .and_then(|n| n.to_str())
-        .ok_or_else(|| anyhow::anyhow!("Neplatný název zálohy"))?;
+        .ok_or_else(|| anyhow::anyhow!(tr("invalid-backup-name")))?;
     let prefix = format!(".{}-delete-", crate::identity::PHOTO_FILE_NAMESPACE);
     let token = name
         .strip_prefix(&prefix)
         .or_else(|| name.strip_prefix(".atomimageviewer-delete-"))
         .and_then(|s| s.strip_suffix(".pending"))
-        .ok_or_else(|| anyhow::anyhow!("Neplatný název zálohy"))?;
+        .ok_or_else(|| anyhow::anyhow!(tr("invalid-backup-name")))?;
     anyhow::ensure!(
         token.len() == 32 && token.bytes().all(|b| b.is_ascii_hexdigit()),
-        "Neplatný název zálohy"
+        tr("invalid-backup-name")
     );
     for path in [&entry.original, &entry.staged] {
         match fs::symlink_metadata(path) {
             Ok(meta) => {
                 anyhow::ensure!(
                     meta.is_file() && !meta.file_type().is_symlink(),
-                    "Záznam ukazuje na odkaz nebo adresář"
+                    tr("the-record-points-to-a-link-or-folder")
                 );
                 reject_reparse(path)?;
             }
@@ -858,13 +867,16 @@ fn validate_entry(entry: &Entry) -> anyhow::Result<()> {
 fn reject_reparse(path: &Path) -> anyhow::Result<()> {
     for ancestor in path.ancestors().filter(|p| !p.as_os_str().is_empty()) {
         let meta = fs::symlink_metadata(ancestor)?;
-        anyhow::ensure!(!meta.file_type().is_symlink(), "Cesta obsahuje odkaz");
+        anyhow::ensure!(
+            !meta.file_type().is_symlink(),
+            tr("the-path-contains-a-symbolic-link")
+        );
         #[cfg(windows)]
         {
             use std::os::windows::fs::MetadataExt;
             anyhow::ensure!(
                 meta.file_attributes() & 0x400 == 0,
-                "Cesta obsahuje reparse point"
+                tr("the-path-contains-a-reparse-point")
             );
         }
     }

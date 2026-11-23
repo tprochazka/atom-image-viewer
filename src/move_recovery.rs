@@ -1,6 +1,7 @@
 //! Conservative rollback of interrupted move replacements. Never overwrite an
 //! occupied name and never remove a photograph as part of startup recovery.
 use crate::crop::SourceIdentity;
+use crate::localization::text as tr;
 #[cfg(feature = "gui")]
 use crate::{identity::PHOTO_FILE_NAMESPACE, privacy::PrivacySnapshot};
 use anyhow::{Result, ensure};
@@ -25,11 +26,11 @@ pub(crate) struct Signature {
 impl Signature {
     pub(crate) fn from_file(file: &fs::File) -> Result<Self> {
         let metadata = file.metadata()?;
-        ensure!(metadata.is_file(), "Záloha fotografie není soubor");
+        ensure!(metadata.is_file(), tr("the-photo-backup-is-not-a-file"));
         let stamp = SourceIdentity::from_metadata(&metadata);
         ensure!(
             stamp.modified_ns.is_some(),
-            "Zálohu fotografie nelze ověřit"
+            tr("could-not-verify-the-photo-backup")
         );
         #[cfg(all(windows, feature = "gui"))]
         let id = crate::deletion::stable_file_id(file, &metadata);
@@ -194,16 +195,16 @@ fn recover_one(path: &Path, policy: &RwLock<PrivacySnapshot>) -> Result<Recovere
     }
     let mut bytes = Vec::new();
     (&mut file).take(64 * 1024 + 1).read_to_end(&mut bytes)?;
-    ensure!(bytes.len() <= 64 * 1024, "Záznam přesunu je příliš dlouhý");
+    ensure!(bytes.len() <= 64 * 1024, tr("the-move-record-is-too-long"));
     let mut lines = bytes.split(|b| *b == b'\n');
     let entry: Entry = serde_json::from_slice(lines.next().unwrap_or_default())?;
     ensure!(
         entry.version == 2,
-        "Starší záznam přesunu vyžaduje ruční kontrolu"
+        tr("the-old-move-record-needs-manual-review")
     );
     // A crash during the marker write leaves an unknown state. Retain that
     // journal and both copies instead of attempting to infer a user decision.
-    ensure!(bytes.ends_with(b"\n"), "Neúplný záznam přesunu");
+    ensure!(bytes.ends_with(b"\n"), tr("incomplete-move-record"));
     let mut rollback = true;
     for line in lines {
         match line {
@@ -211,7 +212,7 @@ fn recover_one(path: &Path, policy: &RwLock<PrivacySnapshot>) -> Result<Recovere
             b"rollback" => rollback = true,
             b"restored" => return Ok(Recovered::Ignored),
             b"" => {}
-            _ => anyhow::bail!("Neplatný stav záznamu přesunu"),
+            _ => anyhow::bail!(tr("invalid-move-record-state")),
         }
     }
     if !rollback {
@@ -237,11 +238,11 @@ fn recover_one(path: &Path, policy: &RwLock<PrivacySnapshot>) -> Result<Recovere
     ];
     let snapshot = policy
         .read()
-        .map_err(|_| anyhow::anyhow!("Soukromí není dostupné"))?
+        .map_err(|_| anyhow::anyhow!(tr("privacy-protection-is-unavailable")))?
         .clone();
     ensure!(
         recovery_paths.iter().all(|path| snapshot.allows(path)),
-        "Zálohy jsou v zamčené složce"
+        tr("the-backups-are-in-a-locked-folder")
     );
     let moves = entry.rollback_plan()?;
     for (from, to, expected) in moves {
@@ -272,7 +273,7 @@ fn restore_file(
         let file = crate::file_mutation_windows::open(from)?;
         ensure!(
             Signature::from_file(&file)? == *expected,
-            "Záloha se změnila"
+            tr("the-backup-has-changed")
         );
         let _guard = restore_guard(policy, snapshot)?;
         // Keep the verified source handle across the mutation, so a later
@@ -283,7 +284,7 @@ fn restore_file(
     {
         ensure!(
             read_signature(from)?.as_ref() == Some(expected),
-            "Záloha se změnila"
+            tr("the-backup-has-changed")
         );
         let _guard = restore_guard(policy, snapshot)?;
         crate::files::rename_no_replace(from, to)?;
@@ -298,10 +299,10 @@ fn restore_guard<'a>(
 ) -> Result<std::sync::RwLockReadGuard<'a, PrivacySnapshot>> {
     let guard = policy
         .read()
-        .map_err(|_| anyhow::anyhow!("Soukromí není dostupné"))?;
+        .map_err(|_| anyhow::anyhow!(tr("privacy-protection-is-unavailable")))?;
     ensure!(
         crate::privacy::same_policy(snapshot, &guard),
-        "Nastavení soukromí se změnilo"
+        tr("privacy-settings-have-changed")
     );
     Ok(guard)
 }
@@ -317,14 +318,14 @@ impl Entry {
                 && self.image.destination.is_some()
                 && self.image.published.is_some()
                 && self.sidecar.original.is_some() == self.sidecar.published.is_some(),
-            "Záznam přesunu neobsahuje očekávané verze"
+            tr("the-move-record-does-not-list-the-expected")
         );
         ensure!(
             self.original != self.destination
                 && self.original.file_name() == self.destination.file_name()
                 && crate::files::is_image(&self.original)
                 && crate::files::is_image(&self.destination),
-            "Neplatné jméno v záznamu přesunu"
+            tr("invalid-filename-in-the-move-record")
         );
         for (photo, side, backup, role) in [
             (
@@ -352,20 +353,20 @@ impl Entry {
                                 token.len() == 6 && token.bytes().all(|b| b.is_ascii_alphanumeric())
                             })
                         }),
-                "Záznam ukazuje mimo složku zálohy přesunu"
+                tr("the-record-points-outside-the-move-backup-folder")
             );
             let current =
                 crate::files::path_with_suffix(photo, &format!(".{PHOTO_FILE_NAMESPACE}.json"))?;
             let legacy = crate::files::path_with_suffix(photo, ".atomimage.json")?;
             ensure!(
                 side == &current || side == &legacy,
-                "Neplatné jméno souboru úprav v záznamu přesunu"
+                tr("invalid-edit-filename-in-the-move-record")
             );
             let alternative = if side == &current { legacy } else { current };
             ensure!(
                 fs::symlink_metadata(alternative)
                     .is_err_and(|error| error.kind() == io::ErrorKind::NotFound),
-                "Existuje jiná varianta souboru úprav"
+                tr("a-different-version-of-the-edit-file-exists")
             );
             for path in [photo, side, backup] {
                 reject_reparse(path)?;
@@ -403,7 +404,7 @@ impl Entry {
             {
                 ensure!(
                     version.id.is_some(),
-                    "Svazek nepodporuje ověřitelnou identitu zálohy"
+                    tr("the-volume-does-not-support-verifiable-backup-identity")
                 );
             }
             let published = target.is_some() && target == versions.published;
@@ -418,7 +419,7 @@ impl Entry {
                     && already_displaced.as_ref().is_none_or(|copy| {
                         !published && versions.published.as_ref() == Some(copy)
                     }),
-                "Zálohy přesunu nejsou jednoznačné"
+                tr("the-move-backups-are-ambiguous")
             );
             if published {
                 moves.push((destination.clone(), displaced, target.unwrap()));
@@ -465,21 +466,21 @@ fn reject_reparse(path: &Path) -> Result<()> {
         !path
             .components()
             .any(|part| matches!(part, std::path::Component::ParentDir)),
-        "Cesta zálohy obsahuje nadřazenou složku"
+        tr("the-backup-path-contains-a-parent-folder-component")
     );
     for ancestor in path.ancestors().filter(|path| !path.as_os_str().is_empty()) {
         match fs::symlink_metadata(ancestor) {
             Ok(meta) => {
                 ensure!(
                     !meta.file_type().is_symlink(),
-                    "Cesta zálohy obsahuje odkaz"
+                    tr("the-backup-path-contains-a-link")
                 );
                 #[cfg(windows)]
                 {
                     use std::os::windows::fs::MetadataExt;
                     ensure!(
                         meta.file_attributes() & 0x400 == 0,
-                        "Cesta zálohy je přesměrovaná"
+                        tr("the-backup-path-is-redirected")
                     );
                 }
             }

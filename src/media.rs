@@ -1,4 +1,5 @@
 //! Latest-request worker with a small CPU cache. Never waits for folder indexing.
+use crate::localization::{format as trf, text as tr};
 use eframe::egui;
 use image::{ImageDecoder, ImageReader};
 use std::{
@@ -229,7 +230,7 @@ fn load_with_comparison(
     );
     let time = Instant::now();
     if original_mode && !crate::crop_edits::is_supported_static(path)? {
-        anyhow::bail!("Ořez je dostupný pouze pro statický JPEG nebo PNG");
+        anyhow::bail!(tr("cropping-is-supported-only-for-static-jpeg-and"));
     }
     let reader = {
         let _s = span_request("reader_open_guess", id);
@@ -334,16 +335,22 @@ fn load_with_comparison(
             ) {
                 Ok(bounds) => bounds,
                 Err(error) => {
-                    sidecar_warning = Some(format!("Úpravu ořezu nelze načíst: {error}"));
+                    sidecar_warning = Some(trf(
+                        "could-not-load-the-crop-edit",
+                        &[("error", (error).to_string())],
+                    ));
                     None
                 }
             },
             Ok(false) => {
-                sidecar_warning = Some("Úpravu lze použít pouze na statický JPEG nebo PNG".into());
+                sidecar_warning = Some(tr("edits-are-supported-only-for-static-jpeg-and").into());
                 None
             }
             Err(error) => {
-                sidecar_warning = Some(format!("Formát úpravy nelze ověřit: {error}"));
+                sidecar_warning = Some(trf(
+                    "could-not-verify-the-edit-format",
+                    &[("error", (error).to_string())],
+                ));
                 None
             }
         }
@@ -353,19 +360,19 @@ fn load_with_comparison(
     }
     anyhow::ensure!(
         crate::crop::SourceIdentity::from_metadata(&opened_file.metadata()?) == source_identity,
-        "Zdrojový obrázek se během načítání změnil"
+        tr("the-source-image-changed-while-loading")
     );
     let current = std::fs::symlink_metadata(path)?;
     anyhow::ensure!(
         current.is_file()
             && !current.file_type().is_symlink()
             && crate::crop::SourceIdentity::from_metadata(&current) == source_identity,
-        "Zdrojový obrázek se během načítání změnil"
+        tr("the-source-image-changed-while-loading")
     );
     if reduced_preview {
         anyhow::ensure!(
             !crate::crop_edits::has_sidecar(path)?,
-            "Úprava ořezu se během načítání změnila"
+            tr("the-crop-edit-changed-while-loading")
         );
     }
     let original = if reduced_preview {
@@ -707,7 +714,7 @@ impl Worker {
                                     authorization: None,
                                     id: request.id,
                                     path: request.path,
-                                    photo: Err("Položka je zamčená nebo nedostupná".into()),
+                                    photo: Err(tr("the-item-is-locked-or-unavailable").into()),
                                 })
                                 .is_err()
                             {
@@ -807,7 +814,7 @@ impl Worker {
                                     authorization: None,
                                     id: request.id,
                                     path: request.path,
-                                    photo: Err("Položka je zamčená nebo nedostupná".into()),
+                                    photo: Err(tr("the-item-is-locked-or-unavailable").into()),
                                 })
                                 .is_err()
                             {

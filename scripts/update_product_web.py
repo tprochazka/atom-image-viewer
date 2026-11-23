@@ -110,7 +110,8 @@ def photo_data(demo_root: Path):
 
 def source_hash():
     h = hashlib.sha256()
-    for path in sorted((ROOT / 'src').rglob('*.rs')):
+    source_files = list((ROOT / 'src').rglob('*.rs')) + list((ROOT / 'locales').rglob('*.ftl'))
+    for path in sorted(source_files):
         relative = path.relative_to(ROOT).as_posix()
         h.update(relative.encode('utf-8') + b'\0')
         h.update(bytes.fromhex(sha(path)))
@@ -180,7 +181,7 @@ def validate_capture_dimensions(rows):
     if len(sizes) != 1:
         raise ValueError(f'product screenshots must share one window size: {sorted(sizes)}')
 
-def screenshot_data(raw_dir: Path, output_root: Path | None = None):
+def screenshot_data(raw_dir: Path, output_root: Path | None = None, english_raw_dir: Path | None = None):
     output_root = WEB if output_root is None else output_root
     raw_manifest = raw_dir / 'manifest.json'
     rows = read_json(raw_manifest)
@@ -192,6 +193,19 @@ def screenshot_data(raw_dir: Path, output_root: Path | None = None):
     if not prov['captureSourceVerified']:
         raise ValueError('capture lacks source and photo provenance; recapture required')
     validate_photo_ids(rows)
+    english_rows = None
+    english_prov = None
+    if english_raw_dir is not None:
+        english_manifest = english_raw_dir / 'manifest.json'
+        english_rows = read_json(english_manifest)
+        if not isinstance(english_rows, list) or {r['scene'] for r in english_rows} != set(SCENES) or len(english_rows) != len(SCENES):
+            raise ValueError('English raw manifest must contain each expected scene exactly once')
+        validate_capture_dimensions(english_rows)
+        validate_photo_ids(english_rows)
+        english_prov = provenance(english_manifest)
+        if not english_prov['captureSourceVerified']:
+            raise ValueError('English capture lacks source and photo provenance; recapture required')
+        english_by_scene = {r['scene']: r for r in english_rows}
     for row in rows:
         scene = row['scene']
         photo_ids = row.get('photoIds')
@@ -208,12 +222,32 @@ def screenshot_data(raw_dir: Path, output_root: Path | None = None):
             image.save(output, 'WEBP', quality=88, method=6)
             image.thumbnail((480, 480), Image.Resampling.LANCZOS)
             image.save(thumb, 'WEBP', quality=82, method=6)
-        captures.append({'id': scene, 'src': output.relative_to(output_root).as_posix(), 'thumbnail': thumb.relative_to(output_root).as_posix(),
+        capture = {'id': scene, 'src': output.relative_to(output_root).as_posix(), 'thumbnail': thumb.relative_to(output_root).as_posix(),
                          'sha256': sha(output), 'thumbnailSha256': sha(thumb), 'category': category,
                          'title': {'cs': cs, 'en': en}, 'description': {'cs': dcs, 'en': den},
                          'alt': {'cs': cs, 'en': en}, 'theme': row['theme'], 'width': row['width'], 'height': row['height'],
                          'photo': row.get('photo'), 'photoIds': photo_ids, 'photoCreditsUrl': 'data/photo-credits.html',
-                         'captureMethod': 'offscreen production egui/wgpu', 'provenance': prov})
+                         'captureMethod': 'offscreen production egui/wgpu', 'provenance': prov}
+        if english_rows is not None:
+            en_row = english_by_scene[scene]
+            if en_row.get('photoIds') != photo_ids or en_row.get('theme') != row.get('theme') or (en_row['width'], en_row['height']) != (row['width'], row['height']):
+                raise ValueError(f'English capture does not match Czech scene inputs: {scene}')
+            en_src = inside(english_raw_dir, en_row['file'])
+            if Image.open(en_src).size != (en_row['width'], en_row['height']):
+                raise ValueError(f'English capture dimensions differ from manifest: {scene}')
+            en_output = output_root / 'assets' / 'screenshots' / 'en' / f'{scene}.webp'
+            en_thumb = en_output.with_name(f'{scene}-thumb.webp')
+            en_output.parent.mkdir(parents=True, exist_ok=True)
+            with Image.open(en_src) as original:
+                image = original.convert('RGB')
+                image.thumbnail((1440, 1440), Image.Resampling.LANCZOS)
+                image.save(en_output, 'WEBP', quality=88, method=6)
+                image.thumbnail((480, 480), Image.Resampling.LANCZOS)
+                image.save(en_thumb, 'WEBP', quality=82, method=6)
+            capture['localizedAssets'] = {'en': {
+                'src': en_output.relative_to(output_root).as_posix(), 'thumbnail': en_thumb.relative_to(output_root).as_posix(),
+                'sha256': sha(en_output), 'thumbnailSha256': sha(en_thumb), 'provenance': english_prov}}
+        captures.append(capture)
     return captures
 
 def release_data(skip_download, output_root: Path | None = None):
@@ -261,10 +295,22 @@ def verify_data(demo_root: Path):
             raise ValueError('published capture lacks matching active photo provenance; recapture required')
         if provenance_data.get('rustSourceSha256AtCapture') != current_source:
             raise ValueError('published captures do not match current Rust source; recapture required')
+        localized = row.get('localizedAssets', {}).get('en')
+        if not localized:
+            raise ValueError(f'English screenshot is missing: {row["id"]}')
+        english_provenance = localized.get('provenance', {})
+        if not english_provenance.get('captureSourceVerified') or english_provenance.get('photoIdentitiesAtCapture') != expected_identities:
+            raise ValueError(f'English capture lacks matching photo provenance: {row["id"]}')
+        if english_provenance.get('rustSourceSha256AtCapture') != current_source:
+            raise ValueError('English captures do not match current Rust source; recapture required')
         inside(WEB, row['photoCreditsUrl']).stat()
         for path_key, hash_key in [('src', 'sha256'), ('thumbnail', 'thumbnailSha256')]:
             if sha(inside(WEB, row[path_key])) != row[hash_key]:
                 raise ValueError(f'screenshot checksum mismatch: {row["id"]}')
+        for language, assets in row.get('localizedAssets', {}).items():
+            for path_key, hash_key in [('src', 'sha256'), ('thumbnail', 'thumbnailSha256')]:
+                if sha(inside(WEB, assets[path_key])) != assets[hash_key]:
+                    raise ValueError(f'{language} screenshot checksum mismatch: {row["id"]}')
     release = read_json(DATA / 'release.json')
     actual = release_data(True)
     if release != actual:
@@ -278,6 +324,7 @@ def verify_data(demo_root: Path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--raw-dir', type=Path, default=ROOT / '.local' / 'product-web-raw')
+    parser.add_argument('--english-raw-dir', type=Path, help='raw captures rendered with English UI')
     parser.add_argument('--demo-root', type=Path, default=Path(r'D:\FotoDemo'))
     parser.add_argument('--skip-download', action='store_true', help='reuse an existing web ZIP, if present')
     parser.add_argument('--check', action='store_true', help='verify existing data without changes or network access')
@@ -300,7 +347,7 @@ def main():
             with tempfile.TemporaryDirectory(prefix='.product-update-', dir=WEB.parent) as directory:
                 stage = Path(directory)
                 photos = photo_data(args.demo_root)
-                screenshots = screenshot_data(args.raw_dir, stage)
+                screenshots = screenshot_data(args.raw_dir, stage, args.english_raw_dir)
                 release = release_data(args.skip_download, stage)
                 emit('demo-photos-flat', photos, 'ATOM_DEMO_PHOTOS', stage / 'data')
                 emit('screenshots', screenshots, 'ATOM_SCREENSHOTS', stage / 'data')

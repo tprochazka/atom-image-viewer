@@ -1,4 +1,5 @@
 //! Windows shell association discovery. All Shell calls run in a worker STA.
+use crate::localization::text as tr;
 use std::path::Path;
 
 type SharedPolicy = std::sync::Arc<std::sync::RwLock<crate::privacy::PrivacySnapshot>>;
@@ -8,13 +9,18 @@ fn authorized_commit<T>(
     path: &Path,
     commit: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
-    let snapshot = policy.read().map_err(|_| "Soukromí není dostupné")?.clone();
+    let snapshot = policy
+        .read()
+        .map_err(|_| tr("privacy-protection-is-unavailable"))?
+        .clone();
     if !snapshot.allows(path) {
-        return Err("Soubor je zamčený".into());
+        return Err(tr("the-file-is-locked").into());
     }
-    let current = policy.read().map_err(|_| "Soukromí není dostupné")?;
+    let current = policy
+        .read()
+        .map_err(|_| tr("privacy-protection-is-unavailable"))?;
     if !crate::privacy::same_policy(&current, &snapshot) {
-        return Err("Nastavení soukromí se změnilo".into());
+        return Err(tr("privacy-settings-have-changed").into());
     }
     // Launch is committed at this policy boundary. Third-party COM may wait
     // indefinitely; it must not retain the policy lock and freeze Lock's UI.
@@ -173,7 +179,7 @@ mod platform {
     fn shell_path(path: &Path) -> Result<Vec<u16>, String> {
         const SLASH: u16 = b'\\' as u16;
         let input: Vec<u16> = path.as_os_str().encode_wide().collect();
-        let bad = || "Cestu nelze bezpečně předat Windows Shellu".to_owned();
+        let bad = || tr("the-path-cannot-be-passed-safely-to-windows").to_owned();
         if input.contains(&0) {
             return Err(bad());
         }
@@ -267,7 +273,7 @@ mod platform {
         text
     }
     fn extension(path: &Path) -> Result<Vec<u16>, String> {
-        let ext = path.extension().ok_or("Soubor nemá příponu")?;
+        let ext = path.extension().ok_or(tr("the-file-has-no-extension"))?;
         let mut result = vec![b'.' as u16];
         result.extend(ext.encode_wide());
         result.push(0);
@@ -434,7 +440,7 @@ mod platform {
                 }
             })?;
         }
-        let handler = found.ok_or("Aplikace již není registrovaná")?;
+        let handler = found.ok_or(tr("the-application-is-no-longer-registered"))?;
         let object = data_object(path)?;
         authorized_commit(policy, path, || {
             unsafe { handler.Invoke(&object) }.map_err(|e| format!("IAssocHandler::Invoke: {e:?}"))
@@ -555,11 +561,11 @@ mod platform {
 pub use platform::{enumerate, invoke};
 #[cfg(not(windows))]
 pub fn enumerate(_: &Path) -> Result<Vec<Handler>, String> {
-    Err("Pouze Windows".into())
+    Err(tr("windows-only").into())
 }
 #[cfg(not(windows))]
 pub fn invoke(_: &Path, _: &str, _: &SharedPolicy) -> Result<(), String> {
-    Err("Pouze Windows".into())
+    Err(tr("windows-only").into())
 }
 
 #[cfg(test)]

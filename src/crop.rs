@@ -1,3 +1,4 @@
+use crate::localization::text as tr;
 use crate::privacy::PrivacySnapshot;
 use anyhow::{Context, Result, bail, ensure};
 use image::{ImageDecoder, ImageEncoder, ImageReader};
@@ -55,12 +56,12 @@ fn permitted(
     parent: &Path,
     cancel: &AtomicBool,
 ) -> Result<()> {
-    ensure!(!cancel.load(Ordering::Acquire), "Uložení bylo zrušeno");
+    ensure!(!cancel.load(Ordering::Acquire), tr("saving-was-cancelled"));
     ensure!(
         crate::privacy::allows_worker(p, source)
             && crate::privacy::allows_worker(p, dest)
             && crate::privacy::allows_worker(p, parent),
-        "Přístup je blokován ochranou soukromí"
+        tr("access-is-blocked-by-privacy-protection")
     );
     Ok(())
 }
@@ -88,12 +89,12 @@ pub fn source_identity(path: &Path) -> Result<SourceIdentity> {
     let m = fs::symlink_metadata(path)?;
     ensure!(
         m.is_file() && !m.file_type().is_symlink(),
-        "Zdroj musí být běžný soubor, nikoli odkaz"
+        tr("the-source-must-be-a-regular-file-not")
     );
     let result = SourceIdentity::from_metadata(&m);
     ensure!(
         result.modified_ns.is_some(),
-        "Nelze ověřit čas změny zdrojového souboru"
+        tr("could-not-verify-the-source-file-s-modification")
     );
     Ok(result)
 }
@@ -168,7 +169,7 @@ struct JpegInfo {
     trailer: Vec<u8>,
 }
 fn jpeg_info(bytes: &[u8], width: u32, height: u32) -> Result<JpegInfo> {
-    ensure!(bytes.starts_with(&[255, 216]), "Poškozený JPEG");
+    ensure!(bytes.starts_with(&[255, 216]), tr("corrupt-jpeg"));
     let mut i = 2;
     let mut info = JpegInfo {
         tables: [None; 4],
@@ -180,17 +181,17 @@ fn jpeg_info(bytes: &[u8], width: u32, height: u32) -> Result<JpegInfo> {
     };
     let mut exif = false;
     while i < bytes.len() {
-        ensure!(bytes[i] == 255, "Poškozená struktura JPEG");
+        ensure!(bytes[i] == 255, tr("corrupt-jpeg-structure"));
         while i < bytes.len() && bytes[i] == 255 {
             i += 1
         }
-        ensure!(i < bytes.len(), "Poškozený JPEG");
+        ensure!(i < bytes.len(), tr("corrupt-jpeg"));
         let marker = bytes[i];
         i += 1;
         if marker == 0xda {
-            ensure!(i + 2 <= bytes.len(), "Poškozený JPEG");
+            ensure!(i + 2 <= bytes.len(), tr("corrupt-jpeg"));
             let n = u16::from_be_bytes([bytes[i], bytes[i + 1]]) as usize;
-            ensure!(n >= 2 && i + n <= bytes.len(), "Poškozený JPEG");
+            ensure!(n >= 2 && i + n <= bytes.len(), tr("corrupt-jpeg"));
             i += n;
             let mut ended = false;
             while i < bytes.len() {
@@ -199,7 +200,7 @@ fn jpeg_info(bytes: &[u8], width: u32, height: u32) -> Result<JpegInfo> {
                     continue;
                 }
                 i += 1;
-                ensure!(i < bytes.len(), "Poškozený JPEG");
+                ensure!(i < bytes.len(), tr("corrupt-jpeg"));
                 let m = bytes[i];
                 i += 1;
                 match m {
@@ -208,21 +209,21 @@ fn jpeg_info(bytes: &[u8], width: u32, height: u32) -> Result<JpegInfo> {
                         ended = true;
                         break;
                     }
-                    _ => bail!("Nepodporovaný vícesnímkový JPEG"),
+                    _ => bail!(tr("unsupported-multi-frame-jpeg")),
                 }
             }
-            ensure!(ended, "JPEG nemá ukončovací značku");
+            ensure!(ended, tr("the-jpeg-end-marker-is-missing"));
             let trailer = &bytes[i..];
             ensure!(
                 trailer.is_empty() || samsung_screenshot_trailer(trailer),
-                "JPEG obsahuje nepodporovaná další data"
+                tr("the-jpeg-contains-unsupported-additional-data")
             );
             info.trailer = trailer.to_vec();
             break;
         }
-        ensure!(marker != 0xd9 && i + 2 <= bytes.len(), "Poškozený JPEG");
+        ensure!(marker != 0xd9 && i + 2 <= bytes.len(), tr("corrupt-jpeg"));
         let n = u16::from_be_bytes([bytes[i], bytes[i + 1]]) as usize;
-        ensure!(n >= 2 && i + n <= bytes.len(), "Poškozený JPEG");
+        ensure!(n >= 2 && i + n <= bytes.len(), tr("corrupt-jpeg"));
         let data = &bytes[i + 2..i + n];
         i += n;
         match marker {
@@ -233,12 +234,12 @@ fn jpeg_info(bytes: &[u8], width: u32, height: u32) -> Result<JpegInfo> {
                     p += 1;
                     ensure!(
                         id >> 4 == 0 && (id & 15) < 4 && p + 64 <= data.len(),
-                        "Nepodporovaná kvantizační tabulka JPEG"
+                        tr("unsupported-jpeg-quantization-table")
                     );
                     let mut t = [0u16; 64];
                     for j in 0..64 {
                         t[ZIG[j]] = data[p + j] as u16;
-                        ensure!(t[ZIG[j]] > 0, "Poškozená kvantizační tabulka JPEG");
+                        ensure!(t[ZIG[j]] > 0, tr("corrupt-jpeg-quantization-table"));
                     }
                     p += 64;
                     info.tables[(id & 15) as usize] = Some(t);
@@ -247,25 +248,25 @@ fn jpeg_info(bytes: &[u8], width: u32, height: u32) -> Result<JpegInfo> {
             0xc0 => {
                 ensure!(
                     data.len() >= 6 && data[0] == 8,
-                    "Nepodporovaná hloubka JPEG"
+                    tr("unsupported-jpeg-bit-depth")
                 );
                 let n = data[5];
                 ensure!(
                     (n == 1 || n == 3) && data.len() == 6 + 3 * n as usize,
-                    "Nepodporovaný barevný prostor JPEG"
+                    tr("unsupported-jpeg-color-space")
                 );
                 info.components = n;
                 ensure!(
                     (data[6] == 0 || data[6] == 1)
                         && (n == 1 || (data[9] == data[6] + 1 && data[12] == data[6] + 2)),
-                    "Nepodporovaný barevný prostor JPEG"
+                    tr("unsupported-jpeg-color-space")
                 );
                 info.sampling = data[7];
-                ensure!(data[8] == 0, "Nepodporované tabulky JPEG");
+                ensure!(data[8] == 0, tr("unsupported-jpeg-tables"));
                 if n == 3 {
                     ensure!(
                         data[10] == 0x11 && data[13] == 0x11 && data[11] == 1 && data[14] == 1,
-                        "Nepodporované vzorkování JPEG"
+                        tr("unsupported-jpeg-sampling")
                     );
                 }
             }
@@ -276,14 +277,14 @@ fn jpeg_info(bytes: &[u8], width: u32, height: u32) -> Result<JpegInfo> {
                         && data[12] == 0
                         && data[13] == 0
                         && info.jfif.is_none(),
-                    "Nepodporovaná metadata nebo náhled JPEG APP0"
+                    tr("unsupported-jpeg-app0-metadata-or-thumbnail")
                 );
                 info.jfif = Some(data.to_vec());
             }
             0xe1 => {
                 ensure!(
                     data.starts_with(b"Exif\0\0") && !exif,
-                    "Nepodporovaná metadata XMP nebo EXIF JPEG"
+                    tr("unsupported-jpeg-xmp-or-exif-metadata")
                 );
                 exif = true;
                 let mut a = b"Exif\0\0".to_vec();
@@ -293,12 +294,14 @@ fn jpeg_info(bytes: &[u8], width: u32, height: u32) -> Result<JpegInfo> {
             0xe2 => {
                 ensure!(
                     data.starts_with(b"ICC_PROFILE\0"),
-                    "Nepodporovaná metadata JPEG APP2"
+                    tr("unsupported-jpeg-app2-metadata")
                 );
                 info.apps.push((2, data.to_vec()));
             }
-            0xe3..=0xef | 0xfe => bail!("Nepodporovaná metadata JPEG"),
-            0xc1..=0xc3 | 0xc5..=0xcf => bail!("Nepodporované kódování JPEG"),
+            0xe3..=0xef | 0xfe => bail!(tr("unsupported-jpeg-metadata")),
+            0xc1..=0xc3 | 0xc5..=0xcf => {
+                bail!(tr("unsupported-jpeg-encoding"))
+            }
             _ => {}
         }
     }
@@ -311,19 +314,19 @@ fn jpeg_info(bytes: &[u8], width: u32, height: u32) -> Result<JpegInfo> {
     if !icc.is_empty() {
         ensure!(
             icc.iter().all(|c| c.len() >= 14),
-            "Poškozený ICC profil JPEG"
+            tr("corrupt-jpeg-icc-profile")
         );
         let total = icc[0][13] as usize;
         ensure!(
             total > 0 && total == icc.len() && icc.iter().all(|c| c[13] as usize == total),
-            "Neúplný ICC profil JPEG"
+            tr("incomplete-jpeg-icc-profile")
         );
         let mut chunks = vec![None; total];
         for c in icc {
             let index = c[12] as usize;
             ensure!(
                 index > 0 && index <= total && chunks[index - 1].is_none(),
-                "Poškozené části ICC profilu JPEG"
+                tr("corrupt-jpeg-icc-profile-segments")
             );
             chunks[index - 1] = Some(&c[14..]);
         }
@@ -334,53 +337,53 @@ fn jpeg_info(bytes: &[u8], width: u32, height: u32) -> Result<JpegInfo> {
             .collect();
         ensure!(
             profile.len() >= 128 && &profile[36..40] == b"acsp",
-            "Poškozený ICC profil JPEG"
+            tr("corrupt-jpeg-icc-profile")
         );
         ensure!(
             (info.components == 3 && &profile[16..20] == b"RGB ")
                 || (info.components == 1 && &profile[16..20] == b"GRAY"),
-            "ICC profil neodpovídá barevnému prostoru JPEG"
+            tr("the-icc-profile-does-not-match-the-jpeg")
         );
     }
     ensure!(
         info.components != 0
             && info.tables[0].is_some()
             && (info.components == 1 || info.tables[1].is_some()),
-        "Chybí tabulky JPEG"
+        tr("jpeg-tables-are-missing")
     );
     Ok(info)
 }
 fn chunks(bytes: &[u8], width: u32, height: u32) -> Result<Vec<Vec<u8>>> {
-    ensure!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"), "Poškozený PNG");
+    ensure!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"), tr("corrupt-png"));
     let mut p = 8;
     let mut extra = vec![];
     let mut end = false;
     while p < bytes.len() {
-        ensure!(p + 12 <= bytes.len(), "Poškozený PNG");
+        ensure!(p + 12 <= bytes.len(), tr("corrupt-png"));
         let n = u32::from_be_bytes(bytes[p..p + 4].try_into()?) as usize;
         let stop = p
             .checked_add(12)
             .and_then(|x| x.checked_add(n))
-            .context("Poškozený PNG")?;
-        ensure!(stop <= bytes.len(), "Poškozený PNG");
+            .context(tr("corrupt-png"))?;
+        ensure!(stop <= bytes.len(), tr("corrupt-png"));
         let name = &bytes[p + 4..p + 8];
         let data = &bytes[p + 8..p + 8 + n];
         let stored_crc = u32::from_be_bytes(bytes[stop - 4..stop].try_into()?);
         ensure!(
             stored_crc == png_crc(name, data),
-            "Nesprávný kontrolní součet PNG"
+            tr("incorrect-png-checksum")
         );
         match name {
             b"IHDR" | b"IDAT" => {}
             b"IEND" => {
                 ensure!(
                     n == 0 && stop == bytes.len(),
-                    "Neplatný konec nebo další data PNG"
+                    tr("invalid-png-ending-or-additional-png-data")
                 );
                 end = true;
                 break;
             }
-            b"acTL" | b"fcTL" | b"fdAT" => bail!("Animovaný PNG nelze oříznout"),
+            b"acTL" | b"fcTL" | b"fdAT" => bail!(tr("animated-png-files-cannot-be-cropped")),
             b"eXIf" => {
                 let d = crop_metadata::rewrite_exif(data, width, height)?;
                 extra.push(png_chunk(name, &d));
@@ -391,15 +394,15 @@ fn chunks(bytes: &[u8], width: u32, height: u32) -> Result<Vec<Vec<u8>>> {
             b"iTXt" => {
                 ensure!(
                     !data.starts_with(b"XML:com.adobe.xmp\0"),
-                    "Metadata XMP nelze bezpečně aktualizovat"
+                    tr("the-xmp-metadata-cannot-be-updated-safely")
                 );
                 extra.push(bytes[p..stop].to_vec());
             }
-            _ => bail!("Nepodporovaná metadata nebo barevný formát PNG"),
+            _ => bail!(tr("unsupported-png-metadata-or-color-format")),
         };
         p = stop;
     }
-    ensure!(end, "Neúplný PNG");
+    ensure!(end, tr("incomplete-png"));
     Ok(extra)
 }
 const fn crc_table() -> [u32; 256] {
@@ -487,16 +490,16 @@ pub fn validate_overwrite(
     let parent = source
         .parent()
         .filter(|x| !x.as_os_str().is_empty())
-        .context("Chybí cílová složka")?;
+        .context(tr("the-destination-folder-is-missing"))?;
     permitted(policy, source, source, parent, cancel)?;
     let initial = source_identity(source)?;
     ensure!(
         &initial == expected_identity,
-        "Zdrojový soubor se od načtení změnil"
+        tr("the-source-file-has-changed-since-it-was")
     );
     ensure!(
         initial.len <= 384 * 1024 * 1024,
-        "Zdrojový soubor je příliš velký"
+        tr("the-source-file-is-too-large")
     );
     let mut bytes = Vec::new();
     fs::File::open(source)?
@@ -504,19 +507,19 @@ pub fn validate_overwrite(
         .read_to_end(&mut bytes)?;
     ensure!(
         bytes.len() as u64 == initial.len && source_identity(source)? == initial,
-        "Zdrojový soubor se změnil"
+        tr("the-source-file-has-changed")
     );
     permitted(policy, source, source, parent, cancel)?;
     let format = image::guess_format(&bytes)?;
     let ext = source
         .extension()
-        .context("Chybí přípona")?
+        .context(tr("the-file-extension-is-missing"))?
         .to_string_lossy()
         .to_lowercase();
     ensure!(
         (format == image::ImageFormat::Jpeg && matches!(ext.as_str(), "jpg" | "jpeg" | "jpe"))
             || (format == image::ImageFormat::Png && ext == "png"),
-        "Formát neodpovídá příponě"
+        tr("the-format-does-not-match-the-file-extension")
     );
     let mut reader = ImageReader::with_format(BufReader::new(Cursor::new(&bytes)), format);
     let mut limits = image::Limits::default();
@@ -531,7 +534,7 @@ pub fn validate_overwrite(
             .checked_mul(3)
             .and_then(|v| v.checked_add(bytes.len() as u64))
             .is_some_and(|v| v <= 384 * 1024 * 1024),
-        "Obrázek je příliš velký pro bezpečné uložení výřezu"
+        tr("the-image-is-too-large-to-save-the")
     );
     let orientation = decoder.orientation()?;
     let (w, h) = decoder.dimensions();
@@ -542,7 +545,7 @@ pub fn validate_overwrite(
     };
     ensure!(
         dimensions == expected_dimensions,
-        "Rozměry zdroje se změnily"
+        tr("the-source-dimensions-have-changed")
     );
     ensure!(
         bounds.width > 0
@@ -555,7 +558,7 @@ pub fn validate_overwrite(
                 .y
                 .checked_add(bounds.height)
                 .is_some_and(|v| v <= dimensions[1]),
-        "Výřez leží mimo obrázek"
+        tr("the-crop-extends-outside-the-image")
     );
     match format {
         image::ImageFormat::Jpeg => {
@@ -569,7 +572,7 @@ pub fn validate_overwrite(
     permitted(policy, source, source, parent, cancel)?;
     ensure!(
         source_identity(source)? == initial,
-        "Zdrojový soubor se změnil"
+        tr("the-source-file-has-changed")
     );
     Ok(())
 }
@@ -588,16 +591,16 @@ fn save_impl(
     let parent = destination
         .parent()
         .filter(|x| !x.as_os_str().is_empty())
-        .context("Chybí cílová složka")?;
+        .context(tr("the-destination-folder-is-missing"))?;
     permitted(policy, source, destination, parent, cancel)?;
     let initial = source_identity(source)?;
     ensure!(
         &initial == expected_identity,
-        "Zdrojový soubor se od načtení změnil"
+        tr("the-source-file-has-changed-since-it-was")
     );
     ensure!(
         initial.len <= 384 * 1024 * 1024,
-        "Zdrojový soubor je příliš velký"
+        tr("the-source-file-is-too-large")
     );
     ensure!(
         source.extension().is_some()
@@ -607,11 +610,11 @@ fn save_impl(
                 == destination
                     .extension()
                     .map(|x| x.to_string_lossy().to_lowercase()),
-        "Výstup musí mít stejnou příponu jako originál"
+        tr("the-output-must-use-the-original-file-extension")
     );
     ensure!(
         overwrite || !destination.exists(),
-        "Cílový soubor již existuje"
+        tr("the-destination-file-already-exists")
     );
     let mut bytes = Vec::new();
     fs::File::open(source)?
@@ -619,18 +622,18 @@ fn save_impl(
         .read_to_end(&mut bytes)?;
     ensure!(
         bytes.len() as u64 == initial.len && source_identity(source)? == initial,
-        "Zdrojový soubor se změnil"
+        tr("the-source-file-has-changed")
     );
     let format = image::guess_format(&bytes)?;
     ensure!(
         matches!(format, image::ImageFormat::Jpeg | image::ImageFormat::Png),
-        "Výřez tohoto formátu není podporován"
+        tr("cropping-is-unavailable-for-this-format")
     );
     let ext = source.extension().unwrap().to_string_lossy().to_lowercase();
     ensure!(
         (format == image::ImageFormat::Jpeg && matches!(ext.as_str(), "jpg" | "jpeg" | "jpe"))
             || (format == image::ImageFormat::Png && ext == "png"),
-        "Formát neodpovídá příponě"
+        tr("the-format-does-not-match-the-file-extension")
     );
     let mut reader = ImageReader::with_format(BufReader::new(Cursor::new(&bytes)), format);
     let mut limits = image::Limits::default();
@@ -645,14 +648,14 @@ fn save_impl(
             .checked_mul(3)
             .and_then(|v| v.checked_add(bytes.len() as u64))
             .is_some_and(|v| v <= 384 * 1024 * 1024),
-        "Obrázek je příliš velký pro bezpečné uložení výřezu"
+        tr("the-image-is-too-large-to-save-the")
     );
     let orient = decoder.orientation()?;
     let mut img = image::DynamicImage::from_decoder(decoder)?;
     img.apply_orientation(orient);
     ensure!(
         [img.width(), img.height()] == expected_dimensions,
-        "Rozměry zdroje se změnily"
+        tr("the-source-dimensions-have-changed")
     );
     ensure!(
         bounds.width > 0
@@ -665,7 +668,7 @@ fn save_impl(
                 .y
                 .checked_add(bounds.height)
                 .is_some_and(|v| v <= img.height()),
-        "Výřez leží mimo obrázek"
+        tr("the-crop-extends-outside-the-image")
     );
     let metadata = if format == image::ImageFormat::Jpeg {
         Some(jpeg_info(&bytes, bounds.width, bounds.height)?)
@@ -691,7 +694,7 @@ fn save_impl(
         );
         enc.set_sampling_factor(
             jpeg_encoder::SamplingFactor::from_factors(info.sampling >> 4, info.sampling & 15)
-                .context("Nepodporované vzorkování JPEG")?,
+                .context(tr("unsupported-jpeg-sampling"))?,
         );
         for (id, app) in info.apps {
             enc.add_app_segment(id, app)?;
@@ -714,7 +717,7 @@ fn save_impl(
         if let Some(jfif) = jfif {
             ensure!(
                 encoded.len() >= 20 && &encoded[2..4] == b"\xff\xe0" && encoded[4..6] == [0, 16],
-                "Neočekávaný výstup JPEG"
+                tr("unexpected-jpeg-output")
             );
             encoded[6..20].copy_from_slice(&jfif);
         }
@@ -737,37 +740,37 @@ fn save_impl(
     permitted(policy, source, destination, parent, cancel)?;
     ensure!(
         source_identity(source)? == initial,
-        "Zdrojový soubor se změnil"
+        tr("the-source-file-has-changed")
     );
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
     tmp.write_all(&encoded)?;
     tmp.flush()?;
     tmp.as_file().sync_all()?;
-    ensure!(!cancel.load(Ordering::Acquire), "Uložení bylo zrušeno");
+    ensure!(!cancel.load(Ordering::Acquire), tr("saving-was-cancelled"));
     ensure!(
         source_identity(source)? == initial,
-        "Zdrojový soubor se změnil"
+        tr("the-source-file-has-changed")
     );
     if overwrite {
         crate::files::persist_replacing(tmp, destination, || {
-            ensure!(!cancel.load(Ordering::Acquire), "Uložení bylo zrušeno");
+            ensure!(!cancel.load(Ordering::Acquire), tr("saving-was-cancelled"));
             ensure!(
                 source_identity(source)? == initial,
-                "Zdrojový soubor se změnil"
+                tr("the-source-file-has-changed")
             );
             crate::privacy::commit_guard(policy, &[source, destination, parent])
         })?;
     } else {
         let _guard = crate::privacy::commit_guard(policy, &[source, destination, parent])?;
-        ensure!(!cancel.load(Ordering::Acquire), "Uložení bylo zrušeno");
+        ensure!(!cancel.load(Ordering::Acquire), tr("saving-was-cancelled"));
         tmp.persist_noclobber(destination).map_err(|e| e.error)?;
     }
     Ok(CropResult {
         path: destination.to_owned(),
         warnings: if format == image::ImageFormat::Jpeg {
-            vec!["JPEG byl znovu ztrátově komprimován.".into()]
+            vec![tr("the-jpeg-was-recompressed-with-a-loss-of").into()]
         } else {
-            vec!["Úroveň komprese PNG se může lišit.".into()]
+            vec![tr("the-png-compression-level-may-differ").into()]
         },
     })
 }

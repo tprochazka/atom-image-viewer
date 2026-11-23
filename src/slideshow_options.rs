@@ -1,4 +1,5 @@
 use crate::catalog::CatalogOrder;
+use crate::localization::text as tr;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,15 +29,15 @@ impl SlideshowOrder {
     ];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Stored => "Načítání řazení…",
-            Self::Name => "Název",
-            Self::Path => "Cesta",
-            Self::Modified => "Datum změny",
-            Self::Created => "Vytvoření souboru",
-            Self::Exif => "Pořízení (EXIF)",
-            Self::Size => "Velikost",
-            Self::Random => "Náhodně",
-            Self::Favorites => "Oblíbené nejdřív",
+            Self::Stored => tr("loading-sort-order"),
+            Self::Name => tr("name"),
+            Self::Path => tr("path"),
+            Self::Modified => tr("date-modified"),
+            Self::Created => tr("date-created"),
+            Self::Exif => tr("date-taken-exif"),
+            Self::Size => tr("size"),
+            Self::Random => tr("random"),
+            Self::Favorites => tr("favorites-first"),
         }
     }
     /// Resolve the retired option from existing metadata without changing the index.

@@ -1,4 +1,5 @@
 use super::*;
+use crate::localization::{count as trn, text as tr};
 
 impl Viewer {
     pub(super) fn welcome_content(&mut self, ctx: &egui::Context) {
@@ -29,7 +30,7 @@ impl Viewer {
                     );
                     ui.add_space(6.0);
                     ui.label(
-                        egui::RichText::new("Přetáhněte sem obrázek nebo složku.")
+                        egui::RichText::new(tr("drag-an-image-or-folder-here"))
                             .color(ui.visuals().weak_text_color()),
                     );
                     ui.add_space(16.0);
@@ -51,7 +52,7 @@ impl Viewer {
                     .join(" / ");
                     let button_font = egui::TextStyle::Button.resolve(ui.style());
                     let button_padding = 2.0 * ui.spacing().button_padding.x;
-                    let group_width = ["Otevřít obrázek…", "Otevřít složku…"]
+                    let group_width = [tr("open-image-2"), tr("open-folder-2")]
                         .iter()
                         .map(|label| {
                             ui.painter()
@@ -71,11 +72,11 @@ impl Viewer {
                             ui.add_space(((width - group_width) * 0.5).max(0.0));
                         }
                         open_image = ui
-                            .button("Otevřít obrázek…")
+                            .button(tr("open-image-2"))
                             .on_hover_text(&image_hint)
                             .clicked();
                         open_folder = ui
-                            .button("Otevřít složku…")
+                            .button(tr("open-folder-2"))
                             .on_hover_text(&folder_hint)
                             .clicked();
                     };
@@ -96,12 +97,9 @@ impl Viewer {
                     ui.add_space(24.0);
                     if let Some(count) = count {
                         ui.label(
-                            egui::RichText::new(format!(
-                                "{} zobrazení fotografií",
-                                crate::number_format::integer(count)
-                            ))
-                            .size(crate::theme::font_size(ctx, 18.0))
-                            .color(crate::theme::accent_text(ctx)),
+                            egui::RichText::new(trn("photo-view-count", count))
+                                .size(crate::theme::font_size(ctx, 18.0))
+                                .color(crate::theme::accent_text(ctx)),
                         );
                     } else {
                         ui.allocate_space(egui::vec2(
@@ -111,7 +109,7 @@ impl Viewer {
                     }
                     if let Some(error) = &self.view_stats_error {
                         ui.label(
-                            egui::RichText::new("Statistiku se nepodařilo uložit nebo načíst.")
+                            egui::RichText::new(tr("could-not-save-or-load-statistics"))
                                 .color(ui.visuals().weak_text_color()),
                         )
                         .on_hover_text(error);

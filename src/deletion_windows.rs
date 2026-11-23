@@ -1,3 +1,4 @@
+use crate::localization::text as tr;
 use std::{
     os::windows::ffi::OsStrExt,
     path::{Component, Path, Prefix},
@@ -131,9 +132,9 @@ pub fn validate_location(path: &Path) -> anyhow::Result<bool> {
         Some(Component::Prefix(p)) => match p.kind() {
             Prefix::Disk(d) | Prefix::VerbatimDisk(d) => d,
             Prefix::UNC(..) | Prefix::VerbatimUNC(..) => return Ok(false),
-            _ => anyhow::bail!("Nelze určit místní disk"),
+            _ => anyhow::bail!(tr("could-not-determine-the-local-drive")),
         },
-        _ => anyhow::bail!("Nelze určit místní disk"),
+        _ => anyhow::bail!(tr("could-not-determine-the-local-drive")),
     };
     let root = [drive as u16, b':' as u16, b'\\' as u16, 0];
     #[link(name = "kernel32")]
@@ -141,14 +142,17 @@ pub fn validate_location(path: &Path) -> anyhow::Result<bool> {
         fn GetDriveTypeW(root: *const u16) -> u32;
     }
     match unsafe { GetDriveTypeW(root.as_ptr()) } {
-        0 | 1 => anyhow::bail!("Nelze určit typ disku"),
+        0 | 1 => anyhow::bail!(tr("could-not-determine-the-drive-type")),
         3 => Ok(true),
         _ => Ok(false),
     }
 }
 
 pub fn recycle(path: &Path) -> anyhow::Result<()> {
-    anyhow::ensure!(validate_location(path)?, "Koš není dostupný");
+    anyhow::ensure!(
+        validate_location(path)?,
+        tr("the-recycle-bin-is-unavailable")
+    );
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
     }
@@ -181,13 +185,14 @@ pub fn recycle(path: &Path) -> anyhow::Result<()> {
         operation.PerformOperations()?;
         anyhow::ensure!(
             !operation.GetAnyOperationsAborted()?.as_bool(),
-            "Operace koše byla přerušena"
+            tr("the-recycle-bin-operation-was-interrupted")
         );
     }
     let outcome = *result.lock().unwrap();
-    let (hr, recycled) = outcome.ok_or_else(|| anyhow::anyhow!("Koš nepotvrdil odstranění"))?;
+    let (hr, recycled) =
+        outcome.ok_or_else(|| anyhow::anyhow!(tr("the-recycle-bin-did-not-confirm-removal")))?;
     hr.ok()?;
-    anyhow::ensure!(recycled, "Koš nepotvrdil uložení souboru");
+    anyhow::ensure!(recycled, tr("the-recycle-bin-did-not-confirm-that-it"));
     Ok(())
 }
 

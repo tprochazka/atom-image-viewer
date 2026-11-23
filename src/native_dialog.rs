@@ -1,5 +1,6 @@
 //! Native folder chooser. Call on a dedicated STA UI worker, not the render thread.
 
+use crate::localization::text as tr;
 use std::path::PathBuf;
 
 #[cfg(windows)]
@@ -73,7 +74,7 @@ pub fn pick_folder(owner: isize, initial: Option<PathBuf>) -> anyhow::Result<Opt
 
 #[cfg(not(windows))]
 pub fn pick_folder(_owner: isize, _initial: Option<PathBuf>) -> anyhow::Result<Option<PathBuf>> {
-    anyhow::bail!("Native folder selection is only available on Windows")
+    anyhow::bail!(tr("native-folder-selection-is-only-available-on-windows"))
 }
 
 /// Ask for a cropped copy's destination on a dedicated STA worker.
@@ -113,7 +114,7 @@ pub fn save_copy_path(source: &std::path::Path) -> Result<Option<PathBuf>, Strin
     fn wide(s: &std::ffi::OsStr) -> Result<Vec<u16>, String> {
         let mut v: Vec<_> = s.encode_wide().collect();
         if v.contains(&0) {
-            return Err("Cesta obsahuje neplatný nulový znak".into());
+            return Err(tr("the-path-contains-an-invalid-null-character").into());
         }
         v.push(0);
         Ok(v)
@@ -121,11 +122,11 @@ pub fn save_copy_path(source: &std::path::Path) -> Result<Option<PathBuf>, Strin
     let extension = source
         .extension()
         .filter(|s| !s.is_empty())
-        .ok_or("Soubor nemá příponu")?;
+        .ok_or(tr("the-file-has-no-extension"))?;
     let stem = source
         .file_stem()
         .filter(|s| !s.is_empty())
-        .ok_or("Soubor nemá název")?;
+        .ok_or(tr("the-file-has-no-name"))?;
     let mut filename = OsString::from(stem);
     filename.push("-crop.");
     filename.push(extension);
@@ -204,5 +205,5 @@ pub fn save_copy_path(source: &std::path::Path) -> Result<Option<PathBuf>, Strin
 
 #[cfg(not(windows))]
 pub fn save_copy_path(_source: &std::path::Path) -> Result<Option<PathBuf>, String> {
-    Err("Uložení kopie je dostupné pouze ve Windows".into())
+    Err(tr("saving-a-copy-is-available-only-on-windows").into())
 }

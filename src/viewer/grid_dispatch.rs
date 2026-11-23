@@ -1,5 +1,6 @@
 use super::*;
 use crate::gallery::photo_actions::{ActionKind, Origin, PhotoAction};
+use crate::localization::text as tr;
 
 impl Viewer {
     pub(super) fn resolved_info_path(&mut self) -> Option<PathBuf> {
@@ -44,7 +45,7 @@ impl Viewer {
                 .grid_prepare
                 .get_or_insert_with(|| grid_actions::PrepareWorker::new(ctx.clone(), policy));
             if !worker.request(action) {
-                self.status = "Položku nelze nyní ověřit".into();
+                self.status = tr("the-item-cannot-be-verified-right-now").into();
             }
         }
         let result = self
@@ -53,7 +54,7 @@ impl Viewer {
             .and_then(grid_actions::PrepareWorker::try_recv);
         let Some(result) = result else { return };
         let Some(prepared) = result else {
-            self.status = "Fotografii se nepodařilo ověřit".into();
+            self.status = tr("could-not-verify-the-photo").into();
             return;
         };
         self.apply_grid_prepared(prepared);
@@ -106,11 +107,11 @@ impl Viewer {
             ActionKind::Delete => self.delete_grid_target(path, prepared.identity),
             ActionKind::RotateClockwise | ActionKind::RotateCounterclockwise => {
                 if !prepared.rotate_supported {
-                    self.status = "Trvalé otočení je dostupné pouze pro JPEG".into();
+                    self.status = tr("permanent-rotation-is-available-only-for-jpeg").into();
                     return;
                 }
                 let Some(rotation) = prepared.rotation else {
-                    self.status = "Fotografii nelze otočit".into();
+                    self.status = tr("the-photo-cannot-be-rotated").into();
                     return;
                 };
                 self.rotate_grid_target(
@@ -122,7 +123,7 @@ impl Viewer {
             }
             ActionKind::Crop => {
                 if !prepared.crop_supported {
-                    self.status = "Ořez je dostupný pouze pro statický JPEG nebo PNG".into();
+                    self.status = tr("cropping-is-supported-only-for-static-jpeg-and").into();
                     return;
                 }
                 let operation = self.operation_generation;
@@ -268,7 +269,7 @@ impl Viewer {
                     || crate::crop::source_identity(&path).map_err(|error| error.to_string())?
                         != photo.source_identity
                 {
-                    return Err("Fotografie se během kopírování změnila".into());
+                    return Err(tr("the-photo-changed-while-copying").into());
                 }
                 crate::clipboard::copy_image(
                     &photo.pixels,

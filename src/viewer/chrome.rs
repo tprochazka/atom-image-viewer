@@ -1,4 +1,5 @@
 use super::*;
+use crate::localization::{format as trf, text as tr};
 
 pub(super) const HEADER: f32 = 48.0;
 
@@ -7,14 +8,7 @@ fn detail_metadata_line(
     view: Option<&library::View>,
     displayed: Option<&std::path::Path>,
 ) -> String {
-    let short_date = |date: time::Date| {
-        format!(
-            "{}. {}. {}",
-            date.day(),
-            u8::from(date.month()),
-            date.year()
-        )
-    };
+    use crate::date_format::short_date;
     let taken = photo
         .metadata
         .taken
@@ -187,12 +181,12 @@ fn header_icon_width(ui: &egui::Ui, label: &str) -> f32 {
 
 fn header_visibility(ui: &egui::Ui, width: f32, title_width: f32) -> ([bool; 6], [bool; 6]) {
     let labels = [
-        "Aktivní složka",
-        "Oblíbené",
-        "Prezentace",
-        "Galerie",
-        "Celá obrazovka",
-        "Nastavení",
+        tr("active-folder"),
+        tr("favorites"),
+        tr("slideshow"),
+        tr("gallery"),
+        tr("full-screen"),
+        tr("settings"),
     ];
     let mut visible = [true; 6];
     let mut show_labels = [true; 6];
@@ -252,17 +246,15 @@ fn controls_restore_text(settings: &Settings, introductory: bool) -> String {
         .collect::<Vec<_>>()
         .join(" / ");
     if introductory {
-        let mut text =
-            "Pro zobrazení ovládání najeďte myší k hornímu nebo dolnímu okraji obrazovky"
-                .to_owned();
+        let mut text = tr("move-the-pointer-to-the-top-or-bottom").to_owned();
         if !names.is_empty() {
-            text.push_str(&format!(" nebo stiskněte {names}"));
+            text.push_str(&trf("or-press", &[("names", (names).to_string())]));
         }
         text
     } else if names.is_empty() {
-        "Ovládání".into()
+        tr("controls").into()
     } else {
-        format!("Ovládání · {names}")
+        trf("controls-2", &[("names", (names).to_string())])
     }
 }
 fn controls_restore_kind(settings: &Settings) -> Option<bool> {
@@ -895,12 +887,12 @@ fn caption_button(ui: &mut egui::Ui, icon: CaptionIcon, help: &str) -> egui::Res
 fn fullscreen_header_natural_width(ctx: &egui::Context) -> f32 {
     let font = egui::FontId::proportional(crate::theme::font_size(ctx, 13.0));
     let natural: f32 = [
-        "Aktivní složka",
-        "Oblíbené",
-        "Prezentace",
-        "Galerie",
-        "Celá obrazovka",
-        "Nastavení",
+        tr("active-folder"),
+        tr("favorites"),
+        tr("slideshow"),
+        tr("gallery"),
+        tr("full-screen"),
+        tr("settings"),
     ]
     .iter()
     .map(|label| {
@@ -1090,7 +1082,7 @@ impl Viewer {
                 }
                 if !self.config.auto_reveal_panels {
                     crate::menu_navigation::context_menu(&response, |ui, menu| {
-                        if menu.item(ui.button("Skrýt")).clicked() {
+                        if menu.item(ui.button(tr("hide"))).clicked() {
                             self.config.show_controls_button = false;
                             self.save();
                             ui.close();
@@ -1146,7 +1138,7 @@ impl Viewer {
                     self.planned_navigation = None;
                     self.gallery_open_pending = false;
                     if deferred_locked {
-                        self.status = "Vyberte oblíbenou fotografii".into();
+                        self.status = tr("select-a-favorite-photo").into();
                     }
                 }
                 self.gallery_reset(context);
@@ -1460,20 +1452,20 @@ impl Viewer {
                                                         (
                                                             crate::gallery::Context::Folder,
                                                             Icon::Folder,
-                                                            "Aktivní složka",
-                                                            "Složka",
+                                                            tr("active-folder"),
+                                                            tr("folder"),
                                                         ),
                                                         (
                                                             crate::gallery::Context::Favorites,
                                                             Icon::Star,
-                                                            "Oblíbené",
-                                                            "Oblíbené",
+                                                            tr("favorites"),
+                                                            tr("favorites"),
                                                         ),
                                                         (
                                                             crate::gallery::Context::Slideshow,
                                                             Icon::Slideshow,
-                                                            "Prezentace",
-                                                            "Prezentace",
+                                                            tr("slideshow"),
+                                                            tr("slideshow"),
                                                         ),
                                                     ];
                                                     for (index, (kind, icon, label, _short)) in options.into_iter().enumerate() {
@@ -1511,8 +1503,8 @@ impl Viewer {
                                             ui,
                                             "gallery",
                                             Icon::Grid,
-                                            if show_labels[3] { "Galerie" } else { "" },
-                                            "Galerie · G",
+                                            if show_labels[3] { tr("gallery") } else { "" },
+                                            tr("gallery-g"),
                                             self.gallery.expanded, false,
                                         );
                                         if self.gallery.take_toolbar_focus() {
@@ -1539,8 +1531,8 @@ impl Viewer {
                                             ui,
                                             "fullscreen",
                                             Icon::Fullscreen,
-                                            if show_labels[4] { "Celá obrazovka" } else { "" },
-                                            "Celá obrazovka · F11",
+                                            if show_labels[4] { tr("full-screen") } else { "" },
+                                            tr("full-screen-f11"),
                                             full, false,
                                         );
                                         header_buttons.push(fullscreen_button.clone());
@@ -1553,8 +1545,8 @@ impl Viewer {
                                             ui,
                                             "settings",
                                             Icon::Sliders,
-                                            if show_labels[5] { "Nastavení" } else { "" },
-                                            "Nastavení",
+                                            if show_labels[5] { tr("settings") } else { "" },
+                                            tr("settings"),
                                             self.dialog == Dialog::Settings, false,
                                         );
                                         header_buttons.push(settings_button.clone());
@@ -1567,7 +1559,7 @@ impl Viewer {
                                             "more",
                                             Icon::More,
                                             "",
-                                            "Další možnosti",
+                                            tr("more-options"),
                                             false, false,
                                         );
                                         if !visible[3] && self.gallery.take_toolbar_focus() {
@@ -1589,18 +1581,18 @@ impl Viewer {
                                                 header_buttons.first().map_or(overflow_response.id, |button| button.id),
                                             ]),
                                             |ui, menu| {
-                                                if menu.item(header_menu_item(ui, "Otevřít obrázek…", crate::shortcuts::Action::OpenImage)).clicked() {
+                                                if menu.item(header_menu_item(ui, tr("open-image-2"), crate::shortcuts::Action::OpenImage)).clicked() {
                                                     self.pick(false, false); ui.close();
                                                 }
-                                                if menu.item(header_menu_item(ui, "Otevřít složku…", crate::shortcuts::Action::OpenFolder)).clicked() {
+                                                if menu.item(header_menu_item(ui, tr("open-folder-2"), crate::shortcuts::Action::OpenFolder)).clicked() {
                                                     self.pick(true, false); ui.close();
                                                 }
                                                 if visible.iter().any(|shown| !shown) {
                                                     ui.separator();
                                                     for (index, kind, label) in [
-                                                        (0, crate::gallery::Context::Folder, "Aktivní složka"),
-                                                        (1, crate::gallery::Context::Favorites, "Oblíbené"),
-                                                        (2, crate::gallery::Context::Slideshow, "Prezentace"),
+                                                        (0, crate::gallery::Context::Folder, tr("active-folder")),
+                                                        (1, crate::gallery::Context::Favorites, tr("favorites")),
+                                                        (2, crate::gallery::Context::Slideshow, tr("slideshow")),
                                                     ] {
                                                         if !visible[index] && menu.item(ui.selectable_label(self.ui_collection == kind, label)).clicked() {
                                                             self.ui_keyboard_focus = true;
@@ -1608,35 +1600,35 @@ impl Viewer {
                                                             ui.close();
                                                         }
                                                     }
-                                                    if !visible[3] && menu.item(header_menu_item(ui, "Galerie", crate::shortcuts::Action::Gallery)).clicked() {
+                                                    if !visible[3] && menu.item(header_menu_item(ui, tr("gallery"), crate::shortcuts::Action::Gallery)).clicked() {
                                                         if self.gallery.expanded { self.gallery.expanded = false; self.cancel_grid_selection(); }
                                                         else { self.gallery_expand(); }
                                                         ui.close();
                                                     }
-                                                    if !visible[4] && menu.item(header_menu_item(ui, "Celá obrazovka", crate::shortcuts::Action::Fullscreen)).clicked() {
+                                                    if !visible[4] && menu.item(header_menu_item(ui, tr("full-screen"), crate::shortcuts::Action::Fullscreen)).clicked() {
                                                         self.set_fullscreen(ctx, !full); ui.close();
                                                     }
-                                                    if !visible[5] && menu.item(header_menu_item(ui, "Nastavení", crate::shortcuts::Action::Settings)).clicked() {
+                                                    if !visible[5] && menu.item(header_menu_item(ui, tr("settings"), crate::shortcuts::Action::Settings)).clicked() {
                                                         self.dialog = Dialog::Settings; ui.close();
                                                     }
                                                 }
                                                 ui.separator();
-                                                let help = menu.item(header_menu_item(ui, "Ovládání", crate::shortcuts::Action::Help));
+                                                let help = menu.item(header_menu_item(ui, tr("controls"), crate::shortcuts::Action::Help));
                                                 #[cfg(test)]
                                                 ctx.data_mut(|data| data.insert_temp(egui::Id::unique("test-overflow-help-item"), help.id));
                                                 if help.clicked() { self.dialog = Dialog::Help; ui.close(); }
                                                 let lock = if self.unlocked {
-                                                    header_menu_item(ui, "Zamknout", crate::shortcuts::Action::Lock)
-                                                } else { ui.button("Odemknout…") };
+                                                    header_menu_item(ui, tr("lock"), crate::shortcuts::Action::Lock)
+                                                } else { ui.button(tr("unlock-2")) };
                                                 if menu.item(lock).clicked() {
                                                     if self.unlocked { self.lock(); } else { self.dialog = Dialog::Unlock; }
                                                     ui.close();
                                                 }
-                                                if menu.item(header_menu_item(ui, "Skrýt ovládání", crate::shortcuts::Action::Overlay)).clicked() {
+                                                if menu.item(header_menu_item(ui, tr("hide-controls"), crate::shortcuts::Action::Overlay)).clicked() {
                                                     self.set_pinned_controls(false); ui.close();
                                                 }
                                                 ui.separator();
-                                                if menu.item(ui.button("O aplikaci")).clicked() {
+                                                if menu.item(ui.button(tr("about"))).clicked() {
                                                     self.dialog = Dialog::About; ui.close();
                                                 }
                                             },
@@ -1685,7 +1677,7 @@ impl Viewer {
                         let _ = scroll;
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if !full {
-                                if caption_button(ui, CaptionIcon::Close, "Zavřít · Esc").clicked()
+                                if caption_button(ui, CaptionIcon::Close, tr("close-esc")).clicked()
                                 {
                                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                                 }
@@ -1697,13 +1689,13 @@ impl Viewer {
                                     } else {
                                         CaptionIcon::Maximize
                                     },
-                                    if max { "Obnovit" } else { "Maximalizovat" },
+                                    if max { tr("refresh") } else { tr("maximize") },
                                 )
                                 .clicked()
                                 {
                                     ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
                                 }
-                                if caption_button(ui, CaptionIcon::Minimize, "Minimalizovat")
+                                if caption_button(ui, CaptionIcon::Minimize, tr("minimize"))
                                     .clicked()
                                 {
                                     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
@@ -1812,7 +1804,7 @@ impl Viewer {
                 let response = metadata
                     .inner
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text("Kopírovat cestu");
+                    .on_hover_text(tr("copy-path"));
                 if response.clicked() {
                     ctx.copy_text(path_text);
                 }
@@ -1868,8 +1860,8 @@ impl Viewer {
                                             icon_button(
                                                 ui,
                                                 Icon::Previous,
-                                                if labels { "Předchozí" } else { "" },
-                                                "Předchozí",
+                                                if labels { tr("previous") } else { "" },
+                                                tr("previous"),
                                                 false,
                                             )
                                         })
@@ -1890,14 +1882,14 @@ impl Viewer {
                                         },
                                         if labels {
                                             if self.playing {
-                                                "Pozastavit"
+                                                tr("pause")
                                             } else {
-                                                "Spustit"
+                                                tr("start")
                                             }
                                         } else {
                                             ""
                                         },
-                                        "Spustit / pozastavit prezentaci",
+                                        tr("start-pause-slideshow"),
                                         self.playing,
                                     )
                                     .clicked()
@@ -1916,8 +1908,8 @@ impl Viewer {
                                             icon_button(
                                                 ui,
                                                 Icon::Next,
-                                                if labels { "Další" } else { "" },
-                                                "Další",
+                                                if labels { tr("next") } else { "" },
+                                                tr("next"),
                                                 false,
                                             )
                                         })
@@ -1945,17 +1937,17 @@ impl Viewer {
                                         } else {
                                             Icon::ZoomCustom
                                         },
-                                        if labels { "Zobrazení" } else { "" },
+                                        if labels { tr("view") } else { "" },
                                         if self.fit {
                                             if self.effective_fit_between_panels() {
-                                                "Zobrazení: mezi panely"
+                                                tr("view-between-panels")
                                             } else {
-                                                "Zobrazení: celé plátno"
+                                                tr("view-full-canvas")
                                             }
                                         } else if (self.zoom - 1.0).abs() < 0.001 {
-                                            "Zobrazení: 1:1"
+                                            tr("view-1-1")
                                         } else {
-                                            "Zobrazení: ruční přiblížení"
+                                            tr("view-manual-zoom")
                                         },
                                         false,
                                     )
@@ -1966,8 +1958,8 @@ impl Viewer {
                                     if icon_button(
                                         ui,
                                         Icon::ZoomOut,
-                                        if labels { "Oddálit" } else { "" },
-                                        "Oddálit · −",
+                                        if labels { tr("zoom-out") } else { "" },
+                                        tr("zoom-out-2"),
                                         false,
                                     )
                                     .clicked()
@@ -1977,8 +1969,8 @@ impl Viewer {
                                     if icon_button(
                                         ui,
                                         Icon::ZoomIn,
-                                        if labels { "Přiblížit" } else { "" },
-                                        "Přiblížit · +",
+                                        if labels { tr("zoom-in") } else { "" },
+                                        tr("zoom-in-2"),
                                         false,
                                     )
                                     .clicked()
@@ -1991,8 +1983,8 @@ impl Viewer {
                                     if icon_button(
                                         ui,
                                         Icon::Info,
-                                        if labels { "Informace" } else { "" },
-                                        "Informace o fotografii · I",
+                                        if labels { tr("information") } else { "" },
+                                        tr("photo-information-i"),
                                         self.dialog == Dialog::PhotoInfo,
                                     )
                                     .clicked()
@@ -2010,8 +2002,8 @@ impl Viewer {
                                     if icon_button(
                                         ui,
                                         Icon::Star,
-                                        if labels { "Oblíbená" } else { "" },
-                                        "Oblíbená · F",
+                                        if labels { tr("favorite") } else { "" },
+                                        tr("favorite-f"),
                                         star,
                                     )
                                     .clicked()
@@ -2021,8 +2013,8 @@ impl Viewer {
                                     if icon_button(
                                         ui,
                                         Icon::Rename,
-                                        if labels { "Přejmenovat" } else { "" },
-                                        "Přejmenovat · F2",
+                                        if labels { tr("rename") } else { "" },
+                                        tr("rename-f2"),
                                         false,
                                     )
                                     .clicked()
@@ -2032,8 +2024,8 @@ impl Viewer {
                                     if icon_button(
                                         ui,
                                         Icon::Move,
-                                        if labels { "Přesunout" } else { "" },
-                                        "Přesunout · M",
+                                        if labels { tr("move") } else { "" },
+                                        tr("move-m"),
                                         false,
                                     )
                                     .clicked()
@@ -2046,8 +2038,8 @@ impl Viewer {
                                             if icon_button(
                                                 ui,
                                                 Icon::Delete,
-                                                if labels { "Smazat" } else { "" },
-                                                "Smazat · Delete · vrácení přes Zpět",
+                                                if labels { tr("delete") } else { "" },
+                                                tr("delete-delete-use-undo-to-restore"),
                                                 false,
                                             )
                                             .clicked()
@@ -2073,15 +2065,15 @@ impl Viewer {
                                             icon_button(
                                                 ui,
                                                 Icon::Rotate,
-                                                if labels { "Otočit" } else { "" },
-                                                "Otočit · JPEG EXIF · R",
+                                                if labels { tr("rotate") } else { "" },
+                                                tr("rotate-jpeg-exif-r"),
                                                 false,
                                             )
                                         })
                                         .inner
-                                        .on_disabled_hover_text(
-                                            "Trvalé otočení je dostupné pro JPEG",
-                                        );
+                                        .on_disabled_hover_text(tr(
+                                            "permanent-rotation-is-available-for-jpeg",
+                                        ));
                                     if rotate.clicked() {
                                         self.rotate(true);
                                     }
@@ -2093,13 +2085,13 @@ impl Viewer {
                                             let response = icon_button(
                                                 ui,
                                                 Icon::Crop,
-                                                if labels { "Ořez" } else { "" },
-                                                "Ořez · C",
+                                                if labels { tr("crop-2") } else { "" },
+                                                tr("crop-c"),
                                                 false,
                                             )
-                                            .on_disabled_hover_text(
-                                                "Ořez není dostupný pro animované obrázky",
-                                            );
+                                            .on_disabled_hover_text(tr(
+                                                "animated-images-cannot-be-cropped",
+                                            ));
                                             if response.clicked() {
                                                 if !can_target_displayed(
                                                     self.busy,
@@ -2123,8 +2115,8 @@ impl Viewer {
                                             if icon_button(
                                                 ui,
                                                 Icon::Copy,
-                                                if labels { "Kopírovat" } else { "" },
-                                                "Kopírovat · Ctrl+C",
+                                                if labels { tr("copy") } else { "" },
+                                                tr("copy-ctrl-c"),
                                                 false,
                                             )
                                             .clicked()
@@ -2150,8 +2142,8 @@ impl Viewer {
                                         if icon_button(
                                             ui,
                                             Icon::Sort,
-                                            if labels { "Řazení" } else { "" },
-                                            "Řazení zdrojů…",
+                                            if labels { tr("sort-by-2") } else { "" },
+                                            tr("source-sort-order"),
                                             false,
                                         )
                                         .clicked()
@@ -2163,8 +2155,11 @@ impl Viewer {
                                         let sort_response = icon_button(
                                             ui,
                                             Icon::Sort,
-                                            if labels { "Řazení" } else { "" },
-                                            &format!("Řazení: {}", self.sort.label()),
+                                            if labels { tr("sort-by-2") } else { "" },
+                                            &trf(
+                                                "sort-by",
+                                                &[("a", (self.sort.label()).to_string())],
+                                            ),
                                             false,
                                         );
                                         crate::menu_navigation::popup(
@@ -2192,11 +2187,11 @@ impl Viewer {
                                             } else {
                                                 Icon::Ascending
                                             },
-                                            if labels { "Pořadí" } else { "" },
+                                            if labels { tr("order") } else { "" },
                                             if self.descending {
-                                                "Sestupně"
+                                                tr("descending")
                                             } else {
-                                                "Vzestupně"
+                                                tr("ascending")
                                             },
                                             false,
                                         )
@@ -2228,9 +2223,9 @@ impl Viewer {
                 .as_ref()
                 .is_some_and(|photo| photo.applied_crop.is_some())
             {
-                "Otevřít originál v…"
+                tr("open-original-with")
             } else {
-                "Otevřít v…"
+                tr("open-with-2")
             };
             let response = icon_button(
                 ui,
@@ -2251,7 +2246,7 @@ impl Viewer {
                 ui.set_min_width(260.0);
                 ui.set_min_height(320.0);
                 let Some(path) = open_path.clone() else {
-                    ui.label("Počkejte na načtení fotografie");
+                    ui.label(tr("wait-for-the-photo-to-load"));
                     return;
                 };
                 self.open_with_contents(ui, menu, path, None, true);
@@ -2282,15 +2277,15 @@ impl Viewer {
             });
         }
         if self.open_with_loading {
-            ui.label("Načítání aplikací…");
+            ui.label(tr("loading-applications"));
         } else if let Some(error) = &self.open_with_error {
             ui.label(error);
-            if menu.item(ui.button("Zkusit znovu")).clicked() {
+            if menu.item(ui.button(tr("try-again"))).clicked() {
                 self.open_with_path = None;
                 ui.ctx().request_repaint();
             }
         } else if self.open_with_entries.is_empty() {
-            ui.label("Žádné registrované aplikace");
+            ui.label(tr("no-registered-applications"));
         } else {
             let mut selected = None;
             egui::ScrollArea::vertical()
@@ -2352,7 +2347,7 @@ impl Viewer {
                         crate::open_with::recent_rank(&entry.handler.id, recent).is_some()
                     };
                     if self.open_with_entries.iter().any(|entry| is_recent(&entry)) {
-                        ui.strong("Naposledy použité");
+                        ui.strong(tr("recently-used"));
                         for entry in self.open_with_entries.iter().filter(is_recent) {
                             row(ui, entry);
                         }
@@ -2363,7 +2358,7 @@ impl Viewer {
                         .iter()
                         .any(|entry| entry.handler.recommended && !is_recent(&entry))
                     {
-                        ui.strong("Pro tento formát");
+                        ui.strong(tr("for-this-format"));
                         for entry in self
                             .open_with_entries
                             .iter()
@@ -2378,7 +2373,7 @@ impl Viewer {
                         .any(|entry| !entry.handler.recommended && !is_recent(&entry))
                     {
                         let other =
-                            egui::CollapsingHeader::new("Další registrované aplikace")
+                            egui::CollapsingHeader::new(tr("other-registered-applications"))
                                 .id_salt("open-with-other-apps")
                                 .show_unindented(ui, |ui| {
                                     for entry in self.open_with_entries.iter().filter(|entry| {
@@ -2405,7 +2400,7 @@ impl Viewer {
                         }) {
                             crate::open_with::invoke(&path, &id, &policy)
                         } else {
-                            Err("Fotografie se změnila; otevření bylo zrušeno".into())
+                            Err(tr("the-photo-changed-opening-was-cancelled").into())
                         };
                         let _ = send.send(Event::OpenWithInvoked(id, result));
                         ctx.request_repaint();

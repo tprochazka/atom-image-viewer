@@ -1,4 +1,5 @@
 //! EXIF reads and lossless JPEG orientation edits. Compressed image bytes are untouched.
+use crate::localization::text as tr;
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     fs,
@@ -89,7 +90,7 @@ pub fn rotated_orientation(old: u32, clockwise: bool) -> u16 {
 fn word(b: &[u8], at: usize, le: bool) -> Result<u16> {
     let a: [u8; 2] = b
         .get(at..at + 2)
-        .context("Neplatný EXIF offset")?
+        .context(tr("invalid-exif-offset"))?
         .try_into()?;
     Ok(if le {
         u16::from_le_bytes(a)
@@ -100,7 +101,7 @@ fn word(b: &[u8], at: usize, le: bool) -> Result<u16> {
 fn dword(b: &[u8], at: usize, le: bool) -> Result<u32> {
     let a: [u8; 4] = b
         .get(at..at + 4)
-        .context("Neplatný EXIF offset")?
+        .context(tr("invalid-exif-offset"))?
         .try_into()?;
     Ok(if le {
         u32::from_le_bytes(a)
@@ -117,27 +118,27 @@ fn w32(n: u32, le: bool) -> [u8; 4] {
 
 /// Preserve unknown TIFF fields and their offsets by appending a new IFD0 when needed.
 fn set_tiff_orientation(tiff: &[u8], orientation: u16) -> Result<Vec<u8>> {
-    ensure!(tiff.len() >= 8, "Krátký TIFF header");
+    ensure!(tiff.len() >= 8, tr("truncated-tiff-header"));
     let le = match &tiff[..2] {
         b"II" => true,
         b"MM" => false,
-        _ => bail!("Neznámé EXIF byte order"),
+        _ => bail!(tr("unknown-exif-byte-order")),
     };
-    ensure!(word(tiff, 2, le)? == 42, "Nepodporovaný TIFF header");
+    ensure!(word(tiff, 2, le)? == 42, tr("unsupported-tiff-header"));
     let offset = dword(tiff, 4, le)? as usize;
     let n = word(tiff, offset, le)? as usize;
-    ensure!(n <= 4096, "Příliš mnoho EXIF polí");
+    ensure!(n <= 4096, tr("too-many-exif-fields"));
     let end = offset
         .checked_add(2 + n * 12 + 4)
         .context("EXIF overflow")?;
-    ensure!(end <= tiff.len(), "Neplatná EXIF tabulka");
+    ensure!(end <= tiff.len(), tr("invalid-exif-table"));
     let mut out = tiff.to_vec();
     for i in 0..n {
         let p = offset + 2 + i * 12;
         if word(tiff, p, le)? == 0x112 {
             ensure!(
                 word(tiff, p + 2, le)? == 3 && dword(tiff, p + 4, le)? == 1,
-                "Nepodporované Orientation pole"
+                tr("unsupported-orientation-field")
             );
             out[p + 8..p + 10].copy_from_slice(&w16(orientation, le));
             return Ok(out);
@@ -165,68 +166,65 @@ fn set_tiff_orientation(tiff: &[u8], orientation: u16) -> Result<Vec<u8>> {
 }
 
 pub fn jpeg_with_orientation(bytes: &[u8], orientation: u16) -> Result<Vec<u8>> {
-    ensure!((1..=8).contains(&orientation), "Neplatná orientace");
+    ensure!((1..=8).contains(&orientation), tr("invalid-orientation"));
     ensure!(
         bytes.starts_with(&[0xff, 0xd8]),
-        "Zápis EXIF je zatím podporován pro JPEG"
+        tr("exif-writing-is-supported-for-jpeg-only")
     );
     // Validate the complete marker envelope before returning from an early EXIF match.
     let mut cursor = 2;
     let mut scan = false;
     let mut frame = false;
     while cursor + 4 <= bytes.len() {
-        ensure!(bytes[cursor] == 0xff, "Neplatný JPEG marker");
+        ensure!(bytes[cursor] == 0xff, tr("invalid-jpeg-marker"));
         while cursor < bytes.len() && bytes[cursor] == 0xff {
             cursor += 1;
         }
-        let marker = *bytes.get(cursor).context("Krátký JPEG marker")?;
+        let marker = *bytes.get(cursor).context(tr("truncated-jpeg-marker"))?;
         cursor += 1;
-        ensure!(marker != 0xd9, "JPEG neobsahuje obrazový scan");
+        ensure!(marker != 0xd9, tr("the-jpeg-contains-no-image-scan"));
         let len = word(bytes, cursor, false)? as usize;
         ensure!(
             len >= 2 && cursor + len <= bytes.len(),
-            "Neúplný JPEG segment"
+            tr("incomplete-jpeg-segment")
         );
         if matches!(marker,0xc0..=0xc3|0xc5..=0xc7|0xc9..=0xcb|0xcd..=0xcf) {
             frame = true;
         }
         if marker == 0xda {
-            ensure!(frame && len >= 6, "Neplatná struktura JPEG");
+            ensure!(frame && len >= 6, tr("invalid-jpeg-structure"));
             scan = bytes[cursor + len..].windows(2).any(|b| b == [0xff, 0xd9]);
             break;
         }
         cursor += len;
     }
-    ensure!(
-        scan,
-        "JPEG je neúplný nebo neobsahuje konec obrazového scanu"
-    );
+    ensure!(scan, tr("the-jpeg-is-incomplete-or-the-scan-end"));
     let mut pos = 2;
     while pos + 4 <= bytes.len() {
-        ensure!(bytes[pos] == 0xff, "Neplatný JPEG marker");
+        ensure!(bytes[pos] == 0xff, tr("invalid-jpeg-marker"));
         let start = pos;
         while pos < bytes.len() && bytes[pos] == 0xff {
             pos += 1;
         }
-        let marker = *bytes.get(pos).context("Krátký JPEG")?;
+        let marker = *bytes.get(pos).context(tr("truncated-jpeg"))?;
         pos += 1;
         if marker == 0xda || marker == 0xd9 {
             break;
         }
         ensure!(
             !(0xd0..=0xd8).contains(&marker) && marker != 1,
-            "Neočekávaný JPEG marker"
+            tr("unexpected-jpeg-marker")
         );
         let len = word(bytes, pos, false)? as usize;
         ensure!(
             len >= 2 && pos + len <= bytes.len(),
-            "Neplatná délka JPEG segmentu"
+            tr("invalid-jpeg-segment-length")
         );
         let data = &bytes[pos + 2..pos + len];
         if marker == 0xe1 && data.starts_with(b"Exif\0\0") {
             let tiff = set_tiff_orientation(&data[6..], orientation)?;
             let new_len = 2 + 6 + tiff.len();
-            ensure!(new_len <= u16::MAX as usize, "EXIF segment je plný");
+            ensure!(new_len <= u16::MAX as usize, tr("the-exif-segment-is-full"));
             let mut out = Vec::with_capacity(bytes.len() + tiff.len());
             out.extend(&bytes[..start]);
             out.extend([0xff, 0xe1]);
@@ -269,12 +267,12 @@ pub(crate) fn rotate_jpeg_impl(
     let meta = fs::symlink_metadata(path)?;
     ensure!(
         meta.is_file() && !meta.file_type().is_symlink(),
-        "Nelze měnit odkaz nebo adresář"
+        tr("cannot-modify-a-link-or-folder")
     );
-    ensure!(!meta.permissions().readonly(), "Soubor je pouze pro čtení");
+    ensure!(!meta.permissions().readonly(), tr("the-file-is-read-only"));
     ensure!(
         meta.len() <= 512 * 1024 * 1024,
-        "Soubor je pro atomickou úpravu příliš velký"
+        tr("the-file-is-too-large-for-an-atomic")
     );
     let mut bytes = Vec::with_capacity(meta.len() as usize);
     fs::File::open(path)?.read_to_end(&mut bytes)?;
@@ -282,7 +280,8 @@ pub(crate) fn rotate_jpeg_impl(
         &bytes,
         rotated_orientation(read(path).orientation, clockwise),
     )?;
-    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().context("Chybí složka")?)?;
+    let mut tmp =
+        tempfile::NamedTempFile::new_in(path.parent().context(tr("the-folder-is-missing"))?)?;
     tmp.write_all(&new)?;
     tmp.as_file().set_permissions(meta.permissions())?;
     let times = fs::FileTimes::new().set_modified(meta.modified()?);
@@ -302,11 +301,15 @@ pub(crate) fn rotate_jpeg_impl(
                 && !now.file_type().is_symlink()
                 && now.len() == meta.len()
                 && now.modified()? == meta.modified()?,
-            "Soubor mezitím změnila jiná aplikace"
+            tr("another-application-changed-the-file")
         );
         let guard = crate::privacy::commit_guard(
             policy,
-            &[path, sidecar, path.parent().context("Chybí složka")?],
+            &[
+                path,
+                sidecar,
+                path.parent().context(tr("the-folder-is-missing"))?,
+            ],
         )?;
         let result = tmp.persist(path);
         drop(guard);

@@ -37,6 +37,7 @@ pollster = { version = "1.0.3", optional = true }
 profiling = { version = "1", default-features = false, optional = true }
 tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }
 jpeg-encoder = "0.7.1"
+fluent-bundle = "0.16"
 
 [target.'cfg(not(windows))'.dependencies]
 time = { version = "0.3.55", features = ["local-offset"] }

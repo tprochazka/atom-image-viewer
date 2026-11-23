@@ -1,6 +1,7 @@
 //! Remembered unlock is a bounded, authenticated DPAPI envelope, never a PIN cache.
 //! This is an application privacy feature, not a boundary against code running as
 //! the same Windows user (which can also edit the application's configuration).
+use crate::localization::text as tr;
 use crate::privacy::PrivacyConfig;
 use blake2::{Blake2s256, Digest};
 use eframe::egui;
@@ -112,10 +113,11 @@ fn run_worker(pending: PendingWorker) {
             }
             Work::Store(revision, mut grant, ctx) => {
                 let result = (|| -> anyhow::Result<()> {
-                            std::fs::create_dir_all(&directory)?;
-                            grant.profile = directory.canonicalize()?;
-                            store(&path, &grant)
-                        })().map_err(|_| "Zapamatování odemčení se nepodařilo uložit nebo zneplatnit. Zkontrolujte přístup ke složce nastavení.".to_owned());
+                    std::fs::create_dir_all(&directory)?;
+                    grant.profile = directory.canonicalize()?;
+                    store(&path, &grant)
+                })()
+                .map_err(|_| tr("could-not-save-or-revoke-remembered-access-check").to_owned());
                 if result.is_err() {
                     let _ = std::fs::remove_file(&path);
                 }
@@ -123,7 +125,8 @@ fn run_worker(pending: PendingWorker) {
                 ctx.request_repaint();
             }
             Work::Remove(revision, ctx) => {
-                let result = remove(&path).map_err(|_| "Uložené odemčení se nepodařilo zneplatnit. Při dalším spuštění může ještě platit do konce původního limitu.".to_owned());
+                let result = remove(&path)
+                    .map_err(|_| tr("could-not-revoke-remembered-access-it-may-remain").to_owned());
                 let _ = results.send(Reply::Removed(revision, result));
                 ctx.request_repaint();
             }

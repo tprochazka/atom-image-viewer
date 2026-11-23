@@ -133,11 +133,21 @@ class ProductWebTests(unittest.TestCase):
                 rows = [{'id': scene, 'width': 1440, 'height': 900,
                          'provenance': provenance, 'photoCreditsUrl': 'data/photo-credits.html',
                          'src': 'image.webp', 'thumbnail': 'image.webp', 'photoIds': [], 'sha256': digest,
-                         'thumbnailSha256': digest} for scene in product.SCENES]
+                         'thumbnailSha256': digest,
+                         'localizedAssets': {'en': {'src': 'image.webp', 'thumbnail': 'image.webp',
+                                                     'sha256': digest, 'thumbnailSha256': digest,
+                                                     'provenance': provenance}}}
+                        for scene in product.SCENES]
                 product.emit('demo-photos-flat', curated, 'ATOM_DEMO_PHOTOS')
                 product.emit('screenshots', rows, 'ATOM_SCREENSHOTS')
                 product.emit('release', release, 'ATOM_RELEASE')
                 product.verify_data(root / 'demo')
+                english_assets = rows[0].pop('localizedAssets')
+                product.emit('screenshots', rows, 'ATOM_SCREENSHOTS')
+                with self.assertRaisesRegex(ValueError, 'English screenshot is missing'):
+                    product.verify_data(root / 'demo')
+                rows[0]['localizedAssets'] = english_assets
+                product.emit('screenshots', rows, 'ATOM_SCREENSHOTS')
                 demo_photo['status'] = 'excluded'
                 manifest_file.write_text(json.dumps(manifest), encoding='utf-8')
                 with self.assertRaisesRegex(ValueError, 'active photo provenance'):

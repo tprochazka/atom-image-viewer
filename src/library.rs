@@ -1,4 +1,5 @@
 //! Folder and SQLite operations live off the render thread, including all SMB I/O.
+use crate::localization::{format as trf, text as tr};
 use crate::{
     catalog::{Catalog, CatalogOrder},
     files,
@@ -45,14 +46,14 @@ impl Sort {
     ];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Name => "Název",
-            Self::Path => "Cesta",
-            Self::Modified => "Datum změny",
-            Self::Created => "Vytvoření souboru",
-            Self::Exif => "Pořízení (EXIF)",
-            Self::Size => "Velikost",
-            Self::Shuffle => "Náhodně",
-            Self::Favorites => "Oblíbené nejdřív",
+            Self::Name => tr("name"),
+            Self::Path => tr("path"),
+            Self::Modified => tr("date-modified"),
+            Self::Created => tr("date-created"),
+            Self::Exif => tr("date-taken-exif"),
+            Self::Size => tr("size"),
+            Self::Shuffle => tr("random"),
+            Self::Favorites => tr("favorites-first"),
         }
     }
     fn order(self) -> CatalogOrder {
@@ -293,7 +294,7 @@ impl MaintenanceCoordinator {
             if record.path.starts_with(root) {
                 anyhow::ensure!(
                     progress_allowed(policy, &record.path) && progress_allowed(policy, root),
-                    "Index je chráněný nebo nedostupný"
+                    tr("the-index-is-protected-or-unavailable")
                 );
                 if !crate::catalog::has_index(root) {
                     *applied = index + 1;
@@ -303,7 +304,7 @@ impl MaintenanceCoordinator {
                 if let Some(new) = &record.relocated_to {
                     anyhow::ensure!(
                         progress_allowed(policy, new),
-                        "Index je chráněný nebo nedostupný"
+                        tr("the-index-is-protected-or-unavailable")
                     );
                     if db.position_of(&record.path)?.is_some() {
                         db.relocate(&record.path, new)?;
@@ -415,7 +416,7 @@ fn scan_folder(
     let mut entries = vec![];
     for entry in std::fs::read_dir(root)? {
         if cancel.load(Ordering::Relaxed) {
-            anyhow::bail!("Zrušeno")
+            anyhow::bail!(tr("cancelled"))
         }
         let entry = entry?;
         let path = entry.path();
@@ -447,11 +448,11 @@ fn scan_folder_recursive(
     progress: impl Fn(u64),
 ) -> anyhow::Result<Vec<Entry>> {
     if cancel.load(Ordering::Relaxed) {
-        anyhow::bail!("Zrušeno");
+        anyhow::bail!(tr("cancelled"));
     }
     anyhow::ensure!(
         allowed(policy, root) && root.is_dir(),
-        "Složka je zamčená nebo nedostupná"
+        tr("the-folder-is-locked-or-unavailable")
     );
     let mut entries = Vec::new();
     for entry in walkdir::WalkDir::new(root)
@@ -460,7 +461,7 @@ fn scan_folder_recursive(
         .filter_entry(|e| !cancel.load(Ordering::Relaxed) && allowed(policy, e.path()))
     {
         if cancel.load(Ordering::Relaxed) {
-            anyhow::bail!("Zrušeno");
+            anyhow::bail!(tr("cancelled"));
         }
         let Ok(entry) = entry else {
             continue;
@@ -489,7 +490,7 @@ fn scan_folder_recursive(
         }
     }
     if cancel.load(Ordering::Relaxed) {
-        anyhow::bail!("Zrušeno");
+        anyhow::bail!(tr("cancelled"));
     }
     progress(entries.len() as u64);
     sort_entries(&mut entries, sort, false);
@@ -565,9 +566,9 @@ impl Session {
                 (root, entries.len() as u64, *pos as u64, false)
             }
             Session::Index { root, db, pos } => (root, db.len(), *pos, true),
-            _ => anyhow::bail!("Žádná aktivní knihovna"),
+            _ => anyhow::bail!(tr("no-active-library")),
         };
-        anyhow::ensure!(len > 0, "Žádné fotografie");
+        anyhow::ensure!(len > 0, tr("no-photos"));
         let repeating = if catalog {
             repeat.presentation
         } else {
@@ -584,7 +585,7 @@ impl Session {
         };
         let path = get(current)?
             .filter(|p| allowed(policy, p))
-            .ok_or_else(|| anyhow::anyhow!("Aktuální fotografie není dostupná"))?;
+            .ok_or_else(|| anyhow::anyhow!(tr("the-current-photo-is-unavailable")))?;
         let mut previous = Vec::new();
         let mut next = Vec::new();
         for (direction, limit, out) in [(-1i64, before, &mut previous), (1, after, &mut next)] {
@@ -1181,7 +1182,7 @@ impl Worker {
                                 let result = session
                                     .view(&policy, repeat)
                                     .map(|mut v| {
-                                        v.playback_warning = Some("Navigace byla zrušena".into());
+                                        v.playback_warning = Some(tr("navigation-was-cancelled").into());
                                         v
                                     })
                                     .map_err(|e| e.to_string());
@@ -1199,7 +1200,7 @@ impl Worker {
                             }
                             let step_result = match &mut session {
                                 Session::Mixed(mix) => mix.step(remaining.signum() as i64, &policy),
-                                _ => Err(anyhow::anyhow!("Prezentace již není aktivní")),
+                                _ => Err(anyhow::anyhow!(tr("the-slideshow-is-no-longer-active"))),
                             };
                             match step_result {
                                 Ok(()) if remaining.unsigned_abs() > 1 => {
@@ -1207,7 +1208,7 @@ impl Worker {
                                 }
                                 Ok(()) => {
                                     let result=session.view(&policy, repeat).map(|mut view|{
-                                    if view.path.as_ref()!=Some(&target.path) || view.root!=target.root || view.position!=target.position {view.playback_warning=Some("Pořadí se během navigace změnilo; zobrazena aktuální fotografie".into());}
+                                    if view.path.as_ref()!=Some(&target.path) || view.root!=target.root || view.position!=target.position {view.playback_warning=Some(tr("the-playback-order-changed-during-navigation-showing-the").into());}
                                     view
                                 }).map_err(|e|e.to_string());
                                     if results
@@ -1226,7 +1227,7 @@ impl Worker {
                                         .view(&policy, repeat)
                                         .map(|mut view| {
                                             view.playback_warning =
-                                                Some(format!("Navigace přerušena: {error}"));
+                                                Some(trf("navigation-interrupted", &[("error", (error).to_string())]));
                                             view
                                         })
                                         .map_err(|e| e.to_string());
@@ -1328,9 +1329,9 @@ impl Worker {
                                                     if let Some((_, entered, release)) = hook { let _ = entered.send(()); let _ = release.recv(); }
                                                 }
                                                 let result = (|| -> anyhow::Result<()> {
-                                                    anyhow::ensure!(progress_allowed(&policy, &requested), "Index je chráněný nebo nedostupný");
+                                                    anyhow::ensure!(progress_allowed(&policy, &requested), tr("the-index-is-protected-or-unavailable"));
                                                     let root = requested.canonicalize()?;
-                                                    anyhow::ensure!(progress_allowed(&policy, &root), "Index je chráněný nebo nedostupný");
+                                                    anyhow::ensure!(progress_allowed(&policy, &root), tr("the-index-is-protected-or-unavailable"));
                                                     coordinator.reconcile(&root, &policy)
                                                 })();
                                                 if result.is_err() { let _ = warnings.send(()); repaint.request_repaint(); }
@@ -1436,9 +1437,9 @@ impl Worker {
                                                     if let Some((_, entered, release)) = hook { let _ = entered.send(()); let _ = release.recv(); }
                                                 }
                                                 let result = (|| -> anyhow::Result<()> {
-                                                    anyhow::ensure!(progress_allowed(&policy, &requested), "Index je chráněný nebo nedostupný");
+                                                    anyhow::ensure!(progress_allowed(&policy, &requested), tr("the-index-is-protected-or-unavailable"));
                                                     let root = requested.canonicalize()?;
-                                                    anyhow::ensure!(progress_allowed(&policy, &root), "Index je chráněný nebo nedostupný");
+                                                    anyhow::ensure!(progress_allowed(&policy, &root), tr("the-index-is-protected-or-unavailable"));
                                                     coordinator.reconcile(&root, &policy)
                                                 })();
                                                 if result.is_err() { let _ = warnings.send(()); repaint.request_repaint(); }
@@ -1459,7 +1460,7 @@ impl Worker {
                                     version: session_version,
                                     generation: actor_generation.load(Ordering::Acquire),
                                     complete: true,
-                                    result: Err("Probíhá navigace".into()),
+                                    result: Err(tr("navigating").into()),
                                 });
                                 ctx.request_repaint();
                                 continue;
@@ -1475,7 +1476,7 @@ impl Worker {
                                     pending: false,
                                     truncated: false,
                                     complete: false,
-                                    error: Some("Probíhá navigace".into()),
+                                    error: Some(tr("navigating").into()),
                                 });
                                 ctx.request_repaint();
                                 continue;
@@ -1491,7 +1492,7 @@ impl Worker {
                             let result = session
                                 .view(&policy, repeat)
                                 .map(|mut view| {
-                                    view.playback_warning = Some("Navigace byla přerušena".into());
+                                    view.playback_warning = Some(tr("navigation-was-interrupted").into());
                                     view
                                 })
                                 .map_err(|e| e.to_string());
@@ -1520,7 +1521,7 @@ impl Worker {
                             if ack.into_inner().map_or(true, |ack| ack.recv().is_err()) {
                                 let _ = results.send(Reply {
                                     id,
-                                    result: Err("Nelze uvolnit index galerie".into()),
+                                    result: Err(tr("could-not-release-the-gallery-index").into()),
                                 });
                                 ctx.request_repaint();
                                 continue;
@@ -1540,7 +1541,7 @@ impl Worker {
                         }
                         let result = (|| -> anyhow::Result<_> {
                             let Session::Mixed(mix) = &session else {
-                                anyhow::bail!("Vážená prezentace není aktivní")
+                                anyhow::bail!(tr("the-weighted-slideshow-is-not-active"))
                             };
                             if grid.is_none() {
                                 grid =
@@ -1651,9 +1652,9 @@ impl Worker {
                     if let Command::PrepareSlideshowSource { root, exif, completed } = &command {
                         let result = (|| -> anyhow::Result<SourceProgress> {
                             let original = root.clone();
-                            anyhow::ensure!(allowed(&policy, root), "Složka je zamčená nebo nedostupná");
+                            anyhow::ensure!(allowed(&policy, root), tr("the-folder-is-locked-or-unavailable"));
                             let root = root.canonicalize()?;
-                            anyhow::ensure!(allowed(&policy, &root), "Složka je zamčená nebo nedostupná");
+                            anyhow::ensure!(allowed(&policy, &root), tr("the-folder-is-locked-or-unavailable"));
                             coordinator.reconcile(&root, &policy)?;
                             if !crate::catalog::has_index(root.as_ref()) {
                                 cancelled.store(false, Ordering::Relaxed);
@@ -1668,7 +1669,7 @@ impl Worker {
                                     |path| allowed(&policy, path),
                                 )?;
                             }
-                            anyhow::ensure!(allowed(&policy, &root), "Složka je zamčená nebo nedostupná");
+                            anyhow::ensure!(allowed(&policy, &root), tr("the-folder-is-locked-or-unavailable"));
                             let total = Catalog::open(&root)?.len();
                             Ok(SourceProgress::new(original, Some(total), crate::slideshow::load_cursor(&root)))
                         })().map_err(|error| error.to_string());
@@ -1696,25 +1697,25 @@ impl Worker {
                     } = &command
                     {
                         let valid = (|| -> anyhow::Result<()> {
-                            anyhow::ensure!(*version == session_version, "Náhled již není aktuální");
-                            anyhow::ensure!(target.offset != 0, "Neplatná cílová pozice");
+                            anyhow::ensure!(*version == session_version, tr("the-preview-is-out-of-date"));
+                            anyhow::ensure!(target.offset != 0, tr("invalid-destination-position"));
                             let check = session.playback_preview(0, 0, &policy, repeat)?;
                             let actual = &check.photos[check.current_index];
                             anyhow::ensure!(
                                 actual.path == current.path
                                     && actual.root == current.root
                                     && actual.position == current.position,
-                                "Aktuální fotografie se změnila"
+                                tr("the-current-photo-has-changed")
                             );
                             anyhow::ensure!(
                                 grid.as_ref().is_some_and(|g| g.contains(target)),
-                                "Cíl již není v načteném náhledu"
+                                tr("the-destination-is-no-longer-in-the-loaded")
                             );
                             anyhow::ensure!(
                                 allowed(&policy, &target.root)
                                     && allowed(&policy, &target.path)
                                     && target.path.is_file(),
-                                "Cílová fotografie není dostupná"
+                                tr("the-destination-photo-is-unavailable")
                             );
                             Ok(())
                         })();
@@ -1741,11 +1742,11 @@ impl Worker {
                     } = command
                     {
                         let valid = (|| -> anyhow::Result<i64> {
-                            anyhow::ensure!(version == session_version, "Náhled již není aktuální");
+                            anyhow::ensure!(version == session_version, tr("the-preview-is-out-of-date"));
                             let offset = target.offset as i64;
                             anyhow::ensure!(
                                 (-127..=127).contains(&offset),
-                                "Neplatný posun náhledu"
+                                tr("invalid-preview-offset")
                             );
                             let check = session.playback_preview(
                                 (-offset).max(0) as usize,
@@ -1758,14 +1759,14 @@ impl Worker {
                                 actual.path == current.path
                                     && actual.root == current.root
                                     && actual.position == current.position,
-                                "Aktuální fotografie se změnila"
+                                tr("the-current-photo-has-changed")
                             );
                             anyhow::ensure!(
                                 check.photos.iter().any(|p| p.offset == target.offset
                                     && p.path == target.path
                                     && p.root == target.root
                                     && p.position == target.position),
-                                "Cíl náhledu se změnil"
+                                tr("the-preview-target-changed")
                             );
                             Ok(offset)
                         })();
@@ -1837,7 +1838,7 @@ impl Worker {
                                 };
                                 anyhow::ensure!(
                                     allowed(&policy, &path),
-                                    "Soubor je zamčený nebo nedostupný"
+                                    tr("the-file-is-locked-or-unavailable")
                                 );
                                 let mut active_roots = match &session {
                                     Session::Index { root, .. } => vec![root.clone()],
@@ -1869,9 +1870,9 @@ impl Worker {
                                                     if let Some((_, entered, release)) = hook { let _ = entered.send(()); let _ = release.recv(); }
                                                 }
                                                 let result = (|| -> anyhow::Result<()> {
-                                                    anyhow::ensure!(progress_allowed(&policy, &requested), "Index je chráněný nebo nedostupný");
+                                                    anyhow::ensure!(progress_allowed(&policy, &requested), tr("the-index-is-protected-or-unavailable"));
                                                     let root = requested.canonicalize()?;
-                                                    anyhow::ensure!(progress_allowed(&policy, &root), "Index je chráněný nebo nedostupný");
+                                                    anyhow::ensure!(progress_allowed(&policy, &root), tr("the-index-is-protected-or-unavailable"));
                                                     coordinator.reconcile(&root, &policy)
                                                 })();
                                                 if result.is_err() { let _ = warnings.send(()); repaint.request_repaint(); }
@@ -1968,12 +1969,12 @@ impl Worker {
                             Command::ResetSource(requested) => {
                                 anyhow::ensure!(
                                     allowed(&policy, &requested),
-                                    "Složka je zamčená nebo nedostupná"
+                                    tr("the-folder-is-locked-or-unavailable")
                                 );
                                 let root = requested.canonicalize()?;
                                 anyhow::ensure!(
                                     allowed(&policy, &root),
-                                    "Složka je zamčená nebo nedostupná"
+                                    tr("the-folder-is-locked-or-unavailable")
                                 );
                                 coordinator.reconcile(&root, &policy)?;
                                 let handled = match &mut session {
@@ -2024,7 +2025,7 @@ impl Worker {
                                 let path = path.canonicalize()?;
                                 anyhow::ensure!(
                                     allowed(&policy, &path),
-                                    "Složka je zamčená nebo nedostupná"
+                                    tr("the-folder-is-locked-or-unavailable")
                                 );
                                 let root = if path.is_dir() {
                                     path.clone()
@@ -2071,8 +2072,8 @@ impl Worker {
                                         path,
                                     }
                                 }).collect();
-                                let pos = target.as_ref().and_then(|p| entries.iter().position(|e: &Entry| &e.path == p)).ok_or_else(|| anyhow::anyhow!("Položka již není v oblíbených"))?;
-                                anyhow::ensure!(allowed(&policy, target.as_ref().unwrap()) && target.as_ref().unwrap().is_file(), "Položka je zamčená nebo nedostupná");
+                                let pos = target.as_ref().and_then(|p| entries.iter().position(|e: &Entry| &e.path == p)).ok_or_else(|| anyhow::anyhow!(tr("the-item-is-no-longer-in-favorites")))?;
+                                anyhow::ensure!(allowed(&policy, target.as_ref().unwrap()) && target.as_ref().unwrap().is_file(), tr("the-item-is-locked-or-unavailable"));
                                 session = Session::Folder { root: PathBuf::new(), entries, pos };
                             }
                             Command::Catalog {
@@ -2085,7 +2086,7 @@ impl Worker {
                             } => {
                                 anyhow::ensure!(
                                     allowed(&policy, &root),
-                                    "Složka je zamčená nebo nedostupná"
+                                    tr("the-folder-is-locked-or-unavailable")
                                 );
                                 let root = root.canonicalize()?;
                                 coordinator.reconcile(&root, &policy)?;
@@ -2149,7 +2150,7 @@ impl Worker {
                                     });
                                     anyhow::ensure!(
                                         !sources.is_empty(),
-                                        "Žádný index prezentace není dostupný"
+                                        tr("no-slideshow-index-is-available")
                                     );
                                 }
                                 if sources.is_empty() {
@@ -2173,7 +2174,7 @@ impl Worker {
                                 }
                                 if let Some((path, root, position)) = gallery_target {
                                     let Session::Mixed(mixed) = &mut session else {
-                                        anyhow::bail!("Prezentace není dostupná")
+                                        anyhow::bail!(tr("the-slideshow-is-unavailable"))
                                     };
                                     mixed.jump_source(&root, position, Some(&path), &policy)?;
                                 }
@@ -2189,7 +2190,7 @@ impl Worker {
                                 let root = root.canonicalize()?;
                                 anyhow::ensure!(
                                     allowed(&policy, &root),
-                                    "Složka je zamčená nebo nedostupná"
+                                    tr("the-folder-is-locked-or-unavailable")
                                 );
                                 coordinator.reconcile(&root, &policy)?;
                                 let handled = match &mut session {
@@ -2275,18 +2276,18 @@ impl Worker {
                             } => {
                                 anyhow::ensure!(
                                     allowed(&policy, &path) && path.is_file(),
-                                    "Položka je zamčená nebo nedostupná"
+                                    tr("the-item-is-locked-or-unavailable")
                                 );
                                 match &mut session {
                                     Session::Folder { entries, pos, .. } => {
                                         *pos =
                                             entries.iter().position(|e| e.path == path).ok_or_else(
-                                                || anyhow::anyhow!("Položka již není ve složce"),
+                                                || anyhow::anyhow!(tr("the-item-is-no-longer-in-the-folder")),
                                             )?
                                     }
                                     Session::Index { db, pos, root } => {
                                         *pos = db.position_of(&path)?.ok_or_else(|| {
-                                            anyhow::anyhow!("Položka již není v indexu")
+                                            anyhow::anyhow!(tr("the-item-is-no-longer-in-the-index"))
                                         })?;
                                         save_cursor(root, *pos);
                                     }
@@ -2303,7 +2304,7 @@ impl Worker {
                                         }
                                     }
                                     Session::Empty => {
-                                        anyhow::bail!("Nejprve otevřete složku nebo prezentaci")
+                                        anyhow::bail!(tr("open-a-folder-or-slideshow-first"))
                                     }
                                 }
                             }

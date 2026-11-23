@@ -1,4 +1,5 @@
 //! Serializable shortcut definitions shared by the viewer and settings editor.
+use crate::localization::{format as trf, text as tr};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -107,50 +108,50 @@ impl Action {
     ];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Close => "Zavřít",
-            Self::Fullscreen => "Celá obrazovka",
-            Self::OpenImage => "Otevřít obrázek",
-            Self::OpenFolder => "Otevřít složku",
-            Self::Lock => "Zamknout",
-            Self::FolderPanel => "Panel složek",
-            Self::Overlay => "Skrýt ovládání",
-            Self::Gallery => "Galerie",
-            Self::Settings => "Nastavení",
-            Self::Help => "Nápověda",
-            Self::SlideshowSettings => "Nastavení prezentace",
-            Self::PhotoInfo => "Informace o fotografii",
-            Self::TogglePlayback => "Spustit / pozastavit prezentaci",
-            Self::PlaybackFaster => "Zrychlit přehrávání",
-            Self::PlaybackSlower => "Zpomalit přehrávání",
-            Self::Previous => "Předchozí",
-            Self::Next => "Další",
-            Self::First => "První",
-            Self::Last => "Poslední",
-            Self::Fit => "Přizpůsobit",
-            Self::ActualSize => "Skutečná velikost",
-            Self::CycleImageScale => "Přepnout režim přizpůsobení",
-            Self::ZoomIn => "Přiblížit",
-            Self::ZoomOut => "Oddálit",
-            Self::PanLeft => "Posunout obrázek doleva",
-            Self::PanRight => "Posunout obrázek doprava",
-            Self::PanUp => "Posunout obrázek nahoru",
-            Self::PanDown => "Posunout obrázek dolů",
-            Self::Favorite => "Oblíbené",
-            Self::Rename => "Přejmenovat",
-            Self::Move => "Přesunout",
-            Self::Delete => "Smazat",
-            Self::UndoDelete => "Vrátit smazání",
-            Self::Copy => "Kopírovat",
-            Self::RotateClockwise => "Otočit doprava",
-            Self::RotateCounterclockwise => "Otočit doleva",
-            Self::Crop => "Oříznout",
-            Self::GalleryUp => "Galerie nahoru",
-            Self::GalleryDown => "Galerie dolů",
-            Self::GalleryNames => "Zobrazovat názvy",
-            Self::GalleryRecursive => "Včetně podsložek",
-            Self::Activate => "Potvrdit",
-            Self::FolderSearch => "Hledat složku",
-            Self::ParentFolder => "Nadřazená složka",
+            Self::Close => tr("close"),
+            Self::Fullscreen => tr("full-screen"),
+            Self::OpenImage => tr("open-image"),
+            Self::OpenFolder => tr("open-folder"),
+            Self::Lock => tr("lock"),
+            Self::FolderPanel => tr("folder-sidebar"),
+            Self::Overlay => tr("hide-controls"),
+            Self::Gallery => tr("gallery"),
+            Self::Settings => tr("settings"),
+            Self::Help => tr("help"),
+            Self::SlideshowSettings => tr("slideshow-settings"),
+            Self::PhotoInfo => tr("photo-information"),
+            Self::TogglePlayback => tr("start-pause-slideshow"),
+            Self::PlaybackFaster => tr("speed-up-playback"),
+            Self::PlaybackSlower => tr("slow-down-playback"),
+            Self::Previous => tr("previous"),
+            Self::Next => tr("next"),
+            Self::First => tr("first"),
+            Self::Last => tr("last"),
+            Self::Fit => tr("fit"),
+            Self::ActualSize => tr("actual-size"),
+            Self::CycleImageScale => tr("cycle-fit-mode"),
+            Self::ZoomIn => tr("zoom-in"),
+            Self::ZoomOut => tr("zoom-out"),
+            Self::PanLeft => tr("pan-image-left"),
+            Self::PanRight => tr("pan-image-right"),
+            Self::PanUp => tr("pan-image-up"),
+            Self::PanDown => tr("pan-image-down"),
+            Self::Favorite => tr("favorites"),
+            Self::Rename => tr("rename"),
+            Self::Move => tr("move"),
+            Self::Delete => tr("delete"),
+            Self::UndoDelete => tr("undo-deletion"),
+            Self::Copy => tr("copy"),
+            Self::RotateClockwise => tr("rotate-clockwise"),
+            Self::RotateCounterclockwise => tr("rotate-counterclockwise"),
+            Self::Crop => tr("crop"),
+            Self::GalleryUp => tr("gallery-up"),
+            Self::GalleryDown => tr("gallery-down"),
+            Self::GalleryNames => tr("show-filenames"),
+            Self::GalleryRecursive => tr("include-subfolders"),
+            Self::Activate => tr("confirm"),
+            Self::FolderSearch => tr("find-folder"),
+            Self::ParentFolder => tr("parent-folder"),
         }
     }
     pub fn default_bindings(self) -> Vec<Binding> {
@@ -493,11 +494,11 @@ impl Binding {
             "Plus" => "+",
             "Minus" => "−",
             "Slash" => "/",
-            "Left" => "Vlevo",
-            "Right" => "Vpravo",
-            "Up" => "Nahoru",
-            "Down" => "Dolů",
-            "Space" => "Mezerník",
+            "Left" => tr("left"),
+            "Right" => tr("right"),
+            "Up" => tr("up"),
+            "Down" => tr("down"),
+            "Space" => tr("space"),
             other => other,
         };
         let mut parts = Vec::new();
@@ -610,12 +611,12 @@ pub fn validate_assignment(
     candidate: &Binding,
 ) -> Result<(), String> {
     let binding =
-        normalized(candidate).ok_or_else(|| "Neplatná nebo nepodporovaná klávesa".to_owned())?;
+        normalized(candidate).ok_or_else(|| tr("invalid-or-unsupported-key").to_owned())?;
     if binding.key == "F4" && binding.alt {
-        return Err("Alt+F4 je vyhrazeno systému".into());
+        return Err(tr("alt-f4-is-reserved-by-the-system").into());
     }
     if !binding.ctrl && !binding.alt && matches!(binding.key.as_str(), "F6" | "Tab") {
-        return Err("Tab a F6 (také se Shiftem) jsou vyhrazeny navigaci rozhraní".into());
+        return Err(tr("tab-and-f6-with-or-without-shift-are").into());
     }
     for other in Action::ALL {
         if bindings(map, &other)
@@ -624,9 +625,12 @@ pub fn validate_assignment(
             .any(|existing| existing == binding)
         {
             return Err(if other == action {
-                format!("Zkratka už je přiřazena: {}", other.label())
+                trf(
+                    "this-shortcut-is-already-assigned",
+                    &[("a", (other.label()).to_string())],
+                )
             } else {
-                format!("Zkratku používá: {}", other.label())
+                trf("shortcut-in-use-by", &[("a", (other.label()).to_string())])
             });
         }
     }

@@ -1,3 +1,4 @@
+use crate::localization::{format as trf, text as tr};
 use eframe::egui;
 use std::{
     io::BufReader,
@@ -100,10 +101,10 @@ impl Loader {
                         if authorized() {
                             result
                         } else {
-                            Err("Informace nejsou dostupné.".into())
+                            Err(tr("information-is-unavailable").into())
                         }
                     } else {
-                        Err("Informace nejsou dostupné.".into())
+                        Err(tr("information-is-unavailable").into())
                     };
                     if replies.send((request.0, request.1, result)).is_err() {
                         break;
@@ -213,36 +214,36 @@ fn read(path: &Path) -> Result<Info, String> {
     let time = |v: std::io::Result<std::time::SystemTime>| {
         v.ok()
             .and_then(crate::date_format::local_file_time)
-            .unwrap_or_else(|| "Nedostupné".into())
+            .unwrap_or_else(|| tr("unavailable").into())
     };
     let mut basic = vec![
         (
-            "Název".into(),
+            tr("name").into(),
             path.file_name()
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned(),
         ),
-        ("Cesta".into(), crate::path_display::display_path(path)),
+        (tr("path").into(), crate::path_display::display_path(path)),
         (
-            "Velikost".into(),
+            tr("size").into(),
             format!("{} B", crate::number_format::integer(meta.len())),
         ),
-        ("Změněno".into(), time(meta.modified())),
-        ("Vytvořeno".into(), time(meta.created())),
+        (tr("modified").into(), time(meta.modified())),
+        (tr("created").into(), time(meta.created())),
     ];
     match image::ImageReader::open(path).and_then(|r| r.with_guessed_format()) {
         Ok(reader) => {
             basic.push((
-                "Formát".into(),
+                tr("format").into(),
                 reader
                     .format()
-                    .map_or_else(|| "Neznámý".into(), |f| format!("{f:?}")),
+                    .map_or_else(|| tr("unknown").into(), |f| format!("{f:?}")),
             ));
             basic.push((
-                "Rozlišení (uložená data)".into(),
+                tr("dimensions-stored-data").into(),
                 reader.into_dimensions().map_or_else(
-                    |e| format!("Nedostupné: {e}"),
+                    |e| trf("unavailable-2", &[("e", (e).to_string())]),
                     |(w, h)| {
                         format!(
                             "{} × {} px",
@@ -253,7 +254,10 @@ fn read(path: &Path) -> Result<Info, String> {
                 ),
             ));
         }
-        Err(e) => basic.push(("Rozlišení".into(), format!("Nedostupné: {e}"))),
+        Err(e) => basic.push((
+            tr("dimensions").into(),
+            trf("unavailable-2", &[("e", (e).to_string())]),
+        )),
     }
     let exif = std::fs::File::open(path)
         .map_err(|e| e.to_string())
@@ -270,26 +274,26 @@ fn read(path: &Path) -> Result<Info, String> {
 fn exif_label(tag: exif::Tag) -> String {
     use exif::Tag;
     let label = match tag {
-        Tag::ImageWidth => "Šířka obrázku",
-        Tag::ImageLength => "Výška obrázku",
-        Tag::BitsPerSample => "Počet bitů na složku",
-        Tag::PhotometricInterpretation => "Barevný model",
-        Tag::SamplesPerPixel => "Počet složek na pixel",
-        Tag::PixelXDimension => "Šířka fotografie",
-        Tag::PixelYDimension => "Výška fotografie",
-        Tag::Make => "Výrobce fotoaparátu",
-        Tag::Model => "Model fotoaparátu",
-        Tag::DateTime => "Datum změny",
-        Tag::DateTimeOriginal => "Datum pořízení",
-        Tag::DateTimeDigitized => "Datum digitalizace",
-        Tag::ExposureTime => "Expoziční čas",
-        Tag::FNumber => "Clona",
-        Tag::PhotographicSensitivity => "Citlivost ISO",
-        Tag::FocalLength => "Ohnisková vzdálenost",
-        Tag::Orientation => "Orientace",
+        Tag::ImageWidth => tr("image-width"),
+        Tag::ImageLength => tr("image-height"),
+        Tag::BitsPerSample => tr("bits-per-sample"),
+        Tag::PhotometricInterpretation => tr("color-model"),
+        Tag::SamplesPerPixel => tr("samples-per-pixel"),
+        Tag::PixelXDimension => tr("photo-width"),
+        Tag::PixelYDimension => tr("photo-height"),
+        Tag::Make => tr("camera-manufacturer"),
+        Tag::Model => tr("camera-model"),
+        Tag::DateTime => tr("date-modified"),
+        Tag::DateTimeOriginal => tr("date-taken"),
+        Tag::DateTimeDigitized => tr("date-digitized"),
+        Tag::ExposureTime => tr("exposure-time"),
+        Tag::FNumber => tr("aperture"),
+        Tag::PhotographicSensitivity => tr("iso-speed"),
+        Tag::FocalLength => tr("focal-length"),
+        Tag::Orientation => tr("orientation"),
         Tag::Software => "Software",
-        Tag::Artist => "Autor",
-        Tag::Copyright => "Autorská práva",
+        Tag::Artist => tr("author"),
+        Tag::Copyright => tr("copyright"),
         _ => return tag.to_string(),
     };
     label.to_owned()

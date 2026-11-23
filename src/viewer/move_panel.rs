@@ -1,4 +1,5 @@
 use super::*;
+use crate::localization::{format as trf, text as tr};
 
 pub(super) struct CollisionImage {
     pixels: Option<egui::ColorImage>,
@@ -37,25 +38,27 @@ pub(super) enum CollisionMatch {
 impl CollisionMatch {
     fn title(self) -> &'static str {
         match self {
-            Self::Files => "Soubor v cílové složce již existuje (shodné soubory)",
-            Self::Pixels => "Soubor v cílové složce již existuje (shodný obraz)",
-            Self::DifferentFiles => "Soubor v cílové složce již existuje (odlišné soubory)",
+            Self::Files => tr("a-file-already-exists-at-the-destination-identical"),
+            Self::Pixels => tr("a-file-already-exists-at-the-destination-identical-2"),
+            Self::DifferentFiles => tr("a-file-already-exists-at-the-destination-different"),
         }
     }
 
     fn short_title(self) -> &'static str {
         match self {
-            Self::Files => "Shodné soubory",
-            Self::Pixels => "Shodný obraz",
-            Self::DifferentFiles => "Odlišné soubory",
+            Self::Files => tr("identical-files"),
+            Self::Pixels => tr("identical-image"),
+            Self::DifferentFiles => tr("different-files"),
         }
     }
 }
 
 impl Collision {
     pub(super) fn comparison_title(&self) -> &'static str {
-        self.match_status
-            .map_or("Soubor v cílové složce již existuje", CollisionMatch::title)
+        self.match_status.map_or(
+            tr("a-file-already-exists-at-the-destination"),
+            CollisionMatch::title,
+        )
     }
 }
 
@@ -66,14 +69,14 @@ fn collision_image(
 ) -> Result<CollisionImage, String> {
     let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     if !meta.is_file() || meta.file_type().is_symlink() {
-        return Err("Cílová fotografie není běžný soubor".into());
+        return Err(tr("the-destination-photo-is-not-a-regular-file").into());
     }
     let dimensions = image::image_dimensions(path).ok();
     let modified = meta
         .modified()
         .ok()
         .and_then(crate::date_format::local_file_time)
-        .unwrap_or_else(|| "Neznámé".into());
+        .unwrap_or_else(|| tr("unknown-2").into());
     // Match the gallery's privacy-aware thumbnail path, including Shell cache
     // avoidance for protected folders and the bounded fallback decoder.
     let private = policy
@@ -254,9 +257,10 @@ fn destination_button(
 
 pub(super) fn folder_picker_button(ui: &mut egui::Ui, enabled: bool) -> egui::Response {
     let response = destination_button(ui, "", enabled, false, 40.0, DestinationIcon::Folder, false);
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, "Vybrat složku"));
-    response.on_hover_text("Vybrat složku")
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, enabled, tr("choose-folder"))
+    });
+    response.on_hover_text(tr("choose-folder"))
 }
 
 fn move_tab(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Response {
@@ -290,11 +294,11 @@ fn move_tab(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Response {
             egui::Stroke::new(2.0, crate::theme::accent(ui.ctx())),
         );
     }
-    response.on_hover_text(if label == "Nedávné" { "R" } else { "F" })
+    response.on_hover_text(if label == tr("recent") { "R" } else { "F" })
 }
 
 fn recent_remove(ui: &mut egui::Ui) -> egui::Response {
-    let response = crate::widgets::remove_button(ui, "Odebrat z nedávných");
+    let response = crate::widgets::remove_button(ui, tr("remove-from-recent-folders"));
     crate::keyboard_navigation::register(
         ui.ctx(),
         crate::keyboard_navigation::MOVE,
@@ -438,10 +442,12 @@ impl Viewer {
                         .map(|path| {
                             let path = path.canonicalize().map_err(|e| e.to_string())?;
                             if !path.is_dir() {
-                                return Err("Složka není dostupná".to_owned());
+                                return Err(tr("the-folder-is-unavailable").to_owned());
                             }
-                            let proof = privacy::authorize_worker(&policy, &path)
-                                .ok_or_else(|| "Složka je zamčená nebo nedostupná".to_owned())?;
+                            let proof =
+                                privacy::authorize_worker(&policy, &path).ok_or_else(|| {
+                                    tr("the-folder-is-locked-or-unavailable").to_owned()
+                                })?;
                             Ok((path, proof))
                         })
                         .transpose()
@@ -475,7 +481,7 @@ impl Viewer {
             }
             Ok(Some(_)) => {
                 if let Some(session) = &mut self.move_session {
-                    session.notice = Some("Složka je zamčená nebo nedostupná".into());
+                    session.notice = Some(tr("the-folder-is-locked-or-unavailable").into());
                 }
             }
             Ok(None) => {}
@@ -503,7 +509,7 @@ impl Viewer {
         let expected = self.move_session.as_ref().unwrap().identity.clone();
         if !self.allowed(&source) {
             if let Some(session) = &mut self.move_session {
-                session.notice = Some("Fotografie není dostupná".into());
+                session.notice = Some(tr("the-photo-is-unavailable").into());
             }
             return;
         }
@@ -568,14 +574,14 @@ impl Viewer {
             {
                 let prepare = || -> Result<CollisionData, String> {
                     let source_proof = privacy::authorize_worker(&policy, &source)
-                        .ok_or("Fotografie není dostupná")?;
+                        .ok_or(tr("the-photo-is-unavailable"))?;
                     let target_proof = privacy::authorize_worker(&policy, &destination)
-                        .ok_or("Cílová fotografie není dostupná")?;
+                        .ok_or(tr("the-destination-photo-is-unavailable"))?;
                     let target_identity =
                         crate::crop::source_identity(&destination).map_err(|e| e.to_string())?;
                     if crate::crop::source_identity(&source).map_err(|e| e.to_string())? != expected
                     {
-                        return Err("Zdrojová fotografie se změnila".into());
+                        return Err(tr("the-source-photo-has-changed").into());
                     }
                     let source_image = collision_image(&source, &policy)?;
                     let target_image = collision_image(&destination, &policy)?;
@@ -587,7 +593,7 @@ impl Viewer {
                         || crate::crop::source_identity(&destination).ok().as_ref()
                             != Some(&target_identity)
                     {
-                        return Err("Fotografie nebo nastavení soukromí se změnilo".into());
+                        return Err(tr("the-photo-or-privacy-settings-have-changed").into());
                     }
                     Ok(CollisionData {
                         source: source_image,
@@ -607,9 +613,9 @@ impl Viewer {
                 if let Some(target_identity) = identity {
                     let originals = (|| -> Result<_, String> {
                         let source_proof = privacy::authorize_worker(&policy, &source)
-                            .ok_or("Fotografie není dostupná")?;
+                            .ok_or(tr("the-photo-is-unavailable"))?;
                         let target_proof = privacy::authorize_worker(&policy, &destination)
-                            .ok_or("Cílová fotografie není dostupná")?;
+                            .ok_or(tr("the-destination-photo-is-unavailable"))?;
                         let byte_match = crate::files::compare_file_contents(&source, &destination);
                         let still_current = || {
                             privacy::accept_authorized(&policy, &source_proof, &source)
@@ -620,7 +626,7 @@ impl Viewer {
                                     == Some(&target_identity)
                         };
                         if !still_current() {
-                            return Err("Fotografie nebo nastavení soukromí se změnilo".into());
+                            return Err(tr("the-photo-or-privacy-settings-have-changed").into());
                         }
                         if let Ok(identical) = byte_match {
                             let _ = send.send(Event::MoveCollisionByteMatch(move_id, identical));
@@ -634,7 +640,7 @@ impl Viewer {
                             crate::media::comparison_original(&destination, &policy, !identical)
                                 .map_err(|e| e.to_string())?;
                         if !still_current() {
-                            return Err("Fotografie nebo nastavení soukromí se změnilo".into());
+                            return Err(tr("the-photo-or-privacy-settings-have-changed").into());
                         }
                         let pixels_match = a_pixels.zip(b_pixels).is_some_and(|(a, b)| a == b);
                         Ok((Arc::new(a), Arc::new(b), pixels_match))
@@ -734,7 +740,7 @@ impl Viewer {
             if self.allowed(source) && self.allowed(&data.target_path) {
                 Ok(data)
             } else {
-                Err("Fotografie není dostupná".to_owned())
+                Err(tr("the-photo-is-unavailable").to_owned())
             }
         });
         let session = self.move_session.as_mut().unwrap();
@@ -761,7 +767,7 @@ impl Viewer {
                     target_texture,
                     rename: false,
                     focus: false,
-                    originals_status: "Načítání originálů…".into(),
+                    originals_status: tr("loading-original-images").into(),
                     match_status: None,
                     zoom: 1.0,
                     pan: egui::Vec2::ZERO,
@@ -832,14 +838,19 @@ impl Viewer {
                 ));
                 collision.originals_full_ready = !reduced;
                 collision.originals_status = if reduced {
-                    "Originál přesahuje limit textury; náhled je zmenšen"
+                    tr("the-original-exceeds-the-texture-size-limit-the")
                 } else {
-                    "Originály načteny"
+                    tr("original-images-loaded")
                 }
                 .into();
             }
-            Ok(_) => collision.originals_status = "Fotografie se při načítání změnila".into(),
-            Err(error) => collision.originals_status = format!("Originály nelze načíst: {error}"),
+            Ok(_) => collision.originals_status = tr("the-photo-changed-while-loading").into(),
+            Err(error) => {
+                collision.originals_status = trf(
+                    "could-not-load-the-original-images",
+                    &[("error", (error).to_string())],
+                )
+            }
         }
     }
     pub(super) fn collision_zoom_keys(&mut self, ctx: &egui::Context) -> bool {
@@ -963,7 +974,7 @@ impl Viewer {
                 ui.set_max_height((height - 40.0).max(1.0));
                 ui.set_min_height((height - 40.0).max(1.0));
                 let title = if collision.rename {
-                    "Přejmenovat přesouvanou fotografii"
+                    tr("rename-the-photo-being-moved")
                 } else {
                     let full = collision.comparison_title();
                     let width = ui.available_width() - 32.0 - ui.spacing().item_spacing.x;
@@ -999,7 +1010,7 @@ impl Viewer {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         if collision.rename {
-                            ui.label("Nový název fotografie");
+                            ui.label(tr("new-photo-name"));
                             let input = ui.add(crate::widgets::text_input(
                                 egui::TextEdit::singleline(&mut collision.name)
                                     .id(egui::Id::unique("move-collision-name"))
@@ -1040,11 +1051,7 @@ impl Viewer {
                                     collision.zoom = (collision.zoom * 1.25).min(32.0);
                                 }
                                 if ui
-                                    .small_button(small(if compact {
-                                        "Fit"
-                                    } else {
-                                        "Přizpůsobit"
-                                    }))
+                                    .small_button(small(if compact { "Fit" } else { tr("fit") }))
                                     .clicked()
                                 {
                                     collision.zoom = 1.0;
@@ -1056,7 +1063,7 @@ impl Viewer {
                                         collision.originals_full_ready,
                                         egui::Button::new(small("1:1")).small(),
                                     )
-                                    .on_hover_text("Jeden obrazový bod na jeden bod obrazovky")
+                                    .on_hover_text(tr("one-image-pixel-per-screen-pixel"))
                                     .clicked()
                                 {
                                     collision.zoom = 1.0;
@@ -1080,13 +1087,13 @@ impl Viewer {
                                 for (ui, title, image, texture) in [
                                     (
                                         &mut left[0],
-                                        "Přesouvaná",
+                                        tr("photo-being-moved"),
                                         &collision.data.source,
                                         &collision.source_texture,
                                     ),
                                     (
                                         &mut right[0],
-                                        "V cílové složce",
+                                        tr("in-the-destination-folder"),
                                         &collision.data.target,
                                         &collision.target_texture,
                                     ),
@@ -1102,7 +1109,7 @@ impl Viewer {
                                     #[cfg(test)]
                                     ui.ctx().data_mut(|d| {
                                         d.insert_temp(
-                                            egui::Id::unique(if title == "Přesouvaná" {
+                                            egui::Id::unique(if title == tr("photo-being-moved") {
                                                 "test-move-collision-source-image"
                                             } else {
                                                 "test-move-collision-target-image"
@@ -1142,18 +1149,24 @@ impl Viewer {
                                         ui.painter().text(
                                             rect.center(),
                                             egui::Align2::CENTER_CENTER,
-                                            "Náhled není dostupný",
+                                            tr("preview-unavailable"),
                                             egui::TextStyle::Body.resolve(ui.style()),
                                             ui.visuals().weak_text_color(),
                                         );
                                     }
                                     let resolution = image.dimensions.map_or_else(
-                                        || "Rozlišení: neznámé".to_owned(),
-                                        |(w, h)| format!("Rozlišení: {w} × {h}"),
+                                        || tr("dimensions-unknown").to_owned(),
+                                        |(w, h)| {
+                                            trf(
+                                                "dimensions-2",
+                                                &[("w", (w).to_string()), ("h", (h).to_string())],
+                                            )
+                                        },
                                     );
                                     ui.add(egui::Label::new(&resolution).truncate())
                                         .on_hover_text(&resolution);
-                                    let modified = format!("Změněno: {}", image.modified);
+                                    let modified =
+                                        trf("modified-2", &[("a", (image.modified).to_string())]);
                                     ui.add(egui::Label::new(&modified).truncate())
                                         .on_hover_text(&modified);
                                 }
@@ -1179,7 +1192,7 @@ impl Viewer {
                             text
                         }
                     };
-                    let cancel = ui.add(egui::Button::new(label("Zrušit")));
+                    let cancel = ui.add(egui::Button::new(label(tr("cancel"))));
                     #[cfg(test)]
                     ui.ctx().data_mut(|d| {
                         d.insert_temp(egui::Id::unique("test-move-collision-cancel"), cancel.rect)
@@ -1195,7 +1208,7 @@ impl Viewer {
                         action = 1;
                     }
                     if collision.rename {
-                        let rename = ui.add(egui::Button::new(label("Přejmenovat")));
+                        let rename = ui.add(egui::Button::new(label(tr("rename"))));
                         crate::keyboard_navigation::register(
                             ui.ctx(),
                             crate::keyboard_navigation::MOVE,
@@ -1207,7 +1220,7 @@ impl Viewer {
                             action = 3;
                         }
                     } else {
-                        let rename = ui.add(egui::Button::new(label("Přejmenovat")));
+                        let rename = ui.add(egui::Button::new(label(tr("rename"))));
                         #[cfg(test)]
                         ui.ctx().data_mut(|d| {
                             d.insert_temp(
@@ -1225,7 +1238,7 @@ impl Viewer {
                         if rename.clicked() {
                             action = 2;
                         }
-                        let overwrite = ui.add(egui::Button::new(label("Přepsat")));
+                        let overwrite = ui.add(egui::Button::new(label(tr("overwrite"))));
                         #[cfg(test)]
                         ui.ctx().data_mut(|d| {
                             d.insert_temp(
@@ -1319,8 +1332,7 @@ impl Viewer {
                 let panel = crate::widgets::dialog_frame(ctx).show(ui, |ui| {
                     ui.set_width((width - 40.0).max(1.0));
                     let header_height = ui.text_style_height(&egui::TextStyle::Heading).max(32.0);
-                    close = crate::widgets::dialog_header(ui, panel_id, "Přesunout fotografii")
-                        .clicked();
+                    close = crate::widgets::dialog_header(ui, panel_id, tr("move-photo")).clicked();
                     ui.separator();
                     let valid = self.move_session_current();
                     let picker_available = valid
@@ -1376,7 +1388,7 @@ impl Viewer {
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             if !compact_body {
-                                ui.label("Cílová složka");
+                                ui.label(tr("destination-folder"));
                             }
                             ui.horizontal(|ui| {
                                 let text_width =
@@ -1387,7 +1399,7 @@ impl Viewer {
                                     crate::widgets::text_input(
                                         egui::TextEdit::singleline(&mut self.move_target)
                                             .id(egui::Id::unique("move-target-input"))
-                                            .hint_text("Cesta ke složce"),
+                                            .hint_text(tr("folder-path")),
                                     ),
                                 );
                                 crate::keyboard_navigation::register(
@@ -1432,7 +1444,7 @@ impl Viewer {
                             let tabs_left = ui.cursor().left();
                             let tabs_width = ui.available_width();
                             let tabs = ui.horizontal(|ui| {
-                                let recent = move_tab(ui, !favorites, "Nedávné");
+                                let recent = move_tab(ui, !favorites, tr("recent"));
                                 if let Some(session) = &mut self.move_session
                                     && session.focus_recent
                                     && !ui.is_sizing_pass()
@@ -1445,7 +1457,7 @@ impl Viewer {
                                 {
                                     session.show_favorites = false;
                                 }
-                                if move_tab(ui, favorites, "Oblíbené").clicked()
+                                if move_tab(ui, favorites, tr("favorites")).clicked()
                                     && let Some(session) = &mut self.move_session
                                 {
                                     session.show_favorites = true;
@@ -1492,9 +1504,9 @@ impl Viewer {
                                     ui.set_min_height(list_height);
                                     if visible_candidates.is_empty() {
                                         ui.label(if favorites {
-                                            "Žádné dostupné oblíbené složky."
+                                            tr("no-available-favorite-folders")
                                         } else {
-                                            "Žádné dostupné nedávné složky."
+                                            tr("no-available-recent-folders")
                                         });
                                     }
                                     for (index, path) in visible_candidates.iter().enumerate() {
@@ -1519,10 +1531,12 @@ impl Viewer {
                                                 true,
                                             );
                                             let destination = if index < 9 {
-                                                destination.on_hover_text(format!(
-                                                    "{} · klávesa {} okamžitě přesune",
-                                                    text,
-                                                    index + 1
+                                                destination.on_hover_text(trf(
+                                                    "press-to-move-immediately",
+                                                    &[
+                                                        ("a", (text).to_string()),
+                                                        ("b", (index + 1).to_string()),
+                                                    ],
                                                 ))
                                             } else {
                                                 destination
@@ -1565,7 +1579,7 @@ impl Viewer {
                                 });
                         });
                     crate::widgets::dialog_footer(ui, |ui| {
-                        let cancel = ui.button("Zrušit");
+                        let cancel = ui.button(tr("cancel"));
                         crate::keyboard_navigation::register(
                             ui.ctx(),
                             crate::keyboard_navigation::MOVE,
@@ -1578,10 +1592,10 @@ impl Viewer {
                         }
                         ui.add_space(12.0 - ui.spacing().item_spacing.x);
                         let button_width =
-                            destination_button_width(ui, "Přesunout").min(ui.available_width());
+                            destination_button_width(ui, tr("move")).min(ui.available_width());
                         let response = destination_button(
                             ui,
-                            "Přesunout",
+                            tr("move"),
                             valid && !normalized_target(&self.move_target).is_empty(),
                             true,
                             button_width,

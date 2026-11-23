@@ -158,6 +158,15 @@ pub(super) fn set_photo(app: &mut Viewer, ctx: &egui::Context, path: &Path) {
 #[test]
 #[ignore = "explicit offscreen product screenshots; requires a licensed demo photo collection and GPU"]
 fn render_product_web_screenshots() {
+    let capture_language = match std::env::var("ATOMIMAGEVIEWER_CAPTURE_LANGUAGE")
+        .unwrap_or_else(|_| "czech".to_owned())
+        .as_str()
+    {
+        "czech" | "cs" => crate::localization::LanguagePreference::Czech,
+        "english" | "en" => crate::localization::LanguagePreference::English,
+        other => panic!("unsupported ATOMIMAGEVIEWER_CAPTURE_LANGUAGE: {other}"),
+    };
+    crate::localization::set_language(capture_language);
     let root = std::env::var_os("ATOMIMAGEVIEWER_DEMO_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(r"D:\FotoDemo"));
@@ -334,6 +343,7 @@ fn render_product_web_screenshots() {
         if scene == "installer" {
             let ctx = egui::Context::default();
             let settings = Settings {
+                language: capture_language,
                 theme_mode: crate::settings::ThemeMode::Dark,
                 font_size: 14.0,
                 ..Default::default()
@@ -398,6 +408,7 @@ fn render_product_web_screenshots() {
             );
         }
         let settings = Settings {
+            language: capture_language,
             fullscreen: scene.starts_with("fullscreen"),
             glass_panels: true,
             grid_show_names: scene == "folder-grid",

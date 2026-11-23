@@ -1,10 +1,11 @@
+use crate::localization::{format as trf, text as tr};
 use anyhow::{Context, Result, ensure};
 use std::path::{Path, PathBuf};
 
 pub fn install_directory() -> Result<PathBuf> {
     let id = crate::identity::app();
     Ok(directories::BaseDirs::new()
-        .context("LocalAppData není dostupné")?
+        .context(tr("localappdata-is-unavailable"))?
         .data_local_dir()
         .join("Programs")
         .join(&id.manufacturer)
@@ -93,8 +94,12 @@ pub fn register() -> Result<()> {
     #[cfg(windows)]
     {
         use winreg::{RegKey, enums::HKEY_CURRENT_USER};
-        let exe = std::env::current_exe().context("Cestu aplikace nelze zjistit")?;
-        ensure!(exe.is_file(), "Spuštěný soubor aplikace nebyl nalezen");
+        let exe =
+            std::env::current_exe().context(tr("could-not-determine-the-application-path"))?;
+        ensure!(
+            exe.is_file(),
+            tr("the-running-application-file-was-not-found")
+        );
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         for value in registration(&exe, &crate::identity::app().display_name) {
             hkcu.create_subkey(value.key)?
@@ -149,8 +154,10 @@ pub fn open_default_apps() -> Result<()> {
         };
         ensure!(
             (result.0 as isize) > 32,
-            "Nastavení výchozích aplikací se nepodařilo otevřít (kód {}).",
-            result.0 as isize
+            trf(
+                "could-not-open-default-apps-settings-code",
+                &[("a", (result.0 as isize).to_string())]
+            )
         );
     }
     Ok(())

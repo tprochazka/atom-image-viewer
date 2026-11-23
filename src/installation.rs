@@ -1,11 +1,12 @@
 //! First-run installation. Elevated mode accepts no paths from the command line.
+use crate::localization::{format as trf, text as tr};
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
     atomic::{AtomicU8, Ordering},
 };
 
-pub(crate) const START_SHORTCUT_FAILURE: &str = "Aplikace je připravená, ale zástupce Start se nepodařilo uložit. Můžete to zkusit znovu nebo volbu vypnout.";
+pub(crate) const START_SHORTCUT_FAILURE: &str = "the-app-is-ready-but-the-start-menu";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InstallMode {
@@ -43,7 +44,7 @@ impl InstallControl {
         self.0
             .compare_exchange(PREPARING, phase, Ordering::AcqRel, Ordering::Acquire)
             .map(|_| ())
-            .map_err(|_| Failure::new(Stage::Prepare, "Instalace byla zrušena."))
+            .map_err(|_| Failure::new(Stage::Prepare, tr("installation-was-cancelled")))
     }
 }
 
@@ -61,12 +62,10 @@ enum Stage {
 impl Stage {
     fn message(self) -> &'static str {
         match self {
-            Self::Prepare => "Instalaci se nepodařilo připravit.",
-            Self::PublishApplication => "Aplikaci se nepodařilo uložit do cíle.",
-            Self::PublishStart => START_SHORTCUT_FAILURE,
-            Self::PublishDesktop => {
-                "Aplikace je připravená, ale zástupce na ploše se nepodařilo uložit. Můžete to zkusit znovu nebo volbu vypnout."
-            }
+            Self::Prepare => tr("could-not-prepare-the-installation"),
+            Self::PublishApplication => tr("could-not-save-the-application-to-the-destination"),
+            Self::PublishStart => tr(START_SHORTCUT_FAILURE),
+            Self::PublishDesktop => tr("the-app-is-ready-but-the-desktop-shortcut"),
         }
     }
 
@@ -197,30 +196,42 @@ mod native {
     pub fn path(mode: InstallMode) -> Result<PathBuf, String> {
         match mode {
             InstallMode::CurrentUser => {
-                let local = known(&FOLDERID_LocalAppData)
-                    .map_err(|e| format!("Složka místních dat není dostupná: {e}"))?;
+                let local = known(&FOLDERID_LocalAppData).map_err(|e| {
+                    trf(
+                        "the-local-data-folder-is-unavailable",
+                        &[("e", (e).to_string())],
+                    )
+                })?;
                 Ok(target(local.join("Programs")))
             }
             InstallMode::AllUsers => {
-                let common = known(&FOLDERID_ProgramFiles)
-                    .map_err(|e| format!("Složka Program Files není dostupná: {e}"))?;
+                let common = known(&FOLDERID_ProgramFiles).map_err(|e| {
+                    trf(
+                        "the-program-files-folder-is-unavailable",
+                        &[("e", (e).to_string())],
+                    )
+                })?;
                 Ok(target(common))
             }
             InstallMode::Portable => current_exe(),
         }
     }
     fn current_exe() -> Result<PathBuf, String> {
-        std::env::current_exe()
-            .map_err(|e| format!("Cesta ke spuštěné aplikaci není dostupná: {e}"))
+        std::env::current_exe().map_err(|e| {
+            trf(
+                "the-path-to-the-running-app-is-unavailable",
+                &[("e", (e).to_string())],
+            )
+        })
     }
     // Reject junctions, symlinks and other reparse points on every existing component.
     fn reject_reparse(path: &Path) -> Result<(), String> {
         for component in path.ancestors() {
             match std::fs::symlink_metadata(component) {
                 Ok(meta) if meta.file_attributes() & 0x400 != 0 => {
-                    return Err(format!(
-                        "Instalační cesta obsahuje přesměrování: {}",
-                        component.display()
+                    return Err(trf(
+                        "the-installation-path-contains-a-redirect",
+                        &[("a", (component.display()).to_string())],
                     ));
                 }
                 Ok(_) => (),
@@ -232,7 +243,9 @@ mod native {
     }
     fn stage_copy(source: &Path, target: &Path) -> Result<StagedFile, String> {
         reject_reparse(target)?;
-        let dir = target.parent().ok_or("Chybí instalační složka")?;
+        let dir = target
+            .parent()
+            .ok_or(tr("the-installation-folder-is-missing"))?;
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         reject_reparse(target)?;
         let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
@@ -285,13 +298,16 @@ mod native {
         unsafe {
             ShellExecuteExW(&mut info).map_err(|e| {
                 if e.code() == windows::core::HRESULT::from_win32(ERROR_CANCELLED.0) {
-                    "Zvýšení oprávnění bylo zrušeno.".to_owned()
+                    tr("elevation-was-cancelled").to_owned()
                 } else {
-                    format!("Instalaci se zvýšenými oprávněními nelze spustit: {e}")
+                    trf(
+                        "could-not-start-the-elevated-installer",
+                        &[("e", (e).to_string())],
+                    )
                 }
             })?;
             if info.hProcess.is_invalid() {
-                return Err("Stav spuštěné systémové instalace nelze zjistit.".into());
+                return Err(tr("could-not-check-the-status-of-the-system").into());
             }
             // The helper owns the writes. Never terminate it just because a
             // redirected folder or administrative operation takes longer.
@@ -301,16 +317,19 @@ mod native {
                 (wait == WAIT_OBJECT_0).then(|| GetExitCodeProcess(info.hProcess, &mut code));
             let _ = CloseHandle(info.hProcess);
             if wait == WAIT_TIMEOUT {
-                return Err("Systémová instalace stále běží. Dokončí se na pozadí. Před dalším pokusem ověřte výsledek v instalační složce.".into());
+                return Err(tr("system-wide-installation-is-still-running-and-will").into());
             }
             result
-                .ok_or("Výsledek systémové instalace se nepodařilo zjistit.")?
+                .ok_or(tr("could-not-determine-the-result-of-the-system"))?
                 .map_err(|e| e.to_string())?;
             if code != 0 {
                 return Err(Stage::from_code(code)
                     .map(|stage| stage.message().to_owned())
                     .unwrap_or_else(|| {
-                        format!("Instalace pro všechny uživatele selhala (kód {code}).")
+                        trf(
+                            "installation-for-all-users-failed-code",
+                            &[("code", (code).to_string())],
+                        )
                     }));
             }
         }
@@ -322,7 +341,9 @@ mod native {
     fn stage_shortcut(destination: PathBuf, target: &Path) -> Result<StagedFile, String> {
         reject_reparse(&destination)?;
         verify_shortcut_owner(&destination, target)?;
-        let dir = destination.parent().ok_or("Chybí složka zástupce")?;
+        let dir = destination
+            .parent()
+            .ok_or(tr("the-shortcut-folder-is-missing"))?;
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         reject_reparse(dir)?;
         let temp = tempfile::Builder::new()
@@ -336,7 +357,11 @@ mod native {
             let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)
                 .map_err(|e| e.to_string())?;
             let exe = wide(target);
-            let working = wide(target.parent().ok_or("Chybí instalační složka")?);
+            let working = wide(
+                target
+                    .parent()
+                    .ok_or(tr("the-installation-folder-is-missing"))?,
+            );
             link.SetPath(PCWSTR(exe.as_ptr()))
                 .map_err(|e| e.to_string())?;
             link.SetWorkingDirectory(PCWSTR(working.as_ptr()))
@@ -363,7 +388,10 @@ mod native {
         match std::fs::symlink_metadata(path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Ok(meta) if meta.is_file() && shortcut_points_to(path, target) => Ok(()),
-            Ok(_) => Err(format!("V cíli už je jiný zástupce: {}", path.display())),
+            Ok(_) => Err(trf(
+                "a-different-shortcut-already-exists-at-the-destination",
+                &[("a", (path.display()).to_string())],
+            )),
             Err(e) => Err(e.to_string()),
         }
     }
@@ -404,9 +432,9 @@ mod native {
         shortcut_points_to(&destination, target)
             .then_some(())
             .ok_or_else(|| {
-                format!(
-                    "Cíl zástupce se nepodařilo ověřit: {}",
-                    destination.display()
+                trf(
+                    "could-not-verify-the-shortcut-target",
+                    &[("a", (destination.display()).to_string())],
                 )
             })
     }
@@ -425,7 +453,7 @@ mod native {
     fn prepare_portable_config(executable: &Path) -> Result<(), String> {
         let dir = executable
             .parent()
-            .ok_or("Chybí složka aplikace")?
+            .ok_or(tr("the-application-folder-is-missing"))?
             .join("config");
         let created = !dir.exists();
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -446,7 +474,7 @@ mod native {
         control: &InstallControl,
     ) -> Result<PathBuf, String> {
         if unsafe { IsUserAnAdmin().as_bool() } {
-            return Err("Spusťte aplikaci běžně, bez oprávnění správce.".into());
+            return Err(tr("run-the-application-without-administrator-privileges").into());
         }
         let source = current_exe()?;
         let target = if request.mode == InstallMode::Portable {
@@ -478,7 +506,7 @@ mod native {
                 } else {
                     &FOLDERID_Programs
                 })
-                .map_err(|e| preparing(format!("Složka nabídky Start: {e}")))
+                .map_err(|e| preparing(trf("start-menu-folder", &[("e", (e).to_string())])))
             })
             .transpose()?;
         let desktop = request
@@ -489,20 +517,20 @@ mod native {
                 } else {
                     &FOLDERID_Desktop
                 })
-                .map_err(|e| preparing(format!("Složka plochy: {e}")))
+                .map_err(|e| preparing(trf("desktop-folder", &[("e", (e).to_string())])))
             })
             .transpose()?;
         let start = programs
             .map(|base| {
                 stage_shortcut(base.join("ATomSoft").join(START_SHORTCUT), target)
                     .map(|staged| (staged, base))
-                    .map_err(|e| preparing(format!("Zástupce Start: {e}")))
+                    .map_err(|e| preparing(trf("start-menu-shortcut", &[("e", (e).to_string())])))
             })
             .transpose()?;
         let desktop = desktop
             .map(|base| {
                 stage_shortcut(base.join(LEGACY_SHORTCUT), target)
-                    .map_err(|e| preparing(format!("Zástupce na ploše: {e}")))
+                    .map_err(|e| preparing(trf("desktop-shortcut", &[("e", (e).to_string())])))
             })
             .transpose()?;
 
@@ -561,7 +589,9 @@ mod native {
     }
 
     fn lock_target(target: &Path) -> Result<std::fs::File, String> {
-        let dir = target.parent().ok_or("Chybí instalační složka")?;
+        let dir = target
+            .parent()
+            .ok_or(tr("the-installation-folder-is-missing"))?;
         let lock_path = dir.join(".atomviewer-install.lock");
         reject_reparse(&lock_path)?;
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -573,8 +603,12 @@ mod native {
             .truncate(false)
             .open(lock_path)
             .map_err(|e| e.to_string())?;
-        lock.try_lock()
-            .map_err(|e| format!("Cíl právě používá jiná instalace nebo není dostupný: {e}"))?;
+        lock.try_lock().map_err(|e| {
+            trf(
+                "the-destination-is-unavailable-or-another-installation-is",
+                &[("e", (e).to_string())],
+            )
+        })?;
         Ok(lock)
     }
     pub fn dispatch() -> Option<i32> {

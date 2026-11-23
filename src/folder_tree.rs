@@ -1,3 +1,4 @@
+use crate::localization::{format as trf, text as tr};
 use crate::privacy::PrivacySnapshot;
 use eframe::egui;
 use std::{
@@ -1496,7 +1497,7 @@ impl FolderTree {
                         let header_height = (ui
                             .painter()
                             .layout_no_wrap(
-                                "Oblíbené".to_owned(),
+                                tr("favorites").to_owned(),
                                 tab_font,
                                 ui.visuals().text_color(),
                             )
@@ -1537,7 +1538,7 @@ impl FolderTree {
                                                 let folder = Self::tab_button(
                                                     ui,
                                                     !self.show_favorites,
-                                                    "Složky",
+                                                    tr("folders"),
                                                 );
                                                 Self::navigation_control(
                                                     &mut controls,
@@ -1551,7 +1552,7 @@ impl FolderTree {
                                                 let favorite = Self::tab_button(
                                                     ui,
                                                     self.show_favorites,
-                                                    "Oblíbené",
+                                                    tr("favorites"),
                                                 );
                                                 Self::navigation_control(
                                                     &mut controls,
@@ -1590,9 +1591,12 @@ impl FolderTree {
                                                 .collect::<Vec<_>>()
                                                 .join(" / ");
                                                 let search_help = if keys.is_empty() {
-                                                    "Hledat složku".to_owned()
+                                                    tr("find-folder").to_owned()
                                                 } else {
-                                                    format!("Hledat složku · {keys}")
+                                                    trf(
+                                                        "find-folder-2",
+                                                        &[("keys", (keys).to_string())],
+                                                    )
                                                 };
                                                 let search =
                                                     Self::header_icon(ui, true, &search_help);
@@ -1606,7 +1610,7 @@ impl FolderTree {
                                                     self.search_focus = true;
                                                 }
                                                 let refresh =
-                                                    Self::header_icon(ui, false, "Obnovit");
+                                                    Self::header_icon(ui, false, tr("refresh"));
                                                 Self::navigation_control(
                                                     &mut controls,
                                                     refresh.clone(),
@@ -1672,7 +1676,7 @@ impl FolderTree {
                                     crate::widgets::text_input(
                                         egui::TextEdit::singleline(&mut self.search_query)
                                             .id(egui::Id::unique("folder-search-input"))
-                                            .hint_text("Hledat složku"),
+                                            .hint_text(tr("find-folder")),
                                     ),
                                 );
                                 Self::navigation_control(&mut controls, response.clone(), true);
@@ -1724,7 +1728,7 @@ impl FolderTree {
                                     crate::widgets::text_input(
                                         egui::TextEdit::singleline(&mut self.path_input)
                                             .id(egui::Id::unique("folder-path-input"))
-                                            .hint_text("Cesta ke složce"),
+                                            .hint_text(tr("folder-path")),
                                     ),
                                 );
                                 Self::navigation_control(&mut controls, response.clone(), true);
@@ -1739,9 +1743,11 @@ impl FolderTree {
                                 let star = Self::star_button(
                                     ui,
                                     favorite,
-                                    "Přidat / odebrat aktuální složku z oblíbených",
+                                    tr("add-or-remove-the-current-folder-from-favorites"),
                                 )
-                                .on_hover_text("Přidat / odebrat aktuální složku z oblíbených");
+                                .on_hover_text(tr(
+                                    "add-or-remove-the-current-folder-from-favorites",
+                                ));
                                 if Self::navigation_control(&mut controls, star, false).clicked()
                                     && let Some(path) = current
                                 {
@@ -1770,7 +1776,7 @@ impl FolderTree {
                                 .collect();
                             egui::ScrollArea::vertical().show(ui, |ui| {
                                 if favorites.is_empty() {
-                                    ui.label("Žádné oblíbené složky.");
+                                    ui.label(tr("no-favorite-folders"));
                                 }
                                 for path in favorites {
                                     if let Some(remove) =
@@ -1784,15 +1790,15 @@ impl FolderTree {
                         } else {
                             match root.as_ref() {
                                 None => {
-                                    ui.label("Není vybrána žádná složka.");
+                                    ui.label(tr("no-folder-selected"));
                                 }
                                 Some(root)
                                     if self.denied.contains(root) && !self.is_locked_root(root) =>
                                 {
-                                    ui.label("Složka není přístupná.");
+                                    ui.label(tr("the-folder-is-inaccessible"));
                                 }
                                 Some(root) if self.failed.contains(root) => {
-                                    ui.label("Složku se nepodařilo načíst. Zkuste ji obnovit.");
+                                    ui.label(tr("could-not-load-the-folder-try-refreshing-it"));
                                 }
                                 Some(root) => {
                                     egui::ScrollArea::vertical().show(ui, |ui| {
@@ -1834,9 +1840,9 @@ impl FolderTree {
     }
     fn search_arrow(ui: &mut egui::Ui, next: bool) -> egui::Response {
         let label = if next {
-            "Další výsledek"
+            tr("next-result")
         } else {
-            "Předchozí výsledek"
+            tr("previous-result")
         };
         let (rect, response) = ui.allocate_exact_size(egui::vec2(24.0, 28.0), egui::Sense::click());
         response
@@ -1887,9 +1893,9 @@ impl FolderTree {
         .collect::<Vec<_>>()
         .join(" / ");
         let label = if keys.is_empty() {
-            "Nadřazená složka".to_owned()
+            tr("parent-folder").to_owned()
         } else {
-            format!("Nadřazená složka · {keys}")
+            trf("parent-folder-2", &[("keys", (keys).to_string())])
         };
         let (rect, response) = ui.allocate_exact_size(egui::vec2(32.0, 28.0), egui::Sense::click());
         response
@@ -1967,7 +1973,7 @@ impl FolderTree {
     pub(crate) fn close_button(ui: &mut egui::Ui) -> egui::Response {
         let (rect, response) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::click());
         response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Zavřít")
+            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tr("close"))
         });
         if response.hovered() || response.has_focus() {
             ui.painter()
@@ -1983,7 +1989,7 @@ impl FolderTree {
             [c + egui::vec2(5.0, -5.0), c + egui::vec2(-5.0, 5.0)],
             stroke,
         );
-        response.on_hover_text("Zavřít")
+        response.on_hover_text(tr("close"))
     }
     fn star_button(ui: &mut egui::Ui, active: bool, label: &str) -> egui::Response {
         let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::click());
@@ -2143,7 +2149,7 @@ impl FolderTree {
                 points,
                 egui::Stroke::new(1.6, ui.visuals().text_color()),
             ));
-            arrow_clicked = ar.on_hover_text("Rozbalit / sbalit složku").clicked();
+            arrow_clicked = ar.on_hover_text(tr("expand-or-collapse-folder")).clicked();
             if arrow_clicked {
                 if expanded {
                     self.expanded.remove(path);
@@ -2233,7 +2239,7 @@ impl FolderTree {
                 ui,
                 ui.scope_id().with(("remove-favorite-folder", path)),
                 action_rect,
-                "Odebrat z oblíbených složek",
+                tr("remove-from-favorite-folders"),
             );
             if remove.clicked() {
                 self.remove_favorite(path);
@@ -2250,9 +2256,9 @@ impl FolderTree {
             if favorite || hovered {
                 let star = ui.interact(action_rect, star_id, egui::Sense::CLICK);
                 let label = if favorite {
-                    "Odebrat z oblíbených složek"
+                    tr("remove-from-favorite-folders")
                 } else {
-                    "Přidat do oblíbených složek"
+                    tr("add-to-favorite-folders")
                 };
                 star.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
                 let star = if star.hovered() {

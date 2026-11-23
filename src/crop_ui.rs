@@ -1,3 +1,4 @@
+use crate::localization::{format as trf, text as tr};
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 
 pub enum Action {
@@ -66,8 +67,8 @@ impl AspectRatio {
     ];
     fn label(self) -> &'static str {
         match self {
-            Self::Free => "Volný",
-            Self::Original => "Původní",
+            Self::Free => tr("free"),
+            Self::Original => tr("original"),
             Self::Square => "1:1",
             Self::FourThree => "4:3",
             Self::ThreeTwo => "3:2 (15×10)",
@@ -85,8 +86,8 @@ impl AspectRatio {
             return self.label();
         }
         match self {
-            Self::Free => "Volný",
-            Self::Original => "Původní (naopak)",
+            Self::Free => tr("free"),
+            Self::Original => tr("original-swapped"),
             Self::Square => "1:1",
             Self::FourThree => "3:4",
             Self::ThreeTwo => "2:3 (10×15)",
@@ -633,40 +634,81 @@ impl State {
         let mut action = Action::None;
         ui.add_enabled_ui(!saving, |ui| {
             ui.horizontal(|ui| {
-                if control!(ui, ui.button("Uložit ořez")).on_hover_text("Nedestruktivní uložení do souboru úprav; původní obrázek zůstane beze změny.").clicked() {
+                if control!(ui, ui.button(tr("save-crop")))
+                    .on_hover_text(tr("save-to-an-edit-file-and-keep-the"))
+                    .clicked()
+                {
                     action = Action::Save(b);
                 }
-                if control!(ui, ui.button("Přepsat originál…")).clicked() {
+                if control!(ui, ui.button(tr("overwrite-original"))).clicked() {
                     action = Action::CheckOverwrite(b);
                 }
-                if control!(ui, ui.button("Uložit oříznutou kopii…")).on_hover_text("Vytvoří druhý obrázek; původní soubor nepřepíše.").clicked() {
+                if control!(ui, ui.button(tr("save-cropped-copy")))
+                    .on_hover_text(tr("create-a-second-image-and-keep-the-original"))
+                    .clicked()
+                {
                     action = Action::Export(b);
                 }
-                if self.existing_crop && control!(ui, ui.button("Odstranit ořez")).clicked() {
+                if self.existing_crop && control!(ui, ui.button(tr("remove-crop"))).clicked() {
                     action = Action::Reset;
                 }
-                if control!(ui, ui.button("Zrušit")).clicked() {
+                if control!(ui, ui.button(tr("cancel"))).clicked() {
                     action = Action::Cancel;
                 }
                 ui.add_space(16.0);
                 ui.separator();
                 ui.add_space(8.0);
-                control!(ui, crate::widgets::checkbox(ui, &mut self.snap, "Přichytávat"));
-                control!(ui, crate::widgets::checkbox(ui, &mut self.loupe, "Lupa"));
+                control!(
+                    ui,
+                    crate::widgets::checkbox(ui, &mut self.snap, tr("snap-to-edges"))
+                );
+                control!(
+                    ui,
+                    crate::widgets::checkbox(ui, &mut self.loupe, tr("magnifier"))
+                );
                 ui.add_space(16.0);
                 let old_aspect = self.aspect;
-                let aspect_response = crate::menu_navigation::combo(ui, "crop-aspect-ratio", egui::ComboBox::from_id_salt("crop-aspect-ratio")
-                    .selected_text(self.aspect.oriented_label(self.aspect_flipped)), |ui, menu| {
+                let aspect_response = crate::menu_navigation::combo(
+                    ui,
+                    "crop-aspect-ratio",
+                    egui::ComboBox::from_id_salt("crop-aspect-ratio")
+                        .selected_text(self.aspect.oriented_label(self.aspect_flipped)),
+                    |ui, menu| {
                         for ratio in AspectRatio::ALL {
-                            menu.item(ui.selectable_value(&mut self.aspect, ratio, ratio.oriented_label(self.aspect_flipped)));
+                            menu.item(ui.selectable_value(
+                                &mut self.aspect,
+                                ratio,
+                                ratio.oriented_label(self.aspect_flipped),
+                            ));
                         }
-                    }).response.on_hover_text("Poměr stran výřezu; Volný znamená bez zámku.");
-                crate::keyboard_navigation::register(ui.ctx(), crate::keyboard_navigation::CROP, 0, true, &aspect_response);
-                let flipped = control!(ui, aspect_flip_button(ui, !matches!(self.aspect, AspectRatio::Free | AspectRatio::Square))).on_hover_text("Prohodit orientaci poměru stran").clicked();
-                if flipped { self.aspect_flipped = !self.aspect_flipped; }
+                    },
+                )
+                .response
+                .on_hover_text(tr("crop-aspect-ratio-free-leaves-the-ratio-unlocked"));
+                crate::keyboard_navigation::register(
+                    ui.ctx(),
+                    crate::keyboard_navigation::CROP,
+                    0,
+                    true,
+                    &aspect_response,
+                );
+                let flipped = control!(
+                    ui,
+                    aspect_flip_button(
+                        ui,
+                        !matches!(self.aspect, AspectRatio::Free | AspectRatio::Square)
+                    )
+                )
+                .on_hover_text(tr("swap-aspect-ratio-orientation"))
+                .clicked();
+                if flipped {
+                    self.aspect_flipped = !self.aspect_flipped;
+                }
                 if (self.aspect != old_aspect || flipped)
                     && let Some(ratio) = self.aspect.normalized(original, self.aspect_flipped)
-                { self.rect = fit_ratio_in_rect(self.rect, ratio); }
+                {
+                    self.rect = fit_ratio_in_rect(self.rect, ratio);
+                }
             });
         });
         if self.confirm_overwrite {
@@ -680,26 +722,31 @@ impl State {
                 .frame(crate::widgets::dialog_frame(ui.ctx()))
                 .show(ui.ctx(), |ui| {
                     ui.set_width(420.0_f32.min((ui.ctx().content_rect().width() - 56.0).max(1.0)));
-                    if crate::widgets::dialog_header(ui, confirmation_id, "Přepsat originál?")
-                        .clicked()
+                    if crate::widgets::dialog_header(
+                        ui,
+                        confirmation_id,
+                        tr("overwrite-original-2"),
+                    )
+                    .clicked()
                     {
                         self.confirm_overwrite = false;
                     }
                     ui.add_space(12.0);
                     ui.label(
-                        egui::RichText::new(
-                            "Originální soubor bude trvale nahrazen oříznutým obrázkem.",
-                        )
+                        egui::RichText::new(tr(
+                            "the-original-file-will-be-permanently-replaced-with",
+                        ))
                         .size(crate::theme::font_size(ui.ctx(), 14.0)),
                     );
                     crate::widgets::dialog_footer(ui, |ui| {
-                        if ui.button("Zrušit").clicked() {
+                        if ui.button(tr("cancel")).clicked() {
                             self.confirm_overwrite = false;
                         }
                         if ui
                             .add(
                                 egui::Button::new(
-                                    egui::RichText::new("Přepsat originál").color(Color32::WHITE),
+                                    egui::RichText::new(tr("overwrite-original-3"))
+                                        .color(Color32::WHITE),
                                 )
                                 .fill(Color32::from_rgb(170, 48, 42)),
                             )
@@ -715,20 +762,42 @@ impl State {
     }
     pub fn coordinates(&self, original: [u32; 2]) -> String {
         let b = self.bounds(original);
-        format!(
-            "Výřez: x={} y={}  {} × {} px",
-            crate::number_format::integer(u64::from(b.x)),
-            crate::number_format::integer(u64::from(b.y)),
-            crate::number_format::integer(u64::from(b.width)),
-            crate::number_format::integer(u64::from(b.height))
+        trf(
+            "crop-x-y-px",
+            &[
+                (
+                    "a",
+                    (crate::number_format::integer(u64::from(b.x))).to_string(),
+                ),
+                (
+                    "b",
+                    (crate::number_format::integer(u64::from(b.y))).to_string(),
+                ),
+                (
+                    "c",
+                    (crate::number_format::integer(u64::from(b.width))).to_string(),
+                ),
+                (
+                    "d",
+                    (crate::number_format::integer(u64::from(b.height))).to_string(),
+                ),
+            ],
         )
     }
     pub fn preview_details(original: [u32; 2], preview: [usize; 2]) -> Option<String> {
         (preview[0] < original[0] as usize || preview[1] < original[1] as usize).then(|| {
-            format!(
-                "Náhled {} × {}; ukládá se z originálu",
-                crate::number_format::integer(preview[0] as u64),
-                crate::number_format::integer(preview[1] as u64)
+            trf(
+                "preview-the-crop-uses-the-original",
+                &[
+                    (
+                        "a",
+                        (crate::number_format::integer(preview[0] as u64)).to_string(),
+                    ),
+                    (
+                        "b",
+                        (crate::number_format::integer(preview[1] as u64)).to_string(),
+                    ),
+                ],
             )
         })
     }
@@ -840,7 +909,7 @@ fn aspect_flip_button(ui: &mut egui::Ui, enabled: bool) -> egui::Response {
             egui::WidgetInfo::labeled(
                 egui::Role::Button,
                 ui.is_enabled(),
-                "Prohodit orientaci poměru stran",
+                tr("swap-aspect-ratio-orientation"),
             )
         });
         let center = response.rect.center();
@@ -1028,15 +1097,15 @@ fn pixel_bounds(r: Rect, size: [u32; 2]) -> crate::crop::Bounds {
 
 fn handle_label(handle: Handle) -> &'static str {
     match handle {
-        Handle::Move => "Celý výřez",
-        Handle::Nw => "Levý horní roh",
-        Handle::N => "Horní okraj",
-        Handle::Ne => "Pravý horní roh",
-        Handle::E => "Pravý okraj",
-        Handle::Se => "Pravý dolní roh",
-        Handle::S => "Dolní okraj",
-        Handle::Sw => "Levý dolní roh",
-        Handle::W => "Levý okraj",
+        Handle::Move => tr("entire-crop"),
+        Handle::Nw => tr("top-left-corner"),
+        Handle::N => tr("top-edge"),
+        Handle::Ne => tr("top-right-corner"),
+        Handle::E => tr("right-edge"),
+        Handle::Se => tr("bottom-right-corner"),
+        Handle::S => tr("bottom-edge"),
+        Handle::Sw => tr("bottom-left-corner"),
+        Handle::W => tr("left-edge"),
     }
 }
 fn handle_positions(r: Rect) -> [(Handle, Pos2); 8] {

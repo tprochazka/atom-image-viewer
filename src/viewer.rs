@@ -1,3 +1,4 @@
+use crate::localization::{format as trf, text as tr};
 mod about_panel;
 mod backdrop;
 mod chrome;
@@ -68,21 +69,21 @@ fn photo_drag_delta(response: &egui::Response) -> Vec2 {
 fn crop_help_rows(state: &crate::crop_ui::CropInteraction) -> Vec<(&'static str, &'static str)> {
     let mut rows = Vec::new();
     if !state.focused {
-        rows.push(("mouse-left", "posun výřezu"));
-        rows.push(("mouse-middle", "posun fotografie"));
+        rows.push(("mouse-left", tr("move-crop")));
+        rows.push(("mouse-middle", tr("photo-pan")));
     }
     if state.dragging {
-        rows.push(("Alt", "dočasně vypnout přichycení"));
+        rows.push(("Alt", tr("temporarily-disable-snapping")));
     }
     if state.dragging && state.snapped && !state.moving {
-        rows.push(("", "Podržení na hraně: přesné doladění"));
+        rows.push(("", tr("hold-at-the-edge-to-fine-tune")));
     }
     if state.focused {
-        rows.push(("Šipky", "posun o 1 px"));
-        rows.push(("Shift", "se šipkou: 10 px"));
+        rows.push((tr("arrow-keys"), "posun o 1 px"));
+        rows.push(("Shift", tr("with-an-arrow-key-10-px")));
     }
     if state.fine {
-        rows.push(("", "Přesné doladění · 1 px"));
+        rows.push(("", tr("fine-tune-1-px")));
     }
     rows
 }
@@ -146,9 +147,9 @@ fn crop_help_row(ui: &mut egui::Ui, key: &str, text: &str, inset: f32) {
                                     egui::Sense::hover(),
                                 );
                                 let label = if key == "mouse-left" {
-                                    "Levé tlačítko myši"
+                                    tr("left-mouse-button")
                                 } else {
-                                    "Prostřední tlačítko myši"
+                                    tr("middle-mouse-button")
                                 };
                                 response.widget_info(|| {
                                     egui::WidgetInfo::labeled(egui::Role::Label, true, label)
@@ -288,12 +289,14 @@ impl UndoNotice {
 
     fn label(&self) -> &'static str {
         match self {
-            Self::Move { .. } => "Fotka přesunuta",
+            Self::Move { .. } => tr("photo-moved"),
             Self::Delete(notice) if notice.recycle_unavailable => {
-                "Koš není dostupný · po odpočtu bude fotka trvale smazána"
+                tr("recycle-bin-unavailable-the-photo-will-be-permanently")
             }
-            Self::Delete(notice) if notice.permanent => "Fotka odstraněna · trvalé smazání čeká",
-            Self::Delete(_) => "Fotka odstraněna · přesun do koše čeká",
+            Self::Delete(notice) if notice.permanent => {
+                tr("photo-removed-permanent-deletion-pending")
+            }
+            Self::Delete(_) => tr("photo-removed-move-to-the-recycle-bin-pending"),
         }
     }
 }
@@ -595,6 +598,7 @@ enum Event {
 }
 pub fn run() -> eframe::Result {
     use crate::support_log::{Level, record};
+    crate::localization::set_language(crate::localization::LanguagePreference::System);
     crate::startup_profile::mark("viewer_run_begin");
     let started = Instant::now();
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -627,6 +631,7 @@ pub fn run() -> eframe::Result {
         let _s = crate::startup_profile::span("settings_load");
         Settings::load_with_warning()
     };
+    crate::localization::set_language(config.language);
     if let Err(error) =
         crate::support_log::configure(config.support_logging, config.support_log_photo_names)
     {
@@ -784,6 +789,7 @@ impl eframe::App for SetupApp {
             }
             crate::install_ui::Outcome::Portable => {
                 let (config, warning) = Settings::load_with_warning();
+                crate::localization::set_language(config.language);
                 if let Err(error) = crate::support_log::configure(
                     config.support_logging,
                     config.support_log_photo_names,
@@ -801,7 +807,7 @@ impl eframe::App for SetupApp {
                         let info = state.adapter.get_info();
                         format!("{} ({:?})", info.name, info.backend)
                     })
-                    .unwrap_or_else(|| "Nedostupné".to_owned());
+                    .unwrap_or_else(|| tr("unavailable").to_owned());
                 ui.ctx()
                     .send_viewport_cmd(egui::ViewportCommand::Decorations(false));
                 ui.ctx()
@@ -839,7 +845,7 @@ fn run_setup(
     let preference = crate::settings::RendererPreference::Auto;
     let name = &crate::identity::app().display_name;
     let title = if preview.is_some() {
-        format!("{name} · Náhled instalace")
+        trf("setup-preview", &[("name", (name).to_string())])
     } else {
         name.clone()
     };
@@ -898,10 +904,13 @@ fn run_setup(
             Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW},
             core::{PCWSTR, w},
         };
-        let text: Vec<_> = format!("Průvodce instalací se nepodařilo spustit.\n{error}")
-            .encode_utf16()
-            .chain(Some(0))
-            .collect();
+        let text: Vec<_> = trf(
+            "could-not-start-the-setup-wizard-n",
+            &[("error", (error).to_string())],
+        )
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
         // Graphics initialization can fail before egui can show any controls.
         unsafe {
             MessageBoxW(
@@ -1228,7 +1237,7 @@ impl Viewer {
                 let info = state.adapter.get_info();
                 format!("{} ({:?})", info.name, info.backend)
             })
-            .unwrap_or_else(|| "Nedostupné".to_owned());
+            .unwrap_or_else(|| tr("unavailable").to_owned());
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         let hwnd = cc
             .window_handle()
@@ -1444,7 +1453,7 @@ impl Viewer {
             transition: None,
             navigation_direction: 1,
             photo: None,
-            status: "Připraveno".into(),
+            status: tr("ready").into(),
             busy: false,
             overlay: false,
             dialog: Dialog::None,
@@ -1558,7 +1567,7 @@ impl Viewer {
             // Run the same synchronous invalidation of UI proofs as an explicit
             // lock, before an old decode or PIN reply can reach this frame.
             self.clear_locked_content();
-            self.status = "Pravidla soukromí se změnila v jiném okně".into();
+            self.status = tr("privacy-rules-changed-in-another-window").into();
         }
         if let Some(restored) = self.privacy_session.poll()
             && restored
@@ -1578,7 +1587,7 @@ impl Viewer {
         if self.unlocked && self.privacy_session.expired() {
             let path = self.displayed_path.clone().or_else(|| self.path.clone());
             self.lock();
-            self.status = "Doba odemčení vypršela".into();
+            self.status = tr("remembered-access-expired").into();
             if let Some(path) = path {
                 self.open(path);
             }
@@ -1618,11 +1627,11 @@ impl Viewer {
         self.pin_error = None;
         self.pin_confirm_error = None;
         if !(4..=128).contains(&self.pin.len()) || !self.pin.bytes().all(|b| b.is_ascii_digit()) {
-            self.pin_error = Some("PIN musí obsahovat 4 až 128 číslic.".into());
+            self.pin_error = Some(tr("the-pin-must-contain-4-to-128-digits-2").into());
             return;
         }
         if self.pin != self.pin_confirm {
-            self.pin_confirm_error = Some("PINy se neshodují.".into());
+            self.pin_confirm_error = Some(tr("the-pins-do-not-match").into());
             return;
         }
         match privacy::set_pin(&mut self.config.privacy, &self.pin) {
@@ -2003,14 +2012,14 @@ impl Viewer {
             text.clone()
         } else if effect.boundary {
             if effect.direction > 0 {
-                "Konec prohlížení".to_owned()
+                tr("end-of-collection").to_owned()
             } else {
-                "Začátek prohlížení".to_owned()
+                tr("beginning-of-collection").to_owned()
             }
         } else if effect.direction > 0 {
-            "Znovu od začátku".to_owned()
+            tr("back-to-the-beginning").to_owned()
         } else {
-            "Zpět na konec".to_owned()
+            tr("back-to-the-end").to_owned()
         };
         let text_size = painter
             .layout_no_wrap(text.clone(), font.clone(), color)
@@ -2890,7 +2899,7 @@ impl Viewer {
                 self.command(command);
                 if planned {
                     self.planned_navigation = Some(self.generation);
-                    self.status = "Přecházím v pořadí přehrávání…".into();
+                    self.status = tr("jumping-in-the-playback-order").into();
                 }
             } else if opening_from_grid {
                 self.request(item.path, vec![]);
@@ -2929,7 +2938,7 @@ impl Viewer {
                     || !self.view.as_ref().is_some_and(|v| v.mixed) =>
             {
                 let Some(root) = item.root.clone() else {
-                    self.status = "Chybí zdroj".into();
+                    self.status = tr("the-source-is-missing").into();
                     self.busy = false;
                     return;
                 };
@@ -3002,7 +3011,7 @@ impl Viewer {
             if self.library.tx.send((self.generation, c)).is_err() {
                 self.busy = false;
                 self.loading_started = None;
-                self.status = "Načítání knihovny není dostupné".into();
+                self.status = tr("the-library-could-not-be-loaded").into();
             }
             return;
         }
@@ -3078,7 +3087,7 @@ impl Viewer {
                 self.busy = false;
                 self.gallery_dirty = false;
                 self.loading_started = None;
-                self.status = "Načítání knihovny není dostupné".into();
+                self.status = tr("the-library-could-not-be-loaded").into();
             }
             return;
         }
@@ -3087,7 +3096,7 @@ impl Viewer {
         if self.library.tx.send((self.generation, c)).is_err() {
             self.busy = false;
             self.loading_started = None;
-            self.status = "Načítání knihovny není dostupné".into();
+            self.status = tr("the-library-could-not-be-loaded").into();
         }
     }
     fn update_repeat_policy(&mut self) {
@@ -3238,8 +3247,8 @@ impl Viewer {
                                     } else {
                                         ui.horizontal(|ui| {
                                             ui.spinner();
-                                            ui.label("Načítám neoříznutý originál…");
-                                            if ui.button("Zrušit").clicked() {
+                                            ui.label(tr("loading-uncropped-original"));
+                                            if ui.button(tr("cancel")).clicked() {
                                                 action = crate::crop_ui::Action::Cancel;
                                             }
                                         });
@@ -3352,13 +3361,13 @@ impl Viewer {
                             ui.spinner();
                             ui.label(
                                 egui::RichText::new(if session.checking_overwrite {
-                                    "Kontroluji možnost přepsání…"
+                                    tr("checking-whether-the-original-can-be-overwritten")
                                 } else {
-                                    "Ukládám…"
+                                    tr("saving")
                                 })
                                 .color(Color32::LIGHT_GRAY),
                             );
-                            if ui.button("Zrušit ukládání").clicked() {
+                            if ui.button(tr("cancel-saving")).clicked() {
                                 action = crate::crop_ui::Action::Cancel;
                             }
                         });
@@ -3407,7 +3416,7 @@ impl Viewer {
             return;
         }
         if !photo.crop_supported {
-            self.status = "Ořez je dostupný pouze pro statický JPEG nebo PNG".into();
+            self.status = tr("cropping-is-supported-only-for-static-jpeg-and").into();
             return;
         }
         self.playing = false;
@@ -3448,7 +3457,7 @@ impl Viewer {
             }))
             .is_ok();
         self.busy = self.photo_in_flight;
-        self.status = "Načítám originál pro ořez…".into();
+        self.status = tr("loading-original-for-cropping").into();
     }
     fn cancel_crop(&mut self, reload: bool) {
         Self::reset_crop_pan(&self.ctx);
@@ -3497,7 +3506,7 @@ impl Viewer {
         };
         if session.identity != photo.source_identity {
             session.existing = None;
-            session.message = Some("Zdroj se změnil; načetl se aktuální originál.".into());
+            session.message = Some(tr("the-source-changed-the-current-original-was-loaded").into());
         }
         session.identity = photo.source_identity.clone();
         session.original = photo.source_original;
@@ -3598,9 +3607,10 @@ impl Viewer {
                             orientation,
                             &policy,
                         ) {
-                            saved
-                                .warnings
-                                .push(format!("Původní soubor úprav zůstal zachován: {error}"));
+                            saved.warnings.push(trf(
+                                "the-original-edit-file-was-kept",
+                                &[("error", (error).to_string())],
+                            ));
                         }
                         Ok(CropCompletion::Overwritten(saved.warnings))
                     }
@@ -3696,7 +3706,7 @@ impl Viewer {
         if !self.photo_in_flight {
             self.busy = false;
             self.loading_started = None;
-            self.status = "Načítání obrázku není dostupné".into();
+            self.status = tr("the-image-could-not-be-loaded").into();
         }
     }
     fn request_high_quality_if_needed(&mut self) {
@@ -3731,7 +3741,7 @@ impl Viewer {
         self.busy = self.photo_in_flight;
         self.loading_started = self.photo_in_flight.then(Instant::now);
         if !self.photo_in_flight {
-            self.status = "Načítání obrázku není dostupné".into();
+            self.status = tr("the-image-could-not-be-loaded").into();
         }
     }
     fn note_photo_view(&mut self) {
@@ -3942,9 +3952,9 @@ impl Viewer {
             .unwrap();
         self.save();
         self.status = if scan {
-            "Skenování složek…"
+            tr("scanning-folders")
         } else {
-            "Otevírání indexu…"
+            tr("opening-index")
         }
         .into();
         self.command(Command::Catalog {
@@ -3969,7 +3979,7 @@ impl Viewer {
             let sources = self.mix_sources();
             if sources.is_empty() {
                 self.playing = false;
-                self.status = "Vyberte alespoň jednu povolenou složku s nenulovou vahou".into();
+                self.status = tr("select-at-least-one-enabled-folder-with-a").into();
             }
             self.command(Command::Mix {
                 fresh: false,
@@ -3984,7 +3994,7 @@ impl Viewer {
         let sources = self.mix_sources();
         if sources.is_empty() {
             self.playing = false;
-            self.status = "Vyberte alespoň jednu povolenou složku s nenulovou vahou".into();
+            self.status = tr("select-at-least-one-enabled-folder-with-a").into();
             return;
         }
         self.library.cancel.store(true, Ordering::Relaxed);
@@ -3993,7 +4003,7 @@ impl Viewer {
         self.view = None;
         self.playing = self.config.slideshow_mode == SlideshowMode::Automatic;
         self.slideshow_at = Instant::now();
-        self.status = "Otevírání indexů…".into();
+        self.status = tr("opening-indexes").into();
         self.command(Command::Mix {
             fresh: true,
             sources,
@@ -4003,7 +4013,7 @@ impl Viewer {
     }
     fn add_source(&mut self, root: PathBuf) {
         if !self.allowed(&root) {
-            self.status = "Složka je zamčená nebo nedostupná".into();
+            self.status = tr("the-folder-is-locked-or-unavailable").into();
             return;
         }
         if let Some(source) = self
@@ -4058,7 +4068,7 @@ impl Viewer {
                     self.gallery.invalidate_for_refresh(&self.ctx);
                 }
             } else {
-                self.status = "Příprava indexu prezentace není dostupná".into();
+                self.status = tr("slideshow-index-preparation-is-unavailable").into();
             }
         }
     }
@@ -4073,7 +4083,7 @@ impl Viewer {
                     continue;
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    Err("Příprava indexu prezentace byla přerušena".into())
+                    Err(tr("slideshow-index-preparation-was-interrupted").into())
                 }
             };
             let pending = self.pending_source_indexes.swap_remove(index);
@@ -4088,7 +4098,10 @@ impl Viewer {
             match result {
                 Ok(progress) => self.merge_source_progress(vec![progress]),
                 Err(error) => {
-                    self.status = format!("Index prezentace se nepodařilo připravit: {error}")
+                    self.status = trf(
+                        "could-not-prepare-the-slideshow-index",
+                        &[("error", (error).to_string())],
+                    )
                 }
             }
             refresh = true;
@@ -4325,7 +4338,7 @@ impl Viewer {
         if !self.collection_active || !self.view.as_ref().is_some_and(|v| v.mixed) {
             if self.mix_sources().is_empty() {
                 self.playing = false;
-                self.status = "Zapněte alespoň jednu složku prezentace s nenulovou vahou".into();
+                self.status = tr("enable-at-least-one-slideshow-folder-with-a").into();
                 return;
             }
             self.open_mixed();
@@ -4339,7 +4352,14 @@ impl Viewer {
     }
     fn interval_control(&mut self, ui: &mut egui::Ui) {
         let mut seconds = self.config.slideshow_seconds as f64;
-        if panels::settings_slider(ui, "Sekund na fotografii", &mut seconds, 0.5..=60.0, "s", 1) {
+        if panels::settings_slider(
+            ui,
+            tr("seconds-per-photo"),
+            &mut seconds,
+            0.5..=60.0,
+            "s",
+            1,
+        ) {
             self.config.slideshow_seconds = seconds as f32;
             self.slideshow_at = Instant::now();
             self.save();
@@ -4429,7 +4449,9 @@ impl Viewer {
                             .map(|path| {
                                 let path = path.canonicalize().map_err(|e| e.to_string())?;
                                 if !path.is_dir() || !privacy::allows_worker(&policy, &path) {
-                                    return Err("Složka je zamčená nebo nedostupná".to_owned());
+                                    return Err(
+                                        tr("the-folder-is-locked-or-unavailable").to_owned()
+                                    );
                                 }
                                 Ok(path)
                             })
@@ -4553,7 +4575,7 @@ impl Viewer {
         self.new_private.clear();
         self.browse_clear();
         self.operation_generation += 1;
-        self.status = "Soukromé složky zamčeny".into();
+        self.status = tr("protected-folders-locked").into();
     }
     fn star(&mut self) {
         if self.busy {
@@ -4607,7 +4629,7 @@ impl Viewer {
             return;
         };
         if !photo.rotate_supported {
-            self.status = "Trvalé otočení bez přepočtu je zatím dostupné pro JPEG".into();
+            self.status = tr("lossless-permanent-rotation-is-currently-available-for-jpeg").into();
             return;
         }
         if let Some(texture) = self.texture.clone() {
@@ -4652,7 +4674,7 @@ impl Viewer {
                 crate::support_log::record(crate::support_log::Level::Error, "Settings", || {
                     "Settings write failed".into()
                 });
-                self.status = format!("Nastavení nelze uložit: {error}");
+                self.status = trf("could-not-save-settings", &[("error", (error).to_string())]);
             }
         }
         use crate::deletion::Event as DeleteEvent;
@@ -4736,7 +4758,7 @@ impl Viewer {
                         };
                         self.command(command);
                         self.refresh_source_progress();
-                        self.status = "Fotka obnovena".into();
+                        self.status = tr("photo-restored").into();
                     } else {
                         self.deferred_restores.push(path);
                     }
@@ -4803,7 +4825,7 @@ impl Viewer {
                     self.status = if self.allowed(&path) {
                         message
                     } else {
-                        "Operace se soukromým souborem nebyla dokončena".into()
+                        tr("the-operation-on-the-protected-file-was-not").into()
                     };
                 }
             }
@@ -4862,8 +4884,7 @@ impl Viewer {
                                 self.open(path);
                             }
                         } else {
-                            self.status =
-                                "Přetažený soubor není podporovaný obrázek ani složka".into();
+                            self.status = tr("the-dropped-file-is-not-a-supported-image").into();
                         }
                     }
                 }
@@ -4902,23 +4923,27 @@ impl Viewer {
                             self.pan = Vec2::ZERO;
                             self.crop_notice =
                                 Some(if matches!(completion, CropCompletion::Reset) {
-                                    "Ořez odstraněn; zobrazuje se celý originál.".into()
+                                    tr("crop-removed-showing-the-entire-original").into()
                                 } else {
-                                    "Nedestruktivní ořez uložen; originál se nezměnil.".into()
+                                    tr("crop-saved-without-changing-the-original-image").into()
                                 });
                         }
                         Ok(CropCompletion::Overwritten(warnings)) => {
                             self.cancel_crop(true);
                             self.fit = true;
                             self.pan = Vec2::ZERO;
-                            self.crop_notice =
-                                Some(format!("Originál byl oříznut. {}", warnings.join(" ")));
+                            self.crop_notice = Some(trf(
+                                "the-original-was-cropped",
+                                &[("a", (warnings.join(" ")).to_string())],
+                            ));
                         }
                         Ok(CropCompletion::Exported(path, warnings)) => {
                             self.cancel_crop(false);
                             self.open(path);
-                            self.crop_notice =
-                                Some(format!("Oříznutá kopie uložena. {}", warnings.join(" ")));
+                            self.crop_notice = Some(trf(
+                                "cropped-copy-saved",
+                                &[("a", (warnings.join(" ")).to_string())],
+                            ));
                         }
                         Ok(CropCompletion::Cancelled) => {
                             if let Some(session) = &mut self.crop_session {
@@ -4930,8 +4955,9 @@ impl Viewer {
                             if let Some(session) = &mut self.crop_session {
                                 session.saving = false;
                                 session.message = Some(if session.checking_overwrite {
-                                    format!(
-                                        "Tento soubor nelze trvale oříznout: {error}. Můžete použít nedestruktivní Uložit ořez; originál zůstane zachován."
+                                    trf(
+                                        "could-not-permanently-crop-this-file-you-can",
+                                        &[("error", (error).to_string())],
                                     )
                                 } else {
                                     error
@@ -4970,7 +4996,10 @@ impl Viewer {
                     }
                 }
                 Event::OpenWithInvoked(_, Err(error)) => {
-                    self.status = format!("Otevření v aplikaci selhalo: {error}")
+                    self.status = trf(
+                        "could-not-open-in-the-application",
+                        &[("error", (error).to_string())],
+                    )
                 }
                 Event::OpenWithInvoked(id, Ok(())) => {
                     self.config.remember_open_with(id);
@@ -4980,8 +5009,8 @@ impl Viewer {
                 Event::Copied(result) => {
                     self.copy_pending = false;
                     self.status = match result {
-                        Ok(()) => "Obrázek zkopírován do schránky".into(),
-                        Err(e) => format!("Kopírování selhalo: {e}"),
+                        Ok(()) => tr("image-copied-to-the-clipboard").into(),
+                        Err(e) => trf("copy-failed", &[("e", (e).to_string())]),
                     };
                 }
                 Event::SourceOrders(orders) => {
@@ -5015,7 +5044,7 @@ impl Viewer {
                                 self.dialog = Dialog::None;
                                 self.open(path)
                             } else {
-                                self.status = "Vyberte složku".into();
+                                self.status = tr("choose-a-folder").into();
                             }
                         }
                         BrowseResult::Error => {
@@ -5024,7 +5053,7 @@ impl Viewer {
                                 .as_ref()
                                 .map(|p| display_path(p))
                                 .unwrap_or_default();
-                            self.status = "Složka nebo soubor nejsou dostupné".into();
+                            self.status = tr("the-folder-or-file-is-unavailable").into();
                         }
                     }
                 }
@@ -5044,7 +5073,9 @@ impl Viewer {
                                 self.command(Command::Open(p, self.sort, self.descending));
                             }
                         }
-                        Ok(Some(_)) => self.status = "Složka je zamčená nebo nedostupná".into(),
+                        Ok(Some(_)) => {
+                            self.status = tr("the-folder-is-locked-or-unavailable").into()
+                        }
                         Ok(None) => {}
                         Err(e) => self.status = e,
                     }
@@ -5085,13 +5116,23 @@ impl Viewer {
                         {
                             self.recovery_refresh_pending = Some((self.collection_session, root));
                         }
-                        self.status = format!(
-                            "Obnovené přesuny: {} · Zálohy ke kontrole: {}",
-                            crate::number_format::integer(outcome.restored as u64),
-                            crate::number_format::integer(outcome.retained as u64)
+                        self.status = trf(
+                            "moves-recovered-backups-to-check",
+                            &[
+                                (
+                                    "a",
+                                    (crate::number_format::integer(outcome.restored as u64))
+                                        .to_string(),
+                                ),
+                                (
+                                    "b",
+                                    (crate::number_format::integer(outcome.retained as u64))
+                                        .to_string(),
+                                ),
+                            ],
                         );
                     }
-                    Err(_) => self.status = "Zálohy po přesunu se nepodařilo zkontrolovat".into(),
+                    Err(_) => self.status = tr("could-not-check-the-move-backups").into(),
                     Ok(_) => {}
                 },
                 Event::PrivateFolderPicked(token, epoch, result) => {
@@ -5172,7 +5213,7 @@ impl Viewer {
                     match result {
                         Ok(destination) if destination == source => {
                             if current {
-                                self.status = "Fotografie už v této složce je".into();
+                                self.status = tr("the-photo-is-already-in-this-folder").into();
                             }
                         }
                         Ok(destination) => {
@@ -5298,7 +5339,7 @@ impl Viewer {
                                 ));
                             }
                             self.refresh_source_progress();
-                            self.status = "Přesun vrácen".into();
+                            self.status = tr("move-undone").into();
                             std::thread::spawn(move || drop(receipt));
                         }
                         Err(error) => {
@@ -5306,9 +5347,9 @@ impl Viewer {
                             self.status = if self.allowed(&undo.receipt.original)
                                 && self.allowed(&undo.receipt.destination)
                             {
-                                format!("Přesun nelze vrátit: {error}")
+                                trf("could-not-undo-the-move", &[("error", (error).to_string())])
                             } else {
-                                "Přesun nelze vrátit · soubor není dostupný".into()
+                                tr("could-not-undo-the-move-file-unavailable").into()
                             };
                             self.move_undo.push(*undo);
                         }
@@ -5435,7 +5476,7 @@ impl Viewer {
                     if let Err(error) = r {
                         self.rotation = None;
                         self.status = error.clone();
-                        self.crop_notice = Some(format!("Otočení: {error}"));
+                        self.crop_notice = Some(trf("rotation", &[("error", (error).to_string())]));
                     }
                     if self.path.as_ref() == Some(&path) && self.allowed(&path) {
                         if !failed && let Some(rotation) = &mut self.rotation {
@@ -5454,12 +5495,12 @@ impl Viewer {
                         self.attempts += 1;
                         self.retry_at = Instant::now()
                             + Duration::from_secs((self.attempts as u64 * 2).min(30));
-                        self.status = "Odemčení nebylo potvrzeno".into();
+                        self.status = tr("unlock-was-not-confirmed").into();
                         if self.dialog.is_unlock() {
                             self.ctx.data_mut(|data| {
                                 data.insert_temp(
                                     egui::Id::unique("unlock-dialog-error"),
-                                    "Odemčení nebylo potvrzeno.".to_owned(),
+                                    tr("unlock-was-not-confirmed-2").to_owned(),
                                 )
                             });
                         }
@@ -5484,7 +5525,7 @@ impl Viewer {
             self.maintenance_refresh_pending = Some(self.collection_session);
         }
         while self.library.maintenance_warning_rx.try_recv().is_ok() {
-            self.status = "Aktualizaci některého indexu po mazání se nepodařilo dokončit".into();
+            self.status = tr("could-not-finish-updating-an-index-after-deletion").into();
         }
         while let Ok((token, rows)) = self.library.source_progress_rx.try_recv() {
             if token == self.source_progress_token {
@@ -5561,7 +5602,7 @@ impl Viewer {
                         let private_canvas = self.private_canvas;
                         self.clear();
                         self.private_canvas = private_canvas;
-                        self.status = "Žádné dostupné obrázky".into();
+                        self.status = tr("no-available-images").into();
                     }
                     if let Some(mut timing) = delete_timing {
                         if self.photo.is_some() {
@@ -5618,7 +5659,7 @@ impl Viewer {
                 let pending = self.pending_private_open.take();
                 self.clear();
                 self.busy = false;
-                self.status = "Položka je zamčená nebo nedostupná".into();
+                self.status = tr("the-item-is-locked-or-unavailable").into();
                 if self.config.privacy.pin_hash.is_some() && !self.unlocked {
                     self.pending_private_open = pending;
                     if !self.dialog.is_unlock() {
@@ -5802,7 +5843,7 @@ impl Viewer {
                     {
                         self.begin_crop();
                     } else {
-                        self.status = "Fotografie se změnila; ořez nebyl otevřen".into();
+                        self.status = tr("the-photo-changed-the-crop-tool-did-not").into();
                     }
                 }
             }
@@ -5946,9 +5987,9 @@ impl Viewer {
             direction: 0,
             boundary: false,
             color: self.playback_feedback_color(),
-            interval_text: Some(format!(
-                "{} s na snímek",
-                crate::number_format::one_decimal(next)
+            interval_text: Some(trf(
+                "s-per-photo",
+                &[("a", (crate::number_format::one_decimal(next)).to_string())],
             )),
         });
         self.ctx.request_repaint();
@@ -5996,7 +6037,7 @@ impl Viewer {
         }
     }
     fn photo_action_wait(&mut self) {
-        self.status = "Počkejte na načtení fotografie".into();
+        self.status = tr("wait-for-the-photo-to-load").into();
         self.photo_action_notice = Some(Instant::now());
         self.ctx.request_repaint();
     }
@@ -6012,7 +6053,7 @@ impl Viewer {
         ui.painter().with_clip_rect(viewport).text(
             viewport.center(),
             egui::Align2::CENTER_CENTER,
-            "Počkejte na načtení fotografie",
+            tr("wait-for-the-photo-to-load"),
             egui::FontId::proportional(18.0),
             self.playback_feedback_color(),
         );
@@ -6193,7 +6234,7 @@ impl Viewer {
                 ui.set_opacity(sample.alpha);
                 ui.set_max_width((ctx.content_rect().width() - 32.0).max(160.0));
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    let undo_text = format!("Zpět ({seconds} s)");
+                    let undo_text = trf("undo-s", &[("seconds", (seconds).to_string())]);
                     let button_width = ui
                         .painter()
                         .layout_no_wrap(
@@ -6447,7 +6488,7 @@ impl Viewer {
             self.ctx.data_mut(|data| {
                 data.insert_temp(
                     egui::Id::unique("rename-panel").with(("error", session.id)),
-                    "Fotografie není dostupná".to_owned(),
+                    tr("the-photo-is-unavailable").to_owned(),
                 )
             });
             return;
@@ -6760,8 +6801,10 @@ impl Viewer {
                 self.save();
             }
             Err(error) => {
-                self.association_prompt_error =
-                    Some(format!("Nastavení se nepodařilo otevřít: {error}"));
+                self.association_prompt_error = Some(trf(
+                    "could-not-open-settings",
+                    &[("error", (error).to_string())],
+                ));
             }
         }
     }
@@ -7278,7 +7321,7 @@ impl Viewer {
         self.finish_unlock_dialog();
         self.attempts = 0;
         self.retry_at = Instant::now();
-        self.status = "Soukromé složky odemčeny".into();
+        self.status = tr("protected-folders-unlocked").into();
         if self.gallery.expanded && self.gallery.context == crate::gallery::Context::Slideshow {
             self.gallery_reset(crate::gallery::Context::Slideshow);
             self.refresh_source_progress();
@@ -7637,7 +7680,7 @@ impl eframe::App for Viewer {
                     self.grid_verifying = false;
                     self.grid_continue = None;
                     self.gallery
-                        .grid_error("Pořadí přehrávání se změnilo; otevřete galerii znovu.".into());
+                        .grid_error(tr("the-playback-order-changed-reopen-the-gallery").into());
                 } else {
                     let terminal = !reply.pending || reply.truncated || reply.complete;
                     let verified_pick = if self.grid_verifying && terminal {
@@ -7666,8 +7709,7 @@ impl eframe::App for Viewer {
                         self.grid_continue = Some(reply.start);
                         ctx.request_repaint();
                     } else if verification_failed {
-                        self.status =
-                            "Výběr se změnil nebo jej nelze ověřit; zkuste to znovu.".into();
+                        self.status = tr("the-selection-changed-or-could-not-be-verified").into();
                     } else if let Some(item) = verified_pick {
                         self.gallery_open_queued = Some(item);
                     }
@@ -7793,7 +7835,7 @@ impl eframe::App for Viewer {
                     repaint.request_repaint();
                 });
             } else {
-                let message = "Nejprve dokončete nebo zavřete aktuální dialog či ořez";
+                let message = tr("finish-or-close-the-current-dialog-or-crop");
                 self.status = message.into();
                 if let Some(crop) = self.crop_session.as_mut() {
                     crop.message = Some(message.into());
@@ -7976,9 +8018,9 @@ impl eframe::App for Viewer {
             && self.ui_collection == crate::gallery::Context::Favorites
             && self.config.favorites.is_empty()
         {
-            crate::widgets::paint_empty_message(ui, rect, "Žádné oblíbené fotografie");
+            crate::widgets::paint_empty_message(ui, rect, tr("no-favorite-photos"));
         } else if !self.gallery.expanded && self.private_canvas == PrivateCanvas::Hidden {
-            crate::widgets::paint_empty_message(ui, rect, "Soukromý obsah");
+            crate::widgets::paint_empty_message(ui, rect, tr("private-content"));
         } else if !self.gallery.expanded
             && empty_canvas_state(self.content_requested, self.busy, self.photo_in_flight)
                 == EmptyCanvas::Loading
@@ -8005,20 +8047,59 @@ impl eframe::App for Viewer {
                             ui.vertical_centered(|ui| {
                                 crate::install_ui::brand_icon(ui, 48.0);
                                 ui.add_space(12.0);
-                                ui.add(egui::Label::new(egui::RichText::new("Otevírejte obrázky v ATomImageVieweru").size(24.0).strong()).wrap());
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(tr("open-images-in-atomimageviewer"))
+                                            .size(24.0)
+                                            .strong(),
+                                    )
+                                    .wrap(),
+                                );
                                 ui.add_space(8.0);
-                                ui.add(egui::Label::new(egui::RichText::new("Vyberte aplikaci jako výchozí pro obrázky v nastavení Windows.").size(14.0).color(ui.visuals().weak_text_color())).wrap());
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(tr(
+                                            "choose-this-app-as-the-default-image-viewer",
+                                        ))
+                                        .size(14.0)
+                                        .color(ui.visuals().weak_text_color()),
+                                    )
+                                    .wrap(),
+                                );
                                 if let Some(error) = &self.association_prompt_error {
                                     ui.add_space(8.0);
                                     ui.colored_label(ui.visuals().error_fg_color, error);
                                 }
                             });
                             crate::widgets::dialog_footer(ui, |ui| {
-                                if ui.add(egui::Button::new("Přeskočit").corner_radius(8).min_size(egui::vec2(120.0, 38.0))).clicked() {
+                                if ui
+                                    .add(
+                                        egui::Button::new(tr("skip"))
+                                            .corner_radius(8)
+                                            .min_size(egui::vec2(120.0, 38.0)),
+                                    )
+                                    .clicked()
+                                {
                                     self.complete_association_onboarding(Ok(()));
                                 }
-                                if ui.add(egui::Button::new(egui::RichText::new("Nastavit ve Windows").strong().color(crate::theme::on_accent(&ctx))).fill(crate::theme::accent(&ctx)).corner_radius(8).min_size(egui::vec2(178.0, 38.0))).clicked() {
-                                    self.complete_association_onboarding(crate::windows::register().and_then(|()| crate::windows::open_default_apps()).map_err(|e| e.to_string()));
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            egui::RichText::new(tr("set-in-windows"))
+                                                .strong()
+                                                .color(crate::theme::on_accent(&ctx)),
+                                        )
+                                        .fill(crate::theme::accent(&ctx))
+                                        .corner_radius(8)
+                                        .min_size(egui::vec2(178.0, 38.0)),
+                                    )
+                                    .clicked()
+                                {
+                                    self.complete_association_onboarding(
+                                        crate::windows::register()
+                                            .and_then(|()| crate::windows::open_default_apps())
+                                            .map_err(|e| e.to_string()),
+                                    );
                                 }
                             });
                         });
@@ -8108,7 +8189,7 @@ impl eframe::App for Viewer {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
                         ui.set_max_width((rect.width() - 40.0).clamp(100.0, 700.0));
                         ui.colored_label(Color32::LIGHT_RED, message);
-                        if ui.small_button("Skrýt oznámení").clicked() {
+                        if ui.small_button(tr("dismiss-notification")).clicked() {
                             self.sidecar_notice = None;
                         }
                     });
@@ -8272,8 +8353,8 @@ impl eframe::App for Viewer {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spinner();
-                            ui.label("Ověřuji vybranou fotografii…");
-                            if ui.button("Zrušit výběr").clicked() {
+                            ui.label(tr("verifying-the-selected-photo"));
+                            if ui.button(tr("cancel-selection")).clicked() {
                                 self.cancel_grid_selection();
                             }
                         });
@@ -8293,8 +8374,8 @@ impl eframe::App for Viewer {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spinner();
-                            ui.label("Přecházím v pořadí přehrávání…");
-                            if ui.button("Zrušit").clicked() {
+                            ui.label(tr("jumping-in-the-playback-order"));
+                            if ui.button(tr("cancel")).clicked() {
                                 self.library.cancel.store(true, Ordering::Relaxed);
                             }
                         });
@@ -8333,18 +8414,22 @@ impl eframe::App for Viewer {
             let id = egui::Id::unique("settings-recovery-dialog");
             let width = 540.0_f32.min((ctx.content_rect().width() - 32.0).max(1.0));
             egui::Modal::new(id)
-                .area(crate::widgets::centered_floating_area(&ctx, id, egui::vec2(width, 260.0)))
+                .area(crate::widgets::centered_floating_area(
+                    &ctx,
+                    id,
+                    egui::vec2(width, 260.0),
+                ))
                 .frame(crate::widgets::dialog_frame(&ctx))
                 .show(&ctx, |ui| {
                     ui.set_width((width - 40.0).max(1.0));
-                    if crate::widgets::dialog_header(ui, id, "Obnova nastavení").clicked() {
+                    if crate::widgets::dialog_header(ui, id, tr("settings-recovery")).clicked() {
                         self.settings_warning = false;
                     }
                     ui.add_space(12.0);
-                    ui.label("Nastavení nebylo možné načíst. Byla použita poslední platná záloha, pokud byla dostupná; jinak výchozí hodnoty.");
-                    ui.label("Původní soubor bude před dalším uložením zachován v adresáři settings.json.backups.");
+                    ui.label(tr("could-not-load-settings-used-the-latest-valid"));
+                    ui.label(tr("the-original-file-will-be-preserved-in-the"));
                     crate::widgets::dialog_footer(ui, |ui| {
-                        if ui.button("Rozumím").clicked() {
+                        if ui.button(tr("ok")).clicked() {
                             self.settings_warning = false;
                         }
                     });
@@ -8493,7 +8578,10 @@ impl Drop for Viewer {
                 crate::support_log::record(crate::support_log::Level::Error, "Settings", || {
                     "Final settings write failed".into()
                 });
-                eprintln!("Nastavení nelze uložit: {error}");
+                eprintln!(
+                    "{}",
+                    trf("could-not-save-settings", &[("error", (error).to_string())])
+                );
             }
         }
     }

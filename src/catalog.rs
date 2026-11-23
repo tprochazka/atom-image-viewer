@@ -1,4 +1,5 @@
 use crate::identity::PHOTO_FILE_NAMESPACE;
+use crate::localization::text as tr;
 use anyhow::{Context, Result, bail, ensure};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::{
@@ -578,7 +579,7 @@ impl Catalog {
         let key = self.relative_key(path)?;
         anyhow::ensure!(
             supported(path) && path.is_file(),
-            "Obnovovaný soubor není dostupný"
+            tr("the-file-to-restore-is-unavailable")
         );
         self.ensure_pending()?;
         let order = read_order(&self.conn)?;

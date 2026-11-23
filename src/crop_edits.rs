@@ -1,4 +1,5 @@
 //! Sidecar edits are separate from the photo and never overwrite unrelated files.
+use crate::localization::text as tr;
 use crate::{
     crop::{Bounds, SourceIdentity},
     privacy::PrivacySnapshot,
@@ -58,7 +59,7 @@ pub(crate) fn is_supported_static_reader(file: &mut (impl Read + Seek)) -> Resul
     for _ in 0..4096 {
         let mut h = [0u8; 8];
         file.read_exact(&mut h)?;
-        walked = walked.checked_add(8).context("Neplatná PNG hlavička")?;
+        walked = walked.checked_add(8).context(tr("invalid-png-header"))?;
         let n = u32::from_be_bytes(h[..4].try_into().unwrap()) as u64;
         if &h[4..] == b"acTL" {
             return Ok(false);
@@ -66,23 +67,25 @@ pub(crate) fn is_supported_static_reader(file: &mut (impl Read + Seek)) -> Resul
         if &h[4..] == b"IDAT" {
             return Ok(true);
         }
-        ensure!(&h[4..] != b"IEND", "PNG neobsahuje obrazová data");
-        walked = walked.checked_add(n + 4).context("Neplatná PNG hlavička")?;
+        ensure!(&h[4..] != b"IEND", tr("the-png-contains-no-image-data"));
+        walked = walked
+            .checked_add(n + 4)
+            .context(tr("invalid-png-header"))?;
         ensure!(
             walked <= 4 * 1024 * 1024,
-            "Hlavička PNG je pro ověření příliš velká"
+            tr("the-png-header-is-too-large-to-verify")
         );
         file.seek(SeekFrom::Current((n + 4) as i64))?;
     }
-    bail!("Příliš mnoho PNG bloků")
+    bail!(tr("too-many-png-chunks"))
 }
 fn allowed(policy: &RwLock<PrivacySnapshot>, source: &Path, sidecar: &Path) -> Result<()> {
-    let parent = source.parent().context("Chybí složka")?;
+    let parent = source.parent().context(tr("the-folder-is-missing"))?;
     ensure!(
         crate::privacy::allows_worker(policy, source)
             && crate::privacy::allows_worker(policy, sidecar)
             && crate::privacy::allows_worker(policy, parent),
-        "Přístup je blokován ochranou soukromí"
+        tr("access-is-blocked-by-privacy-protection")
     );
     Ok(())
 }
@@ -94,21 +97,21 @@ fn validate(
 ) -> Result<()> {
     ensure!(
         sidecar.app == "ATomImageViewer" && sidecar.version == 1,
-        "Soubor úprav nepatří této aplikaci nebo má nepodporovanou verzi"
+        tr("the-edit-file-belongs-to-another-application-or")
     );
     ensure!(
         sidecar.source_identity == *identity,
-        "Zdrojový obrázek se změnil"
+        tr("the-source-image-has-changed")
     );
     ensure!(
         identity.modified_ns.is_some(),
-        "Nelze ověřit čas změny zdroje"
+        tr("could-not-verify-the-source-modification-time")
     );
     ensure!(
         sidecar.original == original
             && sidecar.orientation == orientation
             && (1..=8).contains(&orientation),
-        "Rozměry nebo orientace zdroje se změnily"
+        tr("the-source-dimensions-or-orientation-have-changed")
     );
     let b = sidecar.crop;
     ensure!(
@@ -116,7 +119,7 @@ fn validate(
             && b.height > 0
             && b.x.checked_add(b.width).is_some_and(|x| x <= original[0])
             && b.y.checked_add(b.height).is_some_and(|y| y <= original[1]),
-        "Neplatné hranice ořezu"
+        tr("invalid-crop-bounds")
     );
     Ok(())
 }
@@ -128,35 +131,38 @@ fn read_existing(path: &Path) -> Result<Option<(Sidecar, Vec<u8>, SourceIdentity
     };
     ensure!(
         meta.is_file() && !meta.file_type().is_symlink(),
-        "Soubor úprav není běžný soubor"
+        tr("the-edit-file-is-not-a-regular-file")
     );
-    ensure!(meta.len() <= LIMIT, "Soubor úprav je příliš velký");
+    ensure!(meta.len() <= LIMIT, tr("the-edit-file-is-too-large"));
     let mut file = fs::File::open(path)?;
     let opened = SourceIdentity::from_metadata(&file.metadata()?);
     ensure!(
         opened.modified_ns.is_some(),
-        "Nelze ověřit čas změny souboru úprav"
+        tr("could-not-verify-the-edit-file-s-modification")
     );
     ensure!(
         opened == SourceIdentity::from_metadata(&meta),
-        "Soubor úprav se změnil"
+        tr("the-edit-file-has-changed")
     );
     let mut bytes = Vec::new();
     (&mut file).take(LIMIT + 1).read_to_end(&mut bytes)?;
-    ensure!(bytes.len() as u64 <= LIMIT, "Soubor úprav je příliš velký");
+    ensure!(
+        bytes.len() as u64 <= LIMIT,
+        tr("the-edit-file-is-too-large")
+    );
     ensure!(
         SourceIdentity::from_metadata(&file.metadata()?) == opened,
-        "Soubor úprav se změnil"
+        tr("the-edit-file-has-changed")
     );
     let after = fs::symlink_metadata(path)?;
     ensure!(
         after.is_file()
             && !after.file_type().is_symlink()
             && SourceIdentity::from_metadata(&after) == opened,
-        "Soubor úprav se změnil"
+        tr("the-edit-file-has-changed")
     );
     let json: serde_json::Value =
-        serde_json::from_slice(&bytes).context("Soubor úprav není platný")?;
+        serde_json::from_slice(&bytes).context(tr("the-edit-file-is-invalid"))?;
     let exact = |value: &serde_json::Value, keys: &[&str]| {
         value.as_object().is_some_and(|obj| {
             obj.len() == keys.len() && keys.iter().all(|key| obj.contains_key(*key))
@@ -175,9 +181,9 @@ fn read_existing(path: &Path) -> Result<Option<(Sidecar, Vec<u8>, SourceIdentity
             ]
         ) && exact(&json["source_identity"], &["len", "modified_ns"])
             && exact(&json["crop"], &["x", "y", "width", "height"]),
-        "Soubor úprav má neznámá pole"
+        tr("the-edit-file-contains-unknown-fields")
     );
-    let sidecar: Sidecar = serde_json::from_value(json).context("Soubor úprav není platný")?;
+    let sidecar: Sidecar = serde_json::from_value(json).context(tr("the-edit-file-is-invalid"))?;
     Ok(Some((sidecar, bytes, opened)))
 }
 /// Returns only a validated edit; callers treat an error as a visible warning and show the original.
@@ -195,12 +201,12 @@ pub fn load(
     };
     ensure!(
         is_supported_static(source)?,
-        "Úpravu lze použít pouze na statický JPEG nebo PNG"
+        tr("edits-are-supported-only-for-static-jpeg-and")
     );
     validate(&edit, identity, original, orientation)?;
     ensure!(
         crate::crop::source_identity(source)? == *identity,
-        "Zdrojový obrázek se změnil"
+        tr("the-source-image-has-changed")
     );
     Ok(Some(edit.crop))
 }
@@ -229,16 +235,16 @@ pub fn save(
     policy: &RwLock<PrivacySnapshot>,
     cancel: &AtomicBool,
 ) -> Result<()> {
-    ensure!(!cancel.load(Ordering::Acquire), "Uložení bylo zrušeno");
+    ensure!(!cancel.load(Ordering::Acquire), tr("saving-was-cancelled"));
     let path = sidecar_path(source)?;
     allowed(policy, source, &path)?;
     ensure!(
         crate::crop::source_identity(source)? == *identity,
-        "Zdrojový obrázek se změnil"
+        tr("the-source-image-has-changed")
     );
     ensure!(
         is_supported_static(source)?,
-        "Ořez je dostupný pouze pro statický JPEG nebo PNG"
+        tr("cropping-is-supported-only-for-static-jpeg-and")
     );
     let edit = Sidecar {
         app: "ATomImageViewer".into(),
@@ -259,25 +265,29 @@ pub fn save(
         )?;
     }
     let bytes = serde_json::to_vec(&edit)?;
-    ensure!(bytes.len() as u64 <= LIMIT, "Soubor úprav je příliš velký");
-    let mut tmp = tempfile::NamedTempFile::new_in(source.parent().context("Chybí složka")?)?;
+    ensure!(
+        bytes.len() as u64 <= LIMIT,
+        tr("the-edit-file-is-too-large")
+    );
+    let mut tmp =
+        tempfile::NamedTempFile::new_in(source.parent().context(tr("the-folder-is-missing"))?)?;
     tmp.write_all(&bytes)?;
     tmp.as_file().sync_all()?;
     allowed(policy, source, &path)?;
     ensure!(
         crate::crop::source_identity(source)? == *identity,
-        "Zdrojový obrázek se změnil"
+        tr("the-source-image-has-changed")
     );
-    ensure!(!cancel.load(Ordering::Acquire), "Uložení bylo zrušeno");
+    ensure!(!cancel.load(Ordering::Acquire), tr("saving-was-cancelled"));
     match previous {
         None => {
             let _guard = crate::privacy::commit_guard(policy, &[source, &path])?;
-            ensure!(!cancel.load(Ordering::Acquire), "Uložení bylo zrušeno");
+            ensure!(!cancel.load(Ordering::Acquire), tr("saving-was-cancelled"));
             tmp.persist_noclobber(&path).map_err(|e| e.error)?;
         }
         Some((_, old, stamp)) => {
             let Some((current, now, current_stamp)) = read_existing(&path)? else {
-                bail!("Soubor úprav byl odstraněn")
+                bail!(tr("the-edit-file-was-removed"))
             };
             validate(
                 &current,
@@ -287,11 +297,11 @@ pub fn save(
             )?;
             ensure!(
                 now == old && current_stamp == stamp,
-                "Soubor úprav se mezitím změnil"
+                tr("the-edit-file-changed-in-the-meantime")
             );
-            ensure!(!cancel.load(Ordering::Acquire), "Uložení bylo zrušeno");
+            ensure!(!cancel.load(Ordering::Acquire), tr("saving-was-cancelled"));
             let _guard = crate::privacy::commit_guard(policy, &[source, &path])?;
-            ensure!(!cancel.load(Ordering::Acquire), "Uložení bylo zrušeno");
+            ensure!(!cancel.load(Ordering::Acquire), tr("saving-was-cancelled"));
             tmp.persist(&path).map_err(|e| e.error)?;
         }
     }
@@ -337,12 +347,12 @@ fn rotate_jpeg_preserving_crop_impl(
     allowed(policy, source, &path)?;
     ensure!(
         crate::crop::source_identity(source)? == *identity,
-        "Fotografie se od načtení změnila"
+        tr("the-photo-has-changed-since-it-was-loaded")
     );
     let reader = image::ImageReader::open(source)?.with_guessed_format()?;
     ensure!(
         reader.format() == Some(image::ImageFormat::Jpeg),
-        "Otočit lze pouze JPEG"
+        tr("rotation-is-supported-only-for-jpeg")
     );
     let mut decoder = reader.into_decoder()?;
     let size = decoder.dimensions();
@@ -356,24 +366,24 @@ fn rotate_jpeg_preserving_crop_impl(
         actual_orientation == orientation
             && displayed == original
             && crate::metadata::read(source).orientation == u32::from(orientation),
-        "Rozměry nebo orientace fotografie se od načtení změnily"
+        tr("the-photo-dimensions-or-orientation-have-changed-since")
     );
     drop(decoder);
     ensure!(
         load(source, identity, original, orientation, policy)? == expected_crop,
-        "Ořez se od načtení změnil"
+        tr("the-crop-has-changed-since-it-was-loaded")
     );
     let rotated = expected_crop
         .map(|bounds| {
             bounds
                 .rotated(original, clockwise)
-                .context("Neplatne souradnice orezu")
+                .context(tr("invalid-crop-coordinates"))
         })
         .transpose()?;
     allowed(policy, source, &path)?;
     ensure!(
         crate::crop::source_identity(source)? == *identity,
-        "Fotografie se od načtení změnila"
+        tr("the-photo-has-changed-since-it-was-loaded")
     );
     crate::metadata::rotate_jpeg_impl(source, clockwise, &path, policy, before_publish)?;
     let update = (|| -> Result<()> {
@@ -392,7 +402,7 @@ fn rotate_jpeg_preserving_crop_impl(
         };
         ensure!(
             actual == updated_orientation && displayed == [original[1], original[0]],
-            "Výsledná orientace neodpovídá očekávání"
+            tr("the-resulting-orientation-is-unexpected")
         );
         drop(check);
         if let Some(bounds) = rotated {
@@ -408,7 +418,7 @@ fn rotate_jpeg_preserving_crop_impl(
         }
         Ok(())
     })();
-    update.context("Fotografie byla otočena, ale následné ověření nebo aktualizace ořezu selhaly; znovu načtěte aktuální stav")?;
+    update.context(tr("the-photo-was-rotated-but-verification-or-crop"))?;
     Ok(())
 }
 /// Remove only the edit belonging to the source version that was replaced.
@@ -427,12 +437,12 @@ pub fn remove_after_overwrite(
     validate(&edit, old_identity, original, orientation)?;
     allowed(policy, source, &path)?;
     let Some((current, current_bytes, current_stamp)) = read_existing(&path)? else {
-        bail!("Soubor úprav byl odstraněn")
+        bail!(tr("the-edit-file-was-removed"))
     };
     validate(&current, old_identity, original, orientation)?;
     ensure!(
         bytes == current_bytes && stamp == current_stamp,
-        "Soubor úprav se mezitím změnil"
+        tr("the-edit-file-changed-in-the-meantime")
     );
     let _guard = crate::privacy::commit_guard(policy, &[source, &path])?;
     fs::remove_file(path)?;
@@ -447,12 +457,15 @@ pub fn reset(
     policy: &RwLock<PrivacySnapshot>,
     cancel: &AtomicBool,
 ) -> Result<bool> {
-    ensure!(!cancel.load(Ordering::Acquire), "Obnovení bylo zrušeno");
+    ensure!(
+        !cancel.load(Ordering::Acquire),
+        tr("restoring-was-cancelled")
+    );
     let path = sidecar_path(source)?;
     allowed(policy, source, &path)?;
     ensure!(
         crate::crop::source_identity(source)? == *identity,
-        "Zdrojový obrázek se změnil"
+        tr("the-source-image-has-changed")
     );
     let Some((edit, old, stamp)) = read_existing(&path)? else {
         return Ok(false);
@@ -466,10 +479,10 @@ pub fn reset(
     allowed(policy, source, &path)?;
     ensure!(
         crate::crop::source_identity(source)? == *identity,
-        "Zdrojový obrázek se změnil"
+        tr("the-source-image-has-changed")
     );
     let Some((current, now, current_stamp)) = read_existing(&path)? else {
-        bail!("Soubor úprav byl odstraněn")
+        bail!(tr("the-edit-file-was-removed"))
     };
     validate(
         &current,
@@ -479,9 +492,12 @@ pub fn reset(
     )?;
     ensure!(
         old == now && stamp == current_stamp,
-        "Soubor úprav se mezitím změnil"
+        tr("the-edit-file-changed-in-the-meantime")
     );
-    ensure!(!cancel.load(Ordering::Acquire), "Obnovení bylo zrušeno");
+    ensure!(
+        !cancel.load(Ordering::Acquire),
+        tr("restoring-was-cancelled")
+    );
     let _guard = crate::privacy::commit_guard(policy, &[source, &path])?;
     fs::remove_file(path)?;
     Ok(true)
