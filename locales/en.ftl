@@ -828,7 +828,7 @@ zoom-out-2 = Zoom out · −
 
 ## Interface language and count-dependent messages
 interface-language = Application language
-use-system-language = Follow system
+use-system-language = System
 file-count = { $count ->
     [one] { $number } file
    *[other] { $number } files
