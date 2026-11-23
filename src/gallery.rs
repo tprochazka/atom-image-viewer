@@ -207,6 +207,7 @@ pub struct Reply {
     pub revision: u64,
     pub generation: u64,
     pub result: Result<Page, String>,
+    prepared_pending: bool,
 }
 enum Work {
     Page(Request),
@@ -245,6 +246,7 @@ struct OpenGallery {
     current: Option<u64>,
     current_path: Option<PathBuf>,
     unavailable: usize,
+    prepared_pending: bool,
 }
 impl OpenGallery {
     fn open(
@@ -368,6 +370,7 @@ impl OpenGallery {
             current,
             current_path: r.current.clone(),
             unavailable,
+            prepared_pending: false,
         })
     }
     fn update_current(&mut self, path: Option<&PathBuf>) -> anyhow::Result<()> {
@@ -429,6 +432,7 @@ impl OpenGallery {
                     policy,
                 )?;
             }
+            self.prepared_pending = result.pending && !result.truncated;
             let total = r.origin
                 + result.known_end
                 + if result.complete || result.truncated {
@@ -602,6 +606,7 @@ impl Worker {
                             revision: r.revision,
                             generation: r.generation,
                             result,
+                            prepared_pending: open.as_ref().is_some_and(|s| s.prepared_pending),
                         })
                         .is_err()
                     {
@@ -838,6 +843,7 @@ pub struct State {
     hold_playback_prefixes: bool,
     playback_grid: bool,
     grid_known_end: u64,
+    grid_backward_limit: Option<u64>,
     grid_complete: bool,
     grid_truncated: bool,
     grid_demand: Option<u64>,
@@ -1111,6 +1117,7 @@ impl Default for State {
             hold_playback_prefixes: false,
             playback_grid: false,
             grid_known_end: 0,
+            grid_backward_limit: None,
             grid_complete: false,
             grid_truncated: false,
             grid_demand: None,
@@ -1546,6 +1553,7 @@ impl State {
         self.context = Context::Playback;
         self.playback_pending = true;
         self.grid_known_end = 0;
+        self.grid_backward_limit = None;
         self.grid_complete = false;
         self.grid_truncated = false;
         self.grid_demand = Some(self.virtual_origin);
@@ -1573,15 +1581,17 @@ impl State {
     pub fn take_grid_demand(&mut self) -> Option<u64> {
         self.grid_demand.take()
     }
-    pub fn accept_grid_page(
-        &mut self,
-        version: u64,
-        start: u64,
-        known_end: u64,
-        photos: Vec<crate::slideshow::PreviewPhoto>,
-        truncated: bool,
-        complete: bool,
-    ) {
+    pub(crate) fn accept_grid_page(&mut self, reply: crate::library::PlaybackGridReply) {
+        let crate::library::PlaybackGridReply {
+            version,
+            start,
+            known_end,
+            backward_limit,
+            items: photos,
+            truncated,
+            complete,
+            ..
+        } = reply;
         let Some(Source::Playback {
             snapshot,
             version: expected,
@@ -1627,11 +1637,19 @@ impl State {
         page.items.truncate((PAGE_SIZE * MAX_PAGES) as usize);
         page.items.sort_by_key(|item| item.index);
         self.grid_known_end = self.grid_known_end.max(known_end);
-        self.grid_complete = complete;
+        if let Some(limit) = backward_limit {
+            self.grid_backward_limit = Some(limit);
+        }
+        // Seeking backwards does not reopen the known end of playback.
+        self.grid_complete |= complete;
         self.grid_truncated = truncated;
         page.total = self.virtual_origin
             + self.grid_known_end
-            + if complete || truncated { 0 } else { PAGE_SIZE };
+            + if self.grid_complete || truncated {
+                0
+            } else {
+                PAGE_SIZE
+            };
         self.playback_pending = false;
     }
     pub fn grid_error(&mut self, error: String) {
@@ -2694,6 +2712,10 @@ impl State {
                     continue;
                 }
                 if let Ok(mut page) = reply.result {
+                    if reply.prepared_pending {
+                        // The same viewport needs another slice of the worker's planner.
+                        self.requested = None;
+                    }
                     page.items
                         .retain(|item| !self.tombstones.contains(&item.path));
                     self.error = None;
@@ -4486,12 +4508,11 @@ impl State {
             }
             return (None, None);
         }
-        if self.page.is_none() {
-            self.fetch(ctx, policy, self.virtual_origin, 1, current.clone());
-        }
         let mut chosen = None;
         let context_change = None;
-        let mut viewport = (0u64, 1u64);
+        // A pending first page has no measured viewport yet. Start at the
+        // planned photo, not at index zero in the reserved history window.
+        let mut viewport = (self.virtual_origin, 1u64);
         let mut batch = Vec::new();
         let full = self.expanded;
         if full {
@@ -4596,6 +4617,11 @@ impl State {
                     let Some(page) = &self.page else {
                         if !full && self.removal_motion.active() {
                             self.removal_motion.paint_fallback(ui, current.as_deref());
+                        } else if full && (prepared || self.playback_grid) {
+                            let content = egui::Rect::from_min_max(egui::pos2(bounds.left(), drawer_top), bounds.max);
+                            let elapsed = self.grid_opened.map_or(std::time::Duration::ZERO, |start| start.elapsed());
+                            crate::loading_indicator::paint(ui, content.center(), elapsed, crate::loading_indicator::Style::Wave);
+                            self.removal_motion.paint_ghosts(ui);
                         } else {
                             ui.label(tr("loading"));
                             if full { self.removal_motion.paint_ghosts(ui); }
@@ -4943,7 +4969,8 @@ impl State {
                             let start = first / PAGE_SIZE * PAGE_SIZE;
                             if self.playback_grid {
                                 let after = self.virtual_origin + self.grid_known_end;
-                                let missing = (first..last.min(after)).find(|index| {
+                                let before = self.grid_backward_limit.map_or(0, |limit| self.virtual_origin.saturating_sub(limit));
+                                let missing = (first.max(before)..last.min(after)).find(|index| {
                                     !self.hidden_grid_indices.contains(index)
                                         && !page.items.iter().any(|item| item.index == *index)
                                 });
@@ -5773,6 +5800,65 @@ fn strip_target(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prepared_grid_requests_the_planned_photo_first_and_retries_partial_pages() {
+        let ctx = egui::Context::default();
+        let policy = Arc::new(unlocked());
+        let (tx, requests) = mpsc::channel();
+        let (replies, rx) = mpsc::channel();
+        let mut state = State {
+            context: Context::Slideshow,
+            expanded: true,
+            worker: Some(Worker {
+                tx,
+                rx,
+                cancel: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            }),
+            ..Default::default()
+        };
+        state.set_source(Source::Prepared(vec![], true));
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0));
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(bounds),
+                ..Default::default()
+            },
+            |ui| {
+                state.show(ui.ctx(), &policy, None, true, false, bounds, false);
+            },
+        );
+        output.textures_delta.clear();
+        let Work::Page(request) = requests.try_recv().unwrap() else {
+            panic!("expected first page request")
+        };
+        assert_eq!(request.start, PAGE_SIZE);
+        assert!(
+            requests.try_recv().is_err(),
+            "initial request was replaced before a reply"
+        );
+        replies
+            .send(Reply {
+                generation: request.generation,
+                revision: request.revision,
+                prepared_pending: true,
+                result: Ok(Page {
+                    groups: None,
+                    generation: request.generation,
+                    start: request.start,
+                    total: PAGE_SIZE * 2,
+                    current: Some(PAGE_SIZE),
+                    items: vec![],
+                    unavailable: 0,
+                }),
+            })
+            .unwrap();
+        state.poll(&ctx, &policy);
+        assert!(
+            state.requested.is_none(),
+            "a partial page must not block another request"
+        );
+    }
 
     #[test]
     fn loading_grid_keeps_header_and_shows_recursive_progress() {
@@ -9955,6 +10041,7 @@ mod tests {
         let make = |generation, revision, index| Reply {
             generation,
             revision,
+            prepared_pending: false,
             result: Ok(Page {
                 groups: None,
                 generation,
@@ -10000,20 +10087,33 @@ mod tests {
             truncated: false,
         });
         let mut state = State::default();
+        let reply =
+            |version, start, known_end, items, truncated| crate::library::PlaybackGridReply {
+                id: 1,
+                version,
+                start,
+                origin: PAGE_SIZE,
+                known_end,
+                backward_limit: None,
+                items,
+                truncated,
+                complete: false,
+                pending: false,
+                error: None,
+            };
         state.replace_playback(seed, 8);
         state.start_playback_grid();
         assert_eq!(state.take_grid_demand(), Some(PAGE_SIZE));
-        state.accept_grid_page(7, 0, 128, (0..128).map(photo).collect(), false, false);
+        state.accept_grid_page(reply(7, 0, 128, (0..128).map(photo).collect(), false));
         assert!(state.page.is_none());
         for start in (0..1152).step_by(128) {
-            state.accept_grid_page(
+            state.accept_grid_page(reply(
                 8,
                 start,
                 start + 128,
                 (start..start + 128).map(|n| photo(n as i32)).collect(),
                 false,
-                false,
-            );
+            ));
         }
         let page = state.page.as_ref().unwrap();
         assert_eq!(page.items.len(), (PAGE_SIZE * MAX_PAGES) as usize);
@@ -10023,7 +10123,7 @@ mod tests {
         assert_eq!(last.index, 1151 + PAGE_SIZE);
         assert_eq!(last.playback.as_ref().unwrap().version, 8);
         assert_eq!(last.playback.as_ref().unwrap().target.offset, 1151);
-        state.accept_grid_page(8, 1152, 1152, vec![], true, false);
+        state.accept_grid_page(reply(8, 1152, 1152, vec![], true));
         assert_eq!(state.page.as_ref().unwrap().total, 1152 + PAGE_SIZE);
     }
     #[test]

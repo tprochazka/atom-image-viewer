@@ -356,8 +356,8 @@ pub(crate) struct PlaybackGridPlanner {
     reverse: Option<ReversePlanner>,
 }
 pub(crate) struct PlaybackGridPage {
-    pub start: u64,
     pub known_end: u64,
+    pub backward_limit: Option<u64>,
     pub items: Vec<PreviewPhoto>,
     pub pending: bool,
     pub truncated: bool,
@@ -381,6 +381,7 @@ impl PlaybackGridPlanner {
         );
         let mut items = Vec::new();
         let (mut pending, mut truncated, mut complete) = (false, false, false);
+        let mut backward_limit = None;
         if start < 0 {
             let first = (-end.min(0) + 1) as u64;
             let limit = (-start + 1) as u64;
@@ -394,7 +395,10 @@ impl PlaybackGridPlanner {
                 pending |= page.pending;
                 truncated |= page.truncated;
                 items.extend(page.items);
-                if pending || truncated {
+                if page.complete {
+                    backward_limit = Some(page.known_end.saturating_sub(1));
+                }
+                if pending || truncated || page.complete {
                     break;
                 }
             }
@@ -418,10 +422,11 @@ impl PlaybackGridPlanner {
         }
         items.sort_by_key(|p| p.offset);
         items.dedup_by_key(|p| p.offset);
-        pending |= items.len() < count && !complete && !truncated;
+        // A short reverse page can mean we reached the beginning. Only the
+        // cursors can tell whether another time slice can produce more items.
         Ok(PlaybackGridPage {
-            start: start.max(0) as u64,
             known_end: self.known_after(),
+            backward_limit,
             items,
             pending,
             truncated,
@@ -692,8 +697,8 @@ impl PlaybackGridPlanner {
             .collect::<Vec<_>>();
         let pending = !complete && items.len() < count && (made > 0 || budget.used > 0);
         Ok(PlaybackGridPage {
-            start,
             known_end: reverse.known_end,
+            backward_limit: None,
             items,
             pending,
             truncated: budget.truncated && budget.used == 0,
@@ -765,8 +770,8 @@ impl PlaybackGridPlanner {
             .collect::<Vec<_>>();
         let pending = !complete && items.len() < count && (made > 0 || budget.used > 0);
         Ok(PlaybackGridPage {
-            start,
             known_end: self.known_end,
+            backward_limit: None,
             items,
             pending,
             truncated: budget.truncated && budget.used == 0,
@@ -2286,6 +2291,16 @@ mod tests {
         let page = planner.page(&prepared, 0, 20, &policy).unwrap();
         assert!(page.complete && !page.pending);
         assert_eq!(page.items, preview.photos);
+        let before_first = planner.window(&prepared, -128, 128, &policy).unwrap();
+        assert!(before_first.items.is_empty());
+        assert_eq!(before_first.backward_limit, Some(0));
+        assert!(
+            !before_first.pending,
+            "exhausted history cannot make progress"
+        );
+        let around_first = planner.window(&prepared, -128, 256, &policy).unwrap();
+        assert_eq!(around_first.items, preview.photos);
+        assert!(around_first.complete && !around_first.pending);
         assert!(
             roots.iter().all(|root| load_cursor(root).is_none()),
             "preview must not persist cursors"

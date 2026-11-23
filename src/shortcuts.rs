@@ -767,7 +767,19 @@ pub(crate) fn consume_bindings(
     bindings: &[Binding],
     allow_repeat: bool,
 ) -> bool {
-    let available: Vec<_> = bindings.iter().filter_map(normalized).collect();
+    let mut available: Vec<_> = bindings.iter().filter_map(normalized).collect();
+    let is_copy =
+        |binding: &Binding| binding.key == "C" && binding.ctrl && !binding.shift && !binding.alt;
+    if available.iter().any(is_copy)
+        && ctx
+            .with_plugin::<eframe::egui::text_selection::LabelSelectionState, _>(|selection| {
+                selection.has_selection()
+            })
+            .unwrap_or(false)
+    {
+        // A selected label owns Ctrl+C just like a focused text input.
+        available.retain(|binding| !is_copy(binding));
+    }
     let native = ctx.data_mut(|data| {
         let events = data.get_temp_mut_or_default::<Vec<NativeShortcut>>(native_id());
         let index = events.iter().position(|event| {
@@ -804,6 +816,64 @@ pub(crate) fn consume_bindings(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "gui")]
+    #[test]
+    fn copy_shortcut_leaves_selected_label_text_to_egui() {
+        use eframe::egui::{self, Event, Modifiers, PointerButton};
+
+        let ctx = egui::Context::default();
+        let label = std::cell::Cell::new(egui::Rect::NOTHING);
+        let mut photo_copies = 0;
+        let mut frame = |events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(400.0, 200.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    if consume(ui.ctx(), &Overrides::new(), Action::Copy, false) {
+                        photo_copies += 1;
+                    }
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        label.set(ui.add(egui::Label::new("Selected").selectable(true)).rect);
+                    });
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let _ = frame(vec![]);
+        let center = label.get().center();
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let _ = frame(vec![Event::PointerMoved(center)]);
+        for _ in 0..2 {
+            let _ = frame(vec![button(center, true)]);
+            let _ = frame(vec![button(center, false)]);
+        }
+        let copied = frame(vec![Event::Copy]);
+        assert!(
+            copied.platform_output.commands.iter().any(|command| {
+                matches!(command, egui::OutputCommand::CopyText(text) if text == "Selected")
+            }),
+            "{:?}",
+            copied.platform_output.commands
+        );
+        ctx.with_plugin::<egui::text_selection::LabelSelectionState, _>(|selection| {
+            selection.clear_selection();
+        });
+        let _ = frame(vec![Event::Copy]);
+        assert_eq!(photo_copies, 1);
+    }
+
     #[test]
     fn pan_defaults_defer_to_legacy_custom_assignments() {
         let ctrl_left = Binding {

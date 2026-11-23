@@ -529,7 +529,11 @@ sort-by-2 = Řazení
 sort-by-3 = Řazení:
 source-files-and-build-scripts-source-zip-next = Zdrojové soubory a sestavení: SOURCE.zip vedle aplikace.
 source-sort-order = Řazení zdrojů…
-sources-not-yet-counted-the-summary-includes-known = Nezjištěné zdroje: { $a }. Souhrn zahrnuje jen známé indexy.
+slideshow-source-counts-unavailable = { $count ->
+    [one] Počet fotografií zatím není dostupný u { $number } složky. Součet se může změnit.
+    [few] Počet fotografií zatím není dostupný u { $number } složek. Součet se může změnit.
+   *[other] Počet fotografií zatím není dostupný u { $number } složek. Součet se může změnit.
+}
 space = Mezerník
 speed-up-playback = Zrychlit přehrávání
 start = Spustit
@@ -688,7 +692,6 @@ the-pin-must-contain-4-to-128-digits = PIN musí obsahovat 4 až 128 číslic
 the-pin-must-contain-4-to-128-digits-2 = PIN musí obsahovat 4 až 128 číslic.
 the-pins-do-not-match = PINy se neshodují.
 the-playback-order-changed-during-navigation-showing-the = Pořadí se během navigace změnilo; zobrazena aktuální fotografie
-the-playback-order-changed-reopen-the-gallery = Pořadí přehrávání se změnilo; otevřete galerii znovu.
 the-png-compression-level-may-differ = Úroveň komprese PNG se může lišit.
 the-png-contains-no-image-data = PNG neobsahuje obrazová data
 the-png-header-is-too-large-to-verify = Hlavička PNG je pro ověření příliš velká

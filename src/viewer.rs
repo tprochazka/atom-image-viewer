@@ -1112,7 +1112,7 @@ struct Viewer {
     playback_request: Option<(u64, PathBuf, PathBuf, u64, usize)>,
     playback_request_id: u64,
     grid_request_serial: u64,
-    grid_inflight: Option<(u64, u64)>,
+    grid_inflight: Option<u64>,
     grid_continue: Option<u64>,
     grid_click: Option<crate::gallery::Item>,
     grid_verifying: bool,
@@ -7658,29 +7658,26 @@ impl eframe::App for Viewer {
             );
         }
         while let Ok(reply) = self.library.playback_grid_rx.try_recv() {
-            if reply.origin != self.gallery.virtual_origin() {
-                if self.grid_inflight == Some((reply.id, reply.start)) {
-                    self.grid_inflight = None;
-                }
+            // The serial identifies the request even if the virtual viewport rebases.
+            if self.grid_inflight != Some(reply.id) {
                 continue;
             }
-            if self.gallery.is_playback_grid()
-                && self.gallery.expanded
-                && !self.busy
-                && self.grid_inflight == Some((reply.id, reply.start))
-            {
-                self.grid_inflight = None;
-                if let Some(error) = reply.error {
+            self.grid_inflight = None;
+            if reply.origin != self.gallery.virtual_origin() {
+                continue;
+            }
+            if self.gallery.is_playback_grid() && self.gallery.expanded {
+                if self.busy {
+                    // A reply arriving during a library command must not leave
+                    // the grid waiting forever for that already finished request.
+                    self.grid_continue = Some(reply.start);
+                } else if self.gallery.playback_version() != Some(reply.version) {
+                    self.gallery_reset(crate::gallery::Context::Playback);
+                    ctx.request_repaint();
+                } else if let Some(error) = reply.error {
                     self.grid_click = None;
                     self.grid_verifying = false;
                     self.gallery.grid_error(error);
-                } else if self.gallery.playback_version() != Some(reply.version) {
-                    self.grid_seed = None;
-                    self.grid_click = None;
-                    self.grid_verifying = false;
-                    self.grid_continue = None;
-                    self.gallery
-                        .grid_error(tr("the-playback-order-changed-reopen-the-gallery").into());
                 } else {
                     let terminal = !reply.pending || reply.truncated || reply.complete;
                     let verified_pick = if self.grid_verifying && terminal {
@@ -7697,16 +7694,10 @@ impl eframe::App for Viewer {
                     if terminal {
                         self.grid_verifying = false;
                     }
-                    self.gallery.accept_grid_page(
-                        reply.version,
-                        reply.start,
-                        reply.known_end,
-                        reply.items,
-                        reply.truncated,
-                        reply.complete,
-                    );
-                    if reply.pending && !reply.truncated {
-                        self.grid_continue = Some(reply.start);
+                    let continuation = (reply.pending && !reply.truncated).then_some(reply.start);
+                    self.gallery.accept_grid_page(reply);
+                    if let Some(start) = continuation {
+                        self.grid_continue = Some(start);
                         ctx.request_repaint();
                     } else if verification_failed {
                         self.status = tr("the-selection-changed-or-could-not-be-verified").into();
@@ -8332,7 +8323,7 @@ impl eframe::App for Viewer {
             {
                 self.grid_request_serial = self.grid_request_serial.wrapping_add(1);
                 let id = self.grid_request_serial;
-                self.grid_inflight = Some((id, start));
+                self.grid_inflight = Some(id);
                 let _ = self.library.tx.send((
                     id,
                     Command::PlaybackGrid {

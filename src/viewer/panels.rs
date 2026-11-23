@@ -2997,13 +2997,10 @@ impl Viewer {
             .color(crate::theme::accent_text(ui.ctx())),
         );
         if unknown > 0 {
-            ui.label(trf(
-                "sources-not-yet-counted-the-summary-includes-known",
-                &[(
-                    "a",
-                    (crate::number_format::integer(unknown as u64)).to_string(),
-                )],
-            ));
+            ui.label(
+                RichText::new(trn("slideshow-source-counts-unavailable", unknown as u64))
+                    .color(ui.visuals().weak_text_color()),
+            );
         }
         if let Some(p) = &self.path
             && let Some(parent) = p.parent()

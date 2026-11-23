@@ -529,7 +529,10 @@ sort-by-2 = Sort by
 sort-by-3 = Sort by:
 source-files-and-build-scripts-source-zip-next = Source files and build scripts: SOURCE.zip next to the application.
 source-sort-order = Source sort order…
-sources-not-yet-counted-the-summary-includes-known = Sources not yet counted: { $a }. The summary includes known indexes only.
+slideshow-source-counts-unavailable = { $count ->
+    [one] The photo count for { $number } folder is still unavailable. The total may change.
+   *[other] The photo counts for { $number } folders are still unavailable. The total may change.
+}
 space = Space
 speed-up-playback = Speed up playback
 start = Start
@@ -688,7 +691,6 @@ the-pin-must-contain-4-to-128-digits = The PIN must contain 4 to 128 digits
 the-pin-must-contain-4-to-128-digits-2 = The PIN must contain 4 to 128 digits.
 the-pins-do-not-match = The PINs do not match.
 the-playback-order-changed-during-navigation-showing-the = The playback order changed during navigation. Showing the current photo.
-the-playback-order-changed-reopen-the-gallery = The playback order changed. Reopen the gallery.
 the-png-compression-level-may-differ = The PNG compression level may differ.
 the-png-contains-no-image-data = The PNG contains no image data
 the-png-header-is-too-large-to-verify = The PNG header is too large to verify

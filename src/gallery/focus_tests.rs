@@ -97,6 +97,7 @@ impl PagingHarness {
                 .send(Reply {
                     revision: request.revision,
                     generation: request.generation,
+                    prepared_pending: false,
                     result: Ok(Self::page(
                         request.generation,
                         request.start,
