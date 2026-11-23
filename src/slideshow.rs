@@ -17,6 +17,19 @@ use std::{
     },
 };
 
+#[cfg(feature = "gui")]
+pub(crate) fn all_sources_locked(
+    sources: &[SlideshowSource],
+    policy: &RwLock<PrivacySnapshot>,
+) -> bool {
+    !sources.is_empty()
+        && policy.read().is_ok_and(|policy| {
+            sources
+                .iter()
+                .all(|source| policy.locked_root_for(&source.root).is_some())
+        })
+}
+
 #[cfg(not(test))]
 fn cursor_directory() -> PathBuf {
     crate::settings::Settings::path()

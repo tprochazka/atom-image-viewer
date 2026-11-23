@@ -841,6 +841,7 @@ pub struct State {
     pub expanded: bool,
     pub grid_available: bool,
     playback_pending: bool,
+    pub(crate) slideshow_unlock_requested: bool,
     hold_playback_prefixes: bool,
     playback_grid: bool,
     grid_known_end: u64,
@@ -1113,6 +1114,7 @@ impl Default for State {
             expanded: false,
             grid_available: false,
             playback_pending: false,
+            slideshow_unlock_requested: false,
             hold_playback_prefixes: false,
             playback_grid: false,
             grid_known_end: 0,
@@ -2553,6 +2555,10 @@ impl State {
     }
     pub fn is_prepared(&self) -> bool {
         matches!(self.source, Some(Source::Prepared(..)))
+    }
+    pub(crate) fn slideshow_locked(&self, policy: &RwLock<PrivacySnapshot>) -> bool {
+        matches!(&self.source, Some(Source::Prepared(sources, _))
+            if crate::slideshow::all_sources_locked(sources, policy))
     }
     pub fn virtual_origin(&self) -> u64 {
         self.virtual_origin
@@ -4313,7 +4319,9 @@ impl State {
                 protected.to_owned()
             })
         });
-        let empty_message = if folder_mode && (locked_root.is_some() || self.locked_folder_snapshot)
+        let slideshow_locked = self.slideshow_locked(policy);
+        let empty_message = if slideshow_locked
+            || folder_mode && (locked_root.is_some() || self.locked_folder_snapshot)
         {
             Some("Soukromý obsah")
         } else {
@@ -4329,7 +4337,7 @@ impl State {
         } else {
             bounds
         };
-        if self.source.is_none() {
+        if self.source.is_none() || slideshow_locked {
             if self.expanded && self.removal_motion.active() {
                 egui::Area::new(egui::Id::unique("gallery-grid-removal-fallback"))
                     .order(egui::Order::Foreground)
@@ -4374,7 +4382,7 @@ impl State {
                         self.grid_header(ui, right, header_folder);
                         drawer_top = ui.cursor().top();
                         if let Some(message) = empty_message {
-                            crate::widgets::paint_empty_message(
+                            let text_rect = crate::widgets::paint_empty_message(
                                 ui,
                                 egui::Rect::from_min_max(
                                     egui::pos2(bounds.left(), drawer_top),
@@ -4382,6 +4390,23 @@ impl State {
                                 ),
                                 message,
                             );
+                            if slideshow_locked {
+                                let top = text_rect.bottom() + crate::ui_design::group_gap(ui);
+                                let button_area = egui::Rect::from_min_max(
+                                    egui::pos2(bounds.left(), top.min(bounds.bottom())),
+                                    bounds.max,
+                                );
+                                ui.scope_builder(
+                                    egui::UiBuilder::new()
+                                        .max_rect(button_area)
+                                        .layout(egui::Layout::top_down(egui::Align::Center)),
+                                    |ui| {
+                                        if ui.button("Odemknout").clicked() {
+                                            self.slideshow_unlock_requested = true;
+                                        }
+                                    },
+                                );
+                            }
                         }
                     });
             }
@@ -4567,6 +4592,9 @@ impl State {
                             }
                             self.requested = None;
                             self.error = None;
+                        }
+                        if self.page.is_none() {
+                            return;
                         }
                     }
                     let Some(page) = &self.page else {

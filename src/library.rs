@@ -143,6 +143,11 @@ pub enum Command {
     UndoDeleteKeepingSelection(PathBuf, Vec<PathBuf>),
     CommitDelete(PathBuf, Vec<PathBuf>),
     ReadSourceProgress(Vec<PathBuf>),
+    PrepareSlideshowSource {
+        root: PathBuf,
+        exif: bool,
+        completed: mpsc::Sender<Result<SourceProgress, String>>,
+    },
     PlaybackPreview {
         before: usize,
         after: usize,
@@ -1479,7 +1484,8 @@ impl Worker {
                         }
                         if !matches!(
                             &command,
-                            Command::ReadSourceProgress(..) | Command::GalleryFolderSnapshot { .. }
+                            Command::ReadSourceProgress(..) | Command::PrepareSlideshowSource { .. }
+                                | Command::GalleryFolderSnapshot { .. }
                         ) && let Some((jump_id, _, _)) = jump.take()
                         {
                             let result = session
@@ -1639,6 +1645,34 @@ impl Worker {
                         {
                             break;
                         }
+                        ctx.request_repaint();
+                        continue;
+                    }
+                    if let Command::PrepareSlideshowSource { root, exif, completed } = &command {
+                        let result = (|| -> anyhow::Result<SourceProgress> {
+                            let original = root.clone();
+                            anyhow::ensure!(allowed(&policy, root), "Složka je zamčená nebo nedostupná");
+                            let root = root.canonicalize()?;
+                            anyhow::ensure!(allowed(&policy, &root), "Složka je zamčená nebo nedostupná");
+                            coordinator.reconcile(&root, &policy)?;
+                            if !crate::catalog::has_index(root.as_ref()) {
+                                cancelled.store(false, Ordering::Relaxed);
+                                scan_progress.store(0, Ordering::Relaxed);
+                                Catalog::build_filtered(
+                                    &root, *exif,
+                                    |n| {
+                                        scan_progress.store(n, Ordering::Relaxed);
+                                        ctx.request_repaint();
+                                    },
+                                    &cancelled,
+                                    |path| allowed(&policy, path),
+                                )?;
+                            }
+                            anyhow::ensure!(allowed(&policy, &root), "Složka je zamčená nebo nedostupná");
+                            let total = Catalog::open(&root)?.len();
+                            Ok(SourceProgress::new(original, Some(total), crate::slideshow::load_cursor(&root)))
+                        })().map_err(|error| error.to_string());
+                        let _ = completed.send(result);
                         ctx.request_repaint();
                         continue;
                     }
@@ -1930,6 +1964,7 @@ impl Worker {
                             }
                             Command::RefreshCurrent => {},
                             Command::ReadSourceProgress(_) => unreachable!(),
+                            Command::PrepareSlideshowSource { .. } => unreachable!(),
                             Command::ResetSource(requested) => {
                                 anyhow::ensure!(
                                     allowed(&policy, &requested),

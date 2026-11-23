@@ -2890,7 +2890,10 @@ impl Viewer {
                         }
                     });
                     let shuffling = self.pending_shuffles.iter().any(|(root, _)| same_folder(root, &source.root));
-                    let status = if shuffling { "Probíhá míchání…".to_owned() } else { match rows[i].as_ref() {
+                    let preparing = self.pending_source_indexes.iter().any(|pending| same_folder(&pending.root, &source.root));
+                    let status = if shuffling { "Probíhá míchání…".to_owned() } else if preparing {
+                        "Připravuji index…".to_owned()
+                    } else { match rows[i].as_ref() {
                         Some(row) if row.total.is_some() => format!("Pozice v indexu: {}/{} · Zbývá: {} fotek", crate::number_format::integer(row.display_position()), crate::number_format::integer(row.total.unwrap()), crate::number_format::integer(row.remaining().unwrap_or(0))),
                         Some(_) => "Index není připravený nebo dostupný".into(),
                         None => "Zjišťování počtu fotografií…".into(),

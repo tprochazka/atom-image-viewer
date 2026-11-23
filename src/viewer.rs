@@ -1010,6 +1010,11 @@ enum DeletePhase {
     Drawing(PathBuf),
 }
 
+struct PendingSourceIndex {
+    root: PathBuf,
+    completed: mpsc::Receiver<Result<SourceProgress, String>>,
+}
+
 struct Viewer {
     association_prompt_active: bool,
     association_prompt_error: Option<String>,
@@ -1111,6 +1116,7 @@ struct Viewer {
     crop_notice: Option<String>,
     sidecar_notice: Option<(String, Instant)>,
     source_progress: Vec<SourceProgress>,
+    pending_source_indexes: Vec<PendingSourceIndex>,
     pending_shuffles: Vec<(PathBuf, u64)>,
     source_progress_token: u64,
     progress_dialog_open: bool,
@@ -1426,6 +1432,7 @@ impl Viewer {
             crop_notice: None,
             sidecar_notice: None,
             source_progress: Vec::new(),
+            pending_source_indexes: Vec::new(),
             pending_shuffles: Vec::new(),
             source_progress_token: 0,
             progress_dialog_open: false,
@@ -4015,10 +4022,86 @@ impl Viewer {
                 ..Default::default()
             });
         }
-        Settings::remember(&mut self.config.slideshow_roots, root);
+        Settings::remember(&mut self.config.slideshow_roots, root.clone());
         self.save();
-        self.update_mix();
-        self.refresh_source_progress();
+        if self.collection_active {
+            self.update_mix();
+            self.refresh_source_progress();
+        } else if !self
+            .pending_source_indexes
+            .iter()
+            .any(|pending| same_folder(&pending.root, &root))
+        {
+            let exif = self.include_exif
+                || self.config.slideshow_sources.iter().any(|source| {
+                    same_folder(&source.root, &root) && source.order == SlideshowOrder::Exif
+                });
+            let (completed, reply) = mpsc::channel();
+            if self
+                .library
+                .tx
+                .send((
+                    0,
+                    Command::PrepareSlideshowSource {
+                        root: root.clone(),
+                        exif,
+                        completed,
+                    },
+                ))
+                .is_ok()
+            {
+                self.pending_source_indexes.push(PendingSourceIndex {
+                    root,
+                    completed: reply,
+                });
+                if self.gallery.expanded && self.gallery.slideshow_locked(&self.policy) {
+                    self.gallery.invalidate_for_refresh(&self.ctx);
+                }
+            } else {
+                self.status = "Příprava indexu prezentace není dostupná".into();
+            }
+        }
+    }
+    fn poll_source_indexes(&mut self) {
+        let mut index = 0;
+        let mut refresh = false;
+        while index < self.pending_source_indexes.len() {
+            let result = match self.pending_source_indexes[index].completed.try_recv() {
+                Ok(result) => result,
+                Err(mpsc::TryRecvError::Empty) => {
+                    index += 1;
+                    continue;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    Err("Příprava indexu prezentace byla přerušena".into())
+                }
+            };
+            let pending = self.pending_source_indexes.swap_remove(index);
+            if !self
+                .config
+                .slideshow_sources
+                .iter()
+                .any(|source| same_folder(&source.root, &pending.root))
+            {
+                continue;
+            }
+            match result {
+                Ok(progress) => self.merge_source_progress(vec![progress]),
+                Err(error) => {
+                    self.status = format!("Index prezentace se nepodařilo připravit: {error}")
+                }
+            }
+            refresh = true;
+        }
+        if refresh {
+            self.refresh_source_progress();
+            if !self.collection_active
+                && self.gallery.expanded
+                && self.gallery.context == crate::gallery::Context::Slideshow
+            {
+                self.gallery_reset(crate::gallery::Context::Slideshow);
+            }
+        }
     }
     fn source_order(&mut self, source: SlideshowSource, reshuffle: bool) {
         self.slideshow_at = Instant::now();
@@ -4231,6 +4314,13 @@ impl Viewer {
         }
     }
     fn start_selected_slideshow(&mut self) {
+        if crate::slideshow::all_sources_locked(&self.mix_sources(), &self.policy) {
+            self.playing = false;
+            self.collection_active = false;
+            self.gallery.expanded = true;
+            self.gallery_reset(crate::gallery::Context::Slideshow);
+            return;
+        }
         self.gallery.expanded = false;
         if !self.collection_active || !self.view.as_ref().is_some_and(|v| v.mixed) {
             if self.mix_sources().is_empty() {
@@ -4408,6 +4498,7 @@ impl Viewer {
         self.backdrop.clear();
         self.source_progress_token = self.source_progress_token.wrapping_add(1);
         self.source_progress.clear();
+        self.pending_source_indexes.clear();
         self.feedback = None;
         self.delete_capture = None;
         self.restore_feedback_path = None;
@@ -5400,6 +5491,7 @@ impl Viewer {
                 self.merge_source_progress(rows);
             }
         }
+        self.poll_source_indexes();
         while let Ok(r) = self.library.rx.try_recv() {
             self.pending_shuffles.retain(|(_, id)| *id != r.id);
             if r.id != self.generation {
@@ -7187,6 +7279,10 @@ impl Viewer {
         self.attempts = 0;
         self.retry_at = Instant::now();
         self.status = "Soukromé složky odemčeny".into();
+        if self.gallery.expanded && self.gallery.context == crate::gallery::Context::Slideshow {
+            self.gallery_reset(crate::gallery::Context::Slideshow);
+            self.refresh_source_progress();
+        }
         self.resume_private_open();
     }
 
@@ -8095,6 +8191,9 @@ impl eframe::App for Viewer {
                 ),
                 self.config.glass_panels,
             );
+            if std::mem::take(&mut self.gallery.slideshow_unlock_requested) {
+                self.dialog = Dialog::Unlock;
+            }
             self.process_grid_actions(&ctx);
             if let Some((sort, descending)) = self.gallery.take_sort_change() {
                 self.sort = sort;
@@ -12659,6 +12758,85 @@ mod tests {
         viewer.library.tx = original_tx;
         viewer.library.rx = original_rx;
         drop(commands);
+    }
+
+    #[test]
+    fn locked_slideshow_preview_recovers_when_a_public_source_is_added() {
+        let temp = tempfile::tempdir().unwrap();
+        let private = temp.path().join("private");
+        let public = temp.path().join("public");
+        for root in [&private, &public] {
+            std::fs::create_dir(root).unwrap();
+            std::fs::write(root.join("photo.jpg"), b"fixture").unwrap();
+        }
+        let settings = Settings {
+            privacy: privacy::PrivacyConfig {
+                protected_folders: vec![private.clone()],
+                ..Default::default()
+            },
+            slideshow_sources: vec![SlideshowSource {
+                root: private.clone(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
+        let ctx = egui::Context::default();
+        let mut viewer = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            String::new(),
+            None,
+            false,
+            settings,
+            policy.clone(),
+            media::Worker::start(policy.clone()),
+            temp.path().join("settings.json"),
+        );
+        viewer.ui_collection = crate::gallery::Context::Slideshow;
+        viewer.start_selected_slideshow();
+        assert!(viewer.gallery.expanded && viewer.gallery.slideshow_locked(&policy));
+        assert!(!viewer.playing && !viewer.busy);
+        assert!(privacy::allows_worker(&policy, &public));
+        viewer.add_source(public.clone());
+        assert_eq!(viewer.pending_source_indexes.len(), 1);
+        assert!(!viewer.gallery.slideshow_locked(&policy));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !viewer.pending_source_indexes.is_empty() && Instant::now() < deadline {
+            viewer.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(viewer.pending_source_indexes.is_empty());
+        assert!(viewer.gallery.expanded && viewer.gallery.is_prepared());
+        assert!(!viewer.collection_active && viewer.path.is_none());
+        assert!(
+            viewer
+                .source_progress
+                .iter()
+                .any(|row| same_folder(&row.root, &public) && row.total == Some(1))
+        );
+        assert!(crate::catalog::has_index(&public));
+        assert!(!crate::catalog::has_index(&private));
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
+        while viewer.gallery.selected_path().is_none() && Instant::now() < deadline {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    ..Default::default()
+                },
+                |ui| {
+                    viewer
+                        .gallery
+                        .show(ui.ctx(), &policy, None, true, true, bounds, false);
+                },
+            );
+            output.textures_delta.clear();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            viewer.gallery.selected_path(),
+            Some(public.join("photo.jpg").canonicalize().unwrap().as_path())
+        );
     }
 
     #[test]

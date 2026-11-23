@@ -3831,6 +3831,8 @@ fn render_returning_welcome_and_about_offscreen() {
         ("private-grid", false, 420, 520, 24.0),
         ("empty-favorites", true, 1280, 800, 14.0),
         ("empty-favorites", false, 420, 520, 24.0),
+        ("private-slideshow", true, 1280, 800, 14.0),
+        ("private-slideshow", false, 420, 520, 24.0),
     ] {
         let temp = tempfile::tempdir().unwrap();
         std::fs::write(
@@ -3853,9 +3855,17 @@ fn render_returning_welcome_and_about_offscreen() {
             ..Default::default()
         };
         let private = temp.path().join("Chráněná složka");
-        if kind == "private-grid" {
+        if matches!(kind, "private-grid" | "private-slideshow") {
             std::fs::create_dir(&private).unwrap();
             settings.privacy.protected_folders.push(private.clone());
+        }
+        if kind == "private-slideshow" {
+            settings
+                .slideshow_sources
+                .push(crate::settings::SlideshowSource {
+                    root: private.clone(),
+                    ..Default::default()
+                });
         }
         crate::theme::ThemeState::default().update(&ctx, &settings, true);
         let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
@@ -3897,6 +3907,9 @@ fn render_returning_welcome_and_about_offscreen() {
         } else if kind == "empty-favorites" {
             app.gallery.expanded = true;
             app.gallery_reset(crate::gallery::Context::Favorites);
+        } else if kind == "private-slideshow" {
+            app.ui_collection = crate::gallery::Context::Slideshow;
+            app.start_selected_slideshow();
         }
         let mut frame = eframe::Frame::_new_kittest();
         render_visual_frame(

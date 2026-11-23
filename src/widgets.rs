@@ -1,6 +1,6 @@
 use eframe::egui::{self, IntoAtoms, Response, Ui};
 
-pub(crate) fn paint_empty_message(ui: &Ui, bounds: egui::Rect, text: &str) {
+pub(crate) fn paint_empty_message(ui: &Ui, bounds: egui::Rect, text: &str) -> egui::Rect {
     let style = ui.ctx().global_style();
     let painter = ui.painter().with_clip_rect(bounds);
     painter.rect_filled(bounds, 0, style.visuals.panel_fill);
@@ -14,11 +14,10 @@ pub(crate) fn paint_empty_message(ui: &Ui, bounds: egui::Rect, text: &str) {
     );
     job.halign = egui::Align::Center;
     let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
-    painter.galley(
-        bounds.center() - galley.rect.center().to_vec2(),
-        galley,
-        color,
-    );
+    let origin = bounds.center() - galley.rect.center().to_vec2();
+    let rect = galley.rect.translate(origin.to_vec2());
+    painter.galley(origin, galley, color);
+    rect
 }
 
 /// Keep TextEdit's native editing/accessibility while sharing the keyboard focus ring.
