@@ -104,6 +104,24 @@ pub(crate) fn decimal(value: f64, decimals: usize) -> String {
 }
 
 #[cfg(feature = "gui")]
+pub(crate) fn file_size(bytes: u64) -> String {
+    if bytes < 1_000 {
+        return format!("{bytes}\u{a0}B");
+    }
+    let mut value = bytes as f64 / 1_000.0;
+    let mut unit = "kB";
+    for next_unit in ["MB", "GB", "TB", "PB", "EB"] {
+        // Change units if rounding to one decimal would display 1,000.
+        if value < 999.95 {
+            break;
+        }
+        value /= 1_000.0;
+        unit = next_unit;
+    }
+    format!("{}\u{a0}{unit}", decimal(value, 1))
+}
+
+#[cfg(feature = "gui")]
 pub(crate) fn parse_decimal(value: &str) -> Option<f64> {
     value.trim().parse().ok().or_else(|| {
         (!crate::localization::english())

@@ -33,6 +33,7 @@ fn detail_metadata_line(
         crate::number_format::integer(u64::from(photo.original[0])),
         crate::number_format::integer(u64::from(photo.original[1]))
     ));
+    pieces.push(crate::number_format::file_size(photo.source_identity.len));
     if let Some(view) = view.filter(|v| {
         v.total > 0 && v.position < v.total && v.path.as_deref() == displayed && displayed.is_some()
     }) {
@@ -1742,7 +1743,13 @@ impl Viewer {
                         .size()
                         .x
                 });
-                let content_width = path_width.max(details_width).min(max_text_width).max(1.0);
+                // Keep the path compact, while letting the metadata stay on one
+                // line when there is enough free width in the window.
+                let detail_width_limit = rect.width() - 2.0 * 18.0 - 20.0;
+                let content_width = path_width
+                    .min(max_text_width)
+                    .max(details_width.min(detail_width_limit))
+                    .max(1.0);
                 let metadata_width = content_width + 20.0;
                 let metadata_clear =
                     fullscreen_header_width(ctx, rect) + metadata_width + 30.0 <= rect.width();
@@ -2503,7 +2510,7 @@ mod shortcut_hint_tests {
             source_original: [1920, 1080],
             source_orientation: 1,
             source_identity: crate::crop::SourceIdentity {
-                len: 0,
+                len: 2_400_000,
                 modified_ns: Some("1609502400000000000".into()),
             },
             applied_crop: None,
@@ -2532,7 +2539,7 @@ mod shortcut_hint_tests {
         };
         let line = detail_metadata_line(&photo, Some(&view), Some(&path));
         assert!(line.starts_with("14. 3. 2021  ·  "), "{line}");
-        assert!(line.ends_with("3 / 15"), "{line}");
+        assert!(line.ends_with("px  ·  2,4\u{a0}MB  ·  3 / 15"), "{line}");
         view.path = Some(PathBuf::from("other.jpg"));
         assert!(!detail_metadata_line(&photo, Some(&view), Some(&path)).contains("3 / 15"));
         photo.metadata.taken = None;
@@ -2546,10 +2553,11 @@ mod shortcut_hint_tests {
         );
         assert!(detail_metadata_line(&photo, None, Some(&path)).starts_with(&expected));
         photo.source_identity.modified_ns = Some("invalid".into());
+        photo.source_identity.len = 850;
         assert_eq!(
             detail_metadata_line(&photo, None, Some(&path)),
             format!(
-                "{} × {} px",
+                "{} × {} px  ·  850\u{a0}B",
                 crate::number_format::integer(1920),
                 crate::number_format::integer(1080)
             )
