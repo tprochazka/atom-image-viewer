@@ -3657,6 +3657,7 @@ impl Viewer {
         self.private_canvas = PrivateCanvas::None;
         if self.path.as_ref() != Some(&p) {
             self.keyboard_pan = None;
+            self.sidecar_notice = None;
         }
         self.content_requested = true;
         self.loading_started = Some(Instant::now());
@@ -3786,6 +3787,7 @@ impl Viewer {
         self.pending_private_open = None;
         self.pending_private_folder = None;
         self.private_canvas = PrivateCanvas::None;
+        self.sidecar_notice = None;
         self.smooth_zoom = None;
         self.last_counted_photo = None;
         self.scale_animation = None;
@@ -4646,6 +4648,7 @@ impl Viewer {
             self.status = tr("lossless-permanent-rotation-is-currently-available-for-jpeg").into();
             return;
         }
+        self.sidecar_notice = None;
         if let Some(texture) = self.texture.clone() {
             self.finish_transition();
             self.playing = false;
@@ -5486,15 +5489,21 @@ impl Viewer {
                 }
                 Event::Rotated(path, r) => {
                     self.busy = false;
-                    let failed = r.is_err();
-                    if let Err(error) = r {
-                        self.rotation = None;
-                        self.status = error.clone();
-                        self.crop_notice = Some(trf("rotation", &[("error", (error).to_string())]));
-                    }
                     if self.path.as_ref() == Some(&path) && self.allowed(&path) {
-                        if !failed && let Some(rotation) = &mut self.rotation {
-                            rotation.reload_started = true;
+                        match r {
+                            Ok(()) => {
+                                if let Some(rotation) = &mut self.rotation {
+                                    rotation.reload_started = true;
+                                }
+                            }
+                            Err(error) => {
+                                self.rotation = None;
+                                let message = trf("rotation", &[("error", error)]);
+                                self.status = message.clone();
+                                self.crop_notice = Some(message.clone());
+                                self.sidecar_notice =
+                                    Some((message, Instant::now() + Duration::from_secs(8)));
+                            }
                         }
                         // Source JPEG may already be rotated even if publishing
                         // its companion failed. Never retain stale pixels/crop data.
@@ -5765,10 +5774,10 @@ impl Viewer {
                         self.delete_timing = Some((timing, DeletePhase::Drawing(r.path.clone())));
                     }
                     self.crop_original_ready(&r.path, &p);
-                    self.sidecar_notice = p
-                        .sidecar_warning
-                        .clone()
-                        .map(|message| (message, Instant::now() + Duration::from_secs(8)));
+                    if let Some(message) = &p.sidecar_warning {
+                        self.sidecar_notice =
+                            Some((message.clone(), Instant::now() + Duration::from_secs(8)));
+                    }
                     self.status = self
                         .crop_notice
                         .take()
@@ -15193,6 +15202,63 @@ mod tests {
     }
 
     #[test]
+    fn rotation_reloads_turned_pixels_when_exif_orientation_is_zero() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        let path = temp.path().join("orientation-zero.jpg");
+        let image = image::RgbImage::from_fn(12, 8, |x, y| {
+            image::Rgb([(x * 19) as u8, (y * 31) as u8, 40])
+        });
+        image.save(&path).unwrap();
+        let path = path.canonicalize().unwrap();
+        let mut bytes =
+            crate::metadata::jpeg_with_orientation(&std::fs::read(&path).unwrap(), 1).unwrap();
+        let orientation_field = [0x12, 0x01, 0x03, 0, 1, 0, 0, 0, 1, 0, 0, 0];
+        let field = bytes
+            .windows(orientation_field.len())
+            .position(|w| w == orientation_field)
+            .unwrap();
+        bytes[field + 8] = 0;
+        std::fs::write(&path, &bytes).unwrap();
+
+        viewer.media = media::Worker::start(viewer.policy.clone());
+        viewer.media.attach_context(viewer.ctx.clone());
+        viewer.config.reduce_motion = true;
+        let finish_load = |viewer: &mut Viewer| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                viewer.drain();
+                viewer.tick_rotation();
+                if !viewer.busy && !viewer.photo_in_flight {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "rotation and reload did not finish"
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        viewer.request(path.clone(), vec![]);
+        finish_load(&mut viewer);
+        let before = viewer.displayed_pixels.clone().unwrap();
+        assert_eq!(before.size, [12, 8]);
+        viewer.rotate(true);
+        finish_load(&mut viewer);
+
+        let after = viewer.displayed_pixels.as_ref().expect("reloaded photo");
+        assert_eq!(after.size, [8, 12], "{}", viewer.status);
+        assert_eq!(viewer.displayed_path.as_ref(), Some(&path));
+        assert_eq!(viewer.texture.as_ref().unwrap().size(), [8, 12]);
+        assert!(viewer.rotation.is_none());
+        let (rows, _) = before.pixels.as_chunks::<12>();
+        for (y, row) in rows.iter().enumerate() {
+            for (x, pixel) in row.iter().enumerate() {
+                assert_eq!(*pixel, after.pixels[x * 8 + (7 - y)]);
+            }
+        }
+    }
+
+    #[test]
     fn partial_rotation_error_reloads_pixels_and_keeps_notice() {
         let (temp, mut viewer, commands, _) = quality_fixture();
         let path = temp.path().join("photo.jpg");
@@ -15209,6 +15275,13 @@ mod tests {
         assert!(viewer.photo.is_none() && viewer.texture.is_none());
         assert_eq!(
             viewer.crop_notice.as_deref(),
+            Some("Otočení: Companion save failed")
+        );
+        assert_eq!(
+            viewer
+                .sidecar_notice
+                .as_ref()
+                .map(|(message, _)| message.as_str()),
             Some("Otočení: Companion save failed")
         );
     }

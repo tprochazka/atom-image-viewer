@@ -66,6 +66,8 @@ pub fn read(path: &Path) -> PhotoMetadata {
         orientation: data
             .get_field(exif::Tag::Orientation, exif::In::PRIMARY)
             .and_then(|f| f.value.get_uint(0))
+            // The decoder treats reserved values such as 0 as unrotated.
+            .filter(|orientation| (1..=8).contains(orientation))
             .unwrap_or(1),
         taken: text(exif::Tag::DateTimeOriginal)
             .or_else(|| text(exif::Tag::DateTimeDigitized))
