@@ -15117,6 +15117,82 @@ mod tests {
         assert_eq!(legacy.grid_filename_font_size, 14.0);
     }
     #[test]
+    fn rotate_button_and_shortcuts_use_the_same_direction() {
+        for (shift, mouse) in [(false, false), (true, false), (false, true), (true, true)] {
+            let (temp, mut app, _, _) = quality_fixture();
+            let path = temp.path().join("rotate.jpg");
+            image::RgbImage::new(12, 8).save(&path).unwrap();
+            set_fixture_photo(&mut app, path.clone());
+            let photo = Arc::get_mut(app.photo.as_mut().unwrap()).unwrap();
+            photo.source_identity = crate::crop::source_identity(&path).unwrap();
+            photo.original = [12, 8];
+            photo.source_original = [12, 8];
+            app.overlay = true;
+            let ctx = app.ctx.clone();
+            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
+            let modifiers = if shift {
+                egui::Modifiers::SHIFT
+            } else {
+                egui::Modifiers::NONE
+            };
+            let mut draw = |mut events: Vec<egui::Event>| {
+                events.insert(0, egui::Event::ModifiersChanged(modifiers));
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(rect),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        app.update_hover_panels(ui.ctx(), rect);
+                        app.keyboard(ui.ctx());
+                        app.toolbar(ui.ctx(), rect, None);
+                    },
+                );
+                out.textures_delta.clear();
+            };
+            draw(vec![]);
+            draw(vec![]);
+            if mouse {
+                let pos = ctx
+                    .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("test-rotate-button")))
+                    .unwrap()
+                    .center();
+                for pressed in [true, false] {
+                    draw(vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers,
+                        },
+                    ]);
+                }
+            } else {
+                draw(vec![egui::Event::Key {
+                    key: egui::Key::R,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                }]);
+            }
+            assert_eq!(
+                app.rotation.as_ref().map(|rotation| rotation.clockwise),
+                Some(!shift),
+                "shift={shift}, mouse={mouse}"
+            );
+            let event = app.events.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(matches!(event, Event::Rotated(_, Ok(()))));
+            assert_eq!(
+                crate::metadata::read(&path).orientation,
+                if shift { 8 } else { 6 }
+            );
+        }
+    }
+
+    #[test]
     fn partial_rotation_error_reloads_pixels_and_keeps_notice() {
         let (temp, mut viewer, commands, _) = quality_fixture();
         let path = temp.path().join("photo.jpg");

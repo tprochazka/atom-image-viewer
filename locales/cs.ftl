@@ -479,7 +479,6 @@ right-edge = Pravý okraj
 rotate = Otočit
 rotate-clockwise = Otočit doprava
 rotate-counterclockwise = Otočit doleva
-rotate-jpeg-exif-r = Otočit · JPEG EXIF · R
 rotation = Otočení: { $error }
 rotation-is-supported-only-for-jpeg = Otočit lze pouze JPEG
 run-the-application-without-administrator-privileges = Spusťte aplikaci běžně, bez oprávnění správce.

@@ -133,7 +133,7 @@ pub(super) enum Icon {
     Trash,
     Plus,
     Reset,
-    Rotate,
+    Rotate { clockwise: bool },
     Crop,
     Copy,
     OpenWith,
@@ -284,7 +284,8 @@ fn icon_action(icon: &Icon, _selected: bool) -> Option<crate::shortcuts::Action>
         Icon::Rename => Some(Action::Rename),
         Icon::Move => Some(Action::Move),
         Icon::Delete => Some(Action::Delete),
-        Icon::Rotate => Some(Action::RotateClockwise),
+        Icon::Rotate { clockwise: true } => Some(Action::RotateClockwise),
+        Icon::Rotate { clockwise: false } => Some(Action::RotateCounterclockwise),
         Icon::Crop => Some(Action::Crop),
         Icon::Copy => Some(Action::Copy),
         _ => None,
@@ -660,7 +661,7 @@ pub(super) fn icon_button_styled(
                 stroke,
             );
         }
-        Icon::Reset | Icon::Rotate => {
+        Icon::Reset => {
             let points: Vec<_> = (0..=12)
                 .map(|i| {
                     let a = -2.5 + i as f32 * 4.7 / 12.0;
@@ -676,6 +677,26 @@ pub(super) fn icon_button_styled(
                 [c + egui::vec2(-7.0, -3.0), c + egui::vec2(-2.0, -3.0)],
                 stroke,
             );
+        }
+        Icon::Rotate { clockwise } => {
+            let direction = if clockwise { 1.0 } else { -1.0 };
+            let point = |angle: f32| c + egui::vec2(direction * angle.cos(), angle.sin()) * 7.0;
+            let end = -0.65_f32;
+            let points = (0..=16)
+                .map(|i| point(end - 4.7 * (16 - i) as f32 / 16.0))
+                .collect();
+            p.add(egui::Shape::line(points, stroke));
+            let tip = point(end);
+            let tangent = egui::vec2(-direction * end.sin(), end.cos());
+            let normal = egui::vec2(-tangent.y, tangent.x);
+            p.add(egui::Shape::line(
+                vec![
+                    tip - tangent * 4.5 + normal * 3.0,
+                    tip,
+                    tip - tangent * 4.5 - normal * 3.0,
+                ],
+                stroke,
+            ));
         }
         Icon::Crop => {
             p.line_segment(
@@ -2067,13 +2088,18 @@ impl Viewer {
                                     ui.add_space(4.0);
                                     ui.separator();
                                     ui.add_space(4.0);
+                                    let clockwise = !ui.input(|input| input.modifiers.shift);
                                     let rotate = ui
                                         .add_enabled_ui(self.rotate_supported(), |ui| {
                                             icon_button(
                                                 ui,
-                                                Icon::Rotate,
+                                                Icon::Rotate { clockwise },
                                                 if labels { tr("rotate") } else { "" },
-                                                tr("rotate-jpeg-exif-r"),
+                                                tr(if clockwise {
+                                                    "rotate-clockwise"
+                                                } else {
+                                                    "rotate-counterclockwise"
+                                                }),
                                                 false,
                                             )
                                         })
@@ -2081,8 +2107,15 @@ impl Viewer {
                                         .on_disabled_hover_text(tr(
                                             "permanent-rotation-is-available-for-jpeg",
                                         ));
+                                    #[cfg(test)]
+                                    ctx.data_mut(|data| {
+                                        data.insert_temp(
+                                            egui::Id::unique("test-rotate-button"),
+                                            rotate.rect,
+                                        )
+                                    });
                                     if rotate.clicked() {
-                                        self.rotate(true);
+                                        self.rotate(clockwise);
                                     }
                                     ui.add_enabled_ui(
                                         self.path.is_some()
@@ -2635,6 +2668,15 @@ mod shortcut_hint_tests {
             icon_action(&Icon::Fit, true),
             Some(crate::shortcuts::Action::CycleImageScale)
         );
+        crate::shortcuts::publish(&ctx, &Default::default());
+        for (clockwise, caption, shortcut) in [
+            (true, "Rotate clockwise", "R"),
+            (false, "Rotate counterclockwise", "Shift+R"),
+        ] {
+            let action = icon_action(&Icon::Rotate { clockwise }, false);
+            let (_, tooltip) = icon_help(&ctx, action, "", caption);
+            assert_eq!(tooltip, format!("{caption} · {shortcut}"));
+        }
     }
 
     #[test]

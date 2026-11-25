@@ -479,7 +479,6 @@ right-edge = Right edge
 rotate = Rotate
 rotate-clockwise = Rotate clockwise
 rotate-counterclockwise = Rotate counterclockwise
-rotate-jpeg-exif-r = Rotate · JPEG EXIF · R
 rotation = Rotation: { $error }
 rotation-is-supported-only-for-jpeg = Rotation is supported only for JPEG
 run-the-application-without-administrator-privileges = Run the application without administrator privileges.
