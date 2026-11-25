@@ -2708,6 +2708,9 @@ impl Viewer {
         sample.new_alpha > 0.0
     }
     fn gallery_reset(&mut self, context: crate::gallery::Context) {
+        self.refresh_gallery_source(context, false);
+    }
+    fn refresh_gallery_source(&mut self, context: crate::gallery::Context, preserve_removal: bool) {
         let context = if context == crate::gallery::Context::Slideshow
             && self.collection_active
             && self.view.as_ref().is_some_and(|v| v.mixed)
@@ -2720,7 +2723,8 @@ impl Viewer {
         self.grid_continue = None;
         self.grid_click = None;
         self.grid_verifying = false;
-        self.gallery.invalidate_for_refresh(&self.ctx);
+        self.gallery
+            .invalidate_for_refresh(&self.ctx, preserve_removal);
         self.gallery.context = context;
         match context {
             crate::gallery::Context::Playback => {
@@ -2765,7 +2769,7 @@ impl Viewer {
                     )
                 });
                 self.cancel_grid_selection();
-                self.gallery.invalidate_for_refresh(&self.ctx);
+                self.gallery.invalidate_for_refresh(&self.ctx, false);
             }
             self.gallery_open_pending = true;
             self.gallery.expanded = true;
@@ -4075,7 +4079,7 @@ impl Viewer {
                     completed: reply,
                 });
                 if self.gallery.expanded && self.gallery.slideshow_locked(&self.policy) {
-                    self.gallery.invalidate_for_refresh(&self.ctx);
+                    self.gallery.invalidate_for_refresh(&self.ctx, false);
                 }
             } else {
                 self.status = tr("slideshow-index-preparation-is-unavailable").into();
@@ -5591,7 +5595,9 @@ impl Viewer {
                     self.view = Some(v);
                     if self.gallery_dirty {
                         self.gallery_dirty = false;
-                        self.gallery_reset(self.gallery.context);
+                        // The same-album mutation has already staged the neighboring
+                        // grid position. Keep that selection through the source refresh.
+                        self.refresh_gallery_source(self.gallery.context, true);
                     }
                     if let Some(p) = path {
                         if needs_photo_request(
@@ -6842,7 +6848,10 @@ impl Viewer {
         if self.dialog != Dialog::None
             && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
-            if self.dialog == Dialog::Move && self.cancel_move_collision() {
+            if self.dialog == Dialog::Move {
+                if !self.cancel_move_collision() {
+                    self.close_move_panel();
+                }
                 return;
             }
             if self.dialog == Dialog::PhotoInfo {
@@ -6981,7 +6990,11 @@ impl Viewer {
             self.set_fullscreen(ctx, !self.config.fullscreen);
         }
         if key!(Close) {
-            if self.dialog != Dialog::None {
+            if self.dialog == Dialog::Move {
+                if !self.cancel_move_collision() {
+                    self.close_move_panel();
+                }
+            } else if self.dialog != Dialog::None {
                 if self.dialog == Dialog::Settings {
                     self.reset_privacy_form();
                 }
@@ -7142,7 +7155,14 @@ impl Viewer {
             while repeated!(ZoomOut) {
                 self.gallery.zoom_grid(1.0 / 1.2);
             }
-            if let Some(item) = self.gallery.key_with_shortcuts(ctx, &self.config.shortcuts) {
+            let previous = self.gallery.selection;
+            let selected = self.gallery.key_with_shortcuts(ctx, &self.config.shortcuts);
+            if let (Some(previous), Some(current)) = (previous, self.gallery.selection)
+                && current != previous
+            {
+                self.navigation_direction = if current < previous { -1 } else { 1 };
+            }
+            if let Some(item) = selected {
                 self.request_gallery_select(item);
             }
             return;
@@ -9517,6 +9537,157 @@ mod tests {
         viewer.move_target = "destination".into();
         viewer.execute_move();
         assert!(!viewer.busy, "changed grid selection must prevent move");
+    }
+
+    #[test]
+    fn grid_keyboard_move_restores_focus_on_escape_and_selects_neighbor_on_success() {
+        for (approach, commit, moving_displayed) in [
+            (egui::Key::ArrowRight, false, false),
+            (egui::Key::ArrowRight, true, false),
+            (egui::Key::ArrowLeft, true, false),
+            (egui::Key::ArrowRight, true, true),
+            (egui::Key::ArrowLeft, true, true),
+        ] {
+            let (temp, mut app, _media_commands, _media_ready) = quality_fixture();
+            let root = temp.path().join("album");
+            let destination = temp.path().join("destination");
+            std::fs::create_dir(&root).unwrap();
+            std::fs::create_dir(&destination).unwrap();
+            let root = root.canonicalize().unwrap();
+            let paths = ["a.jpg", "b.jpg", "c.jpg"].map(|name| root.join(name));
+            for path in &paths {
+                std::fs::write(path, b"fixture").unwrap();
+            }
+            let forward = approach == egui::Key::ArrowRight;
+            let neighbor = &paths[if forward { 2 } else { 0 }];
+            let start = &paths[if forward { 0 } else { 2 }];
+            let displayed = if moving_displayed { &paths[1] } else { start };
+            app.config.move_folders = vec![destination.clone()];
+            app.config.reduce_motion = true;
+            app.config.association_prompt_seen = true;
+            set_fixture_photo(&mut app, displayed.clone());
+            app.gallery.expanded = true;
+            app.open_active_folder(root.clone(), Some(displayed.clone()));
+
+            let ctx = app.ctx.clone();
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
+            let frame = std::cell::RefCell::new(eframe::Frame::_new_kittest());
+            let draw = |app: &mut Viewer, key: Option<egui::Key>| {
+                let events = key
+                    .into_iter()
+                    .flat_map(|key| {
+                        [true, false].map(|pressed| egui::Event::Key {
+                            key,
+                            physical_key: None,
+                            pressed,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        })
+                    })
+                    .collect();
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        eframe::App::ui(app, ui, &mut frame.borrow_mut());
+                    },
+                );
+                output.textures_delta.clear();
+            };
+            let wait_for = |app: &mut Viewer, ready: &dyn Fn(&Viewer) -> bool, message: &str| {
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while !ready(app) && Instant::now() < deadline {
+                    draw(app, None);
+                    std::thread::yield_now();
+                }
+                assert!(
+                    ready(app),
+                    "{message}: {approach:?}, displayed={moving_displayed}, busy={}, gallery_dirty={}, selection={:?}, status={}",
+                    app.busy,
+                    app.gallery_dirty,
+                    app.gallery.selection,
+                    app.status,
+                );
+            };
+            wait_for(
+                &mut app,
+                &|app| {
+                    app.gallery.selected_path() == Some(displayed.as_path())
+                        && app.gallery.has_item_focus()
+                },
+                "initial photo must have focus",
+            );
+            if moving_displayed {
+                draw(
+                    &mut app,
+                    Some(if forward {
+                        egui::Key::ArrowLeft
+                    } else {
+                        egui::Key::ArrowRight
+                    }),
+                );
+                assert_eq!(app.gallery.selected_path(), Some(start.as_path()));
+            }
+            draw(&mut app, Some(approach));
+            wait_for(
+                &mut app,
+                &|app| {
+                    app.gallery.selected_path() == Some(paths[1].as_path())
+                        && app.gallery.has_item_focus()
+                },
+                "navigation must reach the middle photo",
+            );
+            let grid_focus = ctx.memory(|m| m.focused()).unwrap();
+            draw(&mut app, Some(egui::Key::M));
+            wait_for(
+                &mut app,
+                &|app| app.dialog == Dialog::Move,
+                "M must open the move dialog",
+            );
+            draw(&mut app, None);
+            assert_ne!(ctx.memory(|m| m.focused()), Some(grid_focus));
+            draw(
+                &mut app,
+                Some(if commit {
+                    egui::Key::Num1
+                } else {
+                    egui::Key::Escape
+                }),
+            );
+            if commit {
+                let moved = destination.join("b.jpg");
+                wait_for(
+                    &mut app,
+                    &|app| {
+                        app.dialog == Dialog::None
+                            && app.move_pending.is_none()
+                            && !app.gallery_dirty
+                            && app.gallery.selected_path().is_some()
+                            && moved.is_file()
+                    },
+                    "move must finish and refresh the grid",
+                );
+                assert_eq!(std::fs::read(moved).unwrap(), b"fixture");
+                assert!(!paths[1].exists());
+                assert_eq!(
+                    app.gallery.selected_path(),
+                    Some(neighbor.as_path()),
+                    "selection must continue in the direction of approach"
+                );
+                assert!(app.gallery.has_item_focus() && app.gallery.owns_grid_input(&ctx));
+                assert_eq!(app.view.as_ref().unwrap().root, root);
+            } else {
+                assert!(app.dialog == Dialog::None && app.move_session.is_none());
+                assert_eq!(app.gallery.selected_path(), Some(paths[1].as_path()));
+                assert_eq!(ctx.memory(|m| m.focused()), Some(grid_focus));
+                assert!(paths[1].is_file() && !destination.join("b.jpg").exists());
+                draw(&mut app, Some(egui::Key::ArrowRight));
+                assert_eq!(app.gallery.selected_path(), Some(paths[2].as_path()));
+            }
+        }
     }
 
     #[test]

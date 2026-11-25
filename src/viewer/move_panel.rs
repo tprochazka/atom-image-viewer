@@ -367,6 +367,27 @@ fn category_key(event: &egui::Event, text_focused: bool) -> Option<bool> {
 }
 
 impl Viewer {
+    fn hide_move_panel(&mut self) {
+        self.dialog = Dialog::None;
+        if let Some(session) = &self.move_session
+            && let MoveOrigin::Grid { generation, index } = session.origin
+            && self.gallery.expanded
+            && self.gallery.generation == generation
+            && self.gallery.context == session.gallery_context
+            && self.gallery.selection == Some(index)
+        {
+            if let Some(id) = self.ctx.memory(|memory| memory.focused()) {
+                self.ctx.memory_mut(|memory| memory.surrender_focus(id));
+            }
+            self.gallery.request_grid_focus();
+        }
+    }
+
+    pub(super) fn close_move_panel(&mut self) {
+        self.hide_move_panel();
+        self.move_session = None;
+    }
+
     fn move_session_current(&self) -> bool {
         self.move_session.as_ref().is_some_and(|session| {
             let target_current = match session.origin {
@@ -565,7 +586,7 @@ impl Viewer {
         };
         self.move_pending = Some(move_id);
         self.busy = true;
-        self.dialog = Dialog::None;
+        self.hide_move_panel();
         std::thread::spawn(move || {
             let destination = folder.join(source.file_name().unwrap_or_default());
             if choice.is_none()
@@ -1671,8 +1692,7 @@ impl Viewer {
             }
         }
         if close {
-            self.dialog = Dialog::None;
-            self.move_session = None;
+            self.close_move_panel();
         } else if pick {
             self.start_move_picker();
         } else if submit {

@@ -1325,9 +1325,9 @@ impl State {
     pub fn invalidate(&mut self) {
         let _ = self.invalidate_release();
     }
-    pub(crate) fn invalidate_for_refresh(&mut self, ctx: &egui::Context) {
+    pub(crate) fn invalidate_for_refresh(&mut self, ctx: &egui::Context, preserve_removal: bool) {
         let control_focused = self.header_navigation.has_focus(ctx) || self.has_tree_focus(ctx);
-        self.invalidate();
+        let _ = self.invalidate_internal(preserve_removal && self.pending_grid_removal.is_some());
         if control_focused {
             self.relinquish_grid_focus();
         }

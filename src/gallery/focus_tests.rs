@@ -480,7 +480,7 @@ fn refreshing_grid_keeps_keyboard_focus_in_its_header() {
     harness.frame(Some(egui::Key::Tab));
     let source = harness.state.source.clone().unwrap();
     let focused = harness.ctx.memory(|memory| memory.focused());
-    harness.state.invalidate_for_refresh(&harness.ctx);
+    harness.state.invalidate_for_refresh(&harness.ctx, false);
     harness.state.set_source(source);
     for _ in 0..20 {
         harness.frame(None);
