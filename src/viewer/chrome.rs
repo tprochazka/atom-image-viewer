@@ -661,42 +661,24 @@ pub(super) fn icon_button_styled(
                 stroke,
             );
         }
-        Icon::Reset => {
+        Icon::Reset | Icon::Rotate { .. } => {
+            // The original arrow points counterclockwise. Mirror the entire
+            // shape so the arc and its arrowhead always stay aligned.
+            let x = if matches!(icon, Icon::Rotate { clockwise: true }) {
+                -1.0
+            } else {
+                1.0
+            };
+            let point = |dx, dy| c + egui::vec2(x * dx, dy);
             let points: Vec<_> = (0..=12)
                 .map(|i| {
                     let a = -2.5 + i as f32 * 4.7 / 12.0;
-                    c + egui::vec2(a.cos() * 7.0, a.sin() * 7.0)
+                    point(a.cos() * 7.0, a.sin() * 7.0)
                 })
                 .collect();
             p.add(egui::Shape::line(points, stroke));
-            p.line_segment(
-                [c + egui::vec2(-7.0, -8.0), c + egui::vec2(-7.0, -3.0)],
-                stroke,
-            );
-            p.line_segment(
-                [c + egui::vec2(-7.0, -3.0), c + egui::vec2(-2.0, -3.0)],
-                stroke,
-            );
-        }
-        Icon::Rotate { clockwise } => {
-            let direction = if clockwise { 1.0 } else { -1.0 };
-            let point = |angle: f32| c + egui::vec2(direction * angle.cos(), angle.sin()) * 7.0;
-            let end = -0.65_f32;
-            let points = (0..=16)
-                .map(|i| point(end - 4.7 * (16 - i) as f32 / 16.0))
-                .collect();
-            p.add(egui::Shape::line(points, stroke));
-            let tip = point(end);
-            let tangent = egui::vec2(-direction * end.sin(), end.cos());
-            let normal = egui::vec2(-tangent.y, tangent.x);
-            p.add(egui::Shape::line(
-                vec![
-                    tip - tangent * 4.5 + normal * 3.0,
-                    tip,
-                    tip - tangent * 4.5 - normal * 3.0,
-                ],
-                stroke,
-            ));
+            p.line_segment([point(-7.0, -8.0), point(-7.0, -3.0)], stroke);
+            p.line_segment([point(-7.0, -3.0), point(-2.0, -3.0)], stroke);
         }
         Icon::Crop => {
             p.line_segment(
