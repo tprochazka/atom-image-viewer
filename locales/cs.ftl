@@ -312,6 +312,7 @@ loading-original-for-cropping = Načítám originál pro ořez…
 loading-original-images = Načítání originálů…
 loading-photo-information = Načítám informace o fotografii…
 loading-photos = Načítání fotografií…
+loading-photos-exif = Načítání fotografií (čtení EXIF)…
 loading-playback-order = Načítání pořadí přehrávání…
 loading-sort-order = Načítání řazení…
 loading-uncropped-original = Načítám neoříznutý originál…
@@ -855,12 +856,14 @@ remaining-photos = { $count ->
     [many] Zbývá { $number } fotky
    *[other] Zbývá { $number } fotek
 }
-loading-subfolders = { $count ->
-    [one] Načítání podsložek… · { $number } fotografie
-    [few] Načítání podsložek… · { $number } fotografie
-    [many] Načítání podsložek… · { $number } fotografie
-   *[other] Načítání podsložek… · { $number } fotografií
+scanned-photo-count = { $count ->
+    [one] { $number } fotografie
+    [few] { $number } fotografie
+    [many] { $number } fotografie
+   *[other] { $number } fotografií
 }
+loading-subfolders = Načítání podsložek… · { scanned-photo-count }
+loading-subfolders-exif = Načítání podsložek (čtení EXIF)… · { scanned-photo-count }
 slideshow-position = Pozice: { $position }/{ $total } · { $remaining }
 slideshow-index-position = Pozice v indexu: { $position }/{ $total } · { $remaining }
 

@@ -2970,6 +2970,16 @@ impl Viewer {
         );
     }
     fn command(&mut self, c: Command) {
+        match &c {
+            Command::Open(_, sort, _)
+            | Command::OpenFolder { sort, .. }
+            | Command::Sort(sort, _) => {
+                self.library
+                    .folder_exif_requested
+                    .store(*sort == Sort::Exif, Ordering::Release);
+            }
+            _ => {}
+        }
         if let Some(pending) = &self.pending_private_open {
             let replaces_open = match &c {
                 Command::Open(path, ..) => path != pending,
@@ -8242,7 +8252,12 @@ impl eframe::App for Viewer {
                 data.insert_temp(
                     egui::Id::unique("gallery-scan-progress"),
                     self.library.progress.load(Ordering::Relaxed),
-                )
+                );
+                data.insert_temp(
+                    egui::Id::unique("gallery-reading-exif"),
+                    self.sort == Sort::Exif
+                        && self.library.reading_folder_exif.load(Ordering::Acquire),
+                );
             });
             let gallery_top = if self.config.fullscreen {
                 68.0

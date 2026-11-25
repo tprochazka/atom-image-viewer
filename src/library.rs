@@ -75,7 +75,8 @@ struct Entry {
     name: String,
     modified: u64,
     created: u64,
-    exif: Option<i64>,
+    // The outer option distinguishes unread EXIF from a file without a date.
+    exif: Option<Option<i64>>,
     size: u64,
 }
 pub enum Command {
@@ -337,6 +338,8 @@ pub struct Worker {
     pub playback_grid_rx: mpsc::Receiver<PlaybackGridReply>,
     pub gallery_folder_rx: mpsc::Receiver<(u64, crate::gallery::Source, bool)>,
     pub progress: Arc<std::sync::atomic::AtomicU64>,
+    pub folder_exif_requested: Arc<AtomicBool>,
+    pub reading_folder_exif: Arc<AtomicBool>,
     pub cancel: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -410,7 +413,6 @@ fn seconds(t: std::io::Result<std::time::SystemTime>) -> u64 {
 }
 fn scan_folder(
     root: &Path,
-    sort: Sort,
     policy: &RwLock<PrivacySnapshot>,
     cancel: &AtomicBool,
 ) -> anyhow::Result<Vec<Entry>> {
@@ -429,21 +431,15 @@ fn scan_folder(
             name: entry.file_name().to_string_lossy().to_lowercase(),
             modified: seconds(meta.modified()),
             created: seconds(meta.created()),
-            exif: if sort == Sort::Exif {
-                crate::metadata::read(&path).taken
-            } else {
-                None
-            },
+            exif: None,
             size: meta.len(),
             path,
         });
     }
-    sort_entries(&mut entries, sort, false);
     Ok(entries)
 }
 fn scan_folder_recursive(
     root: &Path,
-    sort: Sort,
     policy: &RwLock<PrivacySnapshot>,
     cancel: &AtomicBool,
     progress: impl Fn(u64),
@@ -479,11 +475,7 @@ fn scan_folder_recursive(
             modified: seconds(meta.modified()),
             created: seconds(meta.created()),
             size: meta.len(),
-            exif: if sort == Sort::Exif {
-                crate::metadata::read(&path).taken
-            } else {
-                None
-            },
+            exif: None,
             path,
         });
         if entries.len().is_multiple_of(256) {
@@ -494,9 +486,31 @@ fn scan_folder_recursive(
         anyhow::bail!(tr("cancelled"));
     }
     progress(entries.len() as u64);
-    sort_entries(&mut entries, sort, false);
     Ok(entries)
 }
+
+fn read_folder_exif(
+    entries: &mut [Entry],
+    keep_reading: impl Fn() -> bool,
+    mut read: impl FnMut(&Path) -> Option<Option<i64>>,
+    progress: impl Fn(u64),
+) -> bool {
+    progress(0);
+    for (index, entry) in entries.iter_mut().enumerate() {
+        if !keep_reading() {
+            return false;
+        }
+        if entry.exif.is_none() {
+            entry.exif = read(&entry.path);
+        }
+        if (index + 1).is_multiple_of(256) {
+            progress((index + 1) as u64);
+        }
+    }
+    progress(entries.len() as u64);
+    keep_reading()
+}
+
 fn sort_entries(entries: &mut [Entry], sort: Sort, descending: bool) {
     match sort {
         Sort::Path => entries.sort_by_cached_key(|entry| crate::path_order::Key::new(&entry.path)),
@@ -516,7 +530,7 @@ fn sort_entries(entries: &mut [Entry], sort: Sort, descending: bool) {
                 Sort::Name => natord::compare(&a.name, &b.name),
                 Sort::Modified => a.modified.cmp(&b.modified),
                 Sort::Created => a.created.cmp(&b.created),
-                Sort::Exif => a.exif.cmp(&b.exif),
+                Sort::Exif => a.exif.flatten().cmp(&b.exif.flatten()),
                 Sort::Size => a.size.cmp(&b.size),
                 _ => std::cmp::Ordering::Equal,
             };
@@ -1144,9 +1158,51 @@ impl Worker {
         let mut progress_reader: Option<ProgressReader> = None;
         let cancel = Arc::new(AtomicBool::new(false));
         let cancelled = cancel.clone();
+        let folder_exif_requested = Arc::new(AtomicBool::new(true));
+        let exif_requested = folder_exif_requested.clone();
+        let reading_folder_exif = Arc::new(AtomicBool::new(false));
+        let reading_exif = reading_folder_exif.clone();
         let thread = std::thread::Builder::new()
             .name("photo-library".into())
             .spawn(move || {
+                let progress = |count| {
+                    scan_progress.store(count, Ordering::Relaxed);
+                    ctx.request_repaint();
+                };
+                let fill_exif = |entries: &mut [Entry], cancel: &AtomicBool| {
+                    let keep_reading = || exif_requested.load(Ordering::Acquire)
+                        && !cancel.load(Ordering::Relaxed);
+                    if !keep_reading() {
+                        return false;
+                    }
+                    reading_exif.store(true, Ordering::Release);
+                    let filled = read_folder_exif(
+                        entries,
+                        keep_reading,
+                        |path| allowed(&policy, path).then(|| crate::metadata::read(path).taken),
+                        progress,
+                    );
+                    reading_exif.store(false, Ordering::Release);
+                    ctx.request_repaint();
+                    filled
+                };
+                let scan_ordered = |root: &Path, recursive, sort, descending, cancel: &AtomicBool| {
+                    progress(0);
+                    let mut entries = if recursive {
+                        scan_folder_recursive(root, &policy, cancel, progress)?
+                    } else {
+                        scan_folder(root, &policy, cancel)?
+                    };
+                    // Preserve the folder listing if only its EXIF sort was superseded.
+                    let sort = if sort == Sort::Exif && !fill_exif(&mut entries, cancel) {
+                        Sort::Name
+                    } else {
+                        sort
+                    };
+                    anyhow::ensure!(!cancel.load(Ordering::Relaxed), tr("cancelled"));
+                    sort_entries(&mut entries, sort, descending);
+                    Ok::<_, anyhow::Error>((entries, sort))
+                };
                 let coordinator = Arc::new(MaintenanceCoordinator::default());
                 let mut maintenance_tx: Option<mpsc::Sender<PathBuf>> = None;
                 let mut maintenance_thread: Option<std::thread::JoinHandle<()>> = None;
@@ -1632,14 +1688,8 @@ impl Worker {
                             }
                             (_, Some(folder)) => {
                                 let cancel = AtomicBool::new(false);
-                                let mut entries = if *recursive {
-                                    scan_folder_recursive(folder, *sort, &policy, &cancel, |_| {})
-                                } else {
-                                    scan_folder(folder, *sort, &policy, &cancel)
-                                }.unwrap_or_default();
-                                if *descending {
-                                    entries.reverse();
-                                }
+                                let entries = scan_ordered(folder, *recursive, *sort, *descending, &cancel)
+                                    .map(|(entries, _)| entries).unwrap_or_default();
                                 entries.into_iter().map(|e| e.path).collect()
                             }
                             _ => vec![],
@@ -2017,10 +2067,7 @@ impl Worker {
                                 let root = root.canonicalize()?;
                                 let current = current.map(|path| path.canonicalize().unwrap_or(path));
                                 cancelled.store(false,Ordering::Relaxed);
-                                scan_progress.store(0,Ordering::Relaxed);
-                                let progress=|n|{scan_progress.store(n,Ordering::Relaxed);ctx.request_repaint();};
-                                let mut entries=if recursive {scan_folder_recursive(&root,sort,&policy,&cancelled,progress)?} else {scan_folder(&root,sort,&policy,&cancelled)?};
-                                if descending {entries.reverse();}
+                                let (entries, sort) = scan_ordered(&root, recursive, sort, descending, &cancelled)?;
                                 let pos=current.as_ref().and_then(|p|entries.iter().position(|e|e.path==*p)).unwrap_or(0);
                                 folder_order = Some((sort, descending));
                                 session=Session::Folder{root,entries,pos};
@@ -2037,10 +2084,7 @@ impl Worker {
                                     path.parent().unwrap_or(Path::new(".")).to_owned()
                                 };
                                 cancelled.store(false, Ordering::Relaxed);
-                                let mut entries = scan_folder(&root, sort, &policy, &cancelled)?;
-                                if desc {
-                                    entries.reverse()
-                                }
+                                let (entries, sort) = scan_ordered(&root, false, sort, desc, &cancelled)?;
                                 let pos = entries.iter().position(|e| e.path == path).unwrap_or(0);
                                 folder_order = Some((sort, desc));
                                 session = Session::Folder { root, entries, pos };
@@ -2326,19 +2370,15 @@ impl Worker {
                             }
                             Command::Sort(sort, desc) => match &mut session {
                                 Session::Folder { entries, pos, .. } => {
-                                    folder_order = Some((sort, desc));
-                                    let current = entries.get(*pos).map(|e| e.path.clone());
-                                    if sort == Sort::Exif {
-                                        for e in entries.iter_mut() {
-                                            if allowed(&policy, &e.path) {
-                                                e.exif = crate::metadata::read(&e.path).taken;
-                                            }
-                                        }
+                                    cancelled.store(false, Ordering::Relaxed);
+                                    if sort != Sort::Exif || fill_exif(entries, &cancelled) {
+                                        folder_order = Some((sort, desc));
+                                        let current = entries.get(*pos).map(|e| e.path.clone());
+                                        sort_entries(entries, sort, desc);
+                                        *pos = current
+                                            .and_then(|p| entries.iter().position(|e| e.path == p))
+                                            .unwrap_or(0);
                                     }
-                                    sort_entries(entries, sort, desc);
-                                    *pos = current
-                                        .and_then(|p| entries.iter().position(|e| e.path == p))
-                                        .unwrap_or(0);
                                 }
                                 Session::Index { db, pos, root } => {
                                     db.reorder(sort.order(), desc)?;
@@ -2422,6 +2462,8 @@ impl Worker {
             playback_grid_rx,
             gallery_folder_rx,
             progress,
+            folder_exif_requested,
+            reading_folder_exif,
             cancel,
             thread: Some(thread),
         }
@@ -3978,6 +4020,49 @@ mod preview_tests {
     }
 
     #[test]
+    fn interrupted_exif_scan_keeps_folder_entries_and_resumes_unread_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["photo3.jpg", "photo1.jpg", "photo2.jpg"] {
+            std::fs::write(dir.path().join(name), b"fixture").unwrap();
+        }
+        let policy = RwLock::new(PrivacySnapshot {
+            epoch: 0,
+            folders: vec![],
+            unlocked: true,
+        });
+        let cancelled = AtomicBool::new(false);
+        let mut entries = scan_folder_recursive(dir.path(), &policy, &cancelled, |_| {}).unwrap();
+        let requested = AtomicBool::new(true);
+        let first = entries[0].path.clone();
+        assert!(!read_folder_exif(
+            &mut entries,
+            || requested.load(Ordering::Acquire),
+            |path| {
+                assert_eq!(path, first);
+                requested.store(false, Ordering::Release);
+                Some(None)
+            },
+            |_| {}
+        ));
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].exif, Some(None));
+        assert!(entries[1..].iter().all(|entry| entry.exif.is_none()));
+        sort_entries(&mut entries, Sort::Name, false);
+        assert_eq!(entries[0].name, "photo1.jpg");
+        requested.store(true, Ordering::Release);
+        assert!(read_folder_exif(
+            &mut entries,
+            || requested.load(Ordering::Acquire),
+            |path| {
+                assert_ne!(path, first, "do not reread a file with no EXIF date");
+                Some(Some(42))
+            },
+            |_| {}
+        ));
+        assert!(entries.iter().all(|entry| entry.exif.is_some()));
+    }
+
+    #[test]
     fn recursive_folder_reports_cancellation_even_when_filter_stops_walk() {
         let dir = tempfile::tempdir().unwrap();
         let policy = RwLock::new(PrivacySnapshot {
@@ -3986,12 +4071,12 @@ mod preview_tests {
             unlocked: true,
         });
         let cancel = AtomicBool::new(true);
-        assert!(scan_folder_recursive(dir.path(), Sort::Name, &policy, &cancel, |_| {}).is_err());
+        assert!(scan_folder_recursive(dir.path(), &policy, &cancel, |_| {}).is_err());
         cancel.store(false, Ordering::Relaxed);
         for i in 0..256 {
             std::fs::write(dir.path().join(format!("{i:04}.jpg")), b"x").unwrap();
         }
-        let result = scan_folder_recursive(dir.path(), Sort::Name, &policy, &cancel, |_| {
+        let result = scan_folder_recursive(dir.path(), &policy, &cancel, |_| {
             cancel.store(true, Ordering::Relaxed);
         });
         assert!(

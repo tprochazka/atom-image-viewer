@@ -4459,13 +4459,27 @@ impl State {
                 }
             }
             if self.expanded && empty_message.is_none() {
-                let progress = ctx
-                    .data(|d| d.get_temp::<u64>(egui::Id::unique("gallery-scan-progress")))
-                    .unwrap_or(0);
+                let (progress, reading_exif) = ctx.data(|d| {
+                    (
+                        d.get_temp::<u64>(egui::Id::unique("gallery-scan-progress"))
+                            .unwrap_or(0),
+                        d.get_temp::<bool>(egui::Id::unique("gallery-reading-exif"))
+                            .unwrap_or(false),
+                    )
+                });
                 let message = if self.context == Context::Playback {
                     tr("loading-playback-order").to_owned()
                 } else if folder_mode && self.folder_recursive {
-                    trn("loading-subfolders", progress)
+                    trn(
+                        if reading_exif {
+                            "loading-subfolders-exif"
+                        } else {
+                            "loading-subfolders"
+                        },
+                        progress,
+                    )
+                } else if folder_mode && reading_exif {
+                    tr("loading-photos-exif").to_owned()
                 } else {
                     tr("loading-photos").to_owned()
                 };
@@ -5872,6 +5886,7 @@ mod tests {
             ..Default::default()
         };
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("gallery-scan-progress"), 1234_u64));
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("gallery-reading-exif"), true));
         let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
         for _ in 0..2 {
             let mut out = ctx.run_ui(
@@ -5901,7 +5916,7 @@ mod tests {
         );
         let message = message.unwrap();
         assert!(
-            message.contains("Načítání podsložek")
+            message.contains("Načítání podsložek (čtení EXIF)")
                 && message.contains(&crate::number_format::integer(1234))
         );
         assert!(state.source.is_none() && state.page.is_none());
