@@ -10,8 +10,9 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     sync::mpsc,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
+const GRANT_VERSION: u32 = 2;
 pub(crate) const DURATIONS: [(u32, &str); 9] = [
     (2, "2 min"),
     (5, "5 min"),
@@ -46,45 +47,27 @@ struct Grant {
 }
 impl Grant {
     fn valid(&self, config: &PrivacyConfig, profile: &Path, time: u64) -> bool {
-        self.version == 1
-            && enabled(config)
+        enabled(config)
             && self.binding == binding(config)
             && self.profile == profile
             && self.minutes == config.session_minutes
             && self.valid_time(time)
     }
     fn valid_time(&self, time: u64) -> bool {
-        self.version == 1
+        self.version == GRANT_VERSION
             && DURATIONS.iter().any(|(m, _)| *m == self.minutes)
             && self.issued <= time
             && time < self.expires
             && self.issued.checked_add(u64::from(self.minutes) * 60) == Some(self.expires)
     }
 }
-struct Lease {
-    grant: Grant,
-    deadline: Instant,
-}
-impl Lease {
-    fn new(grant: Grant) -> Option<Self> {
-        let time = now();
-        grant.valid_time(time).then(|| Self {
-            deadline: Instant::now() + Duration::from_secs(grant.expires - time),
-            grant,
-        })
-    }
-    fn expired(&self) -> bool {
-        Instant::now() >= self.deadline || !self.grant.valid_time(now())
-    }
-}
 enum Work {
     Restore(u64, PrivacyConfig, egui::Context),
-    Store(u64, Grant, egui::Context),
+    Store(Grant),
     Remove(u64, egui::Context),
 }
 enum Reply {
     Restored(u64, Option<Grant>),
-    Stored(u64, Result<(), String>),
     Removed(u64, Result<(), String>),
 }
 struct PendingWorker {
@@ -111,18 +94,18 @@ fn run_worker(pending: PendingWorker) {
                 let _ = results.send(Reply::Restored(revision, grant));
                 ctx.request_repaint();
             }
-            Work::Store(revision, mut grant, ctx) => {
+            Work::Store(mut grant) => {
                 let result = (|| -> anyhow::Result<()> {
                     std::fs::create_dir_all(&directory)?;
                     grant.profile = directory.canonicalize()?;
                     store(&path, &grant)
-                })()
-                .map_err(|_| tr("could-not-save-or-revoke-remembered-access-check").to_owned());
+                })();
                 if result.is_err() {
                     let _ = std::fs::remove_file(&path);
+                    crate::support_log::record(crate::support_log::Level::Warn, "Privacy", || {
+                        "Could not save remembered access on close".into()
+                    });
                 }
-                let _ = results.send(Reply::Stored(revision, result));
-                ctx.request_repaint();
             }
             Work::Remove(revision, ctx) => {
                 let result = remove(&path)
@@ -141,9 +124,6 @@ pub(crate) struct Manager {
     config: PrivacyConfig,
     revision: u64,
     restoring: bool,
-    elapsed: bool,
-    lease: Option<Lease>,
-    authenticated_at: Option<u64>,
     can_persist: bool,
     ctx: egui::Context,
     error: Option<String>,
@@ -170,9 +150,6 @@ impl Manager {
             config: config.clone(),
             revision: 0,
             restoring,
-            elapsed: false,
-            lease: None,
-            authenticated_at: None,
             can_persist: false,
             ctx: ctx.clone(),
             error: None,
@@ -190,10 +167,6 @@ impl Manager {
             self.worker = Some(std::thread::spawn(move || run_worker(pending)));
         }
     }
-    #[cfg(test)]
-    pub(crate) fn expire_for_test(&mut self) {
-        self.lease.as_mut().expect("an active lease").deadline = Instant::now();
-    }
     pub(crate) fn restoring(&self) -> bool {
         self.restoring
     }
@@ -201,49 +174,35 @@ impl Manager {
         self.error.as_deref()
     }
     /// Only call after successful PIN/Hello verification, never from a checkbox.
-    pub(crate) fn authenticated(&mut self, config: &PrivacyConfig, ctx: &egui::Context) {
-        self.authenticated_at = Some(now());
-        self.can_persist = true;
-        self.configure_grant(config, ctx);
-    }
-    fn configure_grant(&mut self, config: &PrivacyConfig, ctx: &egui::Context) {
-        self.ensure_worker();
-        self.revision = self.revision.wrapping_add(1);
-        self.restoring = false;
-        self.error = None;
+    pub(crate) fn authenticated(&mut self, config: &PrivacyConfig) {
+        self.revoke();
         self.config = config.clone();
-        self.lease = None;
-        self.elapsed = false;
-        let _ = self.tx.send(Work::Remove(self.revision, self.ctx.clone()));
-        if enabled(config)
-            && let Some(issued) = self.authenticated_at
-        {
-            let grant = Grant {
-                version: 1,
-                issued,
-                expires: issued.saturating_add(u64::from(config.session_minutes) * 60),
-                profile: PathBuf::new(),
-                binding: binding(config),
-                minutes: config.session_minutes,
-            };
-            self.lease = Lease::new(grant.clone());
-            self.elapsed = self.lease.is_none();
-            if self.lease.is_some() && self.can_persist {
-                let _ = self.tx.send(Work::Store(self.revision, grant, ctx.clone()));
-            }
-        }
+        self.can_persist = true;
     }
-    pub(crate) fn configure(&mut self, config: &PrivacyConfig, ctx: &egui::Context) {
+    /// The saved grant measures time between launches. A running viewer has no deadline.
+    pub(crate) fn remember_at_close(&mut self) {
+        if !self.can_persist || !enabled(&self.config) {
+            return;
+        }
+        let issued = now();
+        let grant = Grant {
+            version: GRANT_VERSION,
+            issued,
+            expires: issued.saturating_add(u64::from(self.config.session_minutes) * 60),
+            profile: PathBuf::new(),
+            binding: binding(&self.config),
+            minutes: self.config.session_minutes,
+        };
+        self.ensure_worker();
+        let _ = self.tx.send(Work::Store(grant));
+    }
+    pub(crate) fn configure(&mut self, config: &PrivacyConfig) {
         if self.config != *config {
-            // Changes never silently remove an active deadline or renew authentication.
             // New credentials or folders require fresh verification before persisting again.
-            if self.config.pin_hash != config.pin_hash
-                || self.config.protected_folders != config.protected_folders
-                || self.config.use_windows_hello != config.use_windows_hello
-            {
-                self.can_persist = false;
-            }
-            self.configure_grant(config, ctx);
+            let can_persist = self.can_persist && !self.access_rules_changed(config);
+            self.revoke();
+            self.config = config.clone();
+            self.can_persist = can_persist;
         }
     }
     pub(crate) fn revoke(&mut self) {
@@ -251,18 +210,24 @@ impl Manager {
         self.reset_local();
         let _ = self.tx.send(Work::Remove(self.revision, self.ctx.clone()));
     }
-    pub(crate) fn external_config(&mut self, config: &PrivacyConfig) {
+    fn access_rules_changed(&self, config: &PrivacyConfig) -> bool {
+        self.config.pin_hash != config.pin_hash
+            || self.config.protected_folders != config.protected_folders
+            || self.config.use_windows_hello != config.use_windows_hello
+    }
+    pub(crate) fn external_config(&mut self, config: &PrivacyConfig) -> bool {
+        let access_rules_changed = self.access_rules_changed(config);
+        let can_persist = self.can_persist && !access_rules_changed;
         self.config = config.clone();
         // An in-flight restore for the old configuration must not unlock this
         // window. Leave a fresh remembered grant from the other process alone.
         self.reset_local();
+        self.can_persist = can_persist;
+        access_rules_changed
     }
     fn reset_local(&mut self) {
         self.revision = self.revision.wrapping_add(1);
         self.restoring = false;
-        self.lease = None;
-        self.elapsed = false;
-        self.authenticated_at = None;
         self.can_persist = false;
         self.error = None;
     }
@@ -273,28 +238,16 @@ impl Manager {
             match reply {
                 Reply::Restored(revision, grant) if revision == self.revision && self.restoring => {
                     self.restoring = false;
-                    self.lease = grant.and_then(Lease::new);
-                    self.authenticated_at = self.lease.as_ref().map(|lease| lease.grant.issued);
-                    self.can_persist = self.lease.is_some();
-                    restored = Some(self.lease.is_some());
+                    self.can_persist = grant.is_some_and(|grant| grant.valid_time(now()));
+                    restored = Some(self.can_persist);
                 }
-                Reply::Stored(revision, result) | Reply::Removed(revision, result)
-                    if revision == self.revision =>
-                {
+                Reply::Removed(revision, result) if revision == self.revision => {
                     self.error = result.err();
                 }
                 _ => {}
             }
         }
         restored
-    }
-    pub(crate) fn expired(&self) -> bool {
-        self.elapsed || self.lease.as_ref().is_some_and(Lease::expired)
-    }
-    pub(crate) fn remaining(&self) -> Option<Duration> {
-        self.lease
-            .as_ref()
-            .map(|l| l.deadline.saturating_duration_since(Instant::now()))
     }
 }
 impl Drop for Manager {
@@ -454,15 +407,15 @@ mod platform {
     }
 }
 #[cfg(all(test, windows))]
-pub(crate) fn expired_token_for_test(settings: &Path, config: &PrivacyConfig) {
+pub(crate) fn save_test_grant(settings: &Path, config: &PrivacyConfig, age_seconds: u64) {
     let profile = settings.parent().unwrap();
     std::fs::create_dir_all(profile).unwrap();
     let profile = profile.canonicalize().unwrap();
-    let expires = now() - 1;
+    let issued = now() - age_seconds;
     let grant = Grant {
-        version: 1,
-        issued: expires - u64::from(config.session_minutes) * 60,
-        expires,
+        version: GRANT_VERSION,
+        issued,
+        expires: issued + u64::from(config.session_minutes) * 60,
         profile: profile.clone(),
         binding: binding(config),
         minutes: config.session_minutes,
@@ -473,6 +426,7 @@ pub(crate) fn expired_token_for_test(settings: &Path, config: &PrivacyConfig) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
     fn config(minutes: u32) -> PrivacyConfig {
         PrivacyConfig {
             pin_hash: Some("synthetic-binding-only".into()),
@@ -482,7 +436,7 @@ mod tests {
     }
     fn grant(config: &PrivacyConfig, profile: &Path, issued: u64) -> Grant {
         Grant {
-            version: 1,
+            version: GRANT_VERSION,
             issued,
             expires: issued + u64::from(config.session_minutes) * 60,
             profile: profile.to_owned(),
@@ -525,7 +479,7 @@ mod tests {
         changed.expires += 1;
         assert!(!changed.valid(&cfg, profile, 1000));
         changed = token.clone();
-        changed.version += 1;
+        changed.version = 1;
         assert!(!changed.valid(&cfg, profile, 1000));
         for (minutes, _) in DURATIONS {
             let cfg = config(minutes);
@@ -572,61 +526,69 @@ mod tests {
     }
     #[cfg(windows)]
     #[test]
-    fn manager_restores_same_expiry_and_revokes_after_window_close() {
+    fn manager_creates_and_renews_the_grant_only_at_close() {
         let temp = tempfile::tempdir().unwrap();
         let settings = temp.path().join("new-profile/config/settings.json");
         let ctx = egui::Context::default();
         let cfg = config(10);
-        let issued;
         {
             let mut manager = Manager::new(&settings, &cfg, &ctx);
             assert!(!restored(&mut manager));
-            manager.authenticated(&cfg, &ctx);
-            issued = manager.lease.as_ref().unwrap().grant.issued;
-        } // Flush pending Store after the window is gone, including a new directory.
+            manager.authenticated(&cfg);
+        }
+        let path = settings.parent().unwrap().join("session");
+        assert!(!path.exists(), "unlock alone must not create a grant");
+        {
+            let mut manager = Manager::new(&settings, &cfg, &ctx);
+            assert!(!restored(&mut manager));
+            manager.authenticated(&cfg);
+            manager.remember_at_close();
+        } // The worker also creates the directory of a new profile on close.
+        let profile = path.parent().unwrap().canonicalize().unwrap();
+        assert!(load(&path, &profile, &cfg).unwrap().is_some());
+        store(&path, &grant(&cfg, &profile, now() - 300)).unwrap();
+        let before_close = now();
         {
             let mut manager = Manager::new(&settings, &cfg, &ctx);
             assert!(restored(&mut manager));
-            assert_eq!(manager.lease.as_ref().unwrap().grant.issued, issued);
-            manager.configure(&config(5), &ctx);
-            assert_eq!(manager.lease.as_ref().unwrap().grant.issued, issued);
+            manager.configure(&config(2));
+            manager.remember_at_close();
         }
+        let renewed = load(&path, &profile, &config(2)).unwrap().unwrap();
+        assert!(renewed.issued >= before_close);
+        assert_eq!(renewed.expires, renewed.issued + 120);
         {
-            let mut manager = Manager::new(&settings, &config(5), &ctx);
+            let mut manager = Manager::new(&settings, &config(2), &ctx);
             assert!(restored(&mut manager));
             manager.revoke();
             assert!(!manager.restoring());
-            assert!(!manager.expired());
+            manager.remember_at_close();
         }
-        assert!(!settings.parent().unwrap().join("session").exists());
-        let mut manager = Manager::new(&settings, &config(5), &ctx);
+        assert!(!path.exists());
+        let mut manager = Manager::new(&settings, &config(2), &ctx);
         assert!(!restored(&mut manager));
     }
     #[test]
-    fn changing_policy_or_duration_cannot_remove_or_renew_deadline() {
+    fn changing_access_rules_requires_fresh_verification_before_remembering() {
         let temp = tempfile::tempdir().unwrap();
         let settings = temp.path().join("settings.json");
         let ctx = egui::Context::default();
         let cfg = config(10);
         let mut manager = Manager::new(&settings, &PrivacyConfig::default(), &ctx);
-        manager.authenticated(&cfg, &ctx);
-        let issued = manager.lease.as_ref().unwrap().grant.issued;
+        manager.authenticated(&cfg);
+        assert!(!manager.external_config(&config(5)));
+        assert!(manager.can_persist);
         let mut changed = cfg;
         changed.protected_folders.push("C:/NewPrivate".into());
-        manager.configure(&changed, &ctx);
-        assert!(manager.lease.is_some());
+        manager.configure(&changed);
         assert!(!manager.can_persist);
-        assert_eq!(manager.authenticated_at, Some(issued));
-        manager.authenticated_at = Some(now() - 121);
         changed.session_minutes = 2;
-        manager.configure(&changed, &ctx);
-        assert!(
-            manager.expired(),
-            "shortening below elapsed time must lock, never become unlimited"
-        );
-        manager.revoke();
-        assert!(!manager.expired());
-        assert!(manager.lease.is_none());
+        manager.configure(&changed);
+        assert!(!manager.can_persist);
+        manager.authenticated(&changed);
+        assert!(manager.can_persist);
+        assert!(manager.external_config(&config(2)));
+        assert!(!manager.can_persist);
     }
     #[cfg(windows)]
     #[test]
@@ -640,7 +602,8 @@ mod tests {
         {
             let mut manager = Manager::new(&settings, &cfg, &ctx);
             let _ = restored(&mut manager);
-            manager.authenticated(&cfg, &ctx);
+            manager.authenticated(&cfg);
+            manager.remember_at_close();
         }
         let locked = std::fs::OpenOptions::new()
             .read(true)

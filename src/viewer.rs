@@ -1563,11 +1563,11 @@ impl Viewer {
             && privacy != self.config.privacy
         {
             self.config.privacy = privacy;
-            self.privacy_session.external_config(&self.config.privacy);
-            // Run the same synchronous invalidation of UI proofs as an explicit
-            // lock, before an old decode or PIN reply can reach this frame.
-            self.clear_locked_content();
-            self.status = tr("privacy-rules-changed-in-another-window").into();
+            if self.privacy_session.external_config(&self.config.privacy) {
+                // Invalidate UI proofs before an old decode or PIN reply can reach this frame.
+                self.clear_locked_content();
+                self.status = tr("privacy-rules-changed-in-another-window").into();
+            }
         }
         if let Some(restored) = self.privacy_session.poll()
             && restored
@@ -1583,18 +1583,6 @@ impl Viewer {
                 self.pin.clear();
             }
             self.resume_private_open();
-        }
-        if self.unlocked && self.privacy_session.expired() {
-            let path = self.displayed_path.clone().or_else(|| self.path.clone());
-            self.lock();
-            self.status = tr("remembered-access-expired").into();
-            if let Some(path) = path {
-                self.open(path);
-            }
-        }
-        if let Some(remaining) = self.privacy_session.remaining() {
-            self.ctx
-                .request_repaint_after(remaining.min(Duration::from_secs(1)));
         }
         if let Some(error) = self.privacy_session.error() {
             self.status = error.to_owned();
@@ -1636,8 +1624,7 @@ impl Viewer {
         }
         match privacy::set_pin(&mut self.config.privacy, &self.pin) {
             Ok(()) => {
-                self.privacy_session
-                    .authenticated(&self.config.privacy, &self.ctx);
+                self.privacy_session.authenticated(&self.config.privacy);
                 self.unlocked = true;
                 self.pin.clear();
                 self.pin_confirm.clear();
@@ -2964,8 +2951,7 @@ impl Viewer {
         });
     }
     fn save(&mut self) {
-        self.privacy_session
-            .configure(&self.config.privacy, &self.ctx);
+        self.privacy_session.configure(&self.config.privacy);
         self.favorites_snapshot = None;
         self.settings_writer.queue(
             self.config.clone(),
@@ -7352,8 +7338,7 @@ impl Viewer {
     }
 
     fn complete_unlock(&mut self) {
-        self.privacy_session
-            .authenticated(&self.config.privacy, &self.ctx);
+        self.privacy_session.authenticated(&self.config.privacy);
         self.unlocked = true;
         self.private_canvas = PrivateCanvas::None;
         *self.policy.write().unwrap() = privacy::snapshot(&self.config.privacy, true);
@@ -8549,6 +8534,9 @@ impl Drop for Viewer {
             };
             // Hide only this viewer before waiting for its background workers.
             let _ = unsafe { ShowWindow(HWND(self.hwnd as *mut _), SW_HIDE) };
+        }
+        if self.unlocked {
+            self.privacy_session.remember_at_close();
         }
         self.flush_view_statistics();
         if let Some(session) = &self.crop_session {
@@ -15757,9 +15745,7 @@ mod tests {
         let (temp, settings, settings_path, private, public) = remembered_fixture();
         {
             let mut viewer = remembered_viewer(&settings, &settings_path, None);
-            viewer
-                .privacy_session
-                .authenticated(&settings.privacy, &viewer.ctx);
+            viewer.complete_unlock();
         }
         let token = temp.path().join("session");
         let bytes = std::fs::read(&token).unwrap();
@@ -15836,9 +15822,9 @@ mod tests {
     }
     #[cfg(windows)]
     #[test]
-    fn remembered_session_expiry_relocks_loaded_private_photo() {
-        let (_temp, settings, settings_path, private, _) = remembered_fixture();
-        crate::privacy_session::expired_token_for_test(&settings_path, &settings.privacy);
+    fn remembered_session_duration_only_applies_while_closed() {
+        let (_temp, mut settings, settings_path, private, _) = remembered_fixture();
+        crate::privacy_session::save_test_grant(&settings_path, &settings.privacy, 121);
         {
             let mut viewer = remembered_viewer(&settings, &settings_path, Some(private.clone()));
             remembered_pump(&mut viewer, |v| {
@@ -15847,22 +15833,20 @@ mod tests {
             assert!(!viewer.unlocked);
             assert!(viewer.photo.is_none() && viewer.texture.is_none());
         }
-        {
-            let mut viewer = remembered_viewer(&settings, &settings_path, None);
-            viewer
-                .privacy_session
-                .authenticated(&settings.privacy, &viewer.ctx);
-        }
+        settings.privacy.session_minutes = 10;
+        crate::privacy_session::save_test_grant(&settings_path, &settings.privacy, 300);
+        let mut viewer = remembered_viewer(&settings, &settings_path, Some(private.clone()));
+        remembered_pump(&mut viewer, |v| v.photo.is_some() && v.unlocked);
+        viewer.config.privacy.session_minutes = 2;
+        viewer.save();
+        viewer.tick_private_session();
+        assert!(viewer.unlocked && viewer.policy.read().unwrap().unlocked);
+        assert!(viewer.photo.is_some() && viewer.texture.is_some());
+        assert!(!viewer.dialog.is_unlock());
+        drop(viewer);
+        settings.privacy.session_minutes = 2;
         let mut viewer = remembered_viewer(&settings, &settings_path, Some(private));
         remembered_pump(&mut viewer, |v| v.photo.is_some() && v.unlocked);
-        viewer.cancel_unlock();
-        assert!(viewer.privacy_session.remaining().is_some());
-        viewer.privacy_session.expire_for_test();
-        remembered_pump(&mut viewer, |v| v.dialog == Dialog::Unlock && !v.unlocked);
-        assert!(!viewer.policy.read().unwrap().unlocked);
-        assert!(
-            viewer.photo.is_none() && viewer.texture.is_none() && viewer.displayed_path.is_none()
-        );
     }
     #[cfg(windows)]
     #[test]

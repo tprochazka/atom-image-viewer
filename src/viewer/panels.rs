@@ -1012,7 +1012,7 @@ impl Viewer {
                                             egui::Label::new(
                                                 egui::RichText::new(
                                                     if self.config.privacy.session_minutes > 0 {
-                                                        tr("access-is-unlocked-for-a-limited-time")
+                                                        tr("access-is-remembered-after-closing")
                                                     } else {
                                                         tr("this-session-only")
                                                     },
@@ -2265,7 +2265,7 @@ impl Viewer {
                         }
                         if remember {
                             ui.add_space(ui.spacing().item_spacing.y);
-                            ui.label(tr("time-since-last-verification"));
+                            ui.label(tr("unlock-duration-after-closing"));
                             let previous = self.config.privacy.session_minutes;
                             let selected = crate::privacy_session::DURATIONS
                                 .iter()
@@ -2295,7 +2295,7 @@ impl Viewer {
                     },
                 );
                 ui.add_space(ui.spacing().item_spacing.y);
-                ui.label(RichText::new(tr("the-timer-starts-after-pin-or-windows-hello")).weak());
+                ui.label(RichText::new(tr("the-timer-starts-when-the-app-closes")).weak());
                 if !self.unlocked {
                     ui.label(
                         RichText::new(tr("unlock-private-mode-to-change-this-setting")).weak(),
