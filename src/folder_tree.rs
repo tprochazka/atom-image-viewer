@@ -1774,19 +1774,21 @@ impl FolderTree {
                                 .filter(|p| self.valid_favorites.contains(*p))
                                 .cloned()
                                 .collect();
-                            egui::ScrollArea::vertical().show(ui, |ui| {
-                                if favorites.is_empty() {
-                                    ui.label(tr("no-favorite-folders"));
-                                }
-                                for path in favorites {
-                                    if let Some(remove) =
-                                        self.folder_row(ui, &path, 0, false, reduce_motion)
-                                    {
-                                        self.favorite_remove_ids.insert(remove.id, path);
-                                        Self::navigation_control(&mut controls, remove, false);
+                            egui::ScrollArea::vertical()
+                                .animated(!reduce_motion)
+                                .show(ui, |ui| {
+                                    if favorites.is_empty() {
+                                        ui.label(tr("no-favorite-folders"));
                                     }
-                                }
-                            });
+                                    for path in favorites {
+                                        if let Some(remove) =
+                                            self.folder_row(ui, &path, 0, false, reduce_motion)
+                                        {
+                                            self.favorite_remove_ids.insert(remove.id, path);
+                                            Self::navigation_control(&mut controls, remove, false);
+                                        }
+                                    }
+                                });
                         } else {
                             match root.as_ref() {
                                 None => {
@@ -1801,9 +1803,12 @@ impl FolderTree {
                                     ui.label(tr("could-not-load-the-folder-try-refreshing-it"));
                                 }
                                 Some(root) => {
-                                    egui::ScrollArea::vertical().show(ui, |ui| {
-                                        self.node(ui, root, 0, reduce_motion);
-                                    });
+                                    egui::ScrollArea::vertical().animated(!reduce_motion).show(
+                                        ui,
+                                        |ui| {
+                                            self.node(ui, root, 0, reduce_motion);
+                                        },
+                                    );
                                 }
                             }
                         }
@@ -2063,7 +2068,7 @@ impl FolderTree {
         let selected = self.current.as_deref() == Some(path);
         let keyboard_row = self.keyboard_anchor.as_deref() == Some(path);
         if keyboard_row {
-            let focus = ui.interact(
+            ui.interact(
                 rect,
                 Self::keyboard_id(),
                 egui::Sense::focusable_noninteractive(),
@@ -2081,7 +2086,13 @@ impl FolderTree {
                     )
                 });
                 if self.keyboard_scroll && self.keyboard_cursor.as_deref() == Some(path) {
-                    focus.scroll_to_me(Some(egui::Align::Center));
+                    // Reveal only the clipped edge. Keep a short animation so key
+                    // repeats can update the target before the focus runs ahead.
+                    ui.scroll_to_rect_animation(
+                        rect,
+                        None,
+                        egui::style::ScrollAnimation::new(1000.0, egui::Rangef::new(0.06, 0.22)),
+                    );
                     self.keyboard_scroll = false;
                 }
             }
@@ -2601,6 +2612,120 @@ mod tests {
         let choice = tree.take_choice().unwrap();
         assert_eq!(choice.path, dir.path());
         assert!(!choice.keep_tree_focus);
+    }
+
+    #[test]
+    fn keyboard_scroll_reveals_the_edge_smoothly_without_centering_each_row() {
+        let ctx = egui::Context::default();
+        let policy = unlocked_policy();
+        let root = PathBuf::from("demo");
+        let folders: Vec<_> = std::iter::once(root.clone())
+            .chain((1..=40).map(|i| root.join(format!("folder-{i:02}"))))
+            .collect();
+        let photos: Vec<_> = folders
+            .iter()
+            .map(|folder| folder.join("photo.jpg"))
+            .collect();
+        let mut tree = FolderTree::new(ctx.clone(), policy.clone());
+        tree.set_product_paths(root.clone(), &photos);
+        tree.open = true;
+        let mut time = 0.0;
+        let mut frame = |tree: &mut FolderTree, event: Option<egui::Key>| {
+            time += 1.0 / 60.0;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(900.0, 390.0),
+                    )),
+                    time: Some(time),
+                    events: event
+                        .into_iter()
+                        .map(|key| egui::Event::Key {
+                            key,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: true,
+                            modifiers: egui::Modifiers::NONE,
+                        })
+                        .collect(),
+                    ..Default::default()
+                },
+                |ui| {
+                    tree.handle_tree_keys(ui.ctx());
+                    tree.show(
+                        ui.ctx(),
+                        &policy,
+                        Some(&root),
+                        ui.ctx().content_rect(),
+                        false,
+                    );
+                },
+            );
+            output.textures_delta.clear();
+        };
+        for _ in 0..20 {
+            frame(&mut tree, None);
+        }
+        tree.request_tree_focus(&ctx, Some(&folders[1]));
+        frame(&mut tree, None);
+        let first_y = tree.navigation_rows[0].1.top();
+        let row_pitch = tree.navigation_rows[1].1.top() - first_y;
+        let offset = |tree: &FolderTree| {
+            let (path, rect) = &tree.navigation_rows[0];
+            let index = folders.iter().position(|folder| folder == path).unwrap();
+            first_y + row_pitch * index as f32 - rect.top()
+        };
+        for _ in 0..4 {
+            frame(&mut tree, Some(egui::Key::ArrowDown));
+            for _ in 0..10 {
+                frame(&mut tree, None);
+            }
+        }
+        assert_eq!(tree.keyboard_cursor.as_ref(), Some(&folders[5]));
+        assert!(
+            offset(&tree).abs() < 0.5,
+            "a visible row moved the viewport"
+        );
+
+        let mut offsets = vec![offset(&tree)];
+        for i in 0..36 {
+            frame(&mut tree, (i % 3 == 0).then_some(egui::Key::ArrowDown));
+            offsets.push(offset(&tree));
+        }
+        assert_eq!(tree.keyboard_cursor.as_ref(), Some(&folders[17]));
+        assert!(offsets.windows(2).all(|pair| pair[1] >= pair[0] - 0.5));
+        assert!(
+            offsets.windows(2).any(|pair| {
+                let delta = pair[1] - pair[0];
+                delta > 1.0 && delta < row_pitch - 1.0
+            }),
+            "scrolling should have intermediate frames"
+        );
+        for _ in 0..20 {
+            frame(&mut tree, None);
+        }
+        let focused = tree
+            .navigation_rows
+            .iter()
+            .find(|(path, _)| path == &folders[17])
+            .unwrap()
+            .1;
+        assert!(focused.bottom() <= 390.0 && focused.bottom() > 390.0 - row_pitch * 2.0);
+        let scrolled = offset(&tree);
+        for i in 0..48 {
+            frame(&mut tree, (i % 3 == 0).then_some(egui::Key::ArrowUp));
+        }
+        for _ in 0..10 {
+            frame(&mut tree, None);
+        }
+        assert_eq!(tree.keyboard_cursor.as_ref(), Some(&folders[1]));
+        assert!(offset(&tree) < scrolled - row_pitch);
+        assert!(
+            tree.navigation_rows
+                .iter()
+                .any(|(path, _)| path == &folders[1])
+        );
     }
 
     #[test]
