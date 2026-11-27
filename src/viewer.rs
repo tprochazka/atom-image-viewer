@@ -8223,6 +8223,7 @@ impl eframe::App for Viewer {
         {
             self.native_header(&ctx, canvas_rect, false);
         }
+        self.show_photo_favorite(ui);
         if (self.gallery.expanded || self.content_requested && self.strip_controls_alpha() > 0.0)
             && self.crop_session.is_none()
             && matches!(
@@ -9077,6 +9078,88 @@ mod tests {
         viewer.photo = Some(photo);
         viewer.path = Some(path.clone());
         viewer.displayed_path = Some(path);
+    }
+
+    #[test]
+    fn detail_favorite_star_reveals_near_photo_corner_and_toggles() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        let path = temp.path().join("photo.png");
+        set_fixture_photo(&mut viewer, path.clone());
+        viewer.config.reduce_motion = true;
+        viewer.fit = true;
+        let ctx = viewer.ctx.clone();
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0));
+        viewer.photo_viewport = bounds;
+        let photo = viewer.current_scale_rect(Instant::now()).unwrap();
+        let corner = photo.right_top() + egui::vec2(-18.0, 18.0);
+        let bubble = egui::Rect::from_min_max(
+            photo.right_top() + egui::vec2(-200.0, 8.0),
+            photo.right_top() + egui::vec2(-5.0, 60.0),
+        );
+        let frame = |viewer: &mut Viewer, events, metadata: Option<egui::Rect>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let _canvas = ui.interact(
+                        bounds,
+                        egui::Id::unique("test-canvas"),
+                        egui::Sense::click_and_drag(),
+                    );
+                    if let Some(rect) = metadata {
+                        let pass = ctx.cumulative_pass_nr();
+                        ctx.data_mut(|data| {
+                            data.insert_temp(
+                                egui::Id::unique("settings-metadata-rect"),
+                                (pass, rect),
+                            )
+                        });
+                    }
+                    viewer.show_photo_favorite(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+                .shapes
+                .into_iter()
+                .find_map(|shape| match shape.shape {
+                    egui::Shape::Mesh(mesh) => Some((mesh.vertices[0].pos, mesh.vertices[0].color)),
+                    _ => None,
+                })
+        };
+        let button = |pressed| egui::Event::PointerButton {
+            pos: corner,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let far = egui::Event::PointerMoved(photo.center());
+        assert_eq!(frame(&mut viewer, vec![far.clone()], None), None);
+        assert_eq!(
+            frame(&mut viewer, vec![egui::Event::PointerMoved(corner)], None),
+            Some((corner, Color32::from_white_alpha(165)))
+        );
+        frame(&mut viewer, vec![button(true)], None);
+        assert_eq!(
+            frame(&mut viewer, vec![button(false)], None),
+            Some((corner, Color32::from_rgb(255, 211, 45)))
+        );
+        assert!(viewer.config.favorites.contains(&path));
+        assert_eq!(
+            frame(&mut viewer, vec![far.clone()], Some(bubble)),
+            Some((
+                egui::pos2(corner.x, bubble.bottom() + 18.0),
+                Color32::from_rgb(255, 211, 45)
+            ))
+        );
+        frame(&mut viewer, vec![egui::Event::PointerMoved(corner)], None);
+        frame(&mut viewer, vec![button(true)], None);
+        frame(&mut viewer, vec![button(false)], None);
+        assert!(!viewer.config.favorites.contains(&path));
+        assert_eq!(frame(&mut viewer, vec![far], None), None);
     }
 
     #[test]

@@ -1710,6 +1710,94 @@ impl Viewer {
                 });
             });
     }
+    pub(super) fn show_photo_favorite(&mut self, ui: &egui::Ui) {
+        if self.gallery.expanded
+            || self.dialog != Dialog::None
+            || self.crop_session.is_some()
+            || self.rotation.is_some()
+            || self.gallery_reveal.is_some()
+            || self.transition.is_some()
+            || self.photo_in_flight
+            || self.displayed_path != self.path
+        {
+            return;
+        }
+        let Some(path) = self
+            .displayed_path
+            .as_ref()
+            .filter(|path| self.allowed(path))
+        else {
+            return;
+        };
+        let Some(photo) = self.current_scale_rect(Instant::now()) else {
+            return;
+        };
+        let photo = photo.intersect(self.photo_viewport);
+        let size = egui::Vec2::splat(28.0);
+        let corner = egui::Rect::from_min_size(photo.right_top() + egui::vec2(-32.0, 4.0), size);
+        let mut star = corner;
+        let ctx = ui.ctx();
+        let header = (self.config.fullscreen && self.top_controls_alpha() > 0.0)
+            .then(|| ctx.memory(|m| m.area_rect(egui::Id::unique("native-header"))))
+            .flatten();
+        for panel in [
+            header,
+            super::panels::current_panel_anchor(ctx, "settings-metadata-rect"),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if star.intersects(panel.expand(4.0)) {
+                star = star.translate(egui::vec2(0.0, panel.bottom() + 4.0 - star.top()));
+            }
+        }
+        if !photo.contains_rect(star)
+            || self.bottom_controls_alpha() > 0.0
+                && self.dock_rect.is_some_and(|dock| dock.intersects(star))
+        {
+            return;
+        }
+        let id = egui::Id::unique(("detail-photo-favorite", path));
+        let mut favorite = self
+            .favorites_snapshot
+            .get_or_insert_with(|| {
+                std::sync::Arc::new(self.config.favorites.iter().cloned().collect())
+            })
+            .contains(path);
+        let nearby = ctx
+            .input(|input| input.pointer.hover_pos())
+            .is_some_and(|pointer| {
+                photo.contains(pointer) && corner.union(star).expand(20.0).contains(pointer)
+            });
+        if (favorite || nearby) && !egui::Popup::is_any_open(ctx) {
+            let label = if favorite {
+                tr("remove-from-favorites")
+            } else {
+                tr("add-to-favorites")
+            };
+            let response = ui
+                .interact(star, id, egui::Sense::CLICK)
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(shortcut_hint(
+                    ctx,
+                    label,
+                    crate::shortcuts::Action::Favorite,
+                ));
+            if response.clicked() && !self.busy {
+                self.star();
+                favorite = !favorite;
+            }
+        }
+        crate::gallery::photo_actions::paint_favorite(
+            ui,
+            id,
+            star,
+            favorite,
+            nearby,
+            self.config.reduce_motion,
+        );
+    }
+
     pub(super) fn toolbar(
         &mut self,
         ctx: &egui::Context,
