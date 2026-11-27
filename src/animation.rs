@@ -142,6 +142,9 @@ impl Stream {
         std::thread::Builder::new()
             .name("animation-stream".into())
             .spawn(move || {
+                let is_gif = path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("gif"));
                 let mut play = 0;
                 loop {
                     if cancelled.load(Ordering::Relaxed)
@@ -166,9 +169,14 @@ impl Stream {
                         let Ok(frame) = item else { return };
                         produced = true;
                         let (n, d) = frame.delay().numer_denom_ms();
-                        let delay = Duration::from_secs_f64(
-                            (f64::from(n) / f64::from(d.max(1)) / 1000.0).max(0.01),
-                        );
+                        let millis = f64::from(n) / f64::from(d.max(1));
+                        // Match browser playback of GIFs with missing or very short delays.
+                        // Blink displays GIF frames of 0 or 10 ms for 100 ms.
+                        let delay = if is_gif && millis <= 10.0 {
+                            Duration::from_millis(100)
+                        } else {
+                            Duration::from_secs_f64(millis.max(10.0) / 1000.0)
+                        };
                         let rgba = frame.into_buffer();
                         let pixels = Arc::new(egui::ColorImage::from_rgba_unmultiplied(
                             [rgba.width() as usize, rgba.height() as usize],
@@ -205,6 +213,41 @@ impl Stream {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gif_stream_matches_browser_timing_for_zero_and_ten_ms_frames() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("timing.GIF");
+        let delays = [0, 10, 20, 180, 0];
+        {
+            let mut encoder = image::codecs::gif::GifEncoder::new(File::create(&path).unwrap());
+            for (index, delay) in delays.into_iter().enumerate() {
+                encoder
+                    .encode_frame(image::Frame::from_parts(
+                        image::RgbaImage::from_pixel(1, 1, image::Rgba([index as u8, 0, 0, 255])),
+                        0,
+                        0,
+                        image::Delay::from_numer_denom_ms(delay, 1),
+                    ))
+                    .unwrap();
+            }
+        }
+        let policy = Arc::new(RwLock::new(crate::privacy::snapshot(
+            &crate::privacy::PrivacyConfig::default(),
+            true,
+        )));
+        let stream = Stream::start(path, policy, egui::Context::default());
+        for (index, delay) in [100, 100, 20, 180, 100].into_iter().enumerate() {
+            let frame = stream.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(frame.delay, Duration::from_millis(delay), "frame {index}");
+            assert_eq!(frame.pixels.pixels[0].r(), index as u8, "frame order");
+        }
+        assert!(matches!(
+            stream.rx.recv_timeout(Duration::from_secs(5)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+    }
+
     #[test]
     fn gif_repeat_counts_include_the_first_play() {
         let temp = tempfile::tempdir().unwrap();
