@@ -156,6 +156,8 @@ pub struct FolderTree {
     current: Option<PathBuf>,
     keyboard_cursor: Option<PathBuf>,
     keyboard_scroll: bool,
+    keyboard_scroll_velocity: f32,
+    page_rows: usize,
     keyboard_anchor: Option<PathBuf>,
     navigation_controls: Vec<NavigationControl>,
     favorite_remove_ids: HashMap<egui::Id, PathBuf>,
@@ -222,6 +224,8 @@ impl FolderTree {
             current: None,
             keyboard_cursor: None,
             keyboard_scroll: false,
+            keyboard_scroll_velocity: 0.0,
+            page_rows: 1,
             keyboard_anchor: None,
             navigation_controls: Vec::new(),
             favorite_remove_ids: HashMap::new(),
@@ -1177,6 +1181,8 @@ impl FolderTree {
                             | egui::Key::ArrowDown
                             | egui::Key::ArrowLeft
                             | egui::Key::ArrowRight
+                            | egui::Key::PageUp
+                            | egui::Key::PageDown
                             | egui::Key::Plus
                             | egui::Key::Minus
                             | egui::Key::Enter
@@ -1228,6 +1234,14 @@ impl FolderTree {
                 }
                 egui::Key::ArrowDown => {
                     self.keyboard_cursor = Some(visible[(index + 1).min(visible.len() - 1)].clone())
+                }
+                egui::Key::PageUp | egui::Key::PageDown => {
+                    let target = if key == egui::Key::PageUp {
+                        index.saturating_sub(self.page_rows)
+                    } else {
+                        index.saturating_add(self.page_rows).min(visible.len() - 1)
+                    };
+                    self.keyboard_cursor = Some(visible[target].clone());
                 }
                 egui::Key::ArrowRight
                     if self.show_favorites
@@ -1777,6 +1791,7 @@ impl FolderTree {
                             egui::ScrollArea::vertical()
                                 .animated(!reduce_motion)
                                 .show(ui, |ui| {
+                                    self.prepare_folder_scroll(ui, false);
                                     if favorites.is_empty() {
                                         ui.label(tr("no-favorite-folders"));
                                     }
@@ -1806,6 +1821,7 @@ impl FolderTree {
                                     egui::ScrollArea::vertical().animated(!reduce_motion).show(
                                         ui,
                                         |ui| {
+                                            self.prepare_folder_scroll(ui, true);
                                             self.node(ui, root, 0, reduce_motion);
                                         },
                                     );
@@ -2037,6 +2053,58 @@ impl FolderTree {
         })
     }
 
+    fn row_height(ui: &egui::Ui, tree: bool) -> f32 {
+        (egui::TextStyle::Body.resolve(ui.style()).size + 6.0).max(if tree { 28.0 } else { 32.0 })
+    }
+
+    fn prepare_folder_scroll(&mut self, ui: &egui::Ui, tree: bool) {
+        let pitch = Self::row_height(ui, tree) + ui.spacing().item_spacing.y;
+        self.page_rows = ((ui.clip_rect().height() / pitch) as usize).max(1);
+        let manual_scroll = ui.input(|input| {
+            input.pointer.any_down()
+                || (input.smooth_scroll_delta.y != 0.0
+                    && input
+                        .pointer
+                        .hover_pos()
+                        .is_some_and(|pos| ui.clip_rect().contains(pos)))
+        });
+        if manual_scroll || !self.has_keyboard_focus(ui.ctx()) {
+            self.keyboard_scroll = false;
+            self.keyboard_scroll_velocity = 0.0;
+        }
+    }
+
+    fn reveal_keyboard_row(&mut self, ui: &egui::Ui, rect: egui::Rect, reduce_motion: bool) {
+        let clip = ui.clip_rect();
+        let error = if rect.top() < clip.top() {
+            rect.top() - clip.top()
+        } else {
+            (rect.bottom() - clip.bottom()).max(0.0)
+        };
+        let step = if reduce_motion || error.abs() < 0.25 {
+            self.keyboard_scroll = false;
+            self.keyboard_scroll_velocity = 0.0;
+            error
+        } else {
+            // Preserve velocity across key repeats. Restarting an ease-in/out
+            // for each row makes the list alternately speed up and stop.
+            let dt = ui.input(|input| input.stable_dt.min(0.05));
+            let omega = 16.0;
+            let decay = (-omega * dt).exp();
+            let combined = self.keyboard_scroll_velocity - omega * error;
+            self.keyboard_scroll_velocity =
+                (self.keyboard_scroll_velocity - combined * omega * dt) * decay;
+            ui.ctx().request_repaint();
+            (error + (-error + combined * dt) * decay).clamp(error.min(0.0), error.max(0.0))
+        };
+        if step != 0.0 {
+            ui.scroll_with_delta_animation(
+                egui::vec2(0.0, -step),
+                egui::style::ScrollAnimation::none(),
+            );
+        }
+    }
+
     fn folder_row(
         &mut self,
         ui: &mut egui::Ui,
@@ -2047,11 +2115,7 @@ impl FolderTree {
     ) -> Option<egui::Response> {
         let locked = tree && self.is_locked_root(path);
         let expanded = self.expanded.contains(path);
-        let row_height = (egui::TextStyle::Body.resolve(ui.style()).size + 6.0).max(if tree {
-            28.0
-        } else {
-            32.0
-        });
+        let row_height = Self::row_height(ui, tree);
         let (id, rect) = ui.allocate_space(egui::vec2(ui.available_width(), row_height));
         let action_rect = egui::Rect::from_center_size(
             egui::pos2(rect.right() - 16.0, rect.center().y),
@@ -2086,14 +2150,7 @@ impl FolderTree {
                     )
                 });
                 if self.keyboard_scroll && self.keyboard_cursor.as_deref() == Some(path) {
-                    // Reveal only the clipped edge. Keep a short animation so key
-                    // repeats can update the target before the focus runs ahead.
-                    ui.scroll_to_rect_animation(
-                        rect,
-                        None,
-                        egui::style::ScrollAnimation::new(1000.0, egui::Rangef::new(0.06, 0.22)),
-                    );
-                    self.keyboard_scroll = false;
+                    self.reveal_keyboard_row(ui, rect, reduce_motion);
                 }
             }
         }
@@ -2227,6 +2284,8 @@ impl FolderTree {
             },
         );
         if self.search_scroll.as_deref() == Some(path) {
+            self.keyboard_scroll = false;
+            self.keyboard_scroll_velocity = 0.0;
             response.scroll_to_me(Some(egui::Align::Center));
             self.search_scroll = None;
         }
@@ -2689,12 +2748,18 @@ mod tests {
         );
 
         let mut offsets = vec![offset(&tree)];
-        for i in 0..36 {
-            frame(&mut tree, (i % 3 == 0).then_some(egui::Key::ArrowDown));
+        for i in 0..72 {
+            frame(&mut tree, (i % 6 == 0).then_some(egui::Key::ArrowDown));
             offsets.push(offset(&tree));
         }
         assert_eq!(tree.keyboard_cursor.as_ref(), Some(&folders[17]));
         assert!(offsets.windows(2).all(|pair| pair[1] >= pair[0] - 0.5));
+        assert!(
+            offsets[36..]
+                .windows(2)
+                .all(|pair| pair[1] - pair[0] > 0.25),
+            "the viewport should keep moving between key repeats"
+        );
         assert!(
             offsets.windows(2).any(|pair| {
                 let delta = pair[1] - pair[0];
@@ -2702,7 +2767,7 @@ mod tests {
             }),
             "scrolling should have intermediate frames"
         );
-        for _ in 0..20 {
+        for _ in 0..36 {
             frame(&mut tree, None);
         }
         let focused = tree
@@ -2726,6 +2791,23 @@ mod tests {
                 .iter()
                 .any(|(path, _)| path == &folders[1])
         );
+        let page_rows = tree.page_rows;
+        assert!(page_rows > 1);
+        frame(&mut tree, Some(egui::Key::PageDown));
+        assert_eq!(tree.keyboard_cursor.as_ref(), Some(&folders[1 + page_rows]));
+        frame(&mut tree, Some(egui::Key::PageUp));
+        assert_eq!(tree.keyboard_cursor.as_ref(), Some(&folders[1]));
+        frame(&mut tree, Some(egui::Key::PageUp));
+        assert_eq!(tree.keyboard_cursor.as_ref(), Some(&folders[0]));
+        assert!(tree.has_keyboard_focus(&ctx));
+        for _ in 0..folders.len().div_ceil(page_rows) {
+            frame(&mut tree, Some(egui::Key::PageDown));
+        }
+        for _ in 0..55 {
+            frame(&mut tree, None);
+        }
+        assert_eq!(tree.keyboard_cursor.as_ref(), folders.last());
+        assert!(!tree.keyboard_scroll, "scroll should settle at the end");
     }
 
     #[test]
