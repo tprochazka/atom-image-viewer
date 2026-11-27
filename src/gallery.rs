@@ -28,7 +28,7 @@ pub(crate) struct RevealSnapshot {
     pub _textures: Vec<egui::TextureHandle>,
 }
 const GRID_PADDING: f32 = 10.0;
-const GRID_HORIZONTAL_PADDING: f32 = 12.0;
+const GRID_HORIZONTAL_PADDING: f32 = 14.0;
 const GRID_HEADER_HEIGHT: f32 = 32.0;
 
 fn grid_header_height(ui: &egui::Ui) -> f32 {
@@ -4726,6 +4726,15 @@ impl State {
                     }
                     let rows = if full { total.div_ceil(columns) } else { 1 };
                     let mut scroll = if full {
+                        // Keep the floating bar inside the right padding and
+                        // visible even when the pointer is outside the grid.
+                        let style = &mut ui.spacing_mut().scroll;
+                        style.bar_outer_margin = 2.0;
+                        style.floating_width = 6.0;
+                        style.dormant_handle_opacity = 0.85;
+                        style.active_handle_opacity = 0.85;
+                        style.dormant_background_opacity = 0.60;
+                        style.active_background_opacity = 0.60;
                         egui::ScrollArea::vertical()
                             .animated(!reduce_motion)
                             .scroll_bar_visibility(
@@ -7321,7 +7330,7 @@ mod tests {
                 let (columns, cell, step) = grid_geometry(width, 1.0, gutter);
                 let left = GRID_HORIZONTAL_PADDING + gutter;
                 let right = left + (columns - 1) as f32 * step.x + cell.x;
-                assert!((left - (12.0 + gutter)).abs() < 0.01);
+                assert!((left - (14.0 + gutter)).abs() < 0.01);
                 assert!((left - (width - right)).abs() < 0.01);
                 assert!((cell.y / cell.x - 140.0 / 155.0).abs() < 0.0001);
                 let mut state = State {
@@ -9346,14 +9355,13 @@ mod tests {
     }
 
     #[test]
-    fn gallery_and_strip_hide_scrollbars_when_all_photos_fit() {
+    fn gallery_and_strip_show_scrollbars_without_hover_only_when_needed() {
         for expanded in [false, true] {
             for total in [0, 1, 240] {
                 let ctx = egui::Context::default();
                 let marker = egui::Color32::from_rgb(31, 172, 219);
                 for theme in [egui::Theme::Dark, egui::Theme::Light] {
                     ctx.style_mut_of(theme, |s| {
-                        s.spacing.scroll.floating = false;
                         s.visuals.widgets.inactive.bg_fill = marker;
                         s.visuals.widgets.inactive.fg_stroke.color = marker;
                     });
@@ -9386,8 +9394,13 @@ mod tests {
                             state.show(ui.ctx(), &policy, None, true, false, bounds, false);
                         },
                     );
+                    let handle = if expanded {
+                        marker.gamma_multiply(0.85)
+                    } else {
+                        marker
+                    };
                     bars = out.shapes.iter().filter(|shape| matches!(&shape.shape, egui::Shape::Rect(r)
-                        if r.fill == marker && if expanded { r.rect.width() <= 12.0 && r.rect.height() > 1.0 && r.rect.right() > bounds.right() - 20.0 }
+                        if r.fill == handle && if expanded { r.rect.width() <= 12.0 && r.rect.height() > 1.0 && r.rect.right() > bounds.right() - 20.0 }
                         else { r.rect.height() <= 12.0 && r.rect.width() > 1.0 && r.rect.bottom() > bounds.bottom() - STRIP_HEIGHT })).count();
                     out.textures_delta.clear();
                 }
