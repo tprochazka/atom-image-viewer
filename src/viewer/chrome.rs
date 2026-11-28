@@ -3875,6 +3875,9 @@ mod shortcut_hint_tests {
         app.gallery.expanded = false;
         app.dialog = Dialog::Settings;
         run(&mut app, 24.0, egui::pos2(500.0, 350.0), false);
+        assert!(!app.any_controls_visible());
+        app.dialog = Dialog::Move;
+        run(&mut app, 25.0, egui::pos2(500.0, 350.0), false);
         assert!(app.strip_controls_visible() && app.bottom_controls_visible());
     }
 
