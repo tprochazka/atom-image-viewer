@@ -228,6 +228,10 @@ impl Dialog {
             Self::Settings | Self::UnlockSettings | Self::Slideshow | Self::PhotoInfo
         )
     }
+
+    fn reveals_photo_controls(self) -> bool {
+        !matches!(self, Self::None | Self::PhotoInfo | Self::Slideshow)
+    }
 }
 struct BrowseEntry {
     path: PathBuf,
@@ -7030,7 +7034,6 @@ impl Viewer {
             } else {
                 self.dialog = Dialog::PhotoInfo;
             }
-            self.overlay = true;
             return;
         }
         if key!(Help) {
@@ -11581,6 +11584,58 @@ mod tests {
             assert!(
                 matches!(commands.try_recv().unwrap().1, Command::Step(value) if value == direction)
             );
+        }
+    }
+
+    #[test]
+    fn info_and_slideshow_shortcuts_preserve_pinned_photo_controls() {
+        for (key, dialog) in [
+            (egui::Key::I, Dialog::PhotoInfo),
+            (egui::Key::S, Dialog::Slideshow),
+        ] {
+            for pinned in [false, true] {
+                let (temp, mut viewer, _, _) = quality_fixture();
+                set_fixture_photo(&mut viewer, temp.path().join("photo.jpg"));
+                viewer.content_requested = true;
+                viewer.overlay = pinned;
+                viewer.config.fullscreen = true;
+                viewer.config.reduce_motion = true;
+                viewer.config.auto_reveal_panels = false;
+                let ctx = viewer.ctx.clone();
+                let mut native = eframe::Frame::_new_kittest();
+                let mut frame = |viewer: &mut Viewer, key| {
+                    let mut output = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(1200.0, 800.0),
+                            )),
+                            events: vec![egui::Event::Key {
+                                key,
+                                physical_key: None,
+                                pressed: true,
+                                repeat: false,
+                                modifiers: egui::Modifiers::NONE,
+                            }],
+                            ..Default::default()
+                        },
+                        |ui| eframe::App::ui(viewer, ui, &mut native),
+                    );
+                    output.textures_delta.clear();
+                };
+                frame(&mut viewer, key);
+                assert!(viewer.dialog == dialog);
+                assert!(
+                    ctx.memory(|m| m.area_rect(egui::Id::unique("viewer-side-panel")))
+                        .is_some()
+                );
+                assert_eq!(viewer.overlay, pinned, "{key:?}");
+                assert_eq!(viewer.controls_painting(), pinned, "{key:?}");
+                frame(&mut viewer, egui::Key::Escape);
+                assert!(viewer.dialog == Dialog::None);
+                assert_eq!(viewer.overlay, pinned);
+                assert_eq!(viewer.controls_painting(), pinned);
+            }
         }
     }
 

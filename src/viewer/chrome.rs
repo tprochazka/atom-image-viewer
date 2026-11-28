@@ -1098,7 +1098,9 @@ impl Viewer {
     pub(super) fn choose_collection(&mut self, context: crate::gallery::Context) {
         self.ui_collection = context;
         self.playing = false;
-        self.overlay = true;
+        if context != crate::gallery::Context::Slideshow {
+            self.overlay = true;
+        }
         let grid = self.gallery.expanded;
         match context {
             crate::gallery::Context::Slideshow => {
@@ -1273,7 +1275,7 @@ impl Viewer {
     pub(super) fn strip_controls_visible(&self) -> bool {
         self.overlay
             || self.gallery.expanded
-            || self.dialog != Dialog::None
+            || self.dialog.reveals_photo_controls()
             || self.hover_panels.strip
     }
     pub(super) fn strip_controls_alpha(&self) -> f32 {
@@ -1283,19 +1285,19 @@ impl Viewer {
         self.overlay
             || !self.content_requested
             || self.gallery.expanded
-            || self.dialog != Dialog::None
+            || self.dialog.reveals_photo_controls()
             || self.hover_panels.top
     }
     fn info_controls_visible(&self) -> bool {
         self.overlay
             || self.gallery.expanded
-            || self.dialog != Dialog::None
+            || self.dialog.reveals_photo_controls()
             || self.hover_panels.info
     }
     pub(super) fn bottom_controls_visible(&self) -> bool {
         self.overlay
             || self.gallery.expanded
-            || self.dialog != Dialog::None
+            || self.dialog.reveals_photo_controls()
             || self.hover_panels.bottom
     }
     pub(super) fn any_controls_visible(&self) -> bool {
