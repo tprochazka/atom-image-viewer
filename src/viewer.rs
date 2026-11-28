@@ -2469,11 +2469,8 @@ impl Viewer {
         let stale = self.path.as_ref() != Some(&rotation.frame.path);
         let finished =
             self.config.reduce_motion || rotation.started.elapsed() >= Duration::from_millis(560);
-        let ready = rotation.reload_started
-            && !self.photo_in_flight
-            && self.texture.is_some()
-            && self.displayed_path.as_ref() == Some(&rotation.frame.path);
-        if stale || finished && ready {
+        let reload_finished = rotation.reload_started && !self.photo_in_flight;
+        if stale || reload_finished && (finished || self.texture.is_none()) {
             self.rotation = None;
             self.finish_transition();
         } else if !finished {
@@ -8027,6 +8024,8 @@ impl eframe::App for Viewer {
             && self.paint_gallery_reveal(ui, photo_viewport) == Some(true)
         {
             // Keep the captured grid visible while the destination texture loads.
+        } else if !self.gallery.expanded && self.paint_rotation(ui, photo_viewport) == Some(true) {
+            // The rotation owns its source texture while the edited photo reloads.
         } else if !self.gallery.expanded && self.paint_pending_photo(ui, photo_viewport) {
             // Normal navigation can hold the previous photo briefly.
         } else if !self.gallery.expanded
@@ -15270,6 +15269,77 @@ mod tests {
                 if shift { 8 } else { 6 }
             );
         }
+    }
+
+    #[test]
+    fn rotation_keeps_painting_the_photo_while_the_oriented_texture_loads() {
+        let (temp, mut viewer, commands, ready) = quality_fixture();
+        let path = temp.path().join("rotate.jpg");
+        image::RgbImage::new(12, 8).save(&path).unwrap();
+        set_fixture_photo(&mut viewer, path.clone());
+        let photo = Arc::get_mut(viewer.photo.as_mut().unwrap()).unwrap();
+        photo.source_identity = crate::crop::source_identity(&path).unwrap();
+        photo.source_original = [12, 8];
+        photo.original = [12, 8];
+        let original = viewer.texture.as_ref().unwrap().id();
+        viewer.config.reduce_motion = false;
+        viewer.config.animate_opening = true;
+
+        let ctx = viewer.ctx.clone();
+        let mut native = eframe::Frame::_new_kittest();
+        let mut draw = |viewer: &mut Viewer| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000.0, 720.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| eframe::App::ui(viewer, ui, &mut native),
+            );
+            output.textures_delta.clear();
+            output
+                .shapes
+                .into_iter()
+                .filter_map(|shape| match shape.shape {
+                    egui::Shape::Mesh(mesh) => Some(mesh.texture_id),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(draw(&mut viewer).contains(&original));
+        viewer.rotate(true);
+        let event = viewer.events.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(matches!(event, Event::Rotated(_, Ok(()))));
+        viewer.send.send(event).unwrap();
+        viewer.rotation.as_mut().unwrap().started = Instant::now();
+        assert!(
+            draw(&mut viewer).contains(&original),
+            "the old texture must still be drawn as the rotation starts"
+        );
+        assert!(viewer.texture.is_none() && viewer.photo_in_flight);
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(media::Command::LoadFresh(_))
+        ));
+        viewer.rotation.as_mut().unwrap().started = Instant::now() - Duration::from_secs(1);
+        assert!(draw(&mut viewer).contains(&original));
+
+        let mut rotated = fixture_photo(false);
+        Arc::get_mut(&mut rotated).unwrap().original = [8, 12];
+        ready
+            .send(media::Ready {
+                authorization: privacy::authorize_worker(&viewer.policy, &path),
+                id: viewer.photo_request,
+                path,
+                photo: Ok(rotated),
+            })
+            .unwrap();
+        let drawn = draw(&mut viewer);
+        assert!(drawn.contains(&viewer.texture.as_ref().unwrap().id()));
+        assert!(!drawn.contains(&original));
+        assert!(viewer.rotation.is_none() && viewer.transition.is_none());
     }
 
     #[test]
