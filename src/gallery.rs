@@ -30,6 +30,9 @@ pub(crate) struct RevealSnapshot {
 const GRID_PADDING: f32 = 10.0;
 const GRID_HORIZONTAL_PADDING: f32 = 14.0;
 const GRID_HEADER_HEIGHT: f32 = 32.0;
+// Text painted directly on the black canvas uses its own foreground.
+// Controls and menus keep the foreground of their themed surfaces.
+const CANVAS_TEXT: egui::Color32 = egui::Color32::LIGHT_GRAY;
 
 fn grid_header_height(ui: &egui::Ui) -> f32 {
     let text_height = ui
@@ -137,12 +140,12 @@ fn filename_layout(
     job.wrap.overflow_character = Some('…');
     let normal = egui::TextFormat {
         font_id: egui::FontId::proportional(font_size),
-        color: ui.visuals().weak_text_color(),
+        color: CANVAS_TEXT,
         ..Default::default()
     };
     let highlight = egui::TextFormat {
         background: crate::theme::accent_text(ui.ctx()).gamma_multiply(0.25),
-        color: ui.visuals().text_color(),
+        color: egui::Color32::WHITE,
         ..normal.clone()
     };
     let mut cursor = 0;
@@ -2023,9 +2026,12 @@ impl State {
                                 |ui| {
                                     ui.set_min_height(row_height);
                                     let response = ui.add(
-                                        egui::Label::new(file_count(
-                                            self.page.as_ref().map_or(0, |page| page.total),
-                                        ))
+                                        egui::Label::new(
+                                            egui::RichText::new(file_count(
+                                                self.page.as_ref().map_or(0, |page| page.total),
+                                            ))
+                                            .color(CANVAS_TEXT),
+                                        )
                                         .truncate(),
                                     );
                                     #[cfg(test)]
@@ -2131,7 +2137,7 @@ impl State {
                             let response = crate::widgets::checkbox(
                                 ui,
                                 &mut self.folder_recursive,
-                                tr("include-subfolders"),
+                                egui::RichText::new(tr("include-subfolders")).color(CANVAS_TEXT),
                             );
                             self.register_header_control(
                                 &response,
@@ -2205,7 +2211,7 @@ impl State {
                             let response = crate::widgets::checkbox(
                                 ui,
                                 &mut self.show_names,
-                                tr("show-filenames"),
+                                egui::RichText::new(tr("show-filenames")).color(CANVAS_TEXT),
                             );
                             self.register_header_control(
                                 &response,
@@ -2384,11 +2390,9 @@ impl State {
                         d.insert_temp(egui::Id::unique("gallery-path-test-rect"), path_rect)
                     });
                     let label = ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(&path).color(ui.visuals().weak_text_color()),
-                        )
-                        .truncate()
-                        .selectable(false),
+                        egui::Label::new(egui::RichText::new(&path).color(CANVAS_TEXT))
+                            .truncate()
+                            .selectable(false),
                     );
                     #[cfg(test)]
                     ui.ctx().data_mut(|d| {
@@ -4585,9 +4589,6 @@ impl State {
                 .show(ui, |ui| {
                     ui.set_min_size(egui::vec2(width, height));
                     ui.set_max_size(egui::vec2(width, height));
-                    // The photo canvas stays black in either application
-                    // theme; its status text must stay readable on it.
-                    ui.visuals_mut().override_text_color = Some(egui::Color32::LIGHT_GRAY);
                     ui.interact(
                         egui::Rect::from_min_size(ui.min_rect().min, egui::vec2(width, height)),
                         egui::Id::unique("gallery-background"),
@@ -4611,7 +4612,7 @@ impl State {
                         }
                     }
                     if let Some(error) = &self.error {
-                        ui.label(error);
+                        ui.colored_label(CANVAS_TEXT, error);
                         let retry = if self.playback_grid {
                             tr("close-and-reload-playback-order")
                         } else {
@@ -4637,7 +4638,7 @@ impl State {
                             crate::loading_indicator::paint(ui, content.center(), elapsed, crate::loading_indicator::Style::Wave);
                             self.removal_motion.paint_ghosts(ui);
                         } else {
-                            ui.label(tr("loading"));
+                            ui.colored_label(CANVAS_TEXT, tr("loading"));
                             if full { self.removal_motion.paint_ghosts(ui); }
                         }
                         return;
@@ -5057,7 +5058,7 @@ impl State {
                                             heading.add(
                                                 egui::Label::new(
                                                     egui::RichText::new(&text)
-                                                        .color(heading.visuals().weak_text_color()),
+                                                        .color(CANVAS_TEXT),
                                                 )
                                                 .truncate()
                                                 .halign(egui::Align::LEFT)
@@ -5300,7 +5301,7 @@ impl State {
                                                 name_band.center().y - galley.size().y * 0.5,
                                             ),
                                             galley,
-                                            ui.visuals().weak_text_color(),
+                                            CANVAS_TEXT,
                                         );
                                 }
                                 if item
