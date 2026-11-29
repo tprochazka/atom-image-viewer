@@ -8,6 +8,10 @@
 - If a real blocker prevents safe deployment, finish the package and report the blocker clearly instead of claiming that the installed application is current.
 - Documentation-only changes do not require rebuilding an unchanged executable.
 
+## Website releases
+
+- Whenever publishing a new beta executable on the product website, update the version next to the app name in the header and the version and build timestamp below the download button in `web/index.html`. Use the version and timestamp of the exact executable being published. Keep the timestamp formatted according to the browser's locale. Publish the updated page with the executable and verify that both version labels match the downloadable build.
+
 ## Project records
 
 - Keep `specification.html`, `analysys.html`, and `tasks.html` current through `docs/documents.py`.
