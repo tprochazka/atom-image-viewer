@@ -30,6 +30,7 @@ pub(crate) struct RevealSnapshot {
 const GRID_PADDING: f32 = 10.0;
 const GRID_HORIZONTAL_PADDING: f32 = 14.0;
 const GRID_HEADER_HEIGHT: f32 = 32.0;
+const GRID_OPTIONS_MIN_WIDTH: f32 = 40.0;
 // Text painted directly on the black canvas uses its own foreground.
 // Controls and menus keep the foreground of their themed surfaces.
 const CANVAS_TEXT: egui::Color32 = egui::Color32::LIGHT_GRAY;
@@ -1996,7 +1997,7 @@ impl State {
             }
         }
         if overflow {
-            controls.push(("more", 40.0));
+            controls.push(("more", row_height.max(GRID_OPTIONS_MIN_WIDTH)));
         } else {
             controls.push(("names", label_width(tr("show-filenames"))));
         }
@@ -2158,9 +2159,24 @@ impl State {
                             }
                         }
                         "more" => {
+                            let label = tr("more-gallery-options");
                             let response = ui
-                                .add_sized(egui::vec2(width, row_height), egui::Button::new("•••"))
-                                .on_hover_text(tr("more-gallery-options"));
+                                .add_sized(egui::vec2(width, row_height), egui::Button::new(""))
+                                .on_hover_text(label);
+                            response.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::Role::Button,
+                                    ui.is_enabled(),
+                                    label,
+                                )
+                            });
+                            crate::widgets::paint_more_icon(
+                                ui.painter(),
+                                response.rect.center(),
+                                ui.visuals().text_color(),
+                                response.rect.width().min(response.rect.height())
+                                    / GRID_HEADER_HEIGHT,
+                            );
                             ui.ctx().data_mut(|d| {
                                 d.insert_temp(
                                     egui::Id::unique("gallery-more-focus-id"),
@@ -2293,7 +2309,11 @@ impl State {
         };
         let inline_options = names + recursive + if is_folder { gap } else { 0.0 };
         let overflow = width < leading + count + sort_full + inline_options + gap * 2.0;
-        let options_width = if overflow { 40.0 } else { inline_options };
+        let options_width = if overflow {
+            height.max(GRID_OPTIONS_MIN_WIDTH)
+        } else {
+            inline_options
+        };
         let mut controls_width =
             count + sort_full + options_width + if is_folder { gap * 2.0 } else { gap };
         if is_folder && width < leading + controls_width {
@@ -8019,6 +8039,11 @@ mod tests {
                     "compact font={font_size}, {name}={actual:?}, row={header:?}"
                 );
             }
+            let more = get("gallery-more-test-rect");
+            assert!(
+                (more.width() - header.height().max(GRID_OPTIONS_MIN_WIDTH)).abs() <= 1.0,
+                "compact overflow button exceeds its slot at font={font_size}: {more:?}"
+            );
         }
     }
 

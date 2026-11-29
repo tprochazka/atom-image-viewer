@@ -382,6 +382,17 @@ fn styled<'a>(
     .inner
 }
 
+pub(crate) fn paint_more_icon(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    color: egui::Color32,
+    scale: f32,
+) {
+    for x in [-5.0, 0.0, 5.0] {
+        painter.circle_filled(center + egui::vec2(x * scale, 0.0), 1.5 * scale, color);
+    }
+}
+
 pub fn sort_direction_button(ui: &mut Ui, descending: bool, height: f32) -> egui::Response {
     let response = ui
         .add_sized([32.0, height], egui::Button::new(""))

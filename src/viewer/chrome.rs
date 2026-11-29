@@ -748,11 +748,7 @@ pub(super) fn icon_button_styled(
                 p.circle_filled(c + egui::vec2(x, y), 2.6, color);
             }
         }
-        Icon::More => {
-            for x in [-5.0, 0.0, 5.0] {
-                p.circle_filled(c + egui::vec2(x, 0.0), 1.5, color);
-            }
-        }
+        Icon::More => crate::widgets::paint_more_icon(p, c, color, 1.0),
     }
     if !label.is_empty() {
         p.galley(
