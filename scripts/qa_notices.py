@@ -17,6 +17,8 @@ UPSTREAM_REVISIONS = {
     "accesskit_windows": ("0.35.2", "f3026222559c7f5f46d8f25cb7404de68eb149f0"),
     "accesskit_winit": ("0.34.2", "f3026222559c7f5f46d8f25cb7404de68eb149f0"),
     "clipboard-win": ("5.4.3", "ed27008ae5d1f10cfbb266de039f0fb35fd05a56"),
+    "fluent-langneg": ("0.13.1", "7fdc590466ea63ca2367ac10fb1b881fe561f1a8"),
+    "intl_pluralrules": ("7.0.2", "d0715d5b7cca72e228d6e6c4de154bd30dfdd06a"),
     "profiling": ("1.0.18", "8271551172eb6fa4cba47369aedd93790c623df9"),
 }
 EGUI = {"ecolor", "eframe", "egui", "egui-wgpu", "egui-winit", "emath", "epaint", "epaint_default_fonts"}
