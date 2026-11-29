@@ -68,3 +68,6 @@ body.dark .theme-moon { opacity: 1; transform: rotate(0) scale(1); }
     transition: opacity .24s ease, transform .32s cubic-bezier(.2, .75, .2, 1);
   }
 }
+.header-cta .release-label{margin-left:0}
+.brand .brand-version{color:var(--muted);font-size:.78em;letter-spacing:normal;white-space:nowrap}
+.release-build{display:block;color:#bfd0c4;font-size:.85rem;line-height:1.5}
