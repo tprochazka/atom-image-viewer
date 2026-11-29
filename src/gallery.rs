@@ -35,12 +35,13 @@ const GRID_HEADER_HEIGHT: f32 = 32.0;
 const CANVAS_TEXT: egui::Color32 = egui::Color32::LIGHT_GRAY;
 
 fn grid_header_height(ui: &egui::Ui) -> f32 {
-    let text_height = ui
+    let content_height = ui
         .text_style_height(&egui::TextStyle::Body)
-        .max(ui.text_style_height(&egui::TextStyle::Button));
-    (text_height + 12.0)
+        .max(ui.text_style_height(&egui::TextStyle::Button))
+        .max(ui.spacing().icon_width);
+    // egui buttons can exceed their requested size to fit text and padding.
+    (content_height + (2.0 * ui.spacing().button_padding.y).max(12.0))
         .max(ui.spacing().interact_size.y)
-        .max(ui.spacing().icon_width)
         .max(GRID_HEADER_HEIGHT)
 }
 const MAX_VISIBLE_THUMBNAILS: usize = 512;
@@ -2050,15 +2051,8 @@ impl State {
                                 ui.disable();
                             }
                             let old = self.sort_options;
-                            // The native combo pads its icon independently of the row.
-                            let content_height = ui
-                                .text_style_height(&egui::TextStyle::Button)
-                                .max(ui.spacing().icon_width);
-                            let max_padding = (row_height - content_height).max(0.0) * 0.5;
                             let sorting = ui
                                 .scope(|ui| {
-                                    ui.spacing_mut().button_padding.y =
-                                        ui.spacing().button_padding.y.min(max_padding);
                                     crate::menu_navigation::combo(
                                         ui,
                                         "gallery-sort-navigation",
@@ -7940,9 +7934,12 @@ mod tests {
             let ctx = egui::Context::default();
             ctx.set_pixels_per_point(2.0);
             ctx.global_style_mut(|style| {
-                style
-                    .text_styles
-                    .insert(egui::TextStyle::Body, egui::FontId::proportional(font_size));
+                style.spacing.button_padding = egui::vec2(12.0, 8.0);
+                for text_style in [egui::TextStyle::Body, egui::TextStyle::Button] {
+                    style
+                        .text_styles
+                        .insert(text_style, egui::FontId::proportional(font_size));
+                }
             });
             let mut state = State {
                 context: Context::Folder,
