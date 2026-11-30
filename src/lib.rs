@@ -63,6 +63,8 @@ pub mod number_format;
 pub mod open_with;
 pub mod path_display;
 #[cfg(feature = "gui")]
+mod photo_favorites;
+#[cfg(feature = "gui")]
 mod photo_info;
 pub mod privacy;
 #[cfg(feature = "gui")]

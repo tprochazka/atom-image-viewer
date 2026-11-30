@@ -509,11 +509,7 @@ fn render_product_web_screenshots() {
         if scene == "favorites-grid" {
             app.gallery.context = crate::gallery::Context::Favorites;
             app.ui_collection = crate::gallery::Context::Favorites;
-            assert!(
-                scene_paths
-                    .iter()
-                    .all(|path| app.config.favorites.contains(path))
-            );
+            assert!(scene_paths.iter().all(|path| app.favorites.contains(path)));
         }
         if scene == "slideshow-mix" {
             app.dialog = Dialog::Slideshow;

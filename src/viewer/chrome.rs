@@ -1113,7 +1113,7 @@ impl Viewer {
                 self.content_requested = true;
                 self.collection_active = false;
                 crate::favorites_metadata::refresh_async(
-                    self.config.favorites.clone(),
+                    self.favorites.clone(),
                     self.policy.clone(),
                 );
                 let unlocked = self
@@ -1122,7 +1122,7 @@ impl Viewer {
                     .is_ok_and(|p| p.unlocked || p.folders.is_empty());
                 let deferred_locked = !grid && !unlocked;
                 if !grid && unlocked {
-                    self.command(Command::Favorites(self.config.favorites.clone()));
+                    self.command(Command::Favorites(self.favorites.clone()));
                 } else {
                     // Ignore old asynchronous library and photo results without clearing
                     // the photo already on the canvas.
@@ -1758,9 +1758,7 @@ impl Viewer {
         let id = egui::Id::unique(("detail-photo-favorite", path));
         let mut favorite = self
             .favorites_snapshot
-            .get_or_insert_with(|| {
-                std::sync::Arc::new(self.config.favorites.iter().cloned().collect())
-            })
+            .get_or_insert_with(|| std::sync::Arc::new(self.favorites.iter().cloned().collect()))
             .contains(path);
         let nearby = ctx
             .input(|input| input.pointer.hover_pos())
@@ -2094,7 +2092,7 @@ impl Viewer {
                                     let star = self
                                         .path
                                         .as_ref()
-                                        .is_some_and(|p| self.config.favorites.contains(p));
+                                        .is_some_and(|p| self.favorites.contains(p));
                                     if icon_button(
                                         ui,
                                         Icon::Star,

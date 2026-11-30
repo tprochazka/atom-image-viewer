@@ -130,6 +130,8 @@ pub struct Settings {
     pub slideshow_repeat: bool,
     pub sort: String,
     pub descending: bool,
+    // Legacy JSON import only. New photo favorites are stored in favorites.sqlite.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub favorites: Vec<PathBuf>,
     pub favorite_folders: Vec<PathBuf>,
     pub folder_recursive: bool,
@@ -256,6 +258,41 @@ impl Settings {
     pub fn save(&self) -> anyhow::Result<()> {
         self.save_to(&Self::path())
     }
+
+    /// Temporary compatibility (T357). Remove this import and the legacy settings field
+    /// together when direct upgrades from JSON-only releases are retired.
+    #[cfg(feature = "gui")]
+    pub(crate) fn open_photo_favorites(
+        &mut self,
+        path: &Path,
+    ) -> anyhow::Result<(crate::photo_favorites::Store, Vec<PathBuf>)> {
+        let mut store = crate::photo_favorites::Store::open(path)?;
+        // Steady-state opens only read SQLite. Lock the JSON only for profiles
+        // with legacy data, then re-read it in case another instance imported it.
+        if !self.favorites.is_empty() {
+            let _lock = lock_settings(path)?;
+            let (mut current, primary_valid) = load_from(path);
+            let legacy = if primary_valid || path.exists() || !current.favorites.is_empty() {
+                &current.favorites
+            } else {
+                &self.favorites
+            };
+            store.import_legacy(legacy)?;
+            let paths = store.paths()?;
+            if primary_valid && !current.favorites.is_empty() {
+                current.favorites.clear();
+                current.write_snapshot(path)?;
+            }
+            self.favorites.clear();
+            Ok((store, paths))
+        } else {
+            // Record an empty migration before the first independent write so
+            // a later recovery from an old JSON backup cannot re-import it.
+            store.import_legacy(&[])?;
+            let paths = store.paths()?;
+            Ok((store, paths))
+        }
+    }
     pub fn save_to(&self, path: &std::path::Path) -> anyhow::Result<()> {
         let _lock = lock_settings(path)?;
         self.write_snapshot(path)
@@ -346,6 +383,56 @@ impl Settings {
         list.insert(0, path);
         list.truncate(12);
     }
+}
+
+#[cfg(all(test, feature = "gui"))]
+#[test]
+fn favorites_migrate_once_and_leave_the_legacy_backup_for_recovery() -> anyhow::Result<()> {
+    let profile = tempfile::tempdir()?;
+    let path = profile.path().join("settings.json");
+    let first = PathBuf::from(r"Z:\offline\oblíbená.jpg");
+    let second = PathBuf::from("druhá.jpg");
+    let legacy = Settings {
+        favorites: vec![first.clone(), second.clone(), first.clone()],
+        favorite_folders: vec![PathBuf::from("folder")],
+        ..Default::default()
+    };
+    legacy.save_to(&path)?;
+    let mut settings = legacy.clone();
+    let (mut store, paths) = settings.open_photo_favorites(&path)?;
+    assert_eq!(paths, [first.clone(), second.clone()]);
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+    assert!(saved.get("favorites").is_none());
+    assert_eq!(load_from(&path).0.favorite_folders, legacy.favorite_folders);
+    assert!(backup_entries(&path)?.iter().any(|backup| {
+        std::fs::read(backup)
+            .ok()
+            .and_then(|bytes| parse_settings(&bytes))
+            .is_some_and(|snapshot| snapshot.favorites == legacy.favorites)
+    }));
+    store.edit(&[first], &[])?;
+    legacy.save_to(&path)?;
+    assert_eq!(load_from(&path).0.open_photo_favorites(&path)?.1, [second]);
+    assert!(load_from(&path).0.favorites.is_empty());
+    Ok(())
+}
+
+#[cfg(all(test, feature = "gui"))]
+#[test]
+fn favorites_migration_preserves_json_if_database_cannot_open() -> anyhow::Result<()> {
+    let profile = tempfile::tempdir()?;
+    let path = profile.path().join("settings.json");
+    let mut settings = Settings {
+        favorites: vec![PathBuf::from("favorite.jpg")],
+        ..Default::default()
+    };
+    settings.save_to(&path)?;
+    let original = std::fs::read(&path)?;
+    std::fs::write(path.with_file_name("favorites.sqlite"), b"not a database")?;
+    assert!(settings.open_photo_favorites(&path).is_err());
+    assert_eq!(std::fs::read(path)?, original);
+    assert_eq!(settings.favorites, [PathBuf::from("favorite.jpg")]);
+    Ok(())
 }
 
 // A valid empty object is a legitimate settings file, not a recovery signal.

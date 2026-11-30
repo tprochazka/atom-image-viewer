@@ -1,4 +1,4 @@
-//! Local, best-effort metadata for favorites. The settings list remains authoritative.
+//! Local, best-effort metadata for the paths stored in the favorites database.
 use crate::privacy::PrivacySnapshot;
 use serde::{Deserialize, Serialize};
 use std::{

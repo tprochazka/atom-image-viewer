@@ -135,16 +135,13 @@ impl Viewer {
         }
     }
     fn toggle_grid_favorite(&mut self, path: PathBuf) {
-        let value = !self.config.favorites.contains(&path);
-        if value {
-            self.config.favorites.push(path.clone());
-        } else {
-            self.config.favorites.retain(|favorite| favorite != &path);
+        let value = !self.favorites.contains(&path);
+        if !self.set_photo_favorite(&path, value) {
+            return;
         }
         if !value {
             self.gallery.remove_favorite_from_source(&path);
         }
-        self.save();
         let _ = self
             .library
             .tx

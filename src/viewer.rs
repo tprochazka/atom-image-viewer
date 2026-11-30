@@ -1039,6 +1039,8 @@ struct Viewer {
     smooth_zoom: Option<zoom::SmoothZoom>,
     rotation: Option<RotationAnimation>,
     config: Settings,
+    favorite_store: Option<crate::photo_favorites::Store>,
+    favorites: Vec<PathBuf>,
     theme: crate::theme::ThemeState,
     backdrop: backdrop::Backdrop,
     photo_viewport: egui::Rect,
@@ -1294,7 +1296,7 @@ impl Viewer {
         renderer_info: String,
         path: Option<PathBuf>,
         slide: bool,
-        config: Settings,
+        mut config: Settings,
         policy: Arc<RwLock<privacy::PrivacySnapshot>>,
         media: media::Worker,
         settings_path: PathBuf,
@@ -1334,9 +1336,26 @@ impl Viewer {
             crate::privacy_session::Manager::new(&settings_path, &config.privacy, &ctx);
         let initial_scale = config.initial_scale_mode();
         let association_prompt_active = !config.association_prompt_seen;
+        let (favorite_store, favorites, initial_status) = match config
+            .open_photo_favorites(&settings_path)
+        {
+            Ok((store, paths)) => (Some(store), paths, tr("ready")),
+            Err(_) => {
+                crate::support_log::record(crate::support_log::Level::Warn, "Favorites", || {
+                    "Could not open the photo favorites database".into()
+                });
+                (
+                    None,
+                    config.favorites.clone(),
+                    tr("could-not-load-photo-favorites"),
+                )
+            }
+        };
         let mut app = Self {
             association_prompt_active,
             association_prompt_error: None,
+            favorite_store,
+            favorites,
             view_stats: crate::view_stats::ViewStats::new(
                 settings_path
                     .parent()
@@ -1457,7 +1476,7 @@ impl Viewer {
             transition: None,
             navigation_direction: 1,
             photo: None,
-            status: tr("ready").into(),
+            status: initial_status.into(),
             busy: false,
             overlay: false,
             dialog: Dialog::None,
@@ -2734,7 +2753,7 @@ impl Viewer {
             crate::gallery::Context::Favorites => {
                 self.gallery
                     .set_source(crate::gallery::Source::Favorites(Arc::new(
-                        self.config.favorites.clone(),
+                        self.favorites.clone(),
                     )))
             }
             crate::gallery::Context::Slideshow => {
@@ -2920,7 +2939,7 @@ impl Viewer {
                 self.command(Command::FavoritesAt(
                     paths,
                     item.path,
-                    self.config.favorites.clone(),
+                    self.favorites.clone(),
                 ));
                 return;
             }
@@ -2938,7 +2957,7 @@ impl Viewer {
                 self.command(Command::GalleryMix {
                     sources: self.config.slideshow_sources.clone(),
                     exif: self.include_exif,
-                    favorites: self.config.favorites.clone(),
+                    favorites: self.favorites.clone(),
                     target: (item.path, root, item.source_position),
                 });
                 return;
@@ -2953,12 +2972,68 @@ impl Viewer {
     }
     fn save(&mut self) {
         self.privacy_session.configure(&self.config.privacy);
-        self.favorites_snapshot = None;
         self.settings_writer.queue(
             self.config.clone(),
             self.settings_path.clone(),
             self.ctx.clone(),
         );
+    }
+    fn edit_favorites(&mut self, remove: &[PathBuf], add: &[PathBuf]) -> bool {
+        if remove.is_empty() && add.is_empty() {
+            return true;
+        }
+        if !self
+            .favorite_store
+            .as_mut()
+            .is_some_and(|store| store.edit(remove, add).is_ok())
+        {
+            self.status = tr("could-not-save-photo-favorites").into();
+            return false;
+        }
+        self.favorites.retain(|path| !remove.contains(path));
+        for path in add {
+            if !self.favorites.contains(path) {
+                self.favorites.push(path.clone());
+            }
+        }
+        self.favorites_snapshot = None;
+        true
+    }
+    fn set_photo_favorite(&mut self, path: &PathBuf, value: bool) -> bool {
+        let paths = std::slice::from_ref(path);
+        if value {
+            self.edit_favorites(&[], paths)
+        } else {
+            self.edit_favorites(paths, &[])
+        }
+    }
+    fn relocate_favorite(&mut self, source: &Path, destination: &Path) {
+        if !self.favorites.iter().any(|path| path == source) {
+            return;
+        }
+        if !self
+            .favorite_store
+            .as_mut()
+            .is_some_and(|store| store.relocate(source, destination).is_ok())
+        {
+            self.status = tr("could-not-save-photo-favorites").into();
+            return;
+        }
+        if self.favorites.iter().any(|path| path == destination) {
+            self.favorites.retain(|path| path != source);
+        } else if let Some(path) = self.favorites.iter_mut().find(|path| *path == source) {
+            *path = destination.to_path_buf();
+        }
+        self.favorites_snapshot = None;
+    }
+    fn remove_deleted_favorite(&mut self, path: &Path) {
+        let removed: Vec<_> = self
+            .favorites
+            .iter()
+            .filter(|p| same_folder(p, path))
+            .cloned()
+            .collect();
+        self.edit_favorites(&removed, &[]);
     }
     fn command(&mut self, c: Command) {
         match &c {
@@ -3966,7 +4041,7 @@ impl Viewer {
             exif: self.include_exif || source.order == SlideshowOrder::Exif,
             order: source.order,
             descending: source.descending,
-            favorites: self.config.favorites.clone(),
+            favorites: self.favorites.clone(),
         });
     }
     fn mix_sources(&self) -> Vec<SlideshowSource> {
@@ -3988,7 +4063,7 @@ impl Viewer {
                 fresh: false,
                 sources,
                 exif: self.include_exif,
-                favorites: self.config.favorites.clone(),
+                favorites: self.favorites.clone(),
             });
         }
     }
@@ -4011,7 +4086,7 @@ impl Viewer {
             fresh: true,
             sources,
             exif: self.include_exif,
-            favorites: self.config.favorites.clone(),
+            favorites: self.favorites.clone(),
         });
     }
     fn add_source(&mut self, root: PathBuf) {
@@ -4128,7 +4203,7 @@ impl Viewer {
             descending: source.descending,
             reshuffle,
             exif: self.include_exif,
-            favorites: self.config.favorites.clone(),
+            favorites: self.favorites.clone(),
         });
         if reshuffle && self.busy {
             self.pending_shuffles.push((root, self.generation));
@@ -4592,13 +4667,10 @@ impl Viewer {
         else {
             return;
         };
-        let value = !self.config.favorites.contains(&p);
-        if value {
-            self.config.favorites.push(p.clone())
-        } else {
-            self.config.favorites.retain(|x| *x != p)
+        let value = !self.favorites.contains(&p);
+        if !self.set_photo_favorite(&p, value) {
+            return;
         }
-        self.save();
         if !self.config.reduce_motion {
             self.feedback = Some(Feedback {
                 kind: if value {
@@ -4769,8 +4841,7 @@ impl Viewer {
                 }
                 DeleteEvent::Committed { id, path } => {
                     self.delete_notices.retain(|n| n.id != id);
-                    self.config.favorites.retain(|p| !same_folder(p, &path));
-                    self.save();
+                    self.remove_deleted_favorite(&path);
                     let previous = self.generation;
                     self.command(Command::CommitDelete(path.clone(), self.deletion_roots()));
                     if let Some(mut timing) = self.take_delete_timing(
@@ -5232,22 +5303,16 @@ impl Viewer {
                                     expires: Instant::now() + MOVE_UNDO_WINDOW,
                                     staged: same_album,
                                     source_was_favorite: self
-                                        .config
                                         .favorites
                                         .iter()
                                         .any(|path| same_folder(path, &source)),
                                     destination_was_favorite: self
-                                        .config
                                         .favorites
                                         .iter()
                                         .any(|path| same_folder(path, &destination)),
                                 });
                             }
-                            for favorite in &mut self.config.favorites {
-                                if *favorite == source {
-                                    *favorite = destination.clone();
-                                }
-                            }
+                            self.relocate_favorite(&source, &destination);
                             self.save();
                             if same_album {
                                 self.gallery.set_removal_direction(direction);
@@ -5312,25 +5377,31 @@ impl Viewer {
                             self.gallery
                                 .invalidate_photo_thumbnail(&receipt.destination);
                             if self
-                                .config
                                 .favorites
                                 .iter()
                                 .any(|p| same_folder(p, &receipt.destination))
                             {
-                                if !destination_was_favorite {
-                                    self.config
-                                        .favorites
-                                        .retain(|p| !same_folder(p, &receipt.destination));
-                                }
-                                if (source_was_favorite || !destination_was_favorite)
+                                let removed: Vec<_> = self
+                                    .favorites
+                                    .iter()
+                                    .filter(|p| {
+                                        !destination_was_favorite
+                                            && same_folder(p, &receipt.destination)
+                                    })
+                                    .cloned()
+                                    .collect();
+                                let restore = source_was_favorite || !destination_was_favorite;
+                                let added = if restore
                                     && !self
-                                        .config
                                         .favorites
                                         .iter()
                                         .any(|p| same_folder(p, &receipt.original))
                                 {
-                                    self.config.favorites.push(receipt.original.clone());
-                                }
+                                    std::slice::from_ref(&receipt.original)
+                                } else {
+                                    &[]
+                                };
+                                self.edit_favorites(&removed, added);
                             }
                             self.save();
                             if return_to_photo {
@@ -5440,12 +5511,7 @@ impl Viewer {
                     match result {
                         Ok(destination) if destination == source => {}
                         Ok(destination) => {
-                            for favorite in &mut self.config.favorites {
-                                if *favorite == source {
-                                    *favorite = destination.clone();
-                                }
-                            }
-                            self.save();
+                            self.relocate_favorite(&source, &destination);
                             if same_album {
                                 self.gallery.prepare_rename_reselect(&source, &destination);
                                 if current {
@@ -8032,7 +8098,7 @@ impl eframe::App for Viewer {
             // Normal navigation can hold the previous photo briefly.
         } else if !self.gallery.expanded
             && self.ui_collection == crate::gallery::Context::Favorites
-            && self.config.favorites.is_empty()
+            && self.favorites.is_empty()
         {
             crate::widgets::paint_empty_message(ui, rect, tr("no-favorite-photos"));
         } else if !self.gallery.expanded && self.private_canvas == PrivateCanvas::Hidden {
@@ -8258,7 +8324,7 @@ impl eframe::App for Viewer {
                 .set_favorite_folders(self.config.favorite_folders.clone());
             let favorites = self
                 .favorites_snapshot
-                .get_or_insert_with(|| Arc::new(self.config.favorites.iter().cloned().collect()))
+                .get_or_insert_with(|| Arc::new(self.favorites.iter().cloned().collect()))
                 .clone();
             self.gallery.set_favorites(favorites);
             self.gallery.set_chrome_opacity(self.strip_controls_alpha());
@@ -8559,9 +8625,10 @@ impl Drop for Viewer {
                     restored: true,
                     ..
                 } if self.allowed(&path) => Some(Command::UndoDelete(path, roots.clone())),
-                D::Committed { path, .. } if self.allowed(&path) => {
-                    self.config.favorites.retain(|p| !same_folder(p, &path));
-                    Some(Command::CommitDelete(path, roots.clone()))
+                D::Committed { path, .. } => {
+                    self.remove_deleted_favorite(&path);
+                    self.allowed(&path)
+                        .then(|| Command::CommitDelete(path, roots.clone()))
                 }
                 _ => None,
             };
@@ -9148,7 +9215,9 @@ mod tests {
             frame(&mut viewer, vec![button(false)], None),
             Some((corner, Color32::from_rgb(255, 211, 45)))
         );
-        assert!(viewer.config.favorites.contains(&path));
+        assert!(viewer.favorites.contains(&path));
+        let persisted = crate::photo_favorites::Store::open(&viewer.settings_path).unwrap();
+        assert_eq!(persisted.paths().unwrap(), std::slice::from_ref(&path));
         assert_eq!(
             frame(&mut viewer, vec![far.clone()], Some(bubble)),
             Some((
@@ -9159,7 +9228,8 @@ mod tests {
         frame(&mut viewer, vec![egui::Event::PointerMoved(corner)], None);
         frame(&mut viewer, vec![button(true)], None);
         frame(&mut viewer, vec![button(false)], None);
-        assert!(!viewer.config.favorites.contains(&path));
+        assert!(!viewer.favorites.contains(&path));
+        assert!(persisted.paths().unwrap().is_empty());
         assert_eq!(frame(&mut viewer, vec![far], None), None);
     }
 
@@ -9375,13 +9445,13 @@ mod tests {
             "other actions still require selection"
         );
         viewer.apply_grid_prepared(stale);
-        assert!(viewer.config.favorites.contains(&target));
+        assert!(viewer.favorites.contains(&target));
         assert_eq!(
             viewer.gallery.selection,
             Some(0),
             "favoriting another card keeps selection"
         );
-        viewer.config.favorites.retain(|path| path != &target);
+        viewer.favorites.retain(|path| path != &target);
         viewer.gallery.expanded = false;
         let strip_info = grid_actions::PreparedTarget {
             action: PhotoAction {
@@ -9435,7 +9505,7 @@ mod tests {
             proof,
         };
         viewer.apply_grid_prepared(stale_proof);
-        assert!(!viewer.config.favorites.contains(&target));
+        assert!(!viewer.favorites.contains(&target));
     }
 
     #[test]
@@ -9783,7 +9853,7 @@ mod tests {
             let destination = destination_root.join("photo.png");
             std::fs::write(&source, b"synthetic").unwrap();
             set_fixture_photo(&mut viewer, source.clone());
-            viewer.config.favorites.push(source.clone());
+            assert!(viewer.set_photo_favorite(&source, true));
             viewer.sort = Sort::Path;
             viewer.descending = true;
             viewer.ui_collection = crate::gallery::Context::Folder;
@@ -9838,7 +9908,7 @@ mod tests {
             assert_eq!(viewer.view.as_ref().unwrap().root, source_root);
             assert!(viewer.ui_collection == crate::gallery::Context::Folder);
             assert!(viewer.sort == Sort::Path && viewer.descending);
-            assert_eq!(viewer.config.favorites, vec![destination]);
+            assert_eq!(viewer.favorites, vec![destination]);
             assert!(viewer.path.is_none());
             assert!(
                 viewer
@@ -11187,7 +11257,7 @@ mod tests {
         viewer.copy_photo();
         assert!(!viewer.copy_pending);
         viewer.star();
-        assert!(viewer.config.favorites.is_empty());
+        assert!(viewer.favorites.is_empty());
         assert!(viewer.photo_action_notice.is_some());
     }
 
@@ -15489,7 +15559,7 @@ mod tests {
         let (temp, mut viewer, _, _) = quality_fixture();
         let old = temp.path().join("before.jpg");
         let new = temp.path().join("after.jpg");
-        viewer.config.favorites = vec![old.clone()];
+        assert!(viewer.set_photo_favorite(&old, true));
         let token = viewer.operation_generation;
         let origin_session = viewer.collection_session;
         let origin_context = viewer.ui_collection;
@@ -15512,7 +15582,7 @@ mod tests {
             })
             .unwrap();
         viewer.drain();
-        assert_eq!(viewer.config.favorites, vec![new]);
+        assert_eq!(viewer.favorites, vec![new]);
         assert!(viewer.path.is_none() && viewer.photo.is_none());
     }
     #[test]
