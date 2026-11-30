@@ -169,6 +169,7 @@ pub enum Command {
     ResetSource(PathBuf),
     Favorites(Vec<PathBuf>),
     FavoritesAt(Vec<PathBuf>, PathBuf, Vec<PathBuf>),
+    FavoritesInOrder(crate::photo_favorites::Query, Option<PathBuf>),
     RepeatPolicy {
         folder: bool,
         presentation: bool,
@@ -515,10 +516,8 @@ fn sort_entries(entries: &mut [Entry], sort: Sort, descending: bool) {
     match sort {
         Sort::Path => entries.sort_by_cached_key(|entry| crate::path_order::Key::new(&entry.path)),
         Sort::Favorites => {
-            let favorites: std::collections::HashSet<_> = crate::settings::Settings::load()
-                .favorites
-                .into_iter()
-                .collect();
+            let favorites: std::collections::HashSet<_> =
+                crate::photo_favorites::stored_paths().into_iter().collect();
             entries.sort_by_key(|e| !favorites.contains(&e.path));
         }
         Sort::Shuffle => {
@@ -2122,6 +2121,31 @@ impl Worker {
                                 }).collect();
                                 let pos = target.as_ref().and_then(|p| entries.iter().position(|e: &Entry| &e.path == p)).ok_or_else(|| anyhow::anyhow!(tr("the-item-is-no-longer-in-favorites")))?;
                                 anyhow::ensure!(allowed(&policy, target.as_ref().unwrap()) && target.as_ref().unwrap().is_file(), tr("the-item-is-locked-or-unavailable"));
+                                session = Session::Folder { root: PathBuf::new(), entries, pos };
+                            }
+                            Command::FavoritesInOrder(query, target) => {
+                                folder_order = None;
+                                anyhow::ensure!(query.permitted(&policy), tr("privacy-policy-unavailable"));
+                                let reader = crate::photo_favorites::Reader::open(&query)?;
+                                let pos = if let Some(target) = &target {
+                                    anyhow::ensure!(allowed(&policy, target) && target.is_file(), tr("the-item-is-locked-or-unavailable"));
+                                    reader.position(target)?.ok_or_else(|| anyhow::anyhow!(tr("the-item-is-no-longer-in-favorites")))? as usize
+                                } else {
+                                    0
+                                };
+                                let cached = crate::favorites_metadata::read_cached(&query.settings);
+                                let entries = reader.page(0, reader.total)?.into_iter().map(|path| {
+                                    let meta = cached.get(&path).cloned().unwrap_or_default();
+                                    Entry {
+                                        name: path.file_name().unwrap_or_default().to_string_lossy().to_lowercase(),
+                                        modified: meta.modified,
+                                        created: meta.created,
+                                        exif: None,
+                                        size: meta.size,
+                                        path,
+                                    }
+                                }).collect();
+                                anyhow::ensure!(query.permitted(&policy), tr("privacy-policy-unavailable"));
                                 session = Session::Folder { root: PathBuf::new(), entries, pos };
                             }
                             Command::Catalog {

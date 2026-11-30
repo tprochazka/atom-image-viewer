@@ -135,6 +135,7 @@ could-not-save-or-load-statistics = Could not save or load statistics.
 could-not-save-settings = Could not save settings: { $error }
 could-not-save-photo-favorites = Could not save the change to favorite photos.
 could-not-load-photo-favorites = Could not load favorite photos.
+favorite-added-order = Order added
 could-not-save-statistics = Could not save statistics: { $error }
 could-not-save-the-application-to-the-destination = Could not save the application to the destination.
 could-not-start-the-elevated-installer = Could not start the elevated installer: { $e }

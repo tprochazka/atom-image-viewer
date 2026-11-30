@@ -2779,6 +2779,149 @@ fn render_responsive_gallery_header_offscreen() {
 }
 
 #[test]
+#[ignore = "offscreen review of Favorites SQL-backed sort selector; wide and compact/high-DPI layouts"]
+fn render_favorites_sort_header_offscreen() {
+    let out = std::env::var_os("ATOMIMAGEVIEWER_FAVORITES_HEADER_VISUAL_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(".local/favorites-header-visual"));
+    std::fs::create_dir_all(&out).unwrap();
+    let mut config = WgpuConfiguration::default();
+    let WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup else {
+        unreachable!()
+    };
+    setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    let WgpuSetup::CreateNew(copy) = config.wgpu_setup.clone() else {
+        unreachable!()
+    };
+    let instance = wgpu::Instance::new(copy.instance_descriptor);
+    let renderer = pollster::block_on(RenderState::create(
+        &config,
+        &instance,
+        None,
+        RendererOptions::default(),
+    ))
+    .unwrap();
+
+    for (name, width, height, zoom, font, dark) in [
+        ("wide-dark", 1920, 900, 1.0, 14.0, true),
+        ("wide-light", 1920, 900, 1.0, 14.0, false),
+        ("compact-high-dpi-dark", 1600, 900, 2.0, 18.0, true),
+        ("compact-high-dpi-light", 1600, 900, 2.0, 18.0, false),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("favorite-thumbnails");
+        std::fs::create_dir(&root).unwrap();
+        let settings_path = temp.path().join("settings.json");
+        let paths: Vec<_> = (0..24)
+            .map(|n| root.join(format!("photo-{n}.jpg")))
+            .collect();
+        let mut store = crate::photo_favorites::Store::open(&settings_path).unwrap();
+        store.edit(&[], &paths).unwrap();
+        drop(store);
+
+        let ctx = egui::Context::default();
+        let settings = Settings {
+            fullscreen: true,
+            font_size: font,
+            theme_mode: if dark {
+                crate::settings::ThemeMode::Dark
+            } else {
+                crate::settings::ThemeMode::Light
+            },
+            ..Default::default()
+        };
+        crate::theme::ThemeState::default().update(&ctx, &settings, true);
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            "Favorites sort header".into(),
+            None,
+            false,
+            settings,
+            policy.clone(),
+            media::Worker::start(policy.clone()),
+            settings_path.clone(),
+        );
+        ctx.set_zoom_factor(zoom);
+        ctx.all_styles_mut(|style| style.animation_time = 0.0);
+        app.gallery = crate::gallery::State::visual_fixture(&ctx, policy.clone(), root.clone());
+        app.gallery
+            .set_sort_options(crate::library::Sort::Favorites, false);
+        app.gallery.context = crate::gallery::Context::Favorites;
+        app.gallery.set_favorite_database(
+            crate::photo_favorites::Query {
+                settings: settings_path,
+                order: crate::library::Sort::Favorites,
+                descending: false,
+                shuffle_seed: 17,
+                privacy_epoch: policy.read().unwrap().epoch,
+                verified: None,
+                metadata: Default::default(),
+            },
+            None,
+        );
+
+        let mut paint = |ctx: &egui::Context, ui: &mut egui::Ui| {
+            let rect = ctx.content_rect();
+            ui.painter().rect_filled(rect, 0.0, ui.visuals().panel_fill);
+            app.photo_viewport = rect;
+            app.overlay = true;
+            app.update_hover_panels(ctx, rect);
+            app.native_header(ctx, rect, true);
+            let bounds = egui::Rect::from_min_max(rect.min + egui::vec2(0.0, 68.0), rect.max);
+            let _ = app.gallery.show(
+                ctx,
+                &policy,
+                Some(paths[0].clone()),
+                true,
+                false,
+                bounds,
+                false,
+            );
+        };
+        render_visual_frame(
+            &ctx,
+            &renderer,
+            width,
+            height,
+            &out.join(format!("favorites-sort-{name}.png")),
+            &mut paint,
+        );
+        drop(paint);
+
+        let (header, sort, combo, direction) = ctx.data(|data| {
+            (
+                data.get_temp::<egui::Rect>(egui::Id::unique("gallery-header-test-rect")),
+                data.get_temp::<egui::Rect>(egui::Id::unique("gallery-sort-test-rect")),
+                data.get_temp::<egui::Rect>(egui::Id::unique("gallery-sort-response-rect")),
+                data.get_temp::<egui::Rect>(egui::Id::unique("gallery-sort-direction-test-rect")),
+            )
+        });
+        let content = ctx.content_rect();
+        let header = header.expect("Favorites gallery header rect");
+        let sort = sort.expect("Favorites SQL sort selector rect");
+        assert!(content.contains_rect(header), "{name}: header {header:?}");
+        assert!(
+            header.contains_rect(sort),
+            "{name}: sort {sort:?}/{header:?}"
+        );
+        let combo = combo.expect("Favorites sort combo rect");
+        let direction = direction.expect("Favorites sort direction rect");
+        assert!(
+            header.contains_rect(combo) && header.contains_rect(direction),
+            "{name}: sort controls combo={combo:?}, direction={direction:?}, header={header:?}"
+        );
+        assert!(
+            direction.left() - combo.right() >= 8.0,
+            "{name}: sort controls need 8 points of separation: {combo:?}/{direction:?}"
+        );
+        assert!(app.gallery.favorite_database_query().is_some());
+    }
+    eprintln!("Wrote Favorites sort screenshots to {}", out.display());
+}
+
+#[test]
 #[ignore = "offscreen GPU checks opening fade against black"]
 fn render_opening_fade_stages_offscreen() {
     let out = std::env::var_os("ATOMIMAGEVIEWER_VISUAL_DIR")

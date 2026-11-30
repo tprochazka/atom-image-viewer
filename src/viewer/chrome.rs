@@ -1121,9 +1121,7 @@ impl Viewer {
                     .read()
                     .is_ok_and(|p| p.unlocked || p.folders.is_empty());
                 let deferred_locked = !grid && !unlocked;
-                if !grid && unlocked {
-                    self.command(Command::Favorites(self.favorites.clone()));
-                } else {
+                if grid || !unlocked {
                     // Ignore old asynchronous library and photo results without clearing
                     // the photo already on the canvas.
                     self.generation = self.generation.wrapping_add(1);
@@ -1145,6 +1143,13 @@ impl Viewer {
                 }
                 self.gallery_reset(context);
                 self.gallery.expanded = grid || deferred_locked;
+                if !grid && unlocked {
+                    if let Some(query) = self.gallery.favorite_database_query() {
+                        self.command(Command::FavoritesInOrder(query, None));
+                    } else {
+                        self.command(Command::Favorites(self.favorites.clone()));
+                    }
+                }
             }
             _ => {
                 self.collection_active = false;
@@ -2257,27 +2262,40 @@ impl Viewer {
                                             self.dialog = Dialog::Slideshow;
                                         }
                                     } else {
-                                        let old = self.sort;
+                                        let favorites = self.ui_collection
+                                            == crate::gallery::Context::Favorites
+                                            && self.favorite_store.is_some();
+                                        let (mut order, descending) = if favorites {
+                                            self.favorite_order()
+                                        } else {
+                                            (self.sort, self.descending)
+                                        };
+                                        let old = order;
+                                        let (orders, label): (&[_], fn(_) -> _) = if favorites {
+                                            (
+                                                &crate::photo_favorites::ORDERS,
+                                                crate::photo_favorites::order_label,
+                                            )
+                                        } else {
+                                            (&Sort::ALL, Sort::label)
+                                        };
                                         let sort_response = icon_button(
                                             ui,
                                             Icon::Sort,
                                             if labels { tr("sort-by-2") } else { "" },
-                                            &trf(
-                                                "sort-by",
-                                                &[("a", (self.sort.label()).to_string())],
-                                            ),
+                                            &trf("sort-by", &[("a", label(order).to_string())]),
                                             false,
                                         );
                                         crate::menu_navigation::popup(
                                             &sort_response,
                                             None,
                                             |ui, menu| {
-                                                for sort in Sort::ALL {
+                                                for &sort in orders {
                                                     if menu
                                                         .item(ui.selectable_value(
-                                                            &mut self.sort,
+                                                            &mut order,
                                                             sort,
-                                                            sort.label(),
+                                                            label(sort),
                                                         ))
                                                         .clicked()
                                                     {
@@ -2288,13 +2306,13 @@ impl Viewer {
                                         );
                                         let flipped = icon_button(
                                             ui,
-                                            if self.descending {
+                                            if descending {
                                                 Icon::Descending
                                             } else {
                                                 Icon::Ascending
                                             },
                                             if labels { tr("order") } else { "" },
-                                            if self.descending {
+                                            if descending {
                                                 tr("descending")
                                             } else {
                                                 tr("ascending")
@@ -2302,14 +2320,18 @@ impl Viewer {
                                             false,
                                         )
                                         .clicked();
-                                        if flipped {
-                                            self.descending = !self.descending;
-                                        }
-                                        if old != self.sort || flipped {
-                                            self.config.sort = format!("{:?}", self.sort);
-                                            self.config.descending = self.descending;
-                                            self.save();
-                                            self.command(Command::Sort(self.sort, self.descending));
+                                        if old != order || flipped {
+                                            let descending = descending ^ flipped;
+                                            if favorites {
+                                                self.change_favorite_order(order, descending);
+                                            } else {
+                                                self.sort = order;
+                                                self.descending = descending;
+                                                self.config.sort = format!("{order:?}");
+                                                self.config.descending = descending;
+                                                self.save();
+                                                self.command(Command::Sort(order, descending));
+                                            }
                                         }
                                     }
                                 });

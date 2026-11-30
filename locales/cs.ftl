@@ -135,6 +135,7 @@ could-not-save-or-load-statistics = Statistiku se nepodařilo uložit nebo nač�
 could-not-save-settings = Nastavení nelze uložit: { $error }
 could-not-save-photo-favorites = Změnu oblíbených fotografií se nepodařilo uložit.
 could-not-load-photo-favorites = Oblíbené fotografie se nepodařilo načíst.
+favorite-added-order = Pořadí přidání
 could-not-save-statistics = Statistiky nelze uložit: { $error }
 could-not-save-the-application-to-the-destination = Aplikaci se nepodařilo uložit do cíle.
 could-not-start-the-elevated-installer = Instalaci se zvýšenými oprávněními nelze spustit: { $e }

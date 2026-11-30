@@ -393,9 +393,11 @@ pub(crate) fn paint_more_icon(
     }
 }
 
+pub(crate) const SORT_DIRECTION_WIDTH: f32 = 32.0;
+
 pub fn sort_direction_button(ui: &mut Ui, descending: bool, height: f32) -> egui::Response {
     let response = ui
-        .add_sized([32.0, height], egui::Button::new(""))
+        .add_sized([SORT_DIRECTION_WIDTH, height], egui::Button::new(""))
         .on_hover_text(if descending {
             tr("descending-switch-to-ascending")
         } else {

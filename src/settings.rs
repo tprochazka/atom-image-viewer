@@ -134,6 +134,8 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub favorites: Vec<PathBuf>,
     pub favorite_folders: Vec<PathBuf>,
+    pub favorite_sort: String,
+    pub favorite_descending: bool,
     pub folder_recursive: bool,
     pub folder_repeat: bool,
     pub delete_permanently: bool,
@@ -186,6 +188,8 @@ impl Default for Settings {
             descending: false,
             favorites: vec![],
             favorite_folders: vec![],
+            favorite_sort: "Favorites".into(),
+            favorite_descending: false,
             folder_recursive: false,
             folder_repeat: true,
             delete_permanently: false,

@@ -56,6 +56,10 @@ fn read(path: &Path) -> Cache {
         .filter(|c| c.version == 1)
         .unwrap_or_default()
 }
+
+pub(crate) fn read_cached(settings: &Path) -> HashMap<PathBuf, Metadata> {
+    read(&settings.with_file_name("favorites-metadata.json")).entries
+}
 fn mark_dirty(persistence: &Persistence) {
     let (lock, cv) = &**persistence;
     if let Ok(mut dirty) = lock.lock() {

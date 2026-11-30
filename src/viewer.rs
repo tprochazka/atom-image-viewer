@@ -1041,6 +1041,7 @@ struct Viewer {
     config: Settings,
     favorite_store: Option<crate::photo_favorites::Store>,
     favorites: Vec<PathBuf>,
+    favorite_shuffle_seed: u32,
     theme: crate::theme::ThemeState,
     backdrop: backdrop::Backdrop,
     photo_viewport: egui::Rect,
@@ -1356,6 +1357,7 @@ impl Viewer {
             association_prompt_error: None,
             favorite_store,
             favorites,
+            favorite_shuffle_seed: rand::random(),
             view_stats: crate::view_stats::ViewStats::new(
                 settings_path
                     .parent()
@@ -2751,10 +2753,16 @@ impl Viewer {
                 ));
             }
             crate::gallery::Context::Favorites => {
-                self.gallery
-                    .set_source(crate::gallery::Source::Favorites(Arc::new(
-                        self.favorites.clone(),
-                    )))
+                if let Some(query) = self.favorite_query() {
+                    let locked_paths =
+                        (!query.permitted(&self.policy)).then(|| Arc::new(self.favorites.clone()));
+                    self.gallery.set_favorite_database(query, locked_paths);
+                } else {
+                    self.gallery
+                        .set_source(crate::gallery::Source::Favorites(Arc::new(
+                            self.favorites.clone(),
+                        )));
+                }
             }
             crate::gallery::Context::Slideshow => {
                 self.gallery.set_source(crate::gallery::Source::Prepared(
@@ -2830,7 +2838,8 @@ impl Viewer {
                     crate::gallery::Context::Favorites,
                     Some(
                         crate::gallery::Source::Favorites(_)
-                        | crate::gallery::Source::VerifiedFavorites(_),
+                        | crate::gallery::Source::VerifiedFavorites(_)
+                        | crate::gallery::Source::FavoriteDatabase(_),
                     ),
                 ) => true,
                 _ => false,
@@ -2930,6 +2939,10 @@ impl Viewer {
         match self.gallery.context {
             crate::gallery::Context::Favorites => {
                 self.collection_active = false;
+                if let Some(query) = self.gallery.favorite_database_query() {
+                    self.command(Command::FavoritesInOrder(query, Some(item.path)));
+                    return;
+                }
                 let Some(paths) = self.gallery.favorites_snapshot() else {
                     return;
                 };
@@ -2977,6 +2990,51 @@ impl Viewer {
             self.settings_path.clone(),
             self.ctx.clone(),
         );
+    }
+    fn favorite_order(&self) -> (Sort, bool) {
+        let order = match self.config.favorite_sort.as_str() {
+            "Name" => Sort::Name,
+            "Path" => Sort::Path,
+            "Modified" => Sort::Modified,
+            "Created" => Sort::Created,
+            "Size" => Sort::Size,
+            "Shuffle" => Sort::Shuffle,
+            _ => Sort::Favorites,
+        };
+        (order, self.config.favorite_descending)
+    }
+    fn favorite_query(&self) -> Option<crate::photo_favorites::Query> {
+        self.favorite_store.as_ref()?;
+        let (order, descending) = self.favorite_order();
+        Some(crate::photo_favorites::Query {
+            settings: self.settings_path.clone(),
+            order,
+            descending,
+            shuffle_seed: self.favorite_shuffle_seed,
+            privacy_epoch: self.policy.read().ok()?.epoch,
+            verified: None,
+            metadata: Default::default(),
+        })
+    }
+    fn change_favorite_order(&mut self, order: Sort, descending: bool) {
+        if order == Sort::Shuffle && self.favorite_order().0 != Sort::Shuffle {
+            self.favorite_shuffle_seed = rand::random();
+        }
+        self.config.favorite_sort = format!("{order:?}");
+        self.config.favorite_descending = descending;
+        self.save();
+        if let Some(query) = self.favorite_query() {
+            self.gallery.reorder_favorite_database(query);
+        }
+        if !self.gallery.expanded
+            && let Some(query) = self.gallery.favorite_database_query()
+        {
+            let current = self
+                .displayed_path
+                .clone()
+                .filter(|path| self.favorites.contains(path));
+            self.command(Command::FavoritesInOrder(query, current));
+        }
     }
     fn edit_favorites(&mut self, remove: &[PathBuf], add: &[PathBuf]) -> bool {
         if remove.is_empty() && add.is_empty() {
@@ -3055,6 +3113,7 @@ impl Viewer {
                 | Command::GalleryMix { .. }
                 | Command::Favorites(..)
                 | Command::FavoritesAt(..)
+                | Command::FavoritesInOrder(..)
                 | Command::Clear => true,
                 _ => false,
             };
@@ -3071,13 +3130,17 @@ impl Viewer {
                 | Command::GalleryMix { .. }
                 | Command::Favorites(..)
                 | Command::FavoritesAt(..)
+                | Command::FavoritesInOrder(..)
                 | Command::Clear
         ) {
             self.collection_session = self.collection_session.wrapping_add(1);
         }
         self.ready_wrap = None;
         // Favorites replaces an in-memory path list and does not mutate a catalog.
-        if matches!(&c, Command::Favorites(..) | Command::FavoritesAt(..)) {
+        if matches!(
+            &c,
+            Command::Favorites(..) | Command::FavoritesAt(..) | Command::FavoritesInOrder(..)
+        ) {
             self.content_requested = true;
             self.loading_started = Some(Instant::now());
             self.planned_warning = None;
@@ -4670,6 +4733,13 @@ impl Viewer {
         let value = !self.favorites.contains(&p);
         if !self.set_photo_favorite(&p, value) {
             return;
+        }
+        if !value
+            && self.gallery.context == crate::gallery::Context::Favorites
+            && !self.gallery.remove_favorite_from_source(&p)
+            && let Some(query) = self.favorite_query()
+        {
+            self.gallery.reorder_favorite_database(query);
         }
         if !self.config.reduce_motion {
             self.feedback = Some(Feedback {
@@ -8328,7 +8398,12 @@ impl eframe::App for Viewer {
                 .clone();
             self.gallery.set_favorites(favorites);
             self.gallery.set_chrome_opacity(self.strip_controls_alpha());
-            self.gallery.set_sort_options(self.sort, self.descending);
+            let (sort, descending) = if self.gallery.context == crate::gallery::Context::Favorites {
+                self.favorite_order()
+            } else {
+                (self.sort, self.descending)
+            };
+            self.gallery.set_sort_options(sort, descending);
             self.gallery.set_sort_enabled(!self.collection_active);
             ctx.data_mut(|data| {
                 data.insert_temp(
@@ -8365,12 +8440,16 @@ impl eframe::App for Viewer {
             }
             self.process_grid_actions(&ctx);
             if let Some((sort, descending)) = self.gallery.take_sort_change() {
-                self.sort = sort;
-                self.descending = descending;
-                self.config.sort = format!("{sort:?}");
-                self.config.descending = descending;
-                self.save();
-                self.command(Command::Sort(sort, descending));
+                if self.gallery.context == crate::gallery::Context::Favorites {
+                    self.change_favorite_order(sort, descending);
+                } else {
+                    self.sort = sort;
+                    self.descending = descending;
+                    self.config.sort = format!("{sort:?}");
+                    self.config.descending = descending;
+                    self.save();
+                    self.command(Command::Sort(sort, descending));
+                }
             }
             if let Some(folders) = self.gallery.take_favorite_folders_change() {
                 self.config.favorite_folders = folders;

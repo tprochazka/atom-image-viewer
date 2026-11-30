@@ -168,6 +168,7 @@ pub enum Source {
     },
     Favorites(Arc<Vec<PathBuf>>),
     VerifiedFavorites(Arc<Vec<PathBuf>>),
+    FavoriteDatabase(crate::photo_favorites::Query),
     Catalogs(Vec<PathBuf>),
     Prepared(Vec<crate::settings::SlideshowSource>, bool),
     Playback {
@@ -228,6 +229,7 @@ fn allowed(policy: &RwLock<PrivacySnapshot>, path: &std::path::Path) -> bool {
 }
 enum OpenSource {
     Paths(Arc<Vec<PathBuf>>, bool),
+    FavoriteDatabase(crate::photo_favorites::Reader),
     FolderMatches {
         paths: Arc<Vec<PathBuf>>,
         positions: Arc<Vec<usize>>,
@@ -285,6 +287,15 @@ impl OpenGallery {
                     paths.clone(),
                     matches!(r.source, Source::VerifiedFavorites(_)),
                 )
+            }
+            Source::FavoriteDatabase(query) => {
+                anyhow::ensure!(query.permitted(policy), tr("privacy-policy-unavailable"));
+                let reader = crate::photo_favorites::Reader::open(query)?;
+                total = reader.total;
+                if let Some(path) = &r.current {
+                    current = reader.position(path)?;
+                }
+                OpenSource::FavoriteDatabase(reader)
             }
             Source::FolderMatches { paths, positions } => {
                 total = positions.len() as u64;
@@ -392,6 +403,7 @@ impl OpenGallery {
             OpenSource::Paths(paths, _) => {
                 self.current = paths.iter().position(|p| p == path).map(|n| n as u64)
             }
+            OpenSource::FavoriteDatabase(reader) => self.current = reader.position(path)?,
             OpenSource::FolderMatches { paths, positions } => {
                 self.current = positions
                     .iter()
@@ -480,6 +492,27 @@ impl OpenGallery {
         };
         match &self.source {
             OpenSource::Prepared { .. } => unreachable!(),
+            OpenSource::FavoriteDatabase(reader) => {
+                let Source::FavoriteDatabase(query) = &r.source else {
+                    unreachable!()
+                };
+                anyhow::ensure!(query.permitted(policy), tr("privacy-policy-unavailable"));
+                page.items = reader
+                    .page(start, end.saturating_sub(start))?
+                    .into_iter()
+                    .enumerate()
+                    .map(|(offset, path)| {
+                        let index = start + offset as u64;
+                        Item {
+                            index,
+                            path,
+                            root: None,
+                            source_position: index,
+                            playback: None,
+                        }
+                    })
+                    .collect();
+            }
             OpenSource::Paths(paths, verified) => {
                 for i in start..end {
                     let path = &paths[i as usize];
@@ -855,6 +888,9 @@ pub struct State {
     pub generation: u64,
     pub source: Option<Source>,
     worker: Option<Worker>,
+    favorite_worker: Option<Worker>,
+    favorite_database: Option<crate::photo_favorites::Query>,
+    favorite_anchor: Option<PathBuf>,
     thumbnails: Option<crate::thumbnails::Worker>,
     favorite_verifier: Option<crate::favorite_verify::Verifier>,
     favorite_pending: Option<FavoritePending>,
@@ -1129,6 +1165,9 @@ impl Default for State {
             generation: 0,
             source: None,
             worker: None,
+            favorite_worker: None,
+            favorite_database: None,
+            favorite_anchor: None,
             thumbnails: None,
             favorite_verifier: None,
             favorite_pending: None,
@@ -1358,6 +1397,8 @@ impl State {
             verifier.cancel();
         }
         self.favorite_pending = None;
+        self.favorite_database = None;
+        self.favorite_anchor = None;
         self.page = None;
         self.group_layout = None;
         self.hidden_grid_indices.clear();
@@ -1761,6 +1802,37 @@ impl State {
             _ => None,
         }
     }
+    pub(crate) fn favorite_database_query(&self) -> Option<crate::photo_favorites::Query> {
+        match &self.source {
+            Some(Source::FavoriteDatabase(query)) => Some(query.clone()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn set_favorite_database(
+        &mut self,
+        query: crate::photo_favorites::Query,
+        locked_paths: Option<Arc<Vec<PathBuf>>>,
+    ) {
+        self.favorite_database = Some(query.clone());
+        self.set_source(match locked_paths {
+            Some(paths) => Source::Favorites(paths),
+            None => Source::FavoriteDatabase(query),
+        });
+    }
+    pub(crate) fn reorder_favorite_database(&mut self, mut updated: crate::photo_favorites::Query) {
+        self.favorite_database = Some(updated.clone());
+        if let Some(Source::FavoriteDatabase(query)) = &self.source {
+            self.favorite_anchor = self.selected_path().map(std::path::Path::to_owned);
+            updated.verified.clone_from(&query.verified);
+            self.source = Some(Source::FavoriteDatabase(updated));
+            self.generation = self.generation.wrapping_add(1);
+            self.requested = None;
+            self.page = None;
+            self.recenter_current = true;
+            self.strip_snap = true;
+        }
+    }
     /// Remove an unfavorited item from the favorites collection without reopening a photo.
     pub(crate) fn remove_favorite_from_source(&mut self, path: &std::path::Path) -> bool {
         if self.context != Context::Favorites {
@@ -1769,27 +1841,46 @@ impl State {
         let Some(source) = &self.source else {
             return false;
         };
-        let (paths, verified) = match source {
-            Source::Favorites(paths) => (paths, false),
-            Source::VerifiedFavorites(paths) => (paths, true),
+        let (source, index, total, verified) = match source {
+            Source::FavoriteDatabase(query) => {
+                let Some(page) = &self.page else { return false };
+                let Some(item) = page.items.iter().find(|item| item.path == path) else {
+                    return false;
+                };
+                let mut query = query.clone();
+                let verified = query.verified.is_some();
+                if let Some(paths) = &mut query.verified {
+                    Arc::make_mut(paths).retain(|p| p != path);
+                }
+                (
+                    Source::FavoriteDatabase(query),
+                    item.index,
+                    page.total.saturating_sub(1),
+                    verified,
+                )
+            }
+            Source::Favorites(paths) | Source::VerifiedFavorites(paths) => {
+                let Some(index) = paths.iter().position(|p| p == path) else {
+                    return false;
+                };
+                let verified = matches!(source, Source::VerifiedFavorites(_));
+                let mut updated = paths.as_ref().clone();
+                updated.remove(index);
+                let total = updated.len() as u64;
+                let source = if verified {
+                    Source::VerifiedFavorites(Arc::new(updated))
+                } else {
+                    Source::Favorites(Arc::new(updated))
+                };
+                (source, index as u64, total, verified)
+            }
             _ => return false,
         };
-        let Some(index) = paths.iter().position(|entry| entry == path) else {
-            return false;
-        };
-        let mut updated = paths.as_ref().clone();
-        updated.remove(index);
         if verified && self.favorite_pending.is_some() {
             self.favorite_removed_during_verification
                 .insert(path.to_owned());
         }
-        let total = updated.len() as u64;
-        let index = index as u64;
-        self.source = Some(if verified {
-            Source::VerifiedFavorites(Arc::new(updated))
-        } else {
-            Source::Favorites(Arc::new(updated))
-        });
+        self.source = Some(source);
         self.generation = self.generation.wrapping_add(1);
         self.revision = self.revision.wrapping_add(1);
         self.requested = None;
@@ -1867,8 +1958,16 @@ impl State {
                 return Some(tr("no-favorite-photos"));
             }
             return (pending.remaining == 0
-                && matches!(&self.source, Some(Source::VerifiedFavorites(paths)) if paths.is_empty()))
+                && (matches!(&self.source, Some(Source::VerifiedFavorites(paths)) if paths.is_empty())
+                    || matches!(&self.source, Some(Source::FavoriteDatabase(query)) if query.verified.as_ref().is_some_and(|paths| paths.is_empty()))))
                 .then_some(tr("private-content"));
+        }
+        if matches!(&self.source, Some(Source::FavoriteDatabase(_))) {
+            return self
+                .page
+                .as_ref()
+                .is_some_and(|page| page.total == 0)
+                .then_some(tr("no-favorite-photos"));
         }
         matches!(&self.source, Some(Source::Favorites(paths) | Source::VerifiedFavorites(paths)) if paths.is_empty())
             .then_some(tr("no-favorite-photos"))
@@ -1977,7 +2076,6 @@ impl State {
         sort_width: f32,
         row_height: f32,
     ) {
-        let scale = egui::TextStyle::Body.resolve(ui.style()).size / 14.0;
         let label_width = |text: &str| {
             ui.painter()
                 .layout_no_wrap(
@@ -1990,9 +2088,10 @@ impl State {
                 + 38.0
         };
         let mut controls = vec![("count", count_slot)];
-        if self.context == Context::Folder {
+        let favorite_sort = self.favorite_database.is_some();
+        if self.context == Context::Folder || favorite_sort {
             controls.push(("sort", sort_width));
-            if !overflow {
+            if self.context == Context::Folder && !overflow {
                 controls.push(("recursive", label_width(tr("include-subfolders"))));
             }
         }
@@ -2052,24 +2151,40 @@ impl State {
                                 ui.disable();
                             }
                             let old = self.sort_options;
+                            let (orders, label): (&[_], fn(_) -> _) = if favorite_sort {
+                                (
+                                    &crate::photo_favorites::ORDERS,
+                                    crate::photo_favorites::order_label,
+                                )
+                            } else {
+                                (&crate::library::Sort::ALL, crate::library::Sort::label)
+                            };
+                            let combo_width = (width
+                                - crate::widgets::SORT_DIRECTION_WIDTH
+                                - ui.spacing().item_spacing.x)
+                                .max(1.0);
+                            let combo_rect = egui::Rect::from_min_size(
+                                rect.min,
+                                egui::vec2(combo_width, row_height),
+                            );
                             let sorting = ui
-                                .scope(|ui| {
+                                .scope_builder(egui::UiBuilder::new().max_rect(combo_rect), |ui| {
                                     crate::menu_navigation::combo(
                                         ui,
                                         "gallery-sort-navigation",
                                         egui::ComboBox::from_id_salt("gallery-sort")
                                             .selected_text(trf(
                                                 "sort-by",
-                                                &[("a", (self.sort_options.0.label()).to_string())],
+                                                &[("a", label(self.sort_options.0).to_string())],
                                             ))
-                                            .width((width - 38.0 * scale).max(1.0))
+                                            .width(combo_width)
                                             .wrap_mode(egui::TextWrapMode::Truncate),
                                         |ui, menu| {
-                                            for sort in crate::library::Sort::ALL {
+                                            for &sort in orders {
                                                 menu.item(ui.selectable_value(
                                                     &mut self.sort_options.0,
                                                     sort,
-                                                    sort.label(),
+                                                    label(sort),
                                                 ));
                                             }
                                         },
@@ -2295,7 +2410,31 @@ impl State {
         let search_icon = 32.0;
         let gap = ui.spacing().item_spacing.x;
         let is_folder = self.context == Context::Folder;
-        let sort_full = if is_folder { 204.0 * scale } else { 0.0 };
+        let has_sort = is_folder || self.favorite_database.is_some();
+        let sort_full = if self.favorite_database.is_some() {
+            let label = crate::photo_favorites::ORDERS
+                .into_iter()
+                .map(|order| {
+                    text_width(&trf(
+                        "sort-by",
+                        &[("a", crate::photo_favorites::order_label(order).to_owned())],
+                    ))
+                })
+                .fold(0.0, f32::max);
+            (204.0 * scale).max(
+                label
+                    + ui.spacing().icon_width
+                    + ui.spacing().icon_spacing
+                    + ui.spacing().button_padding.x * 2.0
+                    + gap
+                    + crate::widgets::SORT_DIRECTION_WIDTH,
+            )
+        } else if is_folder {
+            204.0 * scale
+        } else {
+            0.0
+        };
+        let control_gaps = if has_sort { gap * 2.0 } else { gap };
         let names = text_width(tr("show-filenames")) + 38.0;
         let recursive = if is_folder {
             text_width(tr("include-subfolders")) + 38.0
@@ -2314,11 +2453,10 @@ impl State {
         } else {
             inline_options
         };
-        let mut controls_width =
-            count + sort_full + options_width + if is_folder { gap * 2.0 } else { gap };
-        if is_folder && width < leading + controls_width {
+        let mut controls_width = count + sort_full + options_width + control_gaps;
+        if has_sort && width < leading + controls_width {
             count = count_actual;
-            controls_width = count + sort_full + options_width + gap * 2.0;
+            controls_width = count + sort_full + options_width + control_gaps;
         }
         let compact_search = is_folder && width < leading + controls_width;
         let search_width = if is_folder {
@@ -2344,9 +2482,7 @@ impl State {
             count -= count_cut;
             let remaining = excess - count_cut;
             sort_width = (sort_width - remaining).max(0.0);
-            controls_width =
-                (count + sort_width + options_width + if is_folder { gap * 2.0 } else { gap })
-                    .min(budget);
+            controls_width = (count + sort_width + options_width + control_gaps).min(budget);
         }
         let focused = ui.ctx().memory(|m| m.focused());
         let migrate_focus = !egui::Popup::is_any_open(ui.ctx())
@@ -2611,7 +2747,11 @@ impl State {
         pages: u64,
         current: Option<PathBuf>,
     ) {
-        let current = self.pending_grid_rename.clone().or(current);
+        let current = self
+            .pending_grid_rename
+            .clone()
+            .or_else(|| self.favorite_anchor.clone())
+            .or(current);
         let effective = if self.search_key.is_some() {
             &self.search_source
         } else {
@@ -2697,9 +2837,12 @@ impl State {
             return;
         }
         drop(policy_guard);
-        let worker = self
-            .worker
-            .get_or_insert_with(|| Worker::new(ctx.clone(), policy.clone()));
+        let slot = if matches!(source, Source::FavoriteDatabase(_)) {
+            &mut self.favorite_worker
+        } else {
+            &mut self.worker
+        };
+        let worker = slot.get_or_insert_with(|| Worker::new(ctx.clone(), policy.clone()));
         self.revision = self.revision.wrapping_add(1);
         worker
             .cancel
@@ -2724,12 +2867,13 @@ impl State {
         self.requested = Some(request);
     }
     pub fn poll(&mut self, ctx: &egui::Context, policy: &Arc<RwLock<PrivacySnapshot>>) {
-        if let Some(worker) = &self.worker {
+        for worker in [&self.worker, &self.favorite_worker].into_iter().flatten() {
             while let Ok(reply) = worker.rx.try_recv() {
                 if reply.generation != self.generation || reply.revision != self.revision {
                     continue;
                 }
                 if let Ok(mut page) = reply.result {
+                    self.favorite_anchor = None;
                     if reply.prepared_pending {
                         // The same viewport needs another slice of the worker's planner.
                         self.requested = None;
@@ -4109,12 +4253,24 @@ impl State {
                 })
                 .map(|(path, _)| path.clone())
                 .collect();
-            self.selection = selected
-                .as_ref()
-                .and_then(|p| paths.iter().position(|x| x == p))
-                .map(|i| i as u64);
             self.generation = self.generation.wrapping_add(1);
-            self.source = Some(Source::VerifiedFavorites(Arc::new(paths)));
+            self.source = Some(match self.favorite_database.clone() {
+                Some(mut query) => {
+                    if let Some(selected) = selected {
+                        self.favorite_anchor = Some(selected);
+                        self.recenter_current = true;
+                    }
+                    query.verified = Some(Arc::new(paths));
+                    Source::FavoriteDatabase(query)
+                }
+                None => {
+                    self.selection = selected
+                        .as_ref()
+                        .and_then(|p| paths.iter().position(|x| x == p))
+                        .map(|i| i as u64);
+                    Source::VerifiedFavorites(Arc::new(paths))
+                }
+            });
             self.page = None;
             self.requested = None;
             self.thumb_batch.clear();
@@ -4646,7 +4802,7 @@ impl State {
                     let Some(page) = &self.page else {
                         if !full && self.removal_motion.active() {
                             self.removal_motion.paint_fallback(ui, current.as_deref());
-                        } else if full && (prepared || self.playback_grid) {
+                        } else if full && (prepared || self.playback_grid || self.favorite_database.is_some()) {
                             let content = egui::Rect::from_min_max(egui::pos2(bounds.left(), drawer_top), bounds.max);
                             let elapsed = self.grid_opened.map_or(std::time::Duration::ZERO, |start| start.elapsed());
                             crate::loading_indicator::paint(ui, content.center(), elapsed, crate::loading_indicator::Style::Wave);
