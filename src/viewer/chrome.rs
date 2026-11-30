@@ -811,6 +811,21 @@ enum CaptionIcon {
     Restore,
     Close,
 }
+fn drag_window(response: &egui::Response) {
+    if response.drag_started_by(egui::PointerButton::Primary) {
+        response
+            .ctx
+            .send_viewport_cmd(egui::ViewportCommand::StartDrag);
+    }
+    if response.double_clicked_by(egui::PointerButton::Primary) {
+        let maximized = response
+            .ctx
+            .input(|input| input.viewport().maximized.unwrap_or(false));
+        response
+            .ctx
+            .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+    }
+}
 
 fn caption_button(ui: &mut egui::Ui, icon: CaptionIcon, help: &str) -> egui::Response {
     let help = if matches!(icon, CaptionIcon::Close) {
@@ -1369,12 +1384,8 @@ impl Viewer {
                     egui::Id::unique("window-drag"),
                     egui::Sense::click_and_drag(),
                 );
-                if !full && drag.drag_started() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-                }
-                if !full && drag.double_clicked() {
-                    let max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
+                if !full {
+                    drag_window(&drag);
                 }
                 egui::Frame::new().inner_margin(6).show(ui, |ui| {
                     ui.set_min_width(header.width() - 12.0);
@@ -1411,10 +1422,13 @@ impl Viewer {
                                     if !full {
                                         app_icon(ui);
                                         if title_text_width > 0.0 {
-                                            ui.add_sized(egui::vec2(title_text_width, ui.spacing().interact_size.y), egui::Label::new(
+                                            let title = ui.add_sized(egui::vec2(title_text_width, ui.spacing().interact_size.y), egui::Label::new(
                                                 RichText::new("ATomImageViewer")
                                                     .size(crate::theme::font_size(ui.ctx(), 12.0)),
-                                            ).truncate());
+                                            ).truncate().selectable(false).sense(egui::Sense::DRAG | egui::Sense::CLICK));
+                                            drag_window(&title);
+                                            #[cfg(test)]
+                                            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("test-window-title-rect"), title.rect));
                                         }
                                         ui.add_space(8.0);
                                         if self.crop_session.is_some() {
@@ -3729,6 +3743,57 @@ mod shortcut_hint_tests {
         assert_eq!(restored.0.corner_radius, egui::CornerRadius::ZERO);
         let floating = background(false, true);
         assert_eq!(floating.0.corner_radius, egui::CornerRadius::same(14));
+    }
+
+    #[test]
+    fn window_header_drag_from_title_requests_native_move() {
+        let directory = tempfile::tempdir().unwrap();
+        let (ctx, mut app) = hint_viewer(
+            Settings {
+                fullscreen: false,
+                ..Default::default()
+            },
+            directory.path().join("settings.json"),
+        );
+        app.hover_panels.top_alpha = 1.0;
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
+        let render = |app: &mut Viewer, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.native_header(ui.ctx(), bounds, true),
+            );
+            output.textures_delta.clear();
+            output
+        };
+        render(&mut app, vec![]);
+        let title: egui::Rect = ctx
+            .data(|d| d.get_temp(egui::Id::unique("test-window-title-rect")))
+            .unwrap();
+        let start = title.center();
+        render(&mut app, vec![egui::Event::PointerMoved(start)]);
+        render(
+            &mut app,
+            vec![egui::Event::PointerButton {
+                pos: start,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        let moved = render(
+            &mut app,
+            vec![egui::Event::PointerMoved(start + egui::vec2(24.0, 2.0))],
+        );
+        assert!(moved.viewport_output.values().any(|viewport| {
+            viewport
+                .commands
+                .iter()
+                .any(|command| matches!(command, egui::ViewportCommand::StartDrag))
+        }));
     }
 
     #[test]
