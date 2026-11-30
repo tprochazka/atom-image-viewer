@@ -1282,6 +1282,22 @@ impl Viewer {
             }
         }
     }
+    pub(super) fn recent_side_panel_rect(&self, ctx: &egui::Context) -> Option<egui::Rect> {
+        // Hover runs before painting. On open or resize wait until the current
+        // panel has been placed, including any position set by dragging.
+        let frame = ctx.cumulative_frame_nr();
+        ctx.data(|data| {
+            data.get_temp::<(u64, Dialog, egui::Rect, egui::Rect)>(egui::Id::unique(
+                "side-panel-hit-rect",
+            ))
+        })
+        .filter(|(last, dialog, bounds, _)| {
+            frame.saturating_sub(*last) <= 1
+                && *dialog == self.dialog
+                && *bounds == ctx.content_rect()
+        })
+        .map(|(_, _, _, panel)| panel)
+    }
     pub(super) fn side_panel(&mut self, ctx: &egui::Context) -> egui::Rect {
         let bounds = ctx.content_rect();
         let modal_unlock = self.dialog == Dialog::UnlockSettings;
@@ -1617,6 +1633,14 @@ impl Viewer {
             self.reset_privacy_form();
             ctx.data_mut(|d| d.remove::<ShortcutCapture>(shortcut_capture_id()));
             self.save();
+        } else {
+            let frame = ctx.cumulative_frame_nr();
+            ctx.data_mut(|data| {
+                data.insert_temp(
+                    egui::Id::unique("side-panel-hit-rect"),
+                    (frame, self.dialog, bounds, panel.response.rect),
+                );
+            });
         }
         panel.response.rect
     }

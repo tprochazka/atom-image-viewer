@@ -8574,6 +8574,13 @@ impl eframe::App for Viewer {
             &ctx,
             self.config.glass_panels && self.dialog.has_side_panel(),
         );
+        if self.dialog.has_side_panel() && !self.overlay {
+            // Edge hover overlays the photo. Only a pinned filmstrip reserves
+            // space in a side panel, so its footer stays under the pointer.
+            ctx.data_mut(|d| {
+                d.remove::<(u64, egui::Rect)>(egui::Id::unique("settings-filmstrip-rect"));
+            });
+        }
         self.dialogs(&ctx);
         self.draw_grid_open_with(&ctx);
         raise_open_popups(&ctx);
@@ -11788,6 +11795,57 @@ mod tests {
                 assert_eq!(viewer.overlay, pinned);
                 assert_eq!(viewer.controls_painting(), pinned);
             }
+        }
+    }
+
+    #[test]
+    fn side_panel_hover_reveals_only_from_exposed_canvas_and_keeps_its_geometry() {
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
+        for dialog in [Dialog::Settings, Dialog::Slideshow, Dialog::PhotoInfo] {
+            let (temp, mut viewer, _, _) = quality_fixture();
+            let photo = temp.path().join("photo.jpg");
+            set_fixture_photo(&mut viewer, photo.clone());
+            viewer
+                .gallery
+                .set_source(crate::gallery::Source::Paths(Arc::new(vec![photo])));
+            viewer.content_requested = true;
+            viewer.overlay = false;
+            viewer.config.fullscreen = true;
+            viewer.config.reduce_motion = true;
+            viewer.config.auto_reveal_panels = true;
+            viewer.dialog = dialog;
+
+            let ctx = viewer.ctx.clone();
+            let mut native = eframe::Frame::_new_kittest();
+            let mut render = |viewer: &mut Viewer, time, pointer| {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(bounds),
+                        time: Some(time),
+                        events: vec![egui::Event::PointerMoved(pointer)],
+                        ..Default::default()
+                    },
+                    |ui| eframe::App::ui(viewer, ui, &mut native),
+                );
+                output.textures_delta.clear();
+                viewer.recent_side_panel_rect(&ctx).unwrap()
+            };
+            let inside = egui::pos2(1000.0, 765.0);
+            let outside = egui::pos2(40.0, 765.0);
+            let initial = render(&mut viewer, 0.0, inside);
+            assert!(initial.contains(inside) && !initial.contains(outside));
+            assert_eq!(render(&mut viewer, 0.1, inside), initial);
+            assert!(!viewer.strip_controls_visible() && !viewer.bottom_controls_visible());
+
+            assert_eq!(render(&mut viewer, 0.2, outside), initial);
+            assert!(viewer.strip_controls_visible());
+            assert_eq!(render(&mut viewer, 0.3, inside), initial);
+            assert_eq!(render(&mut viewer, 1.2, inside), initial);
+            assert!(!viewer.strip_controls_visible() && !viewer.bottom_controls_visible());
+
+            viewer.overlay = true;
+            let pinned = render(&mut viewer, 1.3, inside);
+            assert!(viewer.strip_controls_visible() && pinned.bottom() < initial.bottom());
         }
     }
 

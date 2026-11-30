@@ -1194,18 +1194,25 @@ impl Viewer {
                 .dock_rect
                 .map_or(fallback_height, |r| r.height().max(fallback_height));
             let now = ctx.input(|i| i.time);
-            let pointer = if self.cursor_hidden() {
-                None
-            } else {
-                ctx.input(|i| i.pointer.hover_pos())
-            };
-            self.hover_panels.update(
-                rect,
-                pointer,
-                dock_height,
-                focused || egui::Popup::is_any_open(ctx),
-                now,
-            );
+            let popup_open = egui::Popup::is_any_open(ctx);
+            let modal_open = self.settings_warning
+                || self.dialog.is_unlock()
+                || ctx.memory(|m| m.top_modal_layer().is_some());
+            let pointer = ctx.input(|i| i.pointer.hover_pos()).filter(|pos| {
+                !self.cursor_hidden()
+                    && !popup_open
+                    && !modal_open
+                    && if self.dialog.has_side_panel() {
+                        self.recent_side_panel_rect(ctx)
+                            .is_some_and(|panel| !panel.contains(*pos))
+                    } else {
+                        self.dialog == Dialog::None
+                    }
+            });
+            let keep_focused =
+                self.dialog == Dialog::None && !modal_open && (focused || popup_open);
+            self.hover_panels
+                .update(rect, pointer, dock_height, keep_focused, now);
             if !self.config.controls_hint_learned
                 && !self.photo_in_flight
                 && self.dialog == Dialog::None
