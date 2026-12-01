@@ -6268,8 +6268,7 @@ impl Viewer {
             .collect()
     }
     fn delete_photo(&mut self) {
-        // The Windows fallback to permanent deletion must not be the default on a new OS.
-        if !cfg!(windows)
+        if !crate::deletion::available()
             || self.busy
             || self.delete_pending
             || self.move_undo_worker.is_some()
@@ -9380,7 +9379,7 @@ mod tests {
         assert_eq!(frame(&mut viewer, vec![far], None), None);
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn replaced_delete_target_keeps_photo_and_reports_error() {
         let (temp, mut viewer, _, _) = quality_fixture();
@@ -11868,6 +11867,9 @@ mod tests {
             let photo = temp.path().join("photo.jpg");
             image::RgbImage::new(2, 2).save(&photo).unwrap();
             set_fixture_photo(&mut viewer, photo.clone());
+            // Install the ready strip after the initial policy and folder transitions.
+            viewer.gallery.sync_policy(&viewer.policy);
+            viewer.gallery_current = Some(photo.clone());
             viewer
                 .gallery
                 .set_source(crate::gallery::Source::Paths(Arc::new(vec![photo])));
@@ -14104,13 +14106,13 @@ mod tests {
         }
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn consecutive_delete_requests_advance_and_last_photo_completes() {
         consecutive_deletes(false);
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn delete_timing_follows_replacement_until_paint() {
         const CHILD: &str = "ATOMIMAGEVIEWER_TEST_DELETE_TIMING";
@@ -14169,7 +14171,7 @@ mod tests {
         assert!(!log.contains(".png"));
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     fn consecutive_deletes(record_paint: bool) {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("photos");
@@ -14200,6 +14202,7 @@ mod tests {
         );
         app.config.reduce_motion = true;
         app.config.animate_opening = false;
+        app.config.delete_permanently = true;
         app.open(root);
         let wait = |app: &mut Viewer| {
             let deadline = Instant::now() + Duration::from_secs(8);
@@ -14240,7 +14243,7 @@ mod tests {
         }
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn hidden_controls_keep_undo_visible_and_navigation_available() {
         let dir = tempfile::tempdir().unwrap();
@@ -14270,6 +14273,7 @@ mod tests {
             media,
             dir.path().join("profile").join("settings.json"),
         );
+        app.config.delete_permanently = true;
         app.open(root.clone());
         let deadline = Instant::now() + Duration::from_secs(5);
         while (app.busy || app.view.is_none() || app.photo_in_flight) && Instant::now() < deadline {

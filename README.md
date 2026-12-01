@@ -120,5 +120,6 @@ a otevření galerie ověřte v přihlášené grafické relaci.
 
 Na macOS aplikace otevírá systémové dialogy AppKit. Na Linuxu používá
 portál pracovní plochy nebo Zenity. Aplikace umí kopírovat obrázek do
-schránky na obou systémech. Systémový koš a zapamatování odemčení čekají
-na implementace pro daný OS.
+schránky na obou systémech. Odložené mazání používá GIO nebo systémový
+koš Foundation a umožňuje akci vrátit. Zapamatování odemčení mezi
+spuštěními ještě čeká na systémové úložiště přihlašovacích údajů.

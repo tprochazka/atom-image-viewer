@@ -2155,7 +2155,7 @@ impl Viewer {
                                         self.move_dialog();
                                     }
                                     ui.add_enabled_ui(
-                                        cfg!(windows)
+                                        crate::deletion::available()
                                             && self.path.is_some()
                                             && !self.delete_pending,
                                         |ui| {

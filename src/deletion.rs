@@ -228,7 +228,7 @@ impl Drop for Worker {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn recycle(_path: &Path) -> anyhow::Result<()> {
     anyhow::bail!(tr("a-safe-move-to-the-recycle-bin-is"))
 }
@@ -241,7 +241,73 @@ fn recycle(path: &Path) -> anyhow::Result<()> {
 fn validate_recycle_location(path: &Path) -> anyhow::Result<bool> {
     crate::deletion_windows::validate_location(path)
 }
-#[cfg(not(windows))]
+pub(crate) const fn available() -> bool {
+    cfg!(any(windows, target_os = "linux", target_os = "macos"))
+}
+
+#[cfg(target_os = "linux")]
+fn recycle(path: &Path) -> anyhow::Result<()> {
+    let output = std::process::Command::new("gio")
+        .args(["trash", "--"])
+        .arg(path)
+        .output()?;
+    anyhow::ensure!(
+        output.status.success(),
+        tr("a-safe-move-to-the-recycle-bin-is")
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn validate_recycle_location(path: &Path) -> anyhow::Result<bool> {
+    let output = match std::process::Command::new("gio")
+        .env("LC_ALL", "C")
+        .args(["info", "--attributes=access::can-trash", "--"])
+        .arg(path)
+        .output()
+    {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        result => result?,
+    };
+    anyhow::ensure!(
+        output.status.success(),
+        tr("a-safe-move-to-the-recycle-bin-is")
+    );
+    // Only an explicit result permits a permanent fallback. An unknown
+    // attribute or failed query defers deletion rather than losing data.
+    for line in String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::trim)
+    {
+        match line {
+            "access::can-trash: TRUE" => return Ok(true),
+            "access::can-trash: FALSE" => return Ok(false),
+            _ => {}
+        }
+    }
+    anyhow::bail!(tr("a-safe-move-to-the-recycle-bin-is"))
+}
+
+#[cfg(target_os = "macos")]
+fn recycle(path: &Path) -> anyhow::Result<()> {
+    use objc2_foundation::{NSFileManager, NSURL};
+    objc2::rc::autoreleasepool(|_| {
+        let url = NSURL::from_file_path(path)
+            .ok_or_else(|| anyhow::anyhow!(tr("a-safe-move-to-the-recycle-bin-is")))?;
+        NSFileManager::defaultManager()
+            .trashItemAtURL_resultingItemURL_error(&url, None)
+            .map_err(|_| anyhow::anyhow!(tr("a-safe-move-to-the-recycle-bin-is")))
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn validate_recycle_location(_path: &Path) -> anyhow::Result<bool> {
+    // Foundation specifies trash support when the operation is attempted. If
+    // it fails, restore the photo instead of assuming permanence is safe.
+    Ok(true)
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn validate_recycle_location(_path: &Path) -> anyhow::Result<bool> {
     Ok(false)
 }
@@ -905,6 +971,52 @@ mod tests {
         actor.ready = true;
         actor
     }
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires GIO; uses a temporary XDG trash directory"]
+    fn linux_trash_preserves_the_name_and_bytes_after_undo_expires() {
+        const CHILD: &str = "ATOMIMAGEVIEWER_TRASH_TEST_DIR";
+        let Some(root) = std::env::var_os(CHILD).map(PathBuf::from) else {
+            let temporary = tempfile::tempdir().unwrap();
+            let root = temporary.path().canonicalize().unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "deletion::tests::linux_trash_preserves_the_name_and_bytes_after_undo_expires",
+                ])
+                .env(CHILD, &root)
+                .env("XDG_DATA_HOME", root.join("data"))
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            return;
+        };
+        fs::create_dir(root.join("data")).unwrap();
+        let path = root.join("photo with spaces.png");
+        fs::write(&path, b"photo bytes").unwrap();
+        let mut actor = actor(&root, Box::new(recycle));
+        actor.location_validator = Box::new(validate_recycle_location);
+        actor.try_stage(&path, false).unwrap();
+        let id = actor.pending[0].entry.id;
+        assert!(!actor.pending[0].entry.permanent);
+        assert!(!path.exists());
+        actor.undo(id);
+        assert_eq!(fs::read(&path).unwrap(), b"photo bytes");
+        actor.try_stage(&path, false).unwrap();
+        let id = actor.pending[0].entry.id;
+        actor.commit(id);
+        assert!(!path.exists());
+        assert!(actor.entries.is_empty());
+        assert_eq!(
+            fs::read(root.join("data/Trash/files/photo with spaces.png")).unwrap(),
+            b"photo bytes",
+        );
+        let info = fs::read_to_string(root.join("data/Trash/info/photo with spaces.png.trashinfo"))
+            .unwrap();
+        assert!(info.contains("photo%20with%20spaces.png"));
+    }
+
     #[test]
     fn expected_delete_rejects_replaced_source_without_staging() {
         let dir = tempfile::tempdir().unwrap();
