@@ -11860,7 +11860,7 @@ mod tests {
             assert!(viewer.strip_controls_visible());
             assert!(
                 pinned.bottom() < initial.bottom(),
-                "{dialog:?}: {pinned:?} vs {initial:?}"
+                "{pinned:?} vs {initial:?}"
             );
         }
     }
