@@ -1170,14 +1170,17 @@ impl Viewer {
             self.dialog = Dialog::Settings;
         } else if let Some(path) = open_folder {
             let catalog = self.browse_catalog;
-            self.browse_clear();
-            self.dialog = Dialog::None;
+            self.close_browse();
             if catalog {
-                self.open_catalog(path, false);
+                self.add_source(path);
             } else {
                 self.open(path);
             }
         } else if close {
+            if self.dialog == Dialog::Browse {
+                self.close_browse();
+                return;
+            }
             if self.dialog.is_unlock() {
                 self.dismiss_unlock_dialog();
                 return;

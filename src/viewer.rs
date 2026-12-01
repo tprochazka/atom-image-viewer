@@ -4513,6 +4513,14 @@ impl Viewer {
         self.browse_entries.clear();
         self.browse_loading = false;
     }
+    fn close_browse(&mut self) {
+        self.browse_clear();
+        self.dialog = if self.browse_catalog {
+            Dialog::Slideshow
+        } else {
+            Dialog::None
+        };
+    }
     fn browse_to(&mut self, path: PathBuf) {
         self.browse_candidates(vec![path]);
     }
@@ -6990,12 +6998,11 @@ impl Viewer {
             }
             if self.dialog == Dialog::PhotoInfo {
                 self.close_photo_info();
+            } else if self.dialog == Dialog::Browse {
+                self.close_browse();
             } else {
                 if self.dialog == Dialog::Settings {
                     self.reset_privacy_form();
-                }
-                if self.dialog == Dialog::Browse {
-                    self.browse_clear();
                 }
                 self.dialog = Dialog::None;
                 self.move_session = None;
@@ -11807,6 +11814,7 @@ mod tests {
         for dialog in [Dialog::Settings, Dialog::Slideshow, Dialog::PhotoInfo] {
             let (temp, mut viewer, _, _) = quality_fixture();
             let photo = temp.path().join("photo.jpg");
+            image::RgbImage::new(2, 2).save(&photo).unwrap();
             set_fixture_photo(&mut viewer, photo.clone());
             viewer
                 .gallery
@@ -11847,8 +11855,13 @@ mod tests {
             assert!(!viewer.strip_controls_visible() && !viewer.bottom_controls_visible());
 
             viewer.overlay = true;
-            let pinned = render(&mut viewer, 1.3, inside);
-            assert!(viewer.strip_controls_visible() && pinned.bottom() < initial.bottom());
+            render(&mut viewer, 1.3, inside);
+            let pinned = render(&mut viewer, 1.4, inside);
+            assert!(viewer.strip_controls_visible());
+            assert!(
+                pinned.bottom() < initial.bottom(),
+                "{dialog:?}: {pinned:?} vs {initial:?}"
+            );
         }
     }
 

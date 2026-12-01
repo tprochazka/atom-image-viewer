@@ -34,7 +34,11 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Test
-        run: cargo test --locked --all-targets
+        run: |
+          # macOS can spell the temporary directory through /var, a symlink.
+          # The file transaction tests intentionally reject symlink components.
+          export TMPDIR="$(cd "$RUNNER_TEMP" && pwd -P)"
+          cargo test --locked --all-targets
       - name: Build native executable
         run: cargo build --locked --release --bin ATomImageViewer
       - name: Package executable
