@@ -13,7 +13,7 @@ qa-distribution = ["gui"]
 benchmark-backends = ["gui", "wgpu/vulkan"]
 motion-benchmark = ["gui"]
 startup-profiling = ["gui", "dep:profiling", "profiling/profile-with-tracing", "dep:tracing"]
-gui = ["dep:eframe", "dep:wgpu", "dep:winreg", "dep:windows", "dep:windows-core", "dep:raw-window-handle", "dep:windows-future", "dep:pollster", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation"]
+gui = ["dep:eframe", "dep:wgpu", "dep:winreg", "dep:windows", "dep:windows-core", "dep:raw-window-handle", "dep:windows-future", "dep:pollster", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation", "dep:rfd", "dep:arboard"]
 
 [dependencies]
 anyhow = "1"
@@ -43,12 +43,15 @@ fluent-bundle = "0.16"
 time = { version = "0.3.55", features = ["local-offset"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+arboard = { version = "3.7.0", default-features = false, features = ["image-data", "wayland-data-control"], optional = true }
+rfd = { version = "0.18.0", optional = true }
 eframe = { version = "0.37.0", default-features = false, features = ["wayland", "x11"], optional = true }
 wgpu = { version = "30.0.2", default-features = false, features = ["vulkan", "gles"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+rfd = { version = "0.18.0", default-features = false, optional = true }
 objc2 = { version = "0.6.5", optional = true }
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication"], optional = true }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSPasteboard", "NSPasteboardItem"], optional = true }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSNotification", "NSObject", "NSString"], optional = true }
 wgpu = { version = "30.0.2", default-features = false, features = ["metal"], optional = true }
 

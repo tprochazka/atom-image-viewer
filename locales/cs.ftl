@@ -897,3 +897,6 @@ unlock-2 = Odemknout…
 value = { $label } — hodnota
 version = Verze { $a }
 windows-only = Pouze Windows
+system-file-dialog-unavailable = Systémový dialog pro výběr souboru není dostupný.
+same-image-format = Stejný formát obrázku
+images = Obrázky

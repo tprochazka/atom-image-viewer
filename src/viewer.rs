@@ -549,6 +549,8 @@ enum Event {
     SourceOrders(Vec<(PathBuf, SlideshowOrder, bool)>),
     Listing(u64, BrowseResult),
     FolderPicked(u64, u64, bool, Result<Option<PathBuf>, String>),
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    ImagePicked(u64, u64, Result<Option<PathBuf>, String>),
     MoveCollisionPrepared(u64, Result<move_panel::CollisionData, String>),
     MoveCollisionByteMatch(u64, bool),
     MoveCollisionOriginals(u64, Result<move_panel::CollisionOriginals, String>),
@@ -4589,7 +4591,26 @@ impl Viewer {
     }
     fn pick(&mut self, folder: bool, catalog: bool) {
         self.browse_clear();
-        if folder && cfg!(windows) {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if !folder && crate::native_dialog::available() {
+            let token = self.browse_generation;
+            let operation = self.operation_generation;
+            let initial = self
+                .path
+                .as_deref()
+                .and_then(Path::parent)
+                .map(PathBuf::from);
+            let send = self.send.clone();
+            let ctx = self.ctx.clone();
+            std::thread::spawn(move || {
+                let result =
+                    crate::native_dialog::pick_image(initial).map_err(|error| error.to_string());
+                let _ = send.send(Event::ImagePicked(token, operation, result));
+                ctx.request_repaint();
+            });
+            return;
+        }
+        if folder && crate::native_dialog::available() {
             let token = self.browse_generation;
             let operation = self.operation_generation;
             let initial = self
@@ -5219,6 +5240,18 @@ impl Viewer {
                                 .unwrap_or_default();
                             self.status = tr("the-folder-or-file-is-unavailable").into();
                         }
+                    }
+                }
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                Event::ImagePicked(token, operation, result)
+                    if token == self.browse_generation
+                        && operation == self.operation_generation =>
+                {
+                    match result {
+                        Ok(Some(path)) if crate::files::is_image(&path) => self.open(path),
+                        Ok(Some(_)) => self.status = tr("the-folder-or-file-is-unavailable").into(),
+                        Ok(None) => {}
+                        Err(error) => self.status = error,
                     }
                 }
                 Event::FolderPicked(token, operation, catalog, result)

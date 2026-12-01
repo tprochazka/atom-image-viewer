@@ -1,4 +1,4 @@
-//! Native folder chooser. Call on a dedicated STA UI worker, not the render thread.
+//! Native file dialogs. Invoke from a worker; on macOS rfd dispatches to AppKit.
 
 use crate::localization::text as tr;
 use std::path::PathBuf;
@@ -72,9 +72,49 @@ pub fn pick_folder(owner: isize, initial: Option<PathBuf>) -> anyhow::Result<Opt
     }
 }
 
-#[cfg(not(windows))]
+pub(crate) fn available() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        // Portals run over the session bus; minimal desktops can also use Zenity.
+        if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() {
+            return true;
+        }
+        std::env::var_os("PATH").is_some_and(|path| {
+            std::env::split_paths(&path).any(|directory| directory.join("zenity").is_file())
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        cfg!(any(windows, target_os = "macos"))
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn dialog(title: &str, initial: Option<PathBuf>) -> rfd::FileDialog {
+    let dialog = rfd::FileDialog::new().set_title(title);
+    match initial {
+        Some(path) => dialog.set_directory(path),
+        None => dialog,
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn pick_folder(_owner: isize, initial: Option<PathBuf>) -> anyhow::Result<Option<PathBuf>> {
+    anyhow::ensure!(available(), tr("system-file-dialog-unavailable"));
+    Ok(dialog(tr("choose-a-folder"), initial).pick_folder())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn pick_image(initial: Option<PathBuf>) -> anyhow::Result<Option<PathBuf>> {
+    anyhow::ensure!(available(), tr("system-file-dialog-unavailable"));
+    Ok(dialog(tr("open-image"), initial)
+        .add_filter(tr("images"), crate::files::EXTENSIONS)
+        .pick_file())
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn pick_folder(_owner: isize, _initial: Option<PathBuf>) -> anyhow::Result<Option<PathBuf>> {
-    anyhow::bail!(tr("native-folder-selection-is-only-available-on-windows"))
+    anyhow::bail!(tr("system-file-dialog-unavailable"))
 }
 
 /// Ask for a cropped copy's destination on a dedicated STA worker.
@@ -203,7 +243,26 @@ pub fn save_copy_path(source: &std::path::Path) -> Result<Option<PathBuf>, Strin
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn save_copy_path(source: &std::path::Path) -> Result<Option<PathBuf>, String> {
+    if !available() {
+        return Err(tr("system-file-dialog-unavailable").into());
+    }
+    let extension = source
+        .extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .filter(|value| !value.is_empty())
+        .ok_or(tr("the-file-has-no-extension"))?;
+    let stem = source.file_stem().ok_or(tr("the-file-has-no-name"))?;
+    Ok(
+        dialog(tr("save-cropped-copy"), source.parent().map(PathBuf::from))
+            .add_filter(tr("same-image-format"), &[extension])
+            .set_file_name(format!("{}-crop.{extension}", stem.to_string_lossy()))
+            .save_file(),
+    )
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn save_copy_path(_source: &std::path::Path) -> Result<Option<PathBuf>, String> {
-    Err(tr("saving-a-copy-is-available-only-on-windows").into())
+    Err(tr("system-file-dialog-unavailable").into())
 }

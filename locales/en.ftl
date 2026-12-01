@@ -887,3 +887,6 @@ unlock-2 = Unlock…
 value = { $label } — value
 version = Version { $a }
 windows-only = Windows only
+system-file-dialog-unavailable = The system file chooser is unavailable.
+same-image-format = Same image format
+images = Images

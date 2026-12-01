@@ -2246,7 +2246,9 @@ impl Viewer {
                                     ui.separator();
                                     ui.add_space(4.0);
                                     ui.add_enabled_ui(
-                                        cfg!(windows) && self.path.is_some() && !self.copy_pending,
+                                        crate::clipboard::available()
+                                            && self.path.is_some()
+                                            && !self.copy_pending,
                                         |ui| {
                                             if icon_button(
                                                 ui,

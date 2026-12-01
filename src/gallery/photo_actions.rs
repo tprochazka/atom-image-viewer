@@ -136,7 +136,8 @@ pub(super) fn context_menu(
                 })
                 .unwrap_or_default();
             let enabled = match kind {
-                ActionKind::Delete | ActionKind::Copy | ActionKind::OpenWith => cfg!(windows),
+                ActionKind::Delete | ActionKind::OpenWith => cfg!(windows),
+                ActionKind::Copy => crate::clipboard::available(),
                 ActionKind::Crop => capabilities.0,
                 ActionKind::RotateClockwise | ActionKind::RotateCounterclockwise => capabilities.1,
                 _ => true,

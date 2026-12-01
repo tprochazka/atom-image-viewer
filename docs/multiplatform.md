@@ -13,3 +13,5 @@ Cílem je stejný prohlížeč, galerie a prezentace na všech systémech. Syst�
 WSLg je vhodný pro místní sestavení a zkoušku prohlížeče. Integrace s linuxovým správcem souborů, portálem a košem vyžaduje i přihlášenou linuxovou plochu. GitHub Actions sestaví a otestuje kód na macOS, interaktivní přejímku Finderu, grafiky a klávesnice provedeme v grafické relaci na Macu.
 
 Milník 1 zahájen ve větvi `feature/multiplatform`. První nativní sestavení aplikace a společné testy pro obě platformy prošly na revizi `b0aa349`.
+
+Milník 2 přidává nativní dialogy pro obrázky, složky a uložení ořezu. Linux vybere portál nebo Zenity. macOS používá AppKit. Kopírování obrazových dat pro obě platformy zachová alfa kanál a používá existující kontrolu soukromí. macOS zároveň nabízí odkaz na originál u neupravené fotky. Formát přenosu původního souboru do správce souborů na Linuxu zůstává k ověření a doplnění.

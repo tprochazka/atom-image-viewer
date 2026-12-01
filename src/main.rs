@@ -6,6 +6,7 @@ fn main() -> eframe::Result {
     }
     atom_image_viewer::startup_profile::init_from_env();
     let result = atom_image_viewer::viewer::run();
+    atom_image_viewer::clipboard::finish();
     atom_image_viewer::startup_profile::finish();
     atom_image_viewer::support_log::finish();
     result

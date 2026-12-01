@@ -1,16 +1,16 @@
 use anyhow::Result;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 use anyhow::{Context, ensure};
 use eframe::egui::ColorImage;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 use image::ImageEncoder;
 use std::path::Path;
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 const MAX_DIMENSION: usize = 8192;
 
 // Both PNG and DIBV5 use straight alpha, whereas Color32 stores premultiplied RGB.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 fn pixels(image: &ColorImage) -> Result<Vec<u8>> {
     let [width, height] = image.size;
     ensure!(
@@ -32,7 +32,7 @@ fn pixels(image: &ColorImage) -> Result<Vec<u8>> {
     Ok(rgba)
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 fn png(image: &ColorImage, rgba: &[u8]) -> Result<Vec<u8>> {
     let mut output = Vec::new();
     image::codecs::png::PngEncoder::new(&mut output)
@@ -139,7 +139,100 @@ pub fn copy_image(
     )
 }
 
-#[cfg(not(windows))]
+pub(crate) const fn available() -> bool {
+    cfg!(any(windows, target_os = "linux", target_os = "macos"))
+}
+
+#[cfg(target_os = "linux")]
+static CLIPBOARD: std::sync::Mutex<Option<arboard::Clipboard>> = std::sync::Mutex::new(None);
+
+pub fn finish() {
+    #[cfg(target_os = "linux")]
+    if let Ok(mut clipboard) = CLIPBOARD.lock() {
+        // X11 owns the image through this handle. Dropping it at normal exit lets
+        // a running clipboard manager take ownership before the process exits.
+        clipboard.take();
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn copy_image(
+    image: &ColorImage,
+    source: &Path,
+    _hwnd: isize,
+    policy: &std::sync::RwLock<crate::privacy::PrivacySnapshot>,
+    _include_original_file: bool,
+) -> Result<()> {
+    ensure!(
+        crate::privacy::allows_worker(policy, source),
+        "Image is protected"
+    );
+    let rgba = pixels(image)?;
+    let mut slot = CLIPBOARD
+        .lock()
+        .map_err(|_| anyhow::anyhow!("Clipboard is busy"))?;
+    if slot.is_none() {
+        *slot = Some(arboard::Clipboard::new().context("Could not open clipboard")?);
+    }
+    let _guard = crate::privacy::commit_guard(policy, &[source])?;
+    slot.as_mut()
+        .expect("Clipboard initialized")
+        .set_image(arboard::ImageData {
+            width: image.size[0],
+            height: image.size[1],
+            bytes: rgba.into(),
+        })?;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub fn copy_image(
+    image: &ColorImage,
+    source: &Path,
+    _hwnd: isize,
+    policy: &std::sync::RwLock<crate::privacy::PrivacySnapshot>,
+    include_original_file: bool,
+) -> Result<()> {
+    use objc2::rc::autoreleasepool;
+    use objc2::runtime::ProtocolObject;
+    use objc2_app_kit::{
+        NSPasteboard, NSPasteboardItem, NSPasteboardTypeFileURL, NSPasteboardTypePNG,
+    };
+    use objc2_foundation::{NSArray, NSData, NSURL};
+
+    ensure!(
+        crate::privacy::allows_worker(policy, source),
+        "Image is protected"
+    );
+    let rgba = pixels(image)?;
+    let data = png(image, &rgba)?;
+    autoreleasepool(|_| {
+        let item = NSPasteboardItem::new();
+        // SAFETY: These are AppKit's immutable, process-lifetime pasteboard type constants.
+        let (png_type, file_type) = unsafe { (NSPasteboardTypePNG, NSPasteboardTypeFileURL) };
+        ensure!(
+            item.setData_forType(&NSData::from_vec(data), png_type),
+            "Could not prepare clipboard PNG"
+        );
+        if include_original_file {
+            let url = NSURL::from_file_path(source)
+                .and_then(|url| url.absoluteString())
+                .context("Invalid clipboard file URL")?;
+            ensure!(
+                item.setString_forType(&url, file_type),
+                "Could not prepare clipboard file URL"
+            );
+        }
+        let items = NSArray::from_slice(&[ProtocolObject::from_ref(&*item)]);
+        let board = NSPasteboard::generalPasteboard();
+        let _guard = crate::privacy::commit_guard(policy, &[source])?;
+        board.clearContents();
+        ensure!(board.writeObjects(&items), "Could not write clipboard");
+        Ok(())
+    })
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn copy_image(
     _image: &ColorImage,
     _source: &Path,
@@ -147,7 +240,7 @@ pub fn copy_image(
     _policy: &std::sync::RwLock<crate::privacy::PrivacySnapshot>,
     _include_original_file: bool,
 ) -> Result<()> {
-    anyhow::bail!("Copying images is only supported on Windows")
+    anyhow::bail!("The system clipboard is unavailable")
 }
 
 #[cfg(windows)]
@@ -303,6 +396,46 @@ mod tests {
         }
         assert!(dropfiles(&[65, 0, 66]).is_err());
     }
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires an isolated X11 or Wayland clipboard session"]
+    fn clipboard_image_survives_the_copy_worker_and_is_readable_externally() {
+        const CHILD: &str = "ATOMIMAGEVIEWER_CLIPBOARD_TEST_CHILD";
+        let image = ColorImage::new(
+            [2, 1],
+            vec![
+                eframe::egui::Color32::from_rgb(25, 50, 75),
+                eframe::egui::Color32::from_rgba_unmultiplied(32, 96, 128, 128),
+            ],
+        );
+        let expected = pixels(&image).unwrap();
+        if std::env::var_os(CHILD).is_some() {
+            let actual = arboard::Clipboard::new().unwrap().get_image().unwrap();
+            assert_eq!((actual.width, actual.height), (2, 1));
+            assert_eq!(actual.bytes.as_ref(), expected);
+            return;
+        }
+        let source = tempfile::NamedTempFile::new().unwrap();
+        let path = source.path().canonicalize().unwrap();
+        let policy = crate::privacy::snapshot(&Default::default(), false);
+        std::thread::spawn(move || {
+            copy_image(&image, &path, 0, &std::sync::RwLock::new(policy), false).unwrap();
+        })
+        .join()
+        .unwrap();
+        let reader = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "clipboard::tests::clipboard_image_survives_the_copy_worker_and_is_readable_externally",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        finish();
+        assert!(reader.status.success(), "{reader:?}");
+    }
+
     #[test]
     fn rejects_invalid_dimensions_and_pixel_counts() {
         let mut image = ColorImage::new([1, 1], vec![Color32::WHITE]);

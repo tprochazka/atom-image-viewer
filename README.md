@@ -118,6 +118,7 @@ vyzkoušejte ve Finderu `Otevřít v` s běžící i ukončenou aplikací. Vých
 asociace určuje uživatel v nastavení systému. Nativní okno, fullscreen, zoom
 a otevření galerie ověřte v přihlášené grafické relaci.
 
-V této fázi funguje výběr souboru a složky ve vestavěném dialogu. Systémové
-dialogy pro přesun a uložení ořezu, systémový koš,
-kopírování obrázku a zapamatování odemčení čekají na implementace pro daný OS.
+Na macOS aplikace otevírá systémové dialogy AppKit. Na Linuxu používá
+portál pracovní plochy nebo Zenity. Aplikace umí kopírovat obrázek do
+schránky na obou systémech. Systémový koš a zapamatování odemčení čekají
+na implementace pro daný OS.

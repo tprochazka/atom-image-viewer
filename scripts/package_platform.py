@@ -84,7 +84,7 @@ def package_linux(binary, output, stage):
         "Priority: optional\n"
         "Depends: libc6 (>= 2.39), libgcc-s1, libegl1, libgl1, libx11-6, "
         "libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-cursor0\n"
-        "Recommends: libvulkan1, libgl1-mesa-dri\n"
+        "Recommends: libvulkan1, libgl1-mesa-dri, zenity\n"
         "Description: GPU photo viewer and persistent slideshows\n",
         encoding="utf-8",
     )
