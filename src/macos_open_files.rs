@@ -1,9 +1,10 @@
 //! Receive Finder document-open events without taking over winit's lifecycle.
 use std::{cell::RefCell, path::PathBuf};
 
+use eframe::egui;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationDelegate, NSApplicationDelegateReply,
     NSApplicationWillFinishLaunchingNotification,
@@ -32,8 +33,7 @@ define_class!(
     impl Delegate {
         #[unsafe(method(atomViewerWillFinishLaunching:))]
         fn will_finish_launching(&self, notification: &NSNotification) {
-            // SAFETY: This observer is registered only for AppKit's main-thread launch notification.
-            let Some(app) = (unsafe { notification.object() })
+            let Some(app) = notification.object()
                 .and_then(|object| object.downcast::<NSApplication>().ok())
             else {
                 return;
