@@ -230,7 +230,7 @@ impl Dialog {
     }
 
     fn reveals_photo_controls(self) -> bool {
-        self != Self::None && !self.has_side_panel()
+        !matches!(self, Self::None | Self::Move) && !self.has_side_panel()
     }
 }
 struct BrowseEntry {
@@ -11743,10 +11743,11 @@ mod tests {
     }
 
     #[test]
-    fn side_panel_shortcuts_preserve_pinned_photo_controls() {
+    fn dialog_shortcuts_preserve_pinned_photo_controls() {
         for (key, modifiers, dialog) in [
             (egui::Key::I, egui::Modifiers::NONE, Dialog::PhotoInfo),
             (egui::Key::S, egui::Modifiers::NONE, Dialog::Slideshow),
+            (egui::Key::M, egui::Modifiers::NONE, Dialog::Move),
             (egui::Key::Comma, egui::Modifiers::CTRL, Dialog::Settings),
         ] {
             for pinned in [false, true] {
@@ -11784,8 +11785,13 @@ mod tests {
                 };
                 frame(&mut viewer, key, modifiers);
                 assert!(viewer.dialog == dialog);
+                let panel = if dialog == Dialog::Move {
+                    "move-panel"
+                } else {
+                    "viewer-side-panel"
+                };
                 assert!(
-                    ctx.memory(|m| m.area_rect(egui::Id::unique("viewer-side-panel")))
+                    ctx.memory(|m| m.area_rect(egui::Id::unique(panel)))
                         .is_some()
                 );
                 assert_eq!(viewer.overlay, pinned, "{key:?}");
@@ -11804,7 +11810,11 @@ mod tests {
         for dialog in [Dialog::Settings, Dialog::Slideshow, Dialog::PhotoInfo] {
             let (temp, mut viewer, _, _) = quality_fixture();
             let photo = temp.path().join("photo.jpg");
+            image::RgbImage::new(2, 2).save(&photo).unwrap();
             set_fixture_photo(&mut viewer, photo.clone());
+            // Install the ready strip after the initial policy and folder transitions.
+            viewer.gallery.sync_policy(&viewer.policy);
+            viewer.gallery_current = Some(photo.clone());
             viewer
                 .gallery
                 .set_source(crate::gallery::Source::Paths(Arc::new(vec![photo])));
