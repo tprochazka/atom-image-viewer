@@ -1196,6 +1196,7 @@ struct Viewer {
     new_private: String,
     private_validation_lanes: std::collections::HashSet<usize>,
     browse_generation: u64,
+    native_browse_pending: bool,
     operation_generation: u64,
     browse_path: Option<PathBuf>,
     browse_input: String,
@@ -1530,6 +1531,7 @@ impl Viewer {
             new_private: String::new(),
             private_validation_lanes: std::collections::HashSet::new(),
             browse_generation: 0,
+            native_browse_pending: false,
             operation_generation: 0,
             browse_path: None,
             browse_input: String::new(),
@@ -4590,9 +4592,13 @@ impl Viewer {
         });
     }
     fn pick(&mut self, folder: bool, catalog: bool) {
+        if self.native_browse_pending {
+            return;
+        }
         self.browse_clear();
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if !folder && crate::native_dialog::available() {
+            self.native_browse_pending = true;
             let token = self.browse_generation;
             let operation = self.operation_generation;
             let initial = self
@@ -4611,6 +4617,7 @@ impl Viewer {
             return;
         }
         if folder && crate::native_dialog::available() {
+            self.native_browse_pending = true;
             let token = self.browse_generation;
             let operation = self.operation_generation;
             let initial = self
@@ -5243,10 +5250,11 @@ impl Viewer {
                     }
                 }
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
-                Event::ImagePicked(token, operation, result)
-                    if token == self.browse_generation
-                        && operation == self.operation_generation =>
-                {
+                Event::ImagePicked(token, operation, result) => {
+                    self.native_browse_pending = false;
+                    if token != self.browse_generation || operation != self.operation_generation {
+                        continue;
+                    }
                     match result {
                         Ok(Some(path)) if crate::files::is_image(&path) => self.open(path),
                         Ok(Some(_)) => self.status = tr("the-folder-or-file-is-unavailable").into(),
@@ -5254,10 +5262,11 @@ impl Viewer {
                         Err(error) => self.status = error,
                     }
                 }
-                Event::FolderPicked(token, operation, catalog, result)
-                    if token == self.browse_generation
-                        && operation == self.operation_generation =>
-                {
+                Event::FolderPicked(token, operation, catalog, result) => {
+                    self.native_browse_pending = false;
+                    if token != self.browse_generation || operation != self.operation_generation {
+                        continue;
+                    }
                     match result {
                         Ok(Some(p)) if self.allowed(&p) => {
                             if catalog {

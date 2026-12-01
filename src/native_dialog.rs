@@ -90,6 +90,19 @@ pub(crate) fn available() -> bool {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+fn run_dialog(show: impl FnOnce() -> Option<PathBuf>) -> anyhow::Result<Option<PathBuf>> {
+    use std::sync::{Mutex, TryLockError};
+
+    static ACTIVE: Mutex<()> = Mutex::new(());
+    let _active = match ACTIVE.try_lock() {
+        Ok(lock) => lock,
+        Err(TryLockError::WouldBlock) => return Ok(None),
+        Err(TryLockError::Poisoned(_)) => anyhow::bail!(tr("system-file-dialog-unavailable")),
+    };
+    Ok(show())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn dialog(title: &str, initial: Option<PathBuf>) -> rfd::FileDialog {
     let dialog = rfd::FileDialog::new().set_title(title);
     match initial {
@@ -101,15 +114,17 @@ fn dialog(title: &str, initial: Option<PathBuf>) -> rfd::FileDialog {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn pick_folder(_owner: isize, initial: Option<PathBuf>) -> anyhow::Result<Option<PathBuf>> {
     anyhow::ensure!(available(), tr("system-file-dialog-unavailable"));
-    Ok(dialog(tr("choose-a-folder"), initial).pick_folder())
+    run_dialog(|| dialog(tr("choose-a-folder"), initial).pick_folder())
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn pick_image(initial: Option<PathBuf>) -> anyhow::Result<Option<PathBuf>> {
     anyhow::ensure!(available(), tr("system-file-dialog-unavailable"));
-    Ok(dialog(tr("open-image"), initial)
-        .add_filter(tr("images"), crate::files::EXTENSIONS)
-        .pick_file())
+    run_dialog(|| {
+        dialog(tr("open-image"), initial)
+            .add_filter(tr("images"), crate::files::EXTENSIONS)
+            .pick_file()
+    })
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
@@ -254,15 +269,41 @@ pub fn save_copy_path(source: &std::path::Path) -> Result<Option<PathBuf>, Strin
         .filter(|value| !value.is_empty())
         .ok_or(tr("the-file-has-no-extension"))?;
     let stem = source.file_stem().ok_or(tr("the-file-has-no-name"))?;
-    Ok(
+    run_dialog(|| {
         dialog(tr("save-cropped-copy"), source.parent().map(PathBuf::from))
             .add_filter(tr("same-image-format"), &[extension])
             .set_file_name(format!("{}-crop.{extension}", stem.to_string_lossy()))
-            .save_file(),
-    )
+            .save_file()
+    })
+    .map_err(|error| error.to_string())
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn save_copy_path(_source: &std::path::Path) -> Result<Option<PathBuf>, String> {
     Err(tr("system-file-dialog-unavailable").into())
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_picker_rejects_another_request_until_it_closes() {
+        let path = PathBuf::from("chosen.png");
+        let selected = run_dialog(|| {
+            assert!(
+                run_dialog(|| panic!("opened a second native dialog"))
+                    .unwrap()
+                    .is_none()
+            );
+            Some(path.clone())
+        })
+        .unwrap();
+        assert_eq!(selected, Some(path));
+        assert!(
+            run_dialog(|| Some(PathBuf::from("next.png")))
+                .unwrap()
+                .is_some()
+        );
+    }
 }
