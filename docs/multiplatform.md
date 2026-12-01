@@ -1,0 +1,15 @@
+# Dokončení verze pro Linux a macOS
+
+Cílem je stejný prohlížeč, galerie a prezentace na všech systémech. Systémové služby se připojí v modulech podle cílové platformy. Windows zůstává referencí pro chování a bezpečnost souborových operací.
+
+| Milník | Linux | macOS | Přejímka |
+| --- | --- | --- | --- |
+| 1. Instalace a otevření souboru | Balíček DEB pro Ubuntu 24.04 x64, ikona a `.desktop` s MIME typy. Volba výchozího prohlížeče v systému. | Balíček `.app`, deklarace podporovaných typů v `Info.plist` a otevření z Finderu za studena i v běžícím okně. Bez průvodce. | Nativní sestavení a kontrola balíčků v CI. Otevření souboru s mezerami a Unicode ve správci souborů. Zachovat stávající výchozí aplikaci. |
+| 2. Dialogy a schránka | Systémové otevření složky a uložení přes portál tam, kde je dostupný. Kopie obrázku na X11 i Waylandu. | Panely AppKit pro otevření a uložení. Kopie obrázku přes NSPasteboard. | Potvrzení i zrušení dialogu, fokus po návratu, vložení obrázku do jiné aplikace, průhlednost PNG. |
+| 3. Koš a souborové operace | Systémový koš podle FreeDesktop. Ověřit lokální disky, externí svazky a nedostupný koš. | Koš AppKit. Ověřit lokální i výměnné svazky. | Zapnout mazání až po zkoušce Undo, vícenásobného mazání, zavření a obnovy. Ověřit oprávnění a symlinky i při přesunu, přepisu a ořezu. |
+| 4. Soukromí a ovládání | PIN, volitelné zapamatování odemčení přes Secret Service, pokud je k dispozici. Ověřit mediální klávesy, systémový motiv, DPI a navigaci. | PIN, Keychain pro zapamatování odemčení, posoudit Touch ID. Ověřit Command zkratky, mediální klávesy, trackpad a Retina. | Chráněná fotka se nesmí zobrazit ani jako náhled před odemčením. Ověřit vypršení relace, zamknutí, klávesnici a příslušné systémové dialogy. |
+| 5. Distribuce a přejímka | Rozhodnout podporované distribuce podle testů. Ověřit Wayland i X11 na skutečné linuxové ploše. | Podepsání Developer ID, notarizace a distribuce aplikace. Ověřit čistý Apple Silicon Mac. Podporu Intel rozhodnout podle samostatného buildu a přejímky. | Ověřit čistou instalaci, aktualizaci a odebrání, asociace, přechody, soukromé složky a reálný výkon. Windows pipeline musí stále projít. |
+
+WSLg je vhodný pro místní sestavení a zkoušku prohlížeče. Integrace s linuxovým správcem souborů, portálem a košem vyžaduje i přihlášenou linuxovou plochu. GitHub Actions sestaví a otestuje kód na macOS, interaktivní přejímku Finderu, grafiky a klávesnice provedeme v grafické relaci na Macu.
+
+Milník 1 zahájen ve větvi `feature/multiplatform`. První nativní sestavení aplikace a společné testy pro obě platformy prošly na revizi `b0aa349`.

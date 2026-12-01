@@ -109,11 +109,15 @@ fotografie `cargo run --locked --bin ATomImageViewer -- /cesta/k/fotce.jpg`.
 Při práci z `/mnt/c` lze přes `CARGO_TARGET_DIR` uložit build na linuxový disk.
 WSLg otevře linuxovou aplikaci ve vlastním okně na ploše Windows.
 
-GitHub Actions sestavuje Linux x86-64 a macOS Apple Silicon na jejich vlastních
-runnerech. Archiv z macOS obsahuje spustitelný soubor. Po rozbalení ho na Macu
-spusťte z Terminálu jako `./ATomImageViewer /cesta/k/fotce.jpg`. Nativní okno,
-fullscreen, zoom a otevření galerie ověřte v přihlášené grafické relaci.
+Podrobný postup dalších úprav je v [plánu dokončení portu](docs/multiplatform.md).
 
-V této fázi funguje výběr souboru a složky ve vestavěném dialogu. Integrace s
-Finderem, linuxovým správcem souborů a systémovými dialogy, systémový koš,
+GitHub Actions sestavuje Linux x86-64 a macOS Apple Silicon na jejich vlastních
+runnerech. Linuxový DEB je určený pro Ubuntu 24.04 x64. macOS archiv obsahuje
+`ATomImageViewer.app` s ad-hoc podpisem pro vývojovou přejímku. Po rozbalení
+vyzkoušejte ve Finderu `Otevřít v` s běžící i ukončenou aplikací. Výchozí
+asociace určuje uživatel v nastavení systému. Nativní okno, fullscreen, zoom
+a otevření galerie ověřte v přihlášené grafické relaci.
+
+V této fázi funguje výběr souboru a složky ve vestavěném dialogu. Systémové
+dialogy pro přesun a uložení ořezu, systémový koš,
 kopírování obrázku a zapamatování odemčení čekají na implementace pro daný OS.

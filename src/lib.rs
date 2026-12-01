@@ -43,6 +43,8 @@ pub mod library;
 #[cfg(feature = "gui")]
 pub mod loading_indicator;
 pub mod localization;
+#[cfg(all(feature = "gui", target_os = "macos"))]
+mod macos_open_files;
 #[cfg(feature = "gui")]
 pub mod media;
 #[cfg(feature = "gui")]

@@ -695,6 +695,8 @@ pub fn run() -> eframe::Result {
     record(Level::Info, "Renderer", || {
         "Initializing native window and renderer".into()
     });
+    #[cfg(target_os = "macos")]
+    let _finder = crate::macos_open_files::Observer::register();
     run_with_renderer_fallback(
         renderer_preference,
         &args,
@@ -711,6 +713,15 @@ pub fn run() -> eframe::Result {
                 )
             });
             crate::startup_profile::mark("creation_context_ready");
+            #[cfg(target_os = "macos")]
+            let path = {
+                crate::macos_open_files::attach(&cc.egui_ctx);
+                if slide {
+                    path
+                } else {
+                    crate::macos_open_files::take().or(path)
+                }
+            };
             let mut app = Viewer::new(cc, path, slide, config, policy, media);
             app.settings_warning = settings_warning;
             crate::startup_profile::mark("viewer_construct_end_closure");
@@ -7622,6 +7633,14 @@ impl eframe::App for Viewer {
         self.update_cursor_visibility(&ctx);
         self.tick_private_session();
         self.drain();
+        #[cfg(target_os = "macos")]
+        if !self.busy
+            && self.dialog == Dialog::None
+            && self.crop_session.is_none()
+            && let Some(path) = crate::macos_open_files::take()
+        {
+            self.open(path);
+        }
         if let Some((_, phase)) = &self.delete_timing {
             let departed = match phase {
                 DeletePhase::Staging(_) => None,
