@@ -295,6 +295,10 @@ pub(crate) fn rotate_jpeg_impl(
     let tmp = tmp;
     #[cfg(windows)]
     let mut delays = [5, 10, 20, 40, 80].into_iter();
+    #[cfg_attr(
+        not(windows),
+        allow(clippy::never_loop, reason = "Only Windows retries sharing violations")
+    )]
     loop {
         before_publish();
         let now = fs::symlink_metadata(path)?;

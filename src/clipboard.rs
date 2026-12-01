@@ -1,11 +1,16 @@
-use anyhow::{Context, Result, ensure};
+use anyhow::Result;
+#[cfg(any(windows, test))]
+use anyhow::{Context, ensure};
 use eframe::egui::ColorImage;
+#[cfg(any(windows, test))]
 use image::ImageEncoder;
 use std::path::Path;
 
+#[cfg(any(windows, test))]
 const MAX_DIMENSION: usize = 8192;
 
 // Both PNG and DIBV5 use straight alpha, whereas Color32 stores premultiplied RGB.
+#[cfg(any(windows, test))]
 fn pixels(image: &ColorImage) -> Result<Vec<u8>> {
     let [width, height] = image.size;
     ensure!(
@@ -27,6 +32,7 @@ fn pixels(image: &ColorImage) -> Result<Vec<u8>> {
     Ok(rgba)
 }
 
+#[cfg(any(windows, test))]
 fn png(image: &ColorImage, rgba: &[u8]) -> Result<Vec<u8>> {
     let mut output = Vec::new();
     image::codecs::png::PngEncoder::new(&mut output)
@@ -40,6 +46,7 @@ fn png(image: &ColorImage, rgba: &[u8]) -> Result<Vec<u8>> {
     Ok(output)
 }
 
+#[cfg(any(windows, test))]
 fn dibv5(image: &ColorImage, rgba: &[u8]) -> Result<Vec<u8>> {
     let size = 124usize
         .checked_add(rgba.len())
@@ -77,6 +84,7 @@ fn dibv5(image: &ColorImage, rgba: &[u8]) -> Result<Vec<u8>> {
 }
 
 // Input is a canonical Windows path, but verbatim prefixes are not accepted by all consumers.
+#[cfg(any(windows, test))]
 fn dropfiles(path: &[u16]) -> Result<Vec<u8>> {
     ensure!(
         !path.is_empty() && !path.contains(&0),

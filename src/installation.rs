@@ -1,4 +1,5 @@
 //! First-run installation. Elevated mode accepts no paths from the command line.
+#[cfg(windows)]
 use crate::localization::{format as trf, text as tr};
 use std::path::{Path, PathBuf};
 use std::sync::{

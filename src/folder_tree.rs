@@ -33,7 +33,7 @@ const VOLUME_LANES: usize = 27;
 type WorkerHook = Arc<dyn Fn(&Path, bool) + Send + Sync>;
 #[cfg(test)]
 type ProgressHook = Arc<dyn Fn() + Send + Sync>;
-#[cfg(test)]
+#[cfg(all(test, windows))]
 type TestGate = Arc<(Mutex<bool>, Condvar)>;
 struct Reply {
     generation: u64,
@@ -3340,6 +3340,7 @@ mod tests {
         assert!(!result.allowed);
         assert!(result.children.is_empty());
     }
+    #[cfg(windows)]
     fn blocking_hook(
         blocked: PathBuf,
         search: bool,
@@ -3370,6 +3371,7 @@ mod tests {
         assert_eq!(search_lane(Path::new(r"\\?\UNC\server\share")), 26);
     }
 
+    #[cfg(windows)]
     #[test]
     fn blocked_unc_listing_is_bounded_and_local_lane_progresses() {
         let dir = tempfile::tempdir().unwrap();
@@ -3409,6 +3411,7 @@ mod tests {
         assert_eq!(tree.slots.iter().flatten().count(), 2);
     }
 
+    #[cfg(windows)]
     #[test]
     fn blocked_unc_search_keeps_only_latest_and_local_lane_progresses() {
         let dir = tempfile::tempdir().unwrap();

@@ -17,6 +17,7 @@ fn configure_limits(
     }
 }
 
+#[cfg(windows)]
 pub fn selected_backend(
     preference: crate::settings::RendererPreference,
     env: Option<&str>,
@@ -32,6 +33,23 @@ pub fn selected_backend(
     }
 }
 
+#[cfg(not(windows))]
+pub fn selected_backend(
+    _preference: crate::settings::RendererPreference,
+    env: Option<&str>,
+) -> wgpu::Backends {
+    if cfg!(target_os = "macos") {
+        wgpu::Backends::METAL
+    } else {
+        match env {
+            Some("vulkan") => wgpu::Backends::VULKAN,
+            Some("gl") => wgpu::Backends::GL,
+            // Include GLES for environments such as WSLg without a Vulkan driver.
+            _ => wgpu::Backends::VULKAN | wgpu::Backends::GL,
+        }
+    }
+}
+
 pub fn should_fallback(
     preference: crate::settings::RendererPreference,
     renderer_override: bool,
@@ -40,7 +58,8 @@ pub fn should_fallback(
     created: bool,
     failed: bool,
 ) -> bool {
-    preference == crate::settings::RendererPreference::Auto
+    cfg!(windows)
+        && preference == crate::settings::RendererPreference::Auto
         && !renderer_override
         && !benchmark_override
         && !fallback_marker
@@ -160,6 +179,7 @@ mod tests {
         assert_eq!(parse_backend("cpu"), None);
     }
 
+    #[cfg(windows)]
     #[test]
     fn selection_and_restart_guards() {
         use crate::settings::RendererPreference as P;
@@ -222,6 +242,19 @@ mod tests {
                 .any(|(key, value)| *key == "ATOMIMAGEVIEWER_RENDERER"
                     && *value == Some(std::ffi::OsStr::new("dx12")))
         );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn native_renderer_ignores_saved_windows_backend() {
+        use crate::settings::RendererPreference as P;
+        let expected = if cfg!(target_os = "macos") {
+            wgpu::Backends::METAL
+        } else {
+            wgpu::Backends::VULKAN | wgpu::Backends::GL
+        };
+        assert_eq!(selected_backend(P::DirectX12, Some("dx12")), expected);
+        assert!(!should_fallback(P::Auto, false, false, false, false, true));
     }
 
     #[test]

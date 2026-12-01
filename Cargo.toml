@@ -31,7 +31,7 @@ tempfile = "3.27.0"
 time = { version = "0.3.55", features = ["macros", "parsing"] }
 walkdir = "2"
 eframe = { version = "0.37.0", default-features = false, features = ["default_fonts", "accesskit", "clipboard", "wgpu_no_default_features"], optional = true }
-wgpu = { version = "30.0.2", default-features = false, features = ["std", "dx12", "gles", "wgsl"], optional = true }
+wgpu = { version = "30.0.2", default-features = false, features = ["std", "wgsl"], optional = true }
 raw-window-handle = { version = "0.6", optional = true }
 pollster = { version = "1.0.3", optional = true }
 profiling = { version = "1", default-features = false, optional = true }
@@ -42,7 +42,15 @@ fluent-bundle = "0.16"
 [target.'cfg(not(windows))'.dependencies]
 time = { version = "0.3.55", features = ["local-offset"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.37.0", default-features = false, features = ["wayland", "x11"], optional = true }
+wgpu = { version = "30.0.2", default-features = false, features = ["vulkan", "gles"], optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+wgpu = { version = "30.0.2", default-features = false, features = ["metal"], optional = true }
+
 [target.'cfg(windows)'.dependencies]
+wgpu = { version = "30.0.2", default-features = false, features = ["dx12", "gles"], optional = true }
 # The COM callback's #[implement] macro expands references to ::windows_core.
 windows-core = { version = "0.62.2", optional = true }
 winreg = { version = "0.56.0", optional = true }

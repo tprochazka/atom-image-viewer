@@ -4,6 +4,7 @@ use std::path::Path;
 
 type SharedPolicy = std::sync::Arc<std::sync::RwLock<crate::privacy::PrivacySnapshot>>;
 
+#[cfg(any(windows, test))]
 fn authorized_commit<T>(
     policy: &SharedPolicy,
     path: &Path,
@@ -66,6 +67,7 @@ pub struct Handler {
     pub icon: Option<eframe::egui::ColorImage>,
 }
 
+#[cfg(any(windows, test))]
 fn sort_handlers(handlers: &mut [Handler]) {
     // Stable ordering preserves the Shell's order within each group.
     handlers.sort_by_key(|handler| !handler.recommended);
@@ -84,6 +86,7 @@ pub(crate) fn sort_recent_handlers(handlers: &mut [Handler], recent: &[String]) 
     handlers.sort_by_key(|handler| recent_rank(&handler.id, recent).unwrap_or(usize::MAX));
 }
 
+#[cfg(any(windows, test))]
 fn is_own_handler(id: &str) -> bool {
     let identity = crate::identity::app();
     let candidate = id.trim().trim_matches('"');
@@ -101,6 +104,7 @@ fn is_own_handler(id: &str) -> bool {
 
 // A legacy icon can have no alpha channel at all. Its AND mask distinguishes
 // transparent pixels from opaque black pixels, which RGB alone cannot do.
+#[cfg(any(windows, test))]
 fn apply_icon_mask(rgba: &mut [u8], mask: &[u8]) -> bool {
     if rgba.len() != mask.len() || !rgba.len().is_multiple_of(4) {
         return false;

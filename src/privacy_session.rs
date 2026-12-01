@@ -426,6 +426,7 @@ pub(crate) fn save_test_grant(settings: &Path, config: &PrivacyConfig, age_secon
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
     use std::time::{Duration, Instant};
     fn config(minutes: u32) -> PrivacyConfig {
         PrivacyConfig {
@@ -444,6 +445,7 @@ mod tests {
             minutes: config.session_minutes,
         }
     }
+    #[cfg(windows)]
     fn restored(manager: &mut Manager) -> bool {
         let limit = Instant::now() + Duration::from_secs(5);
         loop {

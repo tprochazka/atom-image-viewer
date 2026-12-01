@@ -1914,32 +1914,34 @@ impl Viewer {
             Self::settings_card(ui, |ui| {
                 Self::settings_card_heading(ui, tr("graphics-rendering"));
                 let old_renderer = self.config.renderer;
-                ui.label(tr("graphics-api"));
-                let renderer = crate::menu_navigation::combo(
-                    ui,
-                    "renderer-preference",
-                    egui::ComboBox::from_id_salt("renderer-preference")
-                        .width(ui.available_width())
-                        .selected_text(old_renderer.label()),
-                    |ui, menu| {
-                        for value in [
-                            crate::settings::RendererPreference::Auto,
-                            crate::settings::RendererPreference::OpenGL,
-                            crate::settings::RendererPreference::DirectX12,
-                        ] {
-                            menu.item(ui.selectable_value(
-                                &mut self.config.renderer,
-                                value,
-                                value.label(),
-                            ));
-                        }
-                    },
-                );
-                panel_focus_item(ui, &renderer.response, false);
-                if self.config.renderer != old_renderer {
-                    self.save();
+                if cfg!(windows) {
+                    ui.label(tr("graphics-api"));
+                    let renderer = crate::menu_navigation::combo(
+                        ui,
+                        "renderer-preference",
+                        egui::ComboBox::from_id_salt("renderer-preference")
+                            .width(ui.available_width())
+                            .selected_text(old_renderer.label()),
+                        |ui, menu| {
+                            for value in [
+                                crate::settings::RendererPreference::Auto,
+                                crate::settings::RendererPreference::OpenGL,
+                                crate::settings::RendererPreference::DirectX12,
+                            ] {
+                                menu.item(ui.selectable_value(
+                                    &mut self.config.renderer,
+                                    value,
+                                    value.label(),
+                                ));
+                            }
+                        },
+                    );
+                    panel_focus_item(ui, &renderer.response, false);
+                    if self.config.renderer != old_renderer {
+                        self.save();
+                    }
+                    ui.label(tr("takes-effect-after-restarting-the-app"));
                 }
-                ui.label(tr("takes-effect-after-restarting-the-app"));
                 ui.label(trf(
                     "active-renderer",
                     &[("a", (self.renderer_info).to_string())],
@@ -2240,12 +2242,13 @@ impl Viewer {
                         self.pin.clear();
                         self.pin_confirm.clear();
                     }
-                    if settings_checkbox(
-                        ui,
-                        &mut self.config.privacy.use_windows_hello,
-                        tr("try-windows-hello-before-entering-the-pin"),
-                    )
-                    .changed()
+                    if cfg!(windows)
+                        && settings_checkbox(
+                            ui,
+                            &mut self.config.privacy.use_windows_hello,
+                            tr("try-windows-hello-before-entering-the-pin"),
+                        )
+                        .changed()
                     {
                         self.save();
                     }

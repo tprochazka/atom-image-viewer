@@ -98,3 +98,22 @@ Benchmark bez `--db` používá dočasnou lokální databázi a nemění fotogra
 Vývojové GUI zkoušky používají vlastní syntetické soubory a oddělené nastavení přes `LUMENVIEW_CONFIG_DIR`. `examples/prepare_demo.rs` připravuje pouze takovou existující sadu. Diagnostické proměnné `LUMENVIEW_METRICS`, `LUMENVIEW_ANIMATION_METRICS` a `LUMENVIEW_ADAPTER_METRICS` jsou volitelné a v běžném provozu nevytvářejí logy ani telemetrii.
 
 Původní rešerše v `analyza-prohlizecu.html` a složce `research/` zůstává na disku mimo verzovanou aplikaci. Build výstupy jsou v tomto prostředí přesměrované junctionem `target` na D:; nový checkout používá standardní Cargo target.
+
+
+## Experimentální sestavení pro Linux a macOS
+
+V Ubuntu ve WSL 2 nainstalujte projektový Rust toolchain přes rustup a balíčky
+`build-essential pkg-config libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 libegl1 libgl1-mesa-dri mesa-vulkan-drivers`.
+Z kořene projektu spusťte `cargo test --locked --all-targets` a pro zkoušku otevření
+fotografie `cargo run --locked --bin ATomImageViewer -- /cesta/k/fotce.jpg`.
+Při práci z `/mnt/c` lze přes `CARGO_TARGET_DIR` uložit build na linuxový disk.
+WSLg otevře linuxovou aplikaci ve vlastním okně na ploše Windows.
+
+GitHub Actions sestavuje Linux x86-64 a macOS Apple Silicon na jejich vlastních
+runnerech. Archiv z macOS obsahuje spustitelný soubor. Po rozbalení ho na Macu
+spusťte z Terminálu jako `./ATomImageViewer /cesta/k/fotce.jpg`. Nativní okno,
+fullscreen, zoom a otevření galerie ověřte v přihlášené grafické relaci.
+
+V této fázi funguje výběr souboru a složky ve vestavěném dialogu. Integrace s
+Finderem, linuxovým správcem souborů a systémovými dialogy, systémový koš,
+kopírování obrázku a zapamatování odemčení čekají na implementace pro daný OS.

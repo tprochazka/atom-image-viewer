@@ -19,6 +19,7 @@ pub(crate) struct NativeHorizontalWheel {
     pub shift: bool,
 }
 
+#[cfg(any(windows, test))]
 fn parse_native_shortcut(
     key: usize,
     lparam: isize,
@@ -38,6 +39,7 @@ fn parse_native_shortcut(
 }
 
 // GET_APPCOMMAND_LPARAM masks out the device and key state bits.
+#[cfg(any(windows, test))]
 fn parse_command(lparam: isize) -> Option<MediaCommand> {
     match ((lparam as usize >> 16) & 0x0fff) as u16 {
         1 => Some(MediaCommand::Previous),
@@ -53,6 +55,7 @@ fn parse_command(lparam: isize) -> Option<MediaCommand> {
 
 // winit handles WM_KEYDOWN without forwarding it to DefWindowProc, which is
 // normally responsible for translating these keys into WM_APPCOMMAND.
+#[cfg(any(windows, test))]
 fn parse_media_key(key: usize, lparam: isize) -> Option<MediaCommand> {
     // Bit 30 marks a repeated press while held; one media press is one action.
     if lparam as usize & (1 << 30) != 0 {

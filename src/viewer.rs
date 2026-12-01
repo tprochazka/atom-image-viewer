@@ -625,7 +625,7 @@ pub fn run() -> eframe::Result {
         Some(arg) if arg == "--preview-setup-error" => Some(true),
         _ => None,
     };
-    if setup_preview.is_some() || crate::install_ui::should_show() {
+    if cfg!(windows) && (setup_preview.is_some() || crate::install_ui::should_show()) {
         return run_setup(args, started, setup_preview);
     }
     let slide = args.first().is_some_and(|s| s == "--slideshow");
@@ -676,7 +676,7 @@ pub fn run() -> eframe::Result {
     let _options_span = crate::startup_profile::span("native_options");
     let mut viewport = egui::ViewportBuilder::default()
         .with_icon(crate::icons::app_icon())
-        .with_decorations(false)
+        .with_decorations(!cfg!(windows))
         .with_fullscreen(config.fullscreen)
         .with_title(&crate::identity::app().display_name)
         .with_min_inner_size([760.0, 520.0]);
@@ -4570,7 +4570,7 @@ impl Viewer {
     }
     fn pick(&mut self, folder: bool, catalog: bool) {
         self.browse_clear();
-        if folder {
+        if folder && cfg!(windows) {
             let token = self.browse_generation;
             let operation = self.operation_generation;
             let initial = self
@@ -6216,7 +6216,9 @@ impl Viewer {
             .collect()
     }
     fn delete_photo(&mut self) {
-        if self.busy
+        // The Windows fallback to permanent deletion must not be the default on a new OS.
+        if !cfg!(windows)
+            || self.busy
             || self.delete_pending
             || self.move_undo_worker.is_some()
             || self.transition.is_some()
@@ -9319,6 +9321,7 @@ mod tests {
         assert_eq!(frame(&mut viewer, vec![far], None), None);
     }
 
+    #[cfg(windows)]
     #[test]
     fn replaced_delete_target_keeps_photo_and_reports_error() {
         let (temp, mut viewer, _, _) = quality_fixture();
@@ -14036,11 +14039,13 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     #[test]
     fn consecutive_delete_requests_advance_and_last_photo_completes() {
         consecutive_deletes(false);
     }
 
+    #[cfg(windows)]
     #[test]
     fn delete_timing_follows_replacement_until_paint() {
         const CHILD: &str = "ATOMIMAGEVIEWER_TEST_DELETE_TIMING";
@@ -14099,6 +14104,7 @@ mod tests {
         assert!(!log.contains(".png"));
     }
 
+    #[cfg(windows)]
     fn consecutive_deletes(record_paint: bool) {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("photos");
@@ -14169,6 +14175,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     #[test]
     fn hidden_controls_keep_undo_visible_and_navigation_available() {
         let dir = tempfile::tempdir().unwrap();

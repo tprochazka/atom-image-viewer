@@ -1346,6 +1346,7 @@ impl Viewer {
             return;
         }
         let full = self.config.fullscreen;
+        let custom_caption = !full && cfg!(windows);
         let header = egui::Rect::from_min_size(
             rect.min
                 + if full {
@@ -1384,7 +1385,7 @@ impl Viewer {
                     egui::Id::unique("window-drag"),
                     egui::Sense::click_and_drag(),
                 );
-                if !full {
+                if custom_caption {
                     drag_window(&drag);
                 }
                 egui::Frame::new().inner_margin(6).show(ui, |ui| {
@@ -1394,16 +1395,17 @@ impl Viewer {
                         let controls_width = if full {
                             (rect.width() - 24.0 - 12.0).max(0.0)
                         } else {
-                            (header.width() - 12.0 - 150.0).max(0.0)
+                            let caption_width = if custom_caption { 150.0 } else { 0.0 };
+                            (header.width() - 12.0 - caption_width).max(0.0)
                         };
-                        let title_text_width = if full { 0.0 } else {
+                        let title_text_width = if !custom_caption { 0.0 } else {
                             let font = egui::FontId::proportional(crate::theme::font_size(ctx, 12.0));
                             let natural = ui.painter().layout_no_wrap("ATomImageViewer".into(), font.clone(), ui.visuals().text_color()).size().x;
                             let limit = if controls { (controls_width - 20.0 - 34.0 - 3.0 * ui.spacing().item_spacing.x - 8.0).max(0.0) } else { natural };
                             let ellipsis = ui.painter().layout_no_wrap("…".into(), font, ui.visuals().text_color()).size().x;
                             if limit < ellipsis { 0.0 } else { natural.min(limit) }
                         };
-                        let title_width = if full { 0.0 } else { 20.0 + title_text_width + 2.0 * ui.spacing().item_spacing.x + 8.0 };
+                        let title_width = if !custom_caption { 0.0 } else { 20.0 + title_text_width + 2.0 * ui.spacing().item_spacing.x + 8.0 };
                         let (visible, show_labels) = if controls { header_visibility(ui, controls_width, title_width) } else { ([false; 6], [false; 6]) };
                         #[cfg(test)]
                         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("test-header-visibility"), (visible, show_labels)));
@@ -1419,7 +1421,7 @@ impl Viewer {
                             .auto_shrink([full, true])
                             .show(ui, |ui| {
                                 let content = ui.horizontal_centered(|ui| {
-                                    if !full {
+                                    if custom_caption {
                                         app_icon(ui);
                                         if title_text_width > 0.0 {
                                             let title = ui.add_sized(egui::vec2(title_text_width, ui.spacing().interact_size.y), egui::Label::new(
@@ -1704,7 +1706,7 @@ impl Viewer {
                         #[cfg(not(test))]
                         let _ = scroll;
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if !full {
+                            if custom_caption {
                                 if caption_button(ui, CaptionIcon::Close, tr("close-esc")).clicked()
                                 {
                                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -2153,7 +2155,9 @@ impl Viewer {
                                         self.move_dialog();
                                     }
                                     ui.add_enabled_ui(
-                                        self.path.is_some() && !self.delete_pending,
+                                        cfg!(windows)
+                                            && self.path.is_some()
+                                            && !self.delete_pending,
                                         |ui| {
                                             if icon_button(
                                                 ui,
@@ -2242,7 +2246,7 @@ impl Viewer {
                                     ui.separator();
                                     ui.add_space(4.0);
                                     ui.add_enabled_ui(
-                                        self.path.is_some() && !self.copy_pending,
+                                        cfg!(windows) && self.path.is_some() && !self.copy_pending,
                                         |ui| {
                                             if icon_button(
                                                 ui,
@@ -3219,7 +3223,11 @@ mod shortcut_hint_tests {
                 render(&mut app, 1400.0);
             }
             ctx.memory_mut(|m| m.request_focus(settings));
-            let narrow_width = if fullscreen { 240.0 } else { 420.0 };
+            let narrow_width = if fullscreen || !cfg!(windows) {
+                240.0
+            } else {
+                420.0
+            };
             render(&mut app, narrow_width);
             render(&mut app, narrow_width);
             let narrow: Vec<egui::Id> = ctx.data(|d| {
@@ -3745,6 +3753,7 @@ mod shortcut_hint_tests {
         assert_eq!(floating.0.corner_radius, egui::CornerRadius::same(14));
     }
 
+    #[cfg(windows)]
     #[test]
     fn window_header_drag_from_title_requests_native_move() {
         let directory = tempfile::tempdir().unwrap();
