@@ -893,3 +893,12 @@ system-file-dialog-unavailable = The system file chooser is unavailable.
 same-image-format = Same image format
 images = Images
 the-application-could-not-open-the-image = The selected application could not open the image.
+
+default-image-app = Default image viewer
+set-default-image-app-description = Use ATomImageViewer for supported image formats in your user account.
+default-image-app-updating = Changing the default image viewer…
+default-image-app-updated = ATomImageViewer is the default for supported image formats.
+default-image-app-partial = The default viewer changed for { $changed } of { $total } file types.
+default-image-app-failed = The default image viewer could not be changed.
+default-image-app-install-first = Install ATomImageViewer before changing file associations.
+default-image-app-use-finder = Choose ATomImageViewer in Finder using Get Info > Open with > Change All.

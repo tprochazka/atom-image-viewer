@@ -13,7 +13,7 @@ qa-distribution = ["gui"]
 benchmark-backends = ["gui", "wgpu/vulkan"]
 motion-benchmark = ["gui"]
 startup-profiling = ["gui", "dep:profiling", "profiling/profile-with-tracing", "dep:tracing"]
-gui = ["dep:eframe", "dep:wgpu", "dep:winreg", "dep:windows", "dep:windows-core", "dep:raw-window-handle", "dep:windows-future", "dep:pollster", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation", "dep:rfd", "dep:arboard", "dep:gio", "dep:block2", "dep:secret-service", "dep:security-framework", "dep:core-foundation", "dep:objc2-local-authentication", "dep:libc", "dep:mach2"]
+gui = ["dep:eframe", "dep:wgpu", "dep:winreg", "dep:windows", "dep:windows-core", "dep:raw-window-handle", "dep:windows-future", "dep:pollster", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-uniform-type-identifiers", "dep:objc2-foundation", "dep:rfd", "dep:arboard", "dep:gio", "dep:block2", "dep:secret-service", "dep:security-framework", "dep:core-foundation", "dep:objc2-local-authentication", "dep:libc", "dep:mach2"]
 
 [dependencies]
 anyhow = "1"
@@ -59,7 +59,8 @@ security-framework = { version = "3.7.0", default-features = false, optional = t
 objc2-local-authentication = { version = "0.3.2", default-features = false, features = ["std", "LAContext", "LABiometryType", "block2"], optional = true }
 rfd = { version = "0.18.0", default-features = false, optional = true }
 objc2 = { version = "0.6.5", optional = true }
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSColor", "NSColorSpace", "objc2-core-foundation", "NSPasteboard", "NSPasteboardItem", "NSImage", "NSRunningApplication", "NSWorkspace", "block2"], optional = true }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSColor", "NSColorSpace", "objc2-core-foundation", "NSPasteboard", "NSPasteboardItem", "NSImage", "NSRunningApplication", "NSWorkspace", "block2", "objc2-uniform-type-identifiers"], optional = true }
+objc2-uniform-type-identifiers = { version = "0.3.2", default-features = false, features = ["std", "UTType"], optional = true }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSBundle", "NSFileManager", "NSAppleEventDescriptor", "NSAppleEventManager", "objc2-core-services", "FoundationErrors", "NSError", "NSPathUtilities", "NSNotification", "NSObject", "NSString"], optional = true }
 wgpu = { version = "30.0.2", default-features = false, features = ["metal"], optional = true }
 

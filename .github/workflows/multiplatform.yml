@@ -95,6 +95,10 @@ jobs:
           env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u DBUS_SESSION_BUS_ADDRESS \
             xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' \
             python3 scripts/smoke_linux_package.py "$scratch"
+          # Explicit association changes only use a second disposable profile.
+          mkdir "$scratch/association-config"
+          env XDG_CONFIG_HOME="$scratch/association-config" \
+            cargo test --locked --lib packaged_launcher_becomes_default_for_every_image_type -- --ignored
           find "$scratch/profile" -type f -print0 | sort -z | xargs -0 -r sha256sum > "$scratch/profile.sha256"
           test -s "$scratch/profile.sha256"
           sudo dpkg --install "./$PACKAGE"

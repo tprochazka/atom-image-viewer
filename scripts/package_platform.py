@@ -19,15 +19,7 @@ LINUX_ID = APP["app_id"]
 MACOS_ID = "cz." + APP["app_id"].lower()
 ICON = "AppIcon"
 
-DOCUMENT_TYPES = (
-    ("public.jpeg", "image/jpeg"),
-    ("public.png", "image/png"),
-    ("com.compuserve.gif", "image/gif"),
-    ("org.webmproject.webp", "image/webp"),
-    ("com.microsoft.bmp", "image/bmp"),
-    ("public.tiff", "image/tiff"),
-    ("com.microsoft.ico", "image/vnd.microsoft.icon"),
-)
+DOCUMENT_TYPES = json.loads((ROOT / "image-document-types.json").read_text(encoding="utf-8"))
 
 
 def run(*arguments):

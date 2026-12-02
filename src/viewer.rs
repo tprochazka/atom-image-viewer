@@ -538,6 +538,8 @@ enum CropCompletion {
     Cancelled,
 }
 enum Event {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    DefaultAppUpdated(Result<crate::default_app::Report, &'static str>),
     DroppedPaths(u64, u64, u64, u64, u64, Option<(PathBuf, bool)>),
     PrivateFolderValidated(u64, u64, usize, String, Result<PathBuf, String>),
     PrivateFolderPicked(u64, u64, Result<Option<PathBuf>, String>),
@@ -1159,6 +1161,10 @@ struct Viewer {
     navigation_direction: i32,
     photo: Option<Arc<media::Photo>>,
     status: String,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    default_app_pending: bool,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    default_app_result: Option<Result<crate::default_app::Report, &'static str>>,
     busy: bool,
     overlay: bool,
     dialog: Dialog,
@@ -1351,7 +1357,7 @@ impl Viewer {
         let privacy_session =
             crate::privacy_session::Manager::new(&settings_path, &config.privacy, &ctx);
         let initial_scale = config.initial_scale_mode();
-        let association_prompt_active = !config.association_prompt_seen;
+        let association_prompt_active = cfg!(windows) && !config.association_prompt_seen;
         let (favorite_store, favorites, initial_status) = match config
             .open_photo_favorites(&settings_path)
         {
@@ -1495,6 +1501,10 @@ impl Viewer {
             navigation_direction: 1,
             photo: None,
             status: initial_status.into(),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            default_app_pending: false,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            default_app_result: None,
             busy: false,
             overlay: false,
             dialog: Dialog::None,
@@ -5057,6 +5067,11 @@ impl Viewer {
                 });
             }
             match e {
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                Event::DefaultAppUpdated(result) => {
+                    self.default_app_pending = false;
+                    self.default_app_result = Some(result);
+                }
                 Event::DroppedPaths(id, generation, operation, collection, crop_serial, path) => {
                     let current_id = self.ctx.data(|data| {
                         data.get_temp::<u64>(egui::Id::unique("drop-generation"))

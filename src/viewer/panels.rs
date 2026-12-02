@@ -2074,6 +2074,7 @@ impl Viewer {
             });
         }
         if category == 2 {
+            #[cfg(windows)]
             Self::settings_card(ui, |ui| {
                 Self::settings_card_heading(ui, tr("default-windows-app"));
                 ui.label(tr("register-the-supported-formats-then-choose-the-default"));
@@ -2086,6 +2087,58 @@ impl Viewer {
                     {
                         Ok(()) => tr("choose-the-default-app-in-windows-settings").into(),
                         Err(e) => e.to_string(),
+                    };
+                }
+            });
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            Self::settings_card(ui, |ui| {
+                Self::settings_card_heading(ui, tr("default-image-app"));
+                ui.label(tr("set-default-image-app-description"));
+                let button = ui.add_enabled(
+                    !self.default_app_pending,
+                    egui::Button::new(tr("set-as-the-default-image-viewer")),
+                );
+                panel_focus_item(ui, &button, false);
+                if button.clicked() {
+                    let events = self.send.clone();
+                    let ctx = ui.ctx().clone();
+                    self.default_app_pending = true;
+                    self.default_app_result = None;
+                    if std::thread::Builder::new()
+                        .name("default-image-app".into())
+                        .spawn(move || {
+                            let _ =
+                                events.send(Event::DefaultAppUpdated(crate::default_app::set()));
+                            ctx.request_repaint();
+                        })
+                        .is_err()
+                    {
+                        self.default_app_pending = false;
+                        self.default_app_result = Some(Err("default-image-app-failed"));
+                    }
+                }
+                if self.default_app_pending {
+                    ui.label(tr("default-image-app-updating"));
+                } else if let Some(result) = self.default_app_result {
+                    match result {
+                        Ok(report) if report.changed == report.total => {
+                            ui.label(tr("default-image-app-updated"));
+                        }
+                        Ok(report) if report.changed > 0 => {
+                            ui.label(crate::localization::format(
+                                "default-image-app-partial",
+                                &[
+                                    ("changed", report.changed.to_string()),
+                                    ("total", report.total.to_string()),
+                                ],
+                            ));
+                        }
+                        Ok(_) => {
+                            ui.label(tr("default-image-app-failed"));
+                        }
+                        Err(key) => {
+                            ui.label(tr(key));
+                        }
                     };
                 }
             });

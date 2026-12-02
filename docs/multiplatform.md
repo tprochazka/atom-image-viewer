@@ -69,3 +69,10 @@ Identitu nahraďte přesným názvem nebo otiskem certifikátu. Skript podpis
 ověří, vyčká na schválení od Applu, připojí potvrzení k aplikaci a po rozbalení
 výsledného ZIPu znovu provede kontrolu podpisu, potvrzení a Gatekeeperu.
 Přístupové údaje zůstávají v Klíčence. Žádné skutečné odeslání zatím neproběhlo.
+
+## Výchozí aplikace pro fotografie
+
+Instalace pouze zaregistruje podporované formáty. Výchozí aplikaci lze změnit
+výslovným kliknutím v sekci Soubory. Linux používá GIO a nainstalovaný soubor
+.desktop. Na macOS používá zabalená aplikace NSWorkspace. Systém může požádat
+o potvrzení jednotlivých formátů. Po odmítnutí se další potvrzení nevyvolávají.

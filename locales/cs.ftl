@@ -903,3 +903,12 @@ system-file-dialog-unavailable = Systémový dialog pro výběr souboru není do
 same-image-format = Stejný formát obrázku
 images = Obrázky
 the-application-could-not-open-the-image = Obrázek se nepodařilo otevřít ve vybrané aplikaci.
+
+default-image-app = Výchozí prohlížeč obrázků
+set-default-image-app-description = Používejte ATomImageViewer pro podporované formáty obrázků ve svém uživatelském účtu.
+default-image-app-updating = Mění se výchozí prohlížeč obrázků…
+default-image-app-updated = ATomImageViewer je výchozí pro podporované formáty obrázků.
+default-image-app-partial = Výchozí prohlížeč se změnil u { $changed } z { $total } typů souborů.
+default-image-app-failed = Výchozí prohlížeč obrázků se nepodařilo změnit.
+default-image-app-install-first = Před změnou přiřazení souborů nainstalujte ATomImageViewer.
+default-image-app-use-finder = Ve Finderu vyberte ATomImageViewer přes Informace > Otevřít v aplikaci > Změnit vše.

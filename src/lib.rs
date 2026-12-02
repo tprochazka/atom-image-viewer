@@ -12,6 +12,8 @@ pub mod crop_edits;
 pub mod crop_ui;
 #[cfg(feature = "gui")]
 mod date_format;
+#[cfg(all(feature = "gui", any(target_os = "linux", target_os = "macos")))]
+mod default_app;
 #[cfg(feature = "gui")]
 pub mod deletion;
 #[cfg(all(feature = "gui", windows))]
