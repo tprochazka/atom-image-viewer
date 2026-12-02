@@ -20,11 +20,11 @@ Milník 3 zapojuje GIO na Linuxu a systémový koš Foundation na macOS do exist
 
 Nabídka Otevřít v vyhledává podle typu obrázku přes GIO na Linuxu a Launch Services na macOS. Při spuštění znovu ověří registraci vybrané aplikace a použije stejnou ochranu fotografií jako na Windows.
 
-Zapamatované odemčení používá Secret Service na Linuxu a Keychain na macOS. Profil na disku uchovává jen náhodnou značku. Oprávnění platí pouze při shodě značky, profilu, pravidel soukromí a doby platnosti. Ruční zamknutí značku odstraní i se zamčeným systémovým úložištěm. Izolovaná zkouška v Linuxu ověřila uložení a obnovu, vypršení i zamítnutí při zamčeném systému Secret Service. Zkouška uložení, obnovy, zrušení a vypršení prošla také v dočasné Klíčence na runneru macOS.
+Zapamatované odemčení používá Secret Service na Linuxu a Keychain na macOS. Profil na disku uchovává jen náhodnou značku. Oprávnění platí pouze při shodě značky, profilu, pravidel soukromí a doby platnosti. Ruční zamknutí značku odstraní i se zamčeným systémovým úložištěm. Izolovaná zkouška v Linuxu ověřila uložení a obnovu, vypršení i zamítnutí při zamčeném systému Secret Service. Zkouška uložení, obnovy, zrušení a vypršení prošla také v odemčené dočasné Klíčence na runneru macOS. Ověření úpravy pro zamčenou Klíčenku čeká na dostupnost macOS runneru.
 
 Na macOS lze pro soukromé složky zapnout Touch ID. Pokud senzor chybí nebo systémové ověření uživatel zruší, aplikace nabídne PIN. Zkouška s fyzickým senzorem zůstává otevřená.
 
-Na macOS aplikace přijímá Command pro běžné zkratky a zobrazuje ho jako Cmd. Na Linuxu i macOS reaguje na mediální klávesy, které systém předá aktivnímu oknu. Předávání fyzických kláves se ověří v grafické relaci na obou systémech. Přepínač měřítka má funkční alternativu V. Num * zatím přijímá jen Windows; přenos fyzické klávesy mimo Windows sleduje T383.
+Na macOS aplikace přijímá Command pro běžné zkratky a zobrazuje ho jako Cmd. Na Linuxu i macOS reaguje na mediální klávesy, které systém předá aktivnímu oknu. Předávání fyzických kláves se ověří v grafické relaci na obou systémech. Přepínač měřítka má funkční alternativu V. Fyzická klávesa Num * už přepíná měřítko v izolované relaci X11 i Wayland. Na macOS používá stejný příjem přes adaptér egui-winit. Nativní zkouška macOS je otevřená v T383.
 
 Systémový motiv a akcent používají na Linuxu portál nastavení plochy, pokud je dostupný. macOS čte vzhled okna a akcent AppKit. Při chybějících údajích zůstává bezpečná výchozí paleta. Čtení systémového akcentu navazuje na existujícího pracovníka, který se spouští až po prvním potřebném překreslení ovládání.
 
