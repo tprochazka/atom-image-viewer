@@ -1,7 +1,10 @@
-//! Native file dialogs. Invoke from a worker; on macOS rfd dispatches to AppKit.
+//! Native file dialogs. Call from a worker so the caller can wait for the user.
 
 use crate::localization::text as tr;
 use std::path::PathBuf;
+
+#[cfg(target_os = "macos")]
+mod macos;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -10,12 +13,12 @@ pub use linux::dispatch as dispatch_linux_picker;
 #[cfg(all(target_os = "linux", not(test)))]
 pub(crate) use linux::shutdown as shutdown_linux_picker;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) trait PlatformWindow:
     raw_window_handle::HasWindowHandle + raw_window_handle::HasDisplayHandle + Send + Sync
 {
 }
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 impl<T> PlatformWindow for T where
     T: raw_window_handle::HasWindowHandle + raw_window_handle::HasDisplayHandle + Send + Sync
 {
@@ -25,7 +28,7 @@ impl<T> PlatformWindow for T where
 pub(crate) struct Owner {
     #[cfg(windows)]
     pub(crate) hwnd: isize,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(crate) window: Option<std::sync::Arc<dyn PlatformWindow>>,
 }
 
@@ -133,7 +136,7 @@ fn run_dialog(
     show()
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn dialog(title: &str, initial: Option<PathBuf>) -> rfd::FileDialog {
     let dialog = rfd::FileDialog::new().set_title(title);
     match initial {
@@ -152,11 +155,10 @@ pub(crate) fn pick_folder(
 
 #[cfg(target_os = "macos")]
 pub(crate) fn pick_folder(
-    _owner: Owner,
+    owner: Owner,
     initial: Option<PathBuf>,
 ) -> anyhow::Result<Option<PathBuf>> {
-    anyhow::ensure!(available(), tr("system-file-dialog-unavailable"));
-    run_dialog(|| Ok(dialog(tr("choose-a-folder"), initial).pick_folder()))
+    macos::select(owner, macos::Kind::Folder, initial)
 }
 
 #[cfg(target_os = "linux")]
@@ -169,15 +171,10 @@ pub(crate) fn pick_image(
 
 #[cfg(target_os = "macos")]
 pub(crate) fn pick_image(
-    _owner: Owner,
+    owner: Owner,
     initial: Option<PathBuf>,
 ) -> anyhow::Result<Option<PathBuf>> {
-    anyhow::ensure!(available(), tr("system-file-dialog-unavailable"));
-    run_dialog(|| {
-        Ok(dialog(tr("open-image"), initial)
-            .add_filter(tr("images"), crate::files::EXTENSIONS)
-            .pick_file())
-    })
+    macos::select(owner, macos::Kind::Image, initial)
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
@@ -327,13 +324,19 @@ pub(crate) fn save_copy_path(
 
 #[cfg(target_os = "macos")]
 pub(crate) fn save_copy_path(
-    _owner: Owner,
+    owner: Owner,
     source: &std::path::Path,
 ) -> Result<Option<PathBuf>, String> {
-    if !available() {
-        return Err(tr("system-file-dialog-unavailable").into());
-    }
-    run_dialog(|| choose_crop_destination(source)).map_err(|error| error.to_string())
+    let (extension, name) = crop_copy_name(source).map_err(|error| error.to_string())?;
+    macos::select(
+        owner,
+        macos::Kind::CropCopy {
+            extension: extension.to_owned(),
+            name,
+        },
+        source.parent().map(PathBuf::from),
+    )
+    .map_err(|error| error.to_string())
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -352,7 +355,7 @@ fn crop_copy_name(source: &std::path::Path) -> anyhow::Result<(&str, String)> {
     ))
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn choose_crop_destination(source: &std::path::Path) -> anyhow::Result<Option<PathBuf>> {
     let (extension, name) = crop_copy_name(source)?;
     Ok(

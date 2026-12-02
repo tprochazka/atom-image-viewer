@@ -77,7 +77,16 @@ výběru. Bez dostupného portálu se použije dosavadní záloha Zenity.
 Izolovaný Sway ověřil viditelnost dialogu nad fullscreenem, focus po
 kliknutí, načtení druhé fotografie po potvrzení, zrušení a úklid při
 zavření prohlížeče. Prohlížeč při výběru zůstal ve fullscreenu.
+Samostatná zkouška v témže prostředí potvrdila také výběr složky a otevření
+její fotografie, a pak uložení oříznuté kopie. Výsledný PNG měl 639 × 479 px,
+původní PNG měl 640 × 480 px a jeho obsah se nezměnil.
 Automatické převzetí focusu řídí kompozitor.
+
+Na macOS jsou výběr fotografie, složky a cíle ořezu systémové panely AppKit.
+Je-li nativní okno dostupné, mají podobu listu připojeného k danému oknu.
+Panel se vytvoří na hlavním vlákně a jeho výsledek převezme pracovní vlákno.
+Tím se vynechá druhá vnořená modální smyčka pro připojený list. Samostatná
+ověření listu a zrušení v nativním okně na macOS zůstávají otevřená.
 
 ## Distribuční podpis macOS
 

@@ -1110,7 +1110,7 @@ struct Viewer {
     send: mpsc::Sender<Event>,
     ctx: egui::Context,
     hwnd: isize,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     native_dialog_window: Option<std::sync::Arc<dyn crate::native_dialog::PlatformWindow>>,
     media_keys: MediaKeys,
     _window_chrome: crate::window_chrome::WindowChrome,
@@ -1288,7 +1288,7 @@ impl Viewer {
             media,
             Settings::path(),
         );
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             viewer.native_dialog_window = cc.winit_window().map(|window| {
                 window.clone() as std::sync::Arc<dyn crate::native_dialog::PlatformWindow>
@@ -1455,7 +1455,7 @@ impl Viewer {
             send,
             ctx: ctx.clone(),
             hwnd,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             native_dialog_window: None,
             media_keys: {
                 let _s = crate::startup_profile::span("media_keys_install");
@@ -1701,7 +1701,7 @@ impl Viewer {
         crate::native_dialog::Owner {
             #[cfg(windows)]
             hwnd: self.hwnd,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             window: self.native_dialog_window.clone(),
         }
     }
