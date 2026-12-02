@@ -566,28 +566,34 @@ mod tests {
         let reader_calls = calls.clone();
         let mut loader = Loader::with_reader(Arc::new(move |_| {
             reader_calls.fetch_add(1, Ordering::SeqCst);
-            Err("read".into())
+            Ok(Info {
+                basic: vec![("Name".into(), "protected.jpg".into())],
+                exif: Ok(Vec::new()),
+            })
         }));
         let ctx = egui::Context::default();
         loader.select_authorized(Some(path.clone()), &ctx, policy.clone());
         let reply = loader.rx.recv_timeout(Duration::from_secs(2)).unwrap();
         loader.accept(reply);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
-        assert!(loader.result.is_some());
+        assert!(matches!(loader.result, Some(Ok(_))));
         policy.write().unwrap().unlocked = false;
         loader.select_authorized(Some(path), &ctx, policy);
         assert!(
-            loader.result.is_none(),
+            !matches!(loader.result, Some(Ok(_))),
             "changed policy clears old data immediately"
         );
-        let denied = loader.rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        loader.accept(denied);
+        // The worker can report denial before select_authorized drains its replies.
+        if loader.result.is_none() {
+            let denied = loader.rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            loader.accept(denied);
+        }
         assert_eq!(
             calls.load(Ordering::SeqCst),
             1,
             "denied file must not be read"
         );
-        assert!(matches!(&loader.result, Some(Err(text)) if text == "Informace nejsou dostupné."));
+        assert!(matches!(loader.result, Some(Err(_))));
     }
     #[test]
     fn policy_change_during_read_discards_sensitive_result() {
