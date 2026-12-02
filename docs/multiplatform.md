@@ -55,6 +55,12 @@ Při ukončení z AppKit aplikace dokončí zápisy i v případě, že se říz
 nevrátí z nativní smyčky. Přejímka dvouklikem ve skutečném Finderu zůstává
 samostatná od kontroly virtuálního CI stroje.
 
+Na revizi `21f02fa` výběr obrázku v izolovaném Xvfb se Zenity ponechal
+po opakované zkratce otevřený jediný výběr. Zrušení zachovalo první fotografii
+a potvrzení druhé cesty ji zobrazilo. Skript pro balíček navíc zkouší X11
+mediální klávesy. To ověřuje obsluhu kláves předaných oknu; fyzická klávesnice
+a globální zachycení na běžné ploše se ověřují zvlášť.
+
 ## Distribuční podpis macOS
 
 Interní CI používá zkušební podpis. Pro veřejný ZIP použijte na Macu

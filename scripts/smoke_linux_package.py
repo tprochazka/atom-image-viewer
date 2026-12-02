@@ -126,6 +126,20 @@ def smoke(root, run_dir):
         print("Desktop launch photo", eventually(lambda: matches(COLORS[0]), "first photo not rendered"))
         subprocess.run(["xdotool", "key", "Right"], check=True, timeout=5)
         print("Next photo", eventually(lambda: matches(COLORS[1]), "next photo not rendered"))
+        for key, color in (("XF86AudioPrev", COLORS[0]), ("XF86AudioNext", COLORS[1])):
+            subprocess.run(["xdotool", "key", key], check=True, timeout=5)
+            eventually(lambda: matches(color), f"{key} did not change photo")
+        subprocess.run(["xdotool", "key", "XF86AudioPlay"], check=True, timeout=5)
+        eventually(lambda: matches(COLORS[0]), "media play did not advance")
+        subprocess.run(["xdotool", "key", "XF86AudioPlay"], check=True, timeout=5)
+        # Wait beyond the default slide interval to distinguish pause from a slow load.
+        check_until = time.monotonic() + 5
+        while time.monotonic() < check_until:
+            if matches(COLORS[1]):
+                raise RuntimeError("Playback continued after the media toggle")
+            time.sleep(0.15)
+        eventually(lambda: matches(COLORS[0]), "pause did not preserve the current photo")
+        print("X11 media keys changed photos and toggled playback")
         subprocess.run(["xdotool", "key", "Escape"], check=True, timeout=5)
         eventually(lambda: not owns_executable(child, executable), "viewer did not close normally")
         trace = json.loads(trace_file.read_text(encoding="utf-8"))
