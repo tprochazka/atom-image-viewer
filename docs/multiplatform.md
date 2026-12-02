@@ -383,6 +383,14 @@ ověří, vyčká na schválení od Applu, připojí potvrzení k aplikaci a po 
 výsledného ZIPu znovu provede kontrolu podpisu, potvrzení a Gatekeeperu.
 Přístupové údaje zůstávají v Klíčence. Žádné skutečné odeslání zatím neproběhlo.
 
+## Výběr grafického rozhraní
+
+Linux v nastavení nabízí automatický výběr, Vulkan a OpenGL. Změna se
+použije po restartu. Jestliže výslovně zvolené rozhraní při startu
+selže před vytvořením prohlížeče, aplikace jednou zkusí automatický
+výběr. Původní volba zůstane uložená a panel Výkon ukáže skutečně
+použité rozhraní. macOS používá Metal.
+
 ## Výchozí aplikace pro fotografie
 
 Instalace pouze zaregistruje podporované formáty. Výchozí aplikaci lze změnit

@@ -1924,20 +1924,22 @@ impl Viewer {
             Self::settings_card(ui, |ui| {
                 Self::settings_card_heading(ui, tr("graphics-rendering"));
                 let old_renderer = self.config.renderer;
-                if cfg!(windows) {
+                let choices = crate::settings::RendererPreference::selectable_options();
+                if !choices.is_empty() {
+                    let displayed_renderer = if choices.contains(&old_renderer) {
+                        old_renderer
+                    } else {
+                        crate::settings::RendererPreference::Auto
+                    };
                     ui.label(tr("graphics-api"));
                     let renderer = crate::menu_navigation::combo(
                         ui,
                         "renderer-preference",
                         egui::ComboBox::from_id_salt("renderer-preference")
                             .width(ui.available_width())
-                            .selected_text(old_renderer.label()),
+                            .selected_text(displayed_renderer.label()),
                         |ui, menu| {
-                            for value in [
-                                crate::settings::RendererPreference::Auto,
-                                crate::settings::RendererPreference::OpenGL,
-                                crate::settings::RendererPreference::DirectX12,
-                            ] {
+                            for &value in choices {
                                 menu.item(ui.selectable_value(
                                     &mut self.config.renderer,
                                     value,

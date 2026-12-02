@@ -241,6 +241,43 @@ def smoke(root, run_dir):
         ):
             raise RuntimeError("startup trace did not match the launched viewer")
         print("Startup trace and normal shutdown verified")
+
+        for preference, backend, missing_vulkan in (
+            ("OpenGL", "Gl", False),
+            ("Vulkan", "Vulkan", False),
+            ("Vulkan", "Gl", True),
+        ):
+            case = "Vulkan fallback" if missing_vulkan else preference
+            case_profile = run_dir / case
+            case_profile.mkdir(mode=0o700)
+            (case_profile / "settings.json").write_text(
+                json.dumps({"renderer": preference}), encoding="utf-8",
+            )
+            metrics = case_profile / "adapter.json"
+            case_env = environment | {
+                "ATOMIMAGEVIEWER_CONFIG_DIR": str(case_profile),
+                "LUMENVIEW_ADAPTER_METRICS": str(metrics),
+            }
+            if missing_vulkan:
+                unusable_icd = str(case_profile / "missing-icd.json")
+                case_env.update(VK_DRIVER_FILES=unusable_icd, VK_ICD_FILENAMES=unusable_icd)
+
+            with app_log.open("ab") as stream:
+                subprocess.run(
+                    ["gio", "launch", desktop, fixture],
+                    env=case_env, stdout=stream, stderr=stream, check=True, timeout=10,
+                )
+            window, child = eventually(
+                lambda: metrics.is_file() and own_window(executable),
+                f"{case} did not initialize a renderer and open a window",
+            )
+            actual_backend = json.loads(metrics.read_text(encoding="utf-8"))["backend"]
+            if actual_backend != backend:
+                raise RuntimeError(f"{case} selected {actual_backend}, expected {backend}")
+            eventually(lambda: matches(COLORS[0]), f"{case} did not render the first photo")
+            close_window(window)
+            eventually(lambda: not owns_executable(child, executable), f"{case} did not close normally")
+            print(f"{case}: renderer={actual_backend}; output and shutdown verified")
     except Exception:
         if app_log.is_file():
             print(app_log.read_text(encoding="utf-8", errors="replace"))

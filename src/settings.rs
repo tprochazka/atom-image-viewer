@@ -43,13 +43,26 @@ pub enum RendererPreference {
     Auto,
     OpenGL,
     DirectX12,
+    Vulkan,
 }
 impl RendererPreference {
+    pub fn selectable_options() -> &'static [Self] {
+        if cfg!(windows) {
+            &[Self::Auto, Self::OpenGL, Self::DirectX12]
+        } else if cfg!(target_os = "linux") {
+            &[Self::Auto, Self::Vulkan, Self::OpenGL]
+        } else {
+            &[]
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
-            Self::Auto => tr("automatic-opengl"),
+            Self::Auto if cfg!(windows) => tr("automatic-opengl"),
+            Self::Auto => tr("automatic"),
             Self::OpenGL => "OpenGL",
             Self::DirectX12 => "DirectX 12",
+            Self::Vulkan => "Vulkan",
         }
     }
 }
