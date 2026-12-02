@@ -28,7 +28,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev libglib2.0-dev desktop-file-utils xvfb xauth xclip sway wl-clipboard x11-apps xdotool mesa-vulkan-drivers zenity
+          sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev libglib2.0-dev desktop-file-utils xvfb xauth xclip sway wl-clipboard x11-apps xdotool mesa-vulkan-drivers zenity wtype xdg-desktop-portal xdg-desktop-portal-gtk
       - name: Check host and formatting
         run: |
           rustc -vV | grep -Fx 'host: ${{ matrix.target }}'
@@ -95,6 +95,7 @@ jobs:
           env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u DBUS_SESSION_BUS_ADDRESS \
             xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' \
             python3 scripts/smoke_linux_package.py "$scratch"
+          python3 scripts/smoke_wayland_portal.py /usr/bin/ATomImageViewer
           # Explicit association changes only use a second disposable profile.
           mkdir "$scratch/association-config"
           env XDG_CONFIG_HOME="$scratch/association-config" \

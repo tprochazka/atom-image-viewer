@@ -67,8 +67,14 @@ spojení. V Xvfb se skutečným Zenity prošlo normální zavření okna, simulo
 pád prohlížeče, potvrzení jiné fotografie i zrušení. Samostatný pokus s
 reálným portálem XDG a backendem GTK na soukromé sběrnici a displeji Xvfb
 potvrdil, že se při zavření prohlížeče zavře také okno portálu. Oba procesy
-portálu zůstaly funkční. Ověření portálu na Waylandu zůstává samostatné.
-Kontrola balíčku na CI používá normální požadavek správce oken na zavření.
+portálu zůstaly funkční. Stejný skutečný backend v izolovaném Sway bez
+XWaylandu ověřil zrušení v režimu okna a úklid při ukončení prohlížeče.
+Automatizované kontroly používají normální požadavek správce oken na zavření.
+
+Ve fullscreenu Sway byl dialog vytvořený bez vazby na rodičovské okno skrytý
+za prohlížečem a nezískal focus. Je třeba připojit identifikátor nativního
+rodičovského okna k požadavku portálu a pak ověřit focus i potvrzení výběru
+ve fullscreenu. U Waylandu se používá export povrchu přes xdg-foreign.
 
 ## Distribuční podpis macOS
 
