@@ -588,6 +588,7 @@ mod tests {
                     .unwrap();
             assert!(keychain.starts_with(root));
             assert_eq!(keychain.file_name().unwrap(), "session.keychain-db");
+            eprintln!("Locking the disposable Keychain");
             assert!(
                 std::process::Command::new("/usr/bin/security")
                     .arg("lock-keychain")
@@ -598,6 +599,7 @@ mod tests {
             );
         }
 
+        eprintln!("Reading session grant with the credential store locked");
         assert!(!matches!(
             credentials::read(&account(&profile)),
             Ok(Some(_))
@@ -605,6 +607,7 @@ mod tests {
         assert!(load(&path, &profile, &config).is_err());
         assert!(!path.exists());
         std::fs::write(&path, marker).unwrap();
+        eprintln!("Revoking session grant with the credential store locked");
         remove(&path).unwrap();
         assert!(!path.exists());
     }

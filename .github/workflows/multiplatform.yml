@@ -170,7 +170,7 @@ jobs:
           security list-keychains -d user -s "$keychain"
           security default-keychain -d user -s "$keychain"
           ATOMIMAGEVIEWER_TEST_ISOLATED_KEYCHAIN=1 ATOMIMAGEVIEWER_TEST_KEYCHAIN="$keychain" \
-            cargo test --locked --lib native_credential_store_round_trips_revokes_and_rejects_expired_grants -- --ignored
+            cargo test --locked --lib native_credential_store_round_trips_revokes_and_rejects_expired_grants -- --ignored --nocapture
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ATomImageViewer-${{ matrix.target }}
