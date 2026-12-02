@@ -173,6 +173,14 @@ def smoke(root, run_dir):
     write_fixture(photos / "02-druhá fotka.png", COLORS[1])
     trace_file = run_dir / "startup.json"
     app_log = run_dir / "viewer.log"
+    # Mesa packages use either the plain or architecture-suffixed manifest.
+    lavapipe = next(
+        (path for path in sorted(Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json"))
+         if path.is_file()),
+        None,
+    )
+    if lavapipe is None:
+        raise RuntimeError("The Mesa Lavapipe Vulkan manifest is not installed")
     environment = os.environ | {
         "ATOMIMAGEVIEWER_CONFIG_DIR": str(profile),
         "ATOMIMAGEVIEWER_STARTUP_TRACE": str(trace_file),
@@ -180,7 +188,8 @@ def smoke(root, run_dir):
         "XDG_SESSION_TYPE": "x11",
         "XDG_RUNTIME_DIR": str(runtime),
         "LIBGL_ALWAYS_SOFTWARE": "1",
-        "VK_ICD_FILENAMES": "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json",
+        "VK_DRIVER_FILES": str(lavapipe),
+        "VK_ICD_FILENAMES": str(lavapipe),
     }
     child = None
     try:
