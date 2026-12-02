@@ -167,8 +167,9 @@ jobs:
           gio mime image/png | head -n 1 > "$scratch/default-after.txt"
           cmp "$scratch/default-before.txt" "$scratch/default-after.txt"
           cmp "$scratch/mimeapps-before.list" "$XDG_CONFIG_HOME/mimeapps.list"
+          # Renderer fallback restarts the process and may briefly leave no X clients.
           env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u DBUS_SESSION_BUS_ADDRESS \
-            xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' \
+            xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp -noreset' \
             python3 scripts/smoke_linux_package.py "$scratch"
           python3 scripts/smoke_wayland_portal.py /usr/bin/ATomImageViewer
           # Explicit association changes only use a second disposable profile.
