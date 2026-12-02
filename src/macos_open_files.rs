@@ -1,23 +1,26 @@
-//! Receive Finder document-open events without taking over winit's lifecycle.
+//! Handle Launch Services document events without replacing winit's AppKit delegate.
 use std::{cell::RefCell, path::PathBuf};
 
 use eframe::egui;
 use objc2::rc::Retained;
-use objc2::runtime::ProtocolObject;
 use objc2::{MainThreadOnly, define_class, msg_send, sel};
-use objc2_app_kit::{
-    NSApplication, NSApplicationDelegate, NSApplicationDelegateReply,
-    NSApplicationWillFinishLaunchingNotification,
-};
+use objc2_app_kit::NSApplicationWillFinishLaunchingNotification;
 use objc2_foundation::{
-    MainThreadMarker, NSArray, NSNotification, NSNotificationCenter, NSObject, NSObjectProtocol,
-    NSString,
+    MainThreadMarker, NSAppleEventDescriptor, NSAppleEventManager, NSNotification,
+    NSNotificationCenter, NSObject,
 };
+
+const CORE_EVENT: u32 = u32::from_be_bytes(*b"aevt");
+const OPEN_DOCUMENTS: u32 = u32::from_be_bytes(*b"odoc");
+const DIRECT_OBJECT: u32 = u32::from_be_bytes(*b"----");
+const ERROR_NUMBER: u32 = u32::from_be_bytes(*b"errn");
+const EVENT_NOT_HANDLED: i32 = -1708;
 
 #[derive(Default)]
 struct Requests {
     pending: Option<PathBuf>,
     context: Option<egui::Context>,
+    handler_installed: bool,
 }
 
 thread_local! {
@@ -25,33 +28,44 @@ thread_local! {
 }
 
 define_class!(
-    // SAFETY: NSObject has no subclassing requirements. The delegate is main-thread only.
+    // SAFETY: NSObject has no subclassing requirements. Apple events are delivered on the UI thread.
     #[unsafe(super = NSObject)]
     #[thread_kind = MainThreadOnly]
-    struct Delegate;
+    struct DocumentHandler;
 
-    impl Delegate {
+    impl DocumentHandler {
         #[unsafe(method(atomViewerWillFinishLaunching:))]
-        fn will_finish_launching(&self, notification: &NSNotification) {
-            let Some(app) = notification.object()
-                .and_then(|object| object.downcast::<NSApplication>().ok())
-            else {
-                return;
-            };
-            app.setDelegate(Some(ProtocolObject::from_ref(self)));
+        fn will_finish_launching(&self, _notification: &NSNotification) {
+            // AppKit sets up its default handlers before launch. Replace only the
+            // open-documents Apple event, leaving winit's delegate and the other events intact.
+            let manager = NSAppleEventManager::sharedAppleEventManager();
+            unsafe {
+                manager.setEventHandler_andSelector_forEventClass_andEventID(
+                    self,
+                    sel!(atomViewerOpenDocuments:reply:),
+                    CORE_EVENT,
+                    OPEN_DOCUMENTS,
+                );
+            }
+            REQUESTS.with_borrow_mut(|requests| requests.handler_installed = true);
         }
-    }
 
-    // SAFETY: No additional protocol invariants. The method has AppKit's declared signature.
-    unsafe impl NSObjectProtocol for Delegate {}
-    unsafe impl NSApplicationDelegate for Delegate {
-        #[unsafe(method(application:openFiles:))]
-        fn open_files(&self, app: &NSApplication, files: &NSArray<NSString>) {
-            let path = first_photo(files.iter().map(|name| PathBuf::from(name.to_string())));
-            let Some(path) = path else {
-                app.replyToOpenOrPrint(NSApplicationDelegateReply::Failure);
+        #[unsafe(method(atomViewerOpenDocuments:reply:))]
+        fn open_documents(
+            &self,
+            event: &NSAppleEventDescriptor,
+            reply: Option<&NSAppleEventDescriptor>,
+        ) {
+            let Some(path) = open_event_path(event) else {
+                if let Some(reply) = reply {
+                    reply.setParamDescriptor_forKeyword(
+                        &NSAppleEventDescriptor::descriptorWithInt32(EVENT_NOT_HANDLED),
+                        ERROR_NUMBER,
+                    );
+                }
                 return;
             };
+            crate::startup_profile::mark("finder_document_received");
             let context = REQUESTS.with_borrow_mut(|requests| {
                 requests.pending = Some(path);
                 requests.context.clone()
@@ -59,49 +73,61 @@ define_class!(
             if let Some(context) = context {
                 context.request_repaint();
             }
-            app.replyToOpenOrPrint(NSApplicationDelegateReply::Success);
         }
     }
 );
 
-fn first_photo(paths: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
-    paths
-        .into_iter()
-        .find(|path| path.is_absolute() && crate::files::is_image(path))
+fn open_event_path(event: &NSAppleEventDescriptor) -> Option<PathBuf> {
+    let objects = event.paramDescriptorForKeyword(DIRECT_OBJECT)?;
+    if objects.numberOfItems() == 0 {
+        return supported_path(&objects);
+    }
+    (1..=objects.numberOfItems()).find_map(|index| {
+        let descriptor = objects.descriptorAtIndex(index)?;
+        supported_path(&descriptor)
+    })
+}
+
+fn supported_path(descriptor: &NSAppleEventDescriptor) -> Option<PathBuf> {
+    let path = descriptor.fileURLValue()?.to_file_path()?;
+    (path.is_absolute() && crate::files::is_image(&path)).then_some(path)
 }
 
 pub(crate) struct Observer {
     center: Retained<NSNotificationCenter>,
-    delegate: Retained<Delegate>,
+    handler: Retained<DocumentHandler>,
 }
 
 impl Observer {
     pub(crate) fn register() -> Self {
         let marker = MainThreadMarker::new().expect("viewer runs on the macOS main thread");
         // SAFETY: The object was allocated by objc2 with the declared superclass.
-        let delegate: Retained<Delegate> =
-            unsafe { msg_send![super(Delegate::alloc(marker).set_ivars(())), init] };
+        let handler: Retained<DocumentHandler> =
+            unsafe { msg_send![super(DocumentHandler::alloc(marker).set_ivars(())), init] };
         let center = NSNotificationCenter::defaultCenter();
-        // Let winit create NSApplication first; Finder can send openFiles before the first window.
-        // SAFETY: The selector takes a notification. Both the observer and delegate stay alive
-        // until the AppKit event loop returns.
+        // Install the handler before Finder can open a document on cold launch.
         unsafe {
             center.addObserver_selector_name_object(
-                &delegate,
+                &handler,
                 sel!(atomViewerWillFinishLaunching:),
                 Some(NSApplicationWillFinishLaunchingNotification),
                 None,
             );
         }
-        Self { center, delegate }
+        Self { center, handler }
     }
 }
 
 impl Drop for Observer {
     fn drop(&mut self) {
-        // SAFETY: This removes our registration before the delegate is released.
-        unsafe { self.center.removeObserver(&self.delegate) };
-        REQUESTS.with_borrow_mut(|requests| *requests = Requests::default());
+        // Remove both registrations before the handler is released.
+        unsafe { self.center.removeObserver(&self.handler) };
+        let installed =
+            REQUESTS.with_borrow_mut(|requests| std::mem::take(requests).handler_installed);
+        if installed {
+            NSAppleEventManager::sharedAppleEventManager()
+                .removeEventHandlerForEventClass_andEventID(CORE_EVENT, OPEN_DOCUMENTS);
+        }
     }
 }
 
@@ -115,19 +141,41 @@ pub(crate) fn take() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    use objc2::rc::autoreleasepool;
+    use objc2_foundation::NSURL;
+
     use super::*;
 
     #[test]
-    fn finder_open_uses_the_first_supported_absolute_path() {
-        let paths = [
-            "relative.png",
-            "/tmp/file.txt",
-            "/tmp/Žlutá fotka.PNG",
-            "/tmp/next.jpg",
-        ];
-        assert_eq!(
-            first_photo(paths.into_iter().map(PathBuf::from)),
-            Some(PathBuf::from("/tmp/Žlutá fotka.PNG"))
-        );
+    fn finder_open_decodes_a_native_file_list_or_single_descriptor() {
+        autoreleasepool(|_| {
+            let event =
+                NSAppleEventDescriptor::appleEventWithEventClass_eventID_targetDescriptor_returnID_transactionID(
+                    CORE_EVENT,
+                    OPEN_DOCUMENTS,
+                    Some(&NSAppleEventDescriptor::currentProcessDescriptor()),
+                    -1,
+                    0,
+                );
+            let photo = Path::new("/tmp/Žlutá fotka #1.PNG");
+            let descriptor = |path| {
+                NSAppleEventDescriptor::descriptorWithFileURL(&NSURL::from_file_path(path).unwrap())
+            };
+            let list = NSAppleEventDescriptor::listDescriptor();
+            list.insertDescriptor_atIndex(&descriptor(Path::new("/tmp/file.txt")), 1);
+            list.insertDescriptor_atIndex(&descriptor(photo), 2);
+            list.insertDescriptor_atIndex(&descriptor(Path::new("/tmp/next.jpg")), 3);
+            event.setParamDescriptor_forKeyword(&list, DIRECT_OBJECT);
+            assert_eq!(open_event_path(&event).as_deref(), Some(photo));
+            event.setParamDescriptor_forKeyword(&descriptor(photo), DIRECT_OBJECT);
+            assert_eq!(open_event_path(&event).as_deref(), Some(photo));
+            event.setParamDescriptor_forKeyword(
+                &descriptor(Path::new("/tmp/file.txt")),
+                DIRECT_OBJECT,
+            );
+            assert!(open_event_path(&event).is_none());
+        });
     }
 }

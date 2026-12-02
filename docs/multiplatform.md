@@ -29,3 +29,5 @@ Na macOS aplikace přijímá Command pro běžné zkratky a zobrazuje ho jako Cm
 Systémový motiv a akcent používají na Linuxu portál nastavení plochy, pokud je dostupný. macOS čte vzhled okna a akcent AppKit. Při chybějících údajích zůstává bezpečná výchozí paleta. Čtení systémového akcentu navazuje na existujícího pracovníka, který se spouští až po prvním potřebném překreslení ovládání.
 
 Limit cache náhledů se na Linuxu přizpůsobuje hodnotě MemAvailable a na macOS odhadu z volných a znovu uvolnitelných stránek souborů. Sběr běží v existujícím vlákně monitoru. Bez údaje o rozpočtu paměti GPU zůstává horní mez 256 MiB.
+
+Otevření dokumentu z Finderu používá samostatnou událost Launch Services. winit dál obsluhuje start aplikace a její okno. Automatický test zpracuje nativní seznam souborů i samostatnou cestu s diakritikou; dvojklik ve Finderu zůstává součástí nativní přejímky.

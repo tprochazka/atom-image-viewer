@@ -60,7 +60,7 @@ objc2-local-authentication = { version = "0.3.2", default-features = false, feat
 rfd = { version = "0.18.0", default-features = false, optional = true }
 objc2 = { version = "0.6.5", optional = true }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSColor", "NSColorSpace", "objc2-core-foundation", "NSPasteboard", "NSPasteboardItem", "NSImage", "NSRunningApplication", "NSWorkspace", "block2"], optional = true }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSBundle", "NSFileManager", "FoundationErrors", "NSError", "NSPathUtilities", "NSNotification", "NSObject", "NSString"], optional = true }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSBundle", "NSFileManager", "NSAppleEventDescriptor", "NSAppleEventManager", "objc2-core-services", "FoundationErrors", "NSError", "NSPathUtilities", "NSNotification", "NSObject", "NSString"], optional = true }
 wgpu = { version = "30.0.2", default-features = false, features = ["metal"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
