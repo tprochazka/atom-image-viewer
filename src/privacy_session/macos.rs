@@ -1,5 +1,5 @@
 use core_foundation::{
-    base::{CFType, TCFType},
+    base::TCFType,
     string::{CFString, CFStringRef},
 };
 use security_framework::passwords::{
@@ -21,9 +21,11 @@ fn options(account: &str) -> PasswordOptions {
     // Security return an error if it would otherwise open an unlock dialog.
     // SAFETY: Both symbols are immutable CFStrings owned by Security.framework.
     unsafe {
+        // PasswordOptions does not expose a setter for this Security attribute.
+        #[allow(deprecated)]
         options.query.push((
             CFString::wrap_under_get_rule(kSecUseAuthenticationUI),
-            CFType::wrap_under_get_rule(kSecUseAuthenticationUIFail.cast()),
+            CFString::wrap_under_get_rule(kSecUseAuthenticationUIFail).as_CFType(),
         ));
     }
     options
