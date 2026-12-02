@@ -201,8 +201,11 @@ nikoli měření výkonu, přejímku fyzického displeje nebo ověření instala
 Automatická kontrola balíčku DEB spouští prohlížeč přes jeho distribuovaný
 soubor .desktop na izolované obrazovce. V dočasném profilu porovnává
 registrovaný výchozí prohlížeč a kontrolní součty nastavení při přeinstalaci
-i odebrání. Místní reprodukce používá binární soubor vybalený z DEB; instalace
-pomocí APT se ověřuje na samostatném runneru Ubuntu 24.04.
+i odebrání. Balíček revize `9e5c53b` prošel stejným životním cyklem
+také lokálně v izolovaném prostředí z oficiálního Ubuntu Base 24.04.5.
+Instalaci provedlo APT, skutečné okno se otevřelo ze zástupce na X11,
+přeinstalace a odebrání proběhly přes dpkg. Kontrolní součty profilu
+a výchozí aplikace PNG zůstaly stejné.
 
 Automatická kontrola balíčku macOS předá jeden dokument při startu a druhý
 stejné běžící instanci přes Launch Services. Používá oddělený profil,
