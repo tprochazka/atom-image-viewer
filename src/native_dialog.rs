@@ -3,6 +3,13 @@
 use crate::localization::text as tr;
 use std::path::PathBuf;
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::dispatch as dispatch_linux_picker;
+#[cfg(all(target_os = "linux", not(test)))]
+pub(crate) use linux::shutdown as shutdown_linux_picker;
+
 #[cfg(windows)]
 pub fn pick_folder(owner: isize, initial: Option<PathBuf>) -> anyhow::Result<Option<PathBuf>> {
     use std::{
@@ -90,7 +97,9 @@ pub(crate) fn available() -> bool {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn run_dialog(show: impl FnOnce() -> Option<PathBuf>) -> anyhow::Result<Option<PathBuf>> {
+fn run_dialog(
+    show: impl FnOnce() -> anyhow::Result<Option<PathBuf>>,
+) -> anyhow::Result<Option<PathBuf>> {
     use std::sync::{Mutex, TryLockError};
 
     static ACTIVE: Mutex<()> = Mutex::new(());
@@ -99,7 +108,7 @@ fn run_dialog(show: impl FnOnce() -> Option<PathBuf>) -> anyhow::Result<Option<P
         Err(TryLockError::WouldBlock) => return Ok(None),
         Err(TryLockError::Poisoned(_)) => anyhow::bail!(tr("system-file-dialog-unavailable")),
     };
-    Ok(show())
+    show()
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -111,19 +120,29 @@ fn dialog(title: &str, initial: Option<PathBuf>) -> rfd::FileDialog {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(target_os = "linux")]
 pub fn pick_folder(_owner: isize, initial: Option<PathBuf>) -> anyhow::Result<Option<PathBuf>> {
-    anyhow::ensure!(available(), tr("system-file-dialog-unavailable"));
-    run_dialog(|| dialog(tr("choose-a-folder"), initial).pick_folder())
+    linux::select(linux::Kind::Folder, initial.as_deref())
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(target_os = "macos")]
+pub fn pick_folder(_owner: isize, initial: Option<PathBuf>) -> anyhow::Result<Option<PathBuf>> {
+    anyhow::ensure!(available(), tr("system-file-dialog-unavailable"));
+    run_dialog(|| Ok(dialog(tr("choose-a-folder"), initial).pick_folder()))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn pick_image(initial: Option<PathBuf>) -> anyhow::Result<Option<PathBuf>> {
+    linux::select(linux::Kind::Image, initial.as_deref())
+}
+
+#[cfg(target_os = "macos")]
 pub(crate) fn pick_image(initial: Option<PathBuf>) -> anyhow::Result<Option<PathBuf>> {
     anyhow::ensure!(available(), tr("system-file-dialog-unavailable"));
     run_dialog(|| {
-        dialog(tr("open-image"), initial)
+        Ok(dialog(tr("open-image"), initial)
             .add_filter(tr("images"), crate::files::EXTENSIONS)
-            .pick_file()
+            .pick_file())
     })
 }
 
@@ -258,24 +277,35 @@ pub fn save_copy_path(source: &std::path::Path) -> Result<Option<PathBuf>, Strin
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(target_os = "linux")]
+pub fn save_copy_path(source: &std::path::Path) -> Result<Option<PathBuf>, String> {
+    linux::select(linux::Kind::CropCopy, Some(source)).map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "macos")]
 pub fn save_copy_path(source: &std::path::Path) -> Result<Option<PathBuf>, String> {
     if !available() {
         return Err(tr("system-file-dialog-unavailable").into());
     }
+    run_dialog(|| choose_crop_destination(source)).map_err(|error| error.to_string())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn choose_crop_destination(source: &std::path::Path) -> anyhow::Result<Option<PathBuf>> {
     let extension = source
         .extension()
         .and_then(std::ffi::OsStr::to_str)
         .filter(|value| !value.is_empty())
-        .ok_or(tr("the-file-has-no-extension"))?;
-    let stem = source.file_stem().ok_or(tr("the-file-has-no-name"))?;
-    run_dialog(|| {
+        .ok_or_else(|| anyhow::anyhow!(tr("the-file-has-no-extension")))?;
+    let stem = source
+        .file_stem()
+        .ok_or_else(|| anyhow::anyhow!(tr("the-file-has-no-name")))?;
+    Ok(
         dialog(tr("save-cropped-copy"), source.parent().map(PathBuf::from))
             .add_filter(tr("same-image-format"), &[extension])
             .set_file_name(format!("{}-crop.{extension}", stem.to_string_lossy()))
-            .save_file()
-    })
-    .map_err(|error| error.to_string())
+            .save_file(),
+    )
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
@@ -296,12 +326,12 @@ mod tests {
                     .unwrap()
                     .is_none()
             );
-            Some(path.clone())
+            Ok(Some(path.clone()))
         })
         .unwrap();
         assert_eq!(selected, Some(path));
         assert!(
-            run_dialog(|| Some(PathBuf::from("next.png")))
+            run_dialog(|| Ok(Some(PathBuf::from("next.png"))))
                 .unwrap()
                 .is_some()
         );

@@ -28,7 +28,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev libglib2.0-dev desktop-file-utils xvfb xauth xclip sway wl-clipboard x11-apps xdotool mesa-vulkan-drivers
+          sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev libglib2.0-dev desktop-file-utils xvfb xauth xclip sway wl-clipboard x11-apps xdotool mesa-vulkan-drivers zenity
       - name: Check host and formatting
         run: |
           rustc -vV | grep -Fx 'host: ${{ matrix.target }}'

@@ -61,6 +61,12 @@ a potvrzení druhé cesty ji zobrazilo. Skript pro balíček navíc zkouší X11
 mediální klávesy. To ověřuje obsluhu kláves předaných oknu; fyzická klávesnice
 a globální zachycení na běžné ploše se ověřují zvlášť.
 
+Při ukončení linuxový prohlížeč zavře i vlastní výběr souboru nebo složky.
+Pokud se prohlížeč ukončí bez úklidu, pomocný proces zareaguje na ztrátu
+spojení. V Xvfb se skutečným Zenity prošlo normální zavření okna, simulovaný
+pád prohlížeče, potvrzení jiné fotografie i zrušení. Kontrola balíčku na CI
+používá normální požadavek správce oken na zavření.
+
 ## Distribuční podpis macOS
 
 Interní CI používá zkušební podpis. Pro veřejný ZIP použijte na Macu

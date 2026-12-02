@@ -43,6 +43,7 @@ fluent-bundle = "0.16"
 time = { version = "0.3.55", features = ["local-offset"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+libc = { version = "0.2.191", optional = true }
 gio = { version = "0.22.11", optional = true }
 secret-service = { version = "5.2.0", features = ["rt-async-io-crypto-rust"], optional = true }
 arboard = { version = "3.7.0", default-features = false, features = ["image-data", "wayland-data-control"], optional = true }

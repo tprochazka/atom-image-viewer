@@ -8791,6 +8791,8 @@ impl Viewer {
         if std::mem::replace(&mut self.shutdown_started, true) {
             return;
         }
+        #[cfg(all(target_os = "linux", not(test)))]
+        crate::native_dialog::shutdown_linux_picker();
         self.end_delete_timing("viewer_closed");
         #[cfg(windows)]
         if self.hwnd != 0 {
