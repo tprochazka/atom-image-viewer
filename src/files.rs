@@ -746,6 +746,9 @@ fn finish_staged_copy(
             tr("the-source-changed-the-original-file-was-kept")
         );
         file.set_times(fs::FileTimes::new().set_modified(modified))?;
+        #[cfg(target_os = "macos")]
+        sync_photo_copy(&file)?;
+        #[cfg(target_os = "linux")]
         file.sync_all()?;
         drop(file);
         Ok(path)

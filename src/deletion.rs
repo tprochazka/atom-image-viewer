@@ -835,10 +835,9 @@ impl Actor {
         match fs::hard_link(&entry.original, &entry.staged) {
             Ok(()) => return Ok(()),
             Err(error)
-                if !matches!(
-                    error.raw_os_error(),
-                    Some(libc::EPERM | libc::ENOSYS | libc::ENOTSUP | libc::EOPNOTSUPP)
-                ) =>
+                if !error.raw_os_error().is_some_and(|code| {
+                    [libc::EPERM, libc::ENOSYS, libc::ENOTSUP, libc::EOPNOTSUPP].contains(&code)
+                }) =>
             {
                 return Err(error.into());
             }
