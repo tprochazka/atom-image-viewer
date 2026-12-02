@@ -51,19 +51,23 @@ def verify(binary, dependencies, scratch):
     (portal_config / "portals.conf").write_text("[preferred]\ndefault=gtk\n", encoding="utf-8")
     sway_config = scratch / "sway.conf"
     sway_config.write_text("xwayland disable\n", encoding="utf-8")
-    photo = scratch / "first.png"
+    photos = scratch / "photos"
+    photos.mkdir()
+    photo = photos / "02-first.png"
     write_fixture(photo, (230, 15, 20))
+    selected_photo = photos / "01-chosen.png"
+    write_fixture(selected_photo, (20, 35, 229))
     profile = scratch / "viewer"
     profile.mkdir()
-    (profile / "settings.json").write_text('{"fullscreen": false}', encoding="utf-8")
+    (profile / "settings.json").write_text('{"fullscreen": true}', encoding="utf-8")
     statistics = profile / "view-statistics.json"
 
     with ExitStack() as processes:
-        def start(executable, *args, stdout=None):
+        def start(executable, *args, stdout=None, cwd=scratch):
             log = processes.enter_context((scratch / (Path(executable).name + ".log")).open("wb"))
             process = subprocess.Popen(
                 [executable, *args], env=env, stdout=stdout if stdout is not None else log,
-                stderr=log, text=stdout == subprocess.PIPE,
+                stderr=log, text=stdout == subprocess.PIPE, cwd=cwd,
             )
 
             def stop():
@@ -115,25 +119,43 @@ def verify(binary, dependencies, scratch):
         wtype = dependencies / "usr/bin/wtype"
         # Headless Sway needs a keyboard before the client binds its Wayland seat.
         start(wtype, "-s", "60000")
-        gtk = start(dependencies / "usr/libexec/xdg-desktop-portal-gtk")
+        run("gsettings", "set", "org.gtk.Settings.FileChooser", "startup-mode", "cwd")
+        gtk = start(dependencies / "usr/libexec/xdg-desktop-portal-gtk", cwd=photos)
         eventually(lambda: bus_owner("org.freedesktop.impl.portal.desktop.gtk"), "GTK backend missing")
         portal = start(dependencies / "usr/libexec/xdg-desktop-portal")
         eventually(lambda: bus_owner("org.freedesktop.portal.Desktop"), "XDG portal missing")
         viewer = start(binary, photo)
-        viewer_window = eventually(lambda: own_window(viewer.pid), "Native Wayland viewer missing")
+        viewer_window = eventually(
+            lambda: window if (window := own_window(viewer.pid)) and window["fullscreen_mode"] else None,
+            "Native Wayland viewer did not enter fullscreen",
+        )
         def views():
             try:
                 return json.loads(statistics.read_text(encoding="utf-8"))["total"]
             except FileNotFoundError:
                 return 0
 
+        def click(x, y):
+            sway("seat", "seat0", "cursor", "set", str(x), str(y))
+            sway("seat", "seat0", "cursor", "press", "button1")
+            sway("seat", "seat0", "cursor", "release", "button1")
+
         def open_picker():
             sway(f"[con_id={viewer_window['id']}]", "focus")
             run(wtype, "-M", "ctrl", "o", "-m", "ctrl")
             helper = eventually(lambda: child_process(viewer.pid, binary.name), "Viewer chooser did not start")
-            window = eventually(lambda: own_window(gtk.pid), "GTK portal did not show a chooser on Wayland")
+            window = eventually(
+                lambda: window if (window := own_window(gtk.pid)) and window["visible"] else None,
+                "GTK portal chooser was hidden behind the fullscreen viewer",
+            )
+            if not own_window(viewer.pid)["fullscreen_mode"]:
+                raise RuntimeError("Opening the chooser switched the viewer out of fullscreen")
             if child_process(helper, "zenity") is not None:
                 raise RuntimeError("The chooser unexpectedly fell back to Zenity")
+            # Sway's focus policy can require a click even for a visible dialog.
+            rect = window["rect"]
+            click(rect["x"] + rect["width"] * 3 // 4, rect["y"] + rect["height"] // 3)
+            eventually(lambda: (own_window(gtk.pid) or {}).get("focused"), "Visible portal chooser could not take focus")
             return helper, window["id"]
 
         eventually(lambda: views() == 1, "First photo was not displayed")
@@ -143,6 +165,11 @@ def verify(binary, dependencies, scratch):
         if views() != 1:
             raise RuntimeError("Cancel changed the displayed photo")
 
+        accepted, _ = open_picker()
+        # GTK in cwd mode selects the first entry, which is the other fixture.
+        run(wtype, "-s", "600", "-k", "Return")
+        eventually(lambda: not owns_executable(accepted, binary), "Confirm left the helper running")
+        eventually(lambda: views() == 2, "Confirmed photo was not displayed")
         helper, _ = open_picker()
         sway(f"[con_id={viewer_window['id']}]", "kill")
         if viewer.wait(10) != 0:
@@ -151,7 +178,7 @@ def verify(binary, dependencies, scratch):
         eventually(lambda: not own_window(gtk.pid), "Wayland portal window outlived viewer")
         if gtk.poll() is not None or portal.poll() is not None:
             raise RuntimeError("Viewer shutdown also stopped the desktop portal")
-        print("Wayland GTK portal chooser canceled and closed with the viewer")
+        print("Wayland portal chooser appeared above fullscreen, took focus, opened a photo, and closed")
 
 
 def main():

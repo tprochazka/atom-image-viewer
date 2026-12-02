@@ -13,7 +13,7 @@ qa-distribution = ["gui"]
 benchmark-backends = ["gui", "wgpu/vulkan"]
 motion-benchmark = ["gui"]
 startup-profiling = ["gui", "dep:profiling", "profiling/profile-with-tracing", "dep:tracing"]
-gui = ["dep:eframe", "dep:wgpu", "dep:winreg", "dep:windows", "dep:windows-core", "dep:raw-window-handle", "dep:windows-future", "dep:pollster", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-uniform-type-identifiers", "dep:objc2-foundation", "dep:rfd", "dep:arboard", "dep:gio", "dep:block2", "dep:secret-service", "dep:security-framework", "dep:core-foundation", "dep:objc2-local-authentication", "dep:libc", "dep:mach2"]
+gui = ["dep:eframe", "dep:wgpu", "dep:winreg", "dep:windows", "dep:windows-core", "dep:raw-window-handle", "dep:windows-future", "dep:pollster", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-uniform-type-identifiers", "dep:objc2-foundation", "dep:rfd", "dep:ashpd", "dep:arboard", "dep:gio", "dep:block2", "dep:secret-service", "dep:security-framework", "dep:core-foundation", "dep:objc2-local-authentication", "dep:libc", "dep:mach2"]
 
 [dependencies]
 anyhow = "1"
@@ -43,6 +43,7 @@ fluent-bundle = "0.16"
 time = { version = "0.3.55", features = ["local-offset"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.13.13", default-features = false, features = ["async-io", "file_chooser", "raw_handle", "wayland"], optional = true }
 libc = { version = "0.2.191", optional = true }
 gio = { version = "0.22.11", optional = true }
 secret-service = { version = "5.2.0", features = ["rt-async-io-crypto-rust"], optional = true }

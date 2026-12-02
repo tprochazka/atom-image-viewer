@@ -10,8 +10,30 @@ pub use linux::dispatch as dispatch_linux_picker;
 #[cfg(all(target_os = "linux", not(test)))]
 pub(crate) use linux::shutdown as shutdown_linux_picker;
 
+#[cfg(target_os = "linux")]
+pub(crate) trait PlatformWindow:
+    raw_window_handle::HasWindowHandle + raw_window_handle::HasDisplayHandle + Send + Sync
+{
+}
+#[cfg(target_os = "linux")]
+impl<T> PlatformWindow for T where
+    T: raw_window_handle::HasWindowHandle + raw_window_handle::HasDisplayHandle + Send + Sync
+{
+}
+
+#[derive(Default)]
+pub(crate) struct Owner {
+    #[cfg(windows)]
+    pub(crate) hwnd: isize,
+    #[cfg(target_os = "linux")]
+    pub(crate) window: Option<std::sync::Arc<dyn PlatformWindow>>,
+}
+
 #[cfg(windows)]
-pub fn pick_folder(owner: isize, initial: Option<PathBuf>) -> anyhow::Result<Option<PathBuf>> {
+pub(crate) fn pick_folder(
+    owner: Owner,
+    initial: Option<PathBuf>,
+) -> anyhow::Result<Option<PathBuf>> {
     use std::{
         ffi::OsString,
         os::windows::ffi::{OsStrExt, OsStringExt},
@@ -64,7 +86,7 @@ pub fn pick_folder(owner: isize, initial: Option<PathBuf>) -> anyhow::Result<Opt
                 }
             }
         }
-        if let Err(error) = dialog.Show(Some(HWND(owner as *mut _))) {
+        if let Err(error) = dialog.Show(Some(HWND(owner.hwnd as *mut _))) {
             // HRESULT_FROM_WIN32(ERROR_CANCELLED)
             if error.code().0 as u32 == 0x8007_04c7 {
                 return Ok(None);
@@ -121,23 +143,35 @@ fn dialog(title: &str, initial: Option<PathBuf>) -> rfd::FileDialog {
 }
 
 #[cfg(target_os = "linux")]
-pub fn pick_folder(_owner: isize, initial: Option<PathBuf>) -> anyhow::Result<Option<PathBuf>> {
-    linux::select(linux::Kind::Folder, initial.as_deref())
+pub(crate) fn pick_folder(
+    owner: Owner,
+    initial: Option<PathBuf>,
+) -> anyhow::Result<Option<PathBuf>> {
+    linux::select(owner, linux::Kind::Folder, initial.as_deref())
 }
 
 #[cfg(target_os = "macos")]
-pub fn pick_folder(_owner: isize, initial: Option<PathBuf>) -> anyhow::Result<Option<PathBuf>> {
+pub(crate) fn pick_folder(
+    _owner: Owner,
+    initial: Option<PathBuf>,
+) -> anyhow::Result<Option<PathBuf>> {
     anyhow::ensure!(available(), tr("system-file-dialog-unavailable"));
     run_dialog(|| Ok(dialog(tr("choose-a-folder"), initial).pick_folder()))
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn pick_image(initial: Option<PathBuf>) -> anyhow::Result<Option<PathBuf>> {
-    linux::select(linux::Kind::Image, initial.as_deref())
+pub(crate) fn pick_image(
+    owner: Owner,
+    initial: Option<PathBuf>,
+) -> anyhow::Result<Option<PathBuf>> {
+    linux::select(owner, linux::Kind::Image, initial.as_deref())
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn pick_image(initial: Option<PathBuf>) -> anyhow::Result<Option<PathBuf>> {
+pub(crate) fn pick_image(
+    _owner: Owner,
+    initial: Option<PathBuf>,
+) -> anyhow::Result<Option<PathBuf>> {
     anyhow::ensure!(available(), tr("system-file-dialog-unavailable"));
     run_dialog(|| {
         Ok(dialog(tr("open-image"), initial)
@@ -147,14 +181,20 @@ pub(crate) fn pick_image(initial: Option<PathBuf>) -> anyhow::Result<Option<Path
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-pub fn pick_folder(_owner: isize, _initial: Option<PathBuf>) -> anyhow::Result<Option<PathBuf>> {
+pub(crate) fn pick_folder(
+    _owner: Owner,
+    _initial: Option<PathBuf>,
+) -> anyhow::Result<Option<PathBuf>> {
     anyhow::bail!(tr("system-file-dialog-unavailable"))
 }
 
 /// Ask for a cropped copy's destination on a dedicated STA worker.
 /// The caller must still validate the extension and create the file without overwriting.
 #[cfg(windows)]
-pub fn save_copy_path(source: &std::path::Path) -> Result<Option<PathBuf>, String> {
+pub(crate) fn save_copy_path(
+    _owner: Owner,
+    source: &std::path::Path,
+) -> Result<Option<PathBuf>, String> {
     use std::{
         ffi::OsString,
         os::windows::ffi::{OsStrExt, OsStringExt},
@@ -278,12 +318,18 @@ pub fn save_copy_path(source: &std::path::Path) -> Result<Option<PathBuf>, Strin
 }
 
 #[cfg(target_os = "linux")]
-pub fn save_copy_path(source: &std::path::Path) -> Result<Option<PathBuf>, String> {
-    linux::select(linux::Kind::CropCopy, Some(source)).map_err(|error| error.to_string())
+pub(crate) fn save_copy_path(
+    owner: Owner,
+    source: &std::path::Path,
+) -> Result<Option<PathBuf>, String> {
+    linux::select(owner, linux::Kind::CropCopy, Some(source)).map_err(|error| error.to_string())
 }
 
 #[cfg(target_os = "macos")]
-pub fn save_copy_path(source: &std::path::Path) -> Result<Option<PathBuf>, String> {
+pub(crate) fn save_copy_path(
+    _owner: Owner,
+    source: &std::path::Path,
+) -> Result<Option<PathBuf>, String> {
     if !available() {
         return Err(tr("system-file-dialog-unavailable").into());
     }
@@ -291,7 +337,7 @@ pub fn save_copy_path(source: &std::path::Path) -> Result<Option<PathBuf>, Strin
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn choose_crop_destination(source: &std::path::Path) -> anyhow::Result<Option<PathBuf>> {
+fn crop_copy_name(source: &std::path::Path) -> anyhow::Result<(&str, String)> {
     let extension = source
         .extension()
         .and_then(std::ffi::OsStr::to_str)
@@ -300,16 +346,28 @@ fn choose_crop_destination(source: &std::path::Path) -> anyhow::Result<Option<Pa
     let stem = source
         .file_stem()
         .ok_or_else(|| anyhow::anyhow!(tr("the-file-has-no-name")))?;
+    Ok((
+        extension,
+        format!("{}-crop.{extension}", stem.to_string_lossy()),
+    ))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn choose_crop_destination(source: &std::path::Path) -> anyhow::Result<Option<PathBuf>> {
+    let (extension, name) = crop_copy_name(source)?;
     Ok(
         dialog(tr("save-cropped-copy"), source.parent().map(PathBuf::from))
             .add_filter(tr("same-image-format"), &[extension])
-            .set_file_name(format!("{}-crop.{extension}", stem.to_string_lossy()))
+            .set_file_name(name)
             .save_file(),
     )
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-pub fn save_copy_path(_source: &std::path::Path) -> Result<Option<PathBuf>, String> {
+pub(crate) fn save_copy_path(
+    _owner: Owner,
+    _source: &std::path::Path,
+) -> Result<Option<PathBuf>, String> {
     Err(tr("system-file-dialog-unavailable").into())
 }
 

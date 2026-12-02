@@ -450,13 +450,13 @@ impl Viewer {
         } else {
             Some(PathBuf::from(normalized_target(&self.move_target)))
         };
-        let hwnd = self.hwnd;
+        let owner = self.dialog_owner();
         let policy = self.policy.clone();
         let send = self.send.clone();
         let ctx = self.ctx.clone();
         self.move_picker_inflight = true;
         std::thread::spawn(move || {
-            let result = crate::native_dialog::pick_folder(hwnd, initial)
+            let result = crate::native_dialog::pick_folder(owner, initial)
                 .map_err(|e| e.to_string())
                 .and_then(|picked| {
                     picked

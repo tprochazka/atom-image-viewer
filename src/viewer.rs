@@ -1110,6 +1110,8 @@ struct Viewer {
     send: mpsc::Sender<Event>,
     ctx: egui::Context,
     hwnd: isize,
+    #[cfg(target_os = "linux")]
+    native_dialog_window: Option<std::sync::Arc<dyn crate::native_dialog::PlatformWindow>>,
     media_keys: MediaKeys,
     _window_chrome: crate::window_chrome::WindowChrome,
     generation: u64,
@@ -1286,6 +1288,12 @@ impl Viewer {
             media,
             Settings::path(),
         );
+        #[cfg(target_os = "linux")]
+        {
+            viewer.native_dialog_window = cc.winit_window().map(|window| {
+                window.clone() as std::sync::Arc<dyn crate::native_dialog::PlatformWindow>
+            });
+        }
         viewer.start_profile_services();
         viewer.backdrop.set_state(cc.wgpu_render_state.clone());
         if let Some(state) = &cc.wgpu_render_state {
@@ -1447,6 +1455,8 @@ impl Viewer {
             send,
             ctx: ctx.clone(),
             hwnd,
+            #[cfg(target_os = "linux")]
+            native_dialog_window: None,
             media_keys: {
                 let _s = crate::startup_profile::span("media_keys_install");
                 MediaKeys::install(hwnd, ctx.clone())
@@ -1687,6 +1697,15 @@ impl Viewer {
             Err(error) => self.pin_error = Some(error.to_string()),
         }
     }
+    fn dialog_owner(&self) -> crate::native_dialog::Owner {
+        crate::native_dialog::Owner {
+            #[cfg(windows)]
+            hwnd: self.hwnd,
+            #[cfg(target_os = "linux")]
+            window: self.native_dialog_window.clone(),
+        }
+    }
+
     fn pick_private_folder(&mut self) {
         if self.private_picker_busy || !self.unlocked {
             return;
@@ -1694,10 +1713,10 @@ impl Viewer {
         self.private_picker_generation = self.private_picker_generation.wrapping_add(1);
         let token = self.private_picker_generation;
         let epoch = self.policy.read().map_or(0, |p| p.epoch);
-        let (send, ctx, hwnd) = (self.send.clone(), self.ctx.clone(), self.hwnd);
+        let (send, ctx, owner) = (self.send.clone(), self.ctx.clone(), self.dialog_owner());
         self.private_picker_busy = true;
         std::thread::spawn(move || {
-            let result = crate::native_dialog::pick_folder(hwnd, None).map_err(|e| e.to_string());
+            let result = crate::native_dialog::pick_folder(owner, None).map_err(|e| e.to_string());
             let _ = send.send(Event::PrivateFolderPicked(token, epoch, result));
             ctx.request_repaint();
         });
@@ -3730,6 +3749,7 @@ impl Viewer {
             session.cancel.clone(),
         );
         let (policy, send, ctx) = (self.policy.clone(), self.send.clone(), self.ctx.clone());
+        let owner = self.dialog_owner();
         std::thread::spawn(move || {
             let result = (|| -> anyhow::Result<CropCompletion> {
                 match action {
@@ -3781,7 +3801,7 @@ impl Viewer {
                         Ok(CropCompletion::Overwritten(saved.warnings))
                     }
                     Action::Export(bounds) => {
-                        let destination = crate::native_dialog::save_copy_path(&path)
+                        let destination = crate::native_dialog::save_copy_path(owner, &path)
                             .map_err(anyhow::Error::msg)?;
                         let Some(destination) = destination else {
                             return Ok(CropCompletion::Cancelled);
@@ -4619,10 +4639,11 @@ impl Viewer {
                 .and_then(Path::parent)
                 .map(PathBuf::from);
             let send = self.send.clone();
+            let owner = self.dialog_owner();
             let ctx = self.ctx.clone();
             std::thread::spawn(move || {
-                let result =
-                    crate::native_dialog::pick_image(initial).map_err(|error| error.to_string());
+                let result = crate::native_dialog::pick_image(owner, initial)
+                    .map_err(|error| error.to_string());
                 let _ = send.send(Event::ImagePicked(token, operation, result));
                 ctx.request_repaint();
             });
@@ -4638,11 +4659,12 @@ impl Viewer {
                 .and_then(|p| p.parent())
                 .map(|p| p.to_owned());
             let send = self.send.clone();
+            let owner = self.dialog_owner();
             let ctx = self.ctx.clone();
-            let hwnd = self.hwnd;
+
             let policy = self.policy.clone();
             std::thread::spawn(move || {
-                let result = crate::native_dialog::pick_folder(hwnd, initial)
+                let result = crate::native_dialog::pick_folder(owner, initial)
                     .map_err(|e| e.to_string())
                     .and_then(|picked| {
                         picked

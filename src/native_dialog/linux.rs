@@ -1,4 +1,9 @@
-use super::{choose_crop_destination, dialog, run_dialog, tr};
+use super::{Owner, choose_crop_destination, crop_copy_name, dialog, run_dialog, tr};
+use ashpd::{
+    WindowIdentifier,
+    desktop::file_chooser::{FileFilter, SelectedFiles},
+};
+use gio::prelude::FileExt;
 use std::ffi::OsString;
 use std::io::{self, BufRead, Read, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -25,10 +30,25 @@ static PICKER: Mutex<Picker> = Mutex::new(Picker {
     closing: false,
 });
 
-pub(super) fn select(kind: Kind, path: Option<&Path>) -> anyhow::Result<Option<PathBuf>> {
+pub(super) fn select(
+    owner: Owner,
+    kind: Kind,
+    path: Option<&Path>,
+) -> anyhow::Result<Option<PathBuf>> {
     anyhow::ensure!(super::available(), tr("system-file-dialog-unavailable"));
     run_dialog(|| {
-        select_in_helper(kind, path).map_err(|error| {
+        // The Wayland token is valid only while this exported surface remains alive.
+        let identifier = if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() {
+            owner.window.as_ref().and_then(|window| {
+                let handle = window.window_handle().ok()?.as_raw();
+                let display = window.display_handle().ok()?.as_raw();
+                pollster::block_on(WindowIdentifier::from_raw_handle(&handle, Some(&display)))
+            })
+        } else {
+            None
+        };
+        let parent = identifier.as_ref().map(ToString::to_string);
+        select_in_helper(kind, path, parent.as_deref()).map_err(|error| {
             crate::support_log::record(crate::support_log::Level::Warn, "Files", || {
                 format!("Linux file picker failed: {:?}", error.kind())
             });
@@ -37,7 +57,11 @@ pub(super) fn select(kind: Kind, path: Option<&Path>) -> anyhow::Result<Option<P
     })
 }
 
-fn select_in_helper(kind: Kind, path: Option<&Path>) -> io::Result<Option<PathBuf>> {
+fn select_in_helper(
+    kind: Kind,
+    path: Option<&Path>,
+    parent: Option<&str>,
+) -> io::Result<Option<PathBuf>> {
     let kind = match kind {
         Kind::Image => "image",
         Kind::Folder => "folder",
@@ -72,6 +96,8 @@ fn select_in_helper(kind: Kind, path: Option<&Path>) -> io::Result<Option<PathBu
     // A selected folder may be private. Keep input paths out of the process list.
     let request = input
         .write_all(path.map_or(&[] as &[u8], |path| path.as_os_str().as_bytes()))
+        .and_then(|()| input.write_all(&[0]))
+        .and_then(|()| input.write_all(parent.unwrap_or_default().as_bytes()))
         .and_then(|()| input.write_all(&[0]));
     // Keeping stdin open lets the helper detect a parent crash via EOF.
     let mut selection = Vec::new();
@@ -135,8 +161,16 @@ fn handle(mut args: impl Iterator<Item = OsString>) -> anyhow::Result<()> {
         unsafe { libc::getpgrp() == libc::getpid() },
         "file picker helper must own its process group"
     );
-    io::stdin().lock().read_until(0, &mut path)?;
-    anyhow::ensure!(path.pop() == Some(0), "incomplete picker request");
+    let mut parent = Vec::new();
+    {
+        let mut input = io::stdin().lock();
+        input.read_until(0, &mut path)?;
+        input.read_until(0, &mut parent)?;
+    }
+    anyhow::ensure!(
+        path.pop() == Some(0) && parent.pop() == Some(0),
+        "incomplete picker request"
+    );
     // EOF means the viewer exited without running shutdown, for example on a
     // crash. Close Zenity too; the helper's private process group owns it.
     std::thread::Builder::new()
@@ -146,19 +180,137 @@ fn handle(mut args: impl Iterator<Item = OsString>) -> anyhow::Result<()> {
             unsafe { libc::kill(0, libc::SIGKILL) };
         })?;
     let path = (!path.is_empty()).then(|| PathBuf::from(OsString::from_vec(path)));
-    let selected = match operation.to_str() {
-        Some("image") => dialog(tr("open-image"), path)
-            .add_filter(tr("images"), crate::files::EXTENSIONS)
-            .pick_file(),
-        Some("folder") => dialog(tr("choose-a-folder"), path).pick_folder(),
-        Some("crop") => {
-            choose_crop_destination(&path.ok_or_else(|| anyhow::anyhow!("missing crop source"))?)?
-        }
+    let kind = match operation.to_str() {
+        Some("image") => Kind::Image,
+        Some("folder") => Kind::Folder,
+        Some("crop") => Kind::CropCopy,
         _ => anyhow::bail!("invalid picker operation"),
+    };
+    let parent = std::str::from_utf8(&parent)?;
+    let parent = if let Some(handle) = parent.strip_prefix("wayland:") {
+        Some(WindowIdentifier::from_xdg_foreign_exported(
+            handle.to_owned(),
+        ))
+    } else if let Some(xid) = parent.strip_prefix("x11:") {
+        Some(WindowIdentifier::from_xid(
+            std::os::raw::c_ulong::from_str_radix(xid, 16)?,
+        ))
+    } else {
+        None
+    };
+    let portal = parent.and_then(|parent| {
+        pollster::block_on(portal_connection())
+            .ok()
+            .flatten()
+            .map(|connection| (parent, connection))
+    });
+    let selected = if let Some((parent, connection)) = portal {
+        match pollster::block_on(choose_with_parent(
+            &kind,
+            path.as_deref(),
+            parent,
+            connection,
+        )) {
+            Ok(path) => path,
+            Err(error) if portal_unavailable(&error) => choose_without_parent(kind, path)?,
+            Err(error) => return Err(error),
+        }
+    } else {
+        choose_without_parent(kind, path)?
     };
     // Empty output is cancellation; raw bytes preserve paths that are not UTF-8.
     if let Some(path) = selected {
         io::stdout().write_all(path.as_os_str().as_bytes())?;
     }
     Ok(())
+}
+
+async fn portal_connection() -> ashpd::Result<Option<ashpd::zbus::Connection>> {
+    use ashpd::zbus::{Connection, fdo::DBusProxy, names::BusName};
+
+    let connection = Connection::session().await?;
+    let bus = DBusProxy::new(&connection).await?;
+    let name =
+        BusName::try_from("org.freedesktop.portal.Desktop").expect("fixed D-Bus service name");
+    let available = bus.name_has_owner(name.clone()).await?
+        || bus
+            .list_activatable_names()
+            .await?
+            .iter()
+            .any(|entry| entry.as_str() == name.as_str());
+    Ok(available.then_some(connection))
+}
+
+fn portal_unavailable(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<ashpd::Error>(),
+        Some(ashpd::Error::PortalNotFound(_) | ashpd::Error::RequiresVersion(_, _))
+    )
+}
+
+fn choose_without_parent(kind: Kind, path: Option<PathBuf>) -> anyhow::Result<Option<PathBuf>> {
+    Ok(match kind {
+        Kind::Image => dialog(tr("open-image"), path)
+            .add_filter(tr("images"), crate::files::EXTENSIONS)
+            .pick_file(),
+        Kind::Folder => dialog(tr("choose-a-folder"), path).pick_folder(),
+        Kind::CropCopy => {
+            choose_crop_destination(&path.ok_or_else(|| anyhow::anyhow!("missing crop source"))?)?
+        }
+    })
+}
+
+async fn choose_with_parent(
+    kind: &Kind,
+    path: Option<&Path>,
+    parent: WindowIdentifier,
+    connection: ashpd::zbus::Connection,
+) -> anyhow::Result<Option<PathBuf>> {
+    let request = match kind {
+        Kind::Image | Kind::Folder => {
+            let folders = matches!(kind, Kind::Folder);
+            let mut request = SelectedFiles::open_file()
+                .identifier(parent)
+                .connection(Some(connection))
+                .title(if folders {
+                    tr("choose-a-folder")
+                } else {
+                    tr("open-image")
+                })
+                .modal(true)
+                .directory(folders)
+                .current_folder::<&Path>(path)?;
+            if !folders {
+                let filter = crate::files::EXTENSIONS
+                    .iter()
+                    .fold(FileFilter::new(tr("images")), |filter, extension| {
+                        filter.glob(&format!("*.{extension}"))
+                    });
+                request = request.filter(filter);
+            }
+            request.send().await?
+        }
+        Kind::CropCopy => {
+            let source = path.ok_or_else(|| anyhow::anyhow!("missing crop source"))?;
+            let (extension, name) = crop_copy_name(source)?;
+            SelectedFiles::save_file()
+                .identifier(parent)
+                .connection(Some(connection))
+                .title(tr("save-cropped-copy"))
+                .modal(true)
+                .filter(FileFilter::new(tr("same-image-format")).glob(&format!("*.{extension}")))
+                .current_folder::<&Path>(source.parent())?
+                .current_name(name.as_str())
+                .send()
+                .await?
+        }
+    };
+    match request.response() {
+        Ok(files) => Ok(files
+            .uris()
+            .first()
+            .and_then(|uri| gio::File::for_uri(uri.as_str()).path())),
+        Err(ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled)) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
 }

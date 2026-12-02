@@ -23,6 +23,9 @@ arboard 3.7.0 (MIT OR Apache-2.0) pochází z vydání projektu
 Licenční texty a kontrolní součet jsou ve `third_party/arboard/`.
 
 
+Systémový výběr souborů na Linuxu používá ashpd 0.13.13 (MIT).
+Původní oznámení je v `docs/licenses/ashpd/LICENSE`.
+
 Export výřezu JPEG používá jpeg-encoder 0.7.1, autor Volker Ströbel:
 https://github.com/vstroebel/jpeg-encoder. Deklarovaná licence crate je
 `(MIT OR Apache-2.0) AND IJG`; původní licenční texty jsou zachovány v

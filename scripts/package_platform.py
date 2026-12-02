@@ -85,6 +85,7 @@ def package_linux(binary, output, stage):
     install(ROOT / "LICENSE", docs / "copyright", 0o644)
     install(ROOT / "THIRD_PARTY_NOTICES.md", docs / "THIRD_PARTY_NOTICES.md", 0o644)
     install(ROOT / "third_party/arboard/LICENSE-MIT.txt", docs / "arboard-MIT.txt", 0o644)
+    install(ROOT / "docs/licenses/ashpd/LICENSE", docs / "ashpd-MIT.txt", 0o644)
     run("dpkg-deb", "--root-owner-group", "--build", root, output)
     run("dpkg-deb", "--contents", output)
 

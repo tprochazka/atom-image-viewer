@@ -71,10 +71,13 @@ portálu zůstaly funkční. Stejný skutečný backend v izolovaném Sway bez
 XWaylandu ověřil zrušení v režimu okna a úklid při ukončení prohlížeče.
 Automatizované kontroly používají normální požadavek správce oken na zavření.
 
-Ve fullscreenu Sway byl dialog vytvořený bez vazby na rodičovské okno skrytý
-za prohlížečem a nezískal focus. Je třeba připojit identifikátor nativního
-rodičovského okna k požadavku portálu a pak ověřit focus i potvrzení výběru
-ve fullscreenu. U Waylandu se používá export povrchu přes xdg-foreign.
+Portál nyní dostává identifikátor okna prohlížeče. Wayland používá export
+xdg-foreign, X11 identifikátor XID. Identifikátor zůstává platný po dobu
+výběru. Bez dostupného portálu se použije dosavadní záloha Zenity.
+Izolovaný Sway ověřil viditelnost dialogu nad fullscreenem, focus po
+kliknutí, načtení druhé fotografie po potvrzení, zrušení a úklid při
+zavření prohlížeče. Prohlížeč při výběru zůstal ve fullscreenu.
+Automatické převzetí focusu řídí kompozitor.
 
 ## Distribuční podpis macOS
 
