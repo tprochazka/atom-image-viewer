@@ -373,10 +373,20 @@ mod tests {
                 .any(|(name, _)| name == "Orientace")
         );
     }
+    fn pending_loader() -> (Loader, mpsc::Sender<()>) {
+        let (release, wait) = mpsc::channel::<()>();
+        let wait = std::sync::Mutex::new(wait);
+        let loader = Loader::with_reader(std::sync::Arc::new(move |_| {
+            let _ = wait.lock().unwrap().recv();
+            Err("finished".into())
+        }));
+        (loader, release)
+    }
+
     #[test]
     fn loading_indicator_waits_for_current_request_and_stops_after_result() {
         let ctx = egui::Context::default();
-        let mut loader = Loader::with_reader(std::sync::Arc::new(|_| Err("done".into())));
+        let (mut loader, _release) = pending_loader();
         loader.select(Some(PathBuf::from("first")), &ctx);
         let start = loader.loading_started.unwrap();
         assert!(!loader.loading_visible_at(start + std::time::Duration::from_millis(199)));
@@ -468,7 +478,7 @@ mod tests {
     #[test]
     fn selection_change_clears_result_immediately() {
         let ctx = egui::Context::default();
-        let mut loader = Loader::default();
+        let (mut loader, _release) = pending_loader();
         loader.select(Some(PathBuf::from("first")), &ctx);
         loader.result = Some(Err("old".into()));
         loader.select(Some(PathBuf::from("second")), &ctx);
@@ -521,7 +531,7 @@ mod tests {
     #[test]
     fn stale_same_path_and_lock_replies_are_rejected() {
         let ctx = egui::Context::default();
-        let mut loader = Loader::with_reader(std::sync::Arc::new(|_| Err("read".into())));
+        let (mut loader, _release) = pending_loader();
         let path = PathBuf::from("same.jpg");
         loader.select(Some(path.clone()), &ctx);
         let old = loader.generation;
