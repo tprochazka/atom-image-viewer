@@ -67,6 +67,15 @@ prošly na skutečném NFSv4.1 s dočasným serverem NFS-Ganesha a jiným
 identifikátorem zařízení po připojení. Nativní macOS, fyzické výměnné
 disky a skutečný NAS zůstávají otevřené.
 
+Přesun fotografie s nedestruktivním ořezem prošel na SMB 3 a NFSv4.1.
+Zkouška přesouvala soubor s diakritikou uvnitř sdílení i z místního
+svazku. Ověřila zachování obou fotografií při kolizi, přepsání po
+potvrzení, alternativní jméno a Zpět. Ořez zůstal u správných dat
+a po přesunu nezůstal původní soubor s úpravami na místě. Porovnávané
+časy měly přesnost podporovanou oběma svazky. SMB při zavření
+zapisovacího úchytu může změnit hlášený čas, proto kopie fotografie
+i souboru s ořezem nastaví a ověří čas po zavření tohoto úchytu.
+
 Nabídka Otevřít v vyhledává podle typu obrázku přes GIO na Linuxu a Launch Services na macOS. Při spuštění znovu ověří registraci vybrané aplikace a použije stejnou ochranu fotografií jako na Windows.
 
 Zapamatované odemčení používá Secret Service na Linuxu a Keychain na macOS. Profil na disku uchovává jen náhodnou značku. Oprávnění platí pouze při shodě značky, profilu, pravidel soukromí a doby platnosti. Ruční zamknutí značku odstraní i se zamčeným systémovým úložištěm. Izolovaná zkouška v Linuxu ověřila uložení a obnovu, vypršení i zamítnutí při zamčeném systému Secret Service. Zkouška uložení, obnovy, zrušení a vypršení prošla také v odemčené dočasné Klíčence na runneru macOS. Ověření úpravy pro zamčenou Klíčenku čeká na dostupnost macOS runneru.

@@ -382,20 +382,14 @@ pub(crate) fn move_photo_replace_with_undo(
         }
     }
     let meta = fs::symlink_metadata(path)?;
-    let mut image = tempfile::NamedTempFile::new_in(folder)?;
-    std::io::copy(&mut fs::File::open(path)?, &mut image)?;
-    image
-        .as_file()
-        .set_times(fs::FileTimes::new().set_modified(meta.modified()?))?;
-    image.as_file().sync_all()?;
+    let image = prepare_photo_copy(path, folder, &meta)?;
     // Comparing full images can take a long time on a share. Do it
     // before acquiring the policy lease and recheck identity at publication.
     ensure!(
-        same_file_contents(path, image.path()),
+        same_file_contents(path, &image),
         tr("the-source-photo-changed-during-copying")
     );
-    let published_identity =
-        crate::crop::SourceIdentity::from_metadata(&image.as_file().metadata()?);
+    let published_identity = crate::crop::source_identity(&image)?;
     ensure!(
         source_side.is_none() || published_identity == *expected_source,
         tr("the-destination-volume-cannot-preserve-the-file-timestamp")
@@ -403,8 +397,10 @@ pub(crate) fn move_photo_replace_with_undo(
     let mut side_copy = if let Some(side) = &source_side {
         let mut tmp = tempfile::NamedTempFile::new_in(folder)?;
         tmp.write_all(&side.bytes)?;
-        tmp.as_file().sync_all()?;
-        Some(tmp)
+        Some(finish_staged_copy(
+            tmp,
+            fs::metadata(&side.path)?.modified()?,
+        )?)
     } else {
         None
     };
@@ -443,14 +439,14 @@ pub(crate) fn move_photo_replace_with_undo(
             Versions {
                 original: Some(Signature::read(path)?),
                 destination: Some(Signature::read(&dest)?),
-                published: Some(Signature::from_file(image.as_file())?),
+                published: Some(Signature::read(&image)?),
             },
             Versions {
                 original: capture(&source_side)?,
                 destination: capture(&target_side)?,
                 published: side_copy
                     .as_ref()
-                    .map(|side| Signature::from_file(side.as_file()))
+                    .map(|side| Signature::read(side))
                     .transpose()?,
             },
         )?)
@@ -509,7 +505,7 @@ pub(crate) fn move_photo_replace_with_undo(
         image.persist_noclobber(&dest).map_err(|e| e.error)?;
         image_published = true;
         if let Some(tmp) = side_copy.take() {
-            let stamp = crate::crop::SourceIdentity::from_metadata(&tmp.as_file().metadata()?);
+            let stamp = crate::crop::source_identity(&tmp)?;
             tmp.persist_noclobber(&target_side_path)
                 .map_err(|e| e.error)?;
             side_published = Some(stamp);
@@ -698,6 +694,30 @@ pub(crate) fn move_photo_checked(
     let identity = move_photo_copy(path, &dest, folder, &meta, policy, || {})?;
     Ok((dest, identity))
 }
+fn prepare_photo_copy(
+    source: &Path,
+    folder: &Path,
+    metadata: &fs::Metadata,
+) -> Result<tempfile::TempPath> {
+    let mut copy = tempfile::NamedTempFile::new_in(folder)?;
+    std::io::copy(&mut fs::File::open(source)?, &mut copy)?;
+    finish_staged_copy(copy, metadata.modified()?)
+}
+
+fn finish_staged_copy(
+    copy: tempfile::NamedTempFile,
+    modified: std::time::SystemTime,
+) -> Result<tempfile::TempPath> {
+    // SMB can update the timestamp when it closes the handle used to write
+    // the bytes. Close that handle before setting and recording the timestamp.
+    let path = copy.into_temp_path();
+    let file = fs::OpenOptions::new().write(true).open(&path)?;
+    file.set_times(fs::FileTimes::new().set_modified(modified))?;
+    file.sync_all()?;
+    drop(file);
+    Ok(path)
+}
+
 fn move_photo_copy(
     path: &Path,
     dest: &Path,
@@ -706,12 +726,8 @@ fn move_photo_copy(
     policy: &SharedPolicy,
     before_commit: impl FnOnce(),
 ) -> Result<crate::crop::SourceIdentity> {
-    let mut tmp = tempfile::NamedTempFile::new_in(folder)?;
-    std::io::copy(&mut fs::File::open(path)?, &mut tmp)?;
-    tmp.as_file()
-        .set_times(fs::FileTimes::new().set_modified(meta.modified()?))?;
-    tmp.as_file().sync_all()?;
-    let staged = crate::crop::SourceIdentity::from_metadata(&tmp.as_file().metadata()?);
+    let tmp = prepare_photo_copy(path, folder, meta)?;
+    let staged = crate::crop::source_identity(&tmp)?;
     with_companion_prepared(
         path,
         dest,
@@ -962,8 +978,7 @@ where
                 .context(tr("the-destination-folder-is-missing"))?,
         )?;
         tmp.write_all(&old.bytes)?;
-        tmp.flush()?;
-        tmp.as_file().sync_all()?;
+        let tmp = finish_staged_copy(tmp, fs::metadata(&old.path)?.modified()?)?;
         ensure!(
             unchanged_companion(old) && crate::crop::source_identity(source)? == source_image,
             tr("the-source-photo-or-edit-file-has-changed")
@@ -976,7 +991,7 @@ where
     let mut published = None;
     let result = authorized_commit(policy, &[source, dest], || {
         if let Some(tmp) = new {
-            let stamp = crate::crop::SourceIdentity::from_metadata(&tmp.as_file().metadata()?);
+            let stamp = crate::crop::source_identity(&tmp)?;
             tmp.persist_noclobber(&new_path).map_err(|e| e.error)?;
             published = Some(stamp);
         }
@@ -1429,6 +1444,116 @@ mod tests {
         assert!(!src.exists());
         assert_eq!(fs::read(&dest).unwrap(), b"original photo bytes");
         assert_eq!(fs::read(companion_path(&dest).unwrap()).unwrap(), bytes);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires a disposable mounted share"]
+    fn linux_share_move_and_undo_preserve_both_photos() {
+        let mount = PathBuf::from(std::env::var_os("ATOMIMAGEVIEWER_TEST_MOVE_SHARE").unwrap());
+        assert!(crate::network_mounts::Mounts::read().is_network(&mount));
+        let network = tempfile::tempdir_in(&mount).unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let folder = network.path().join("another album");
+        fs::create_dir(&folder).unwrap();
+        let policy = unrestricted();
+
+        for source in [network.path(), local.path()] {
+            let original = source.join("žlutá fotka.png");
+            let destination = folder.join(original.file_name().unwrap());
+            fs::write(&original, b"source photo bytes").unwrap();
+            fs::write(&destination, b"destination photo bytes").unwrap();
+            let modified = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+            for path in [&original, &destination] {
+                fs::OpenOptions::new()
+                    .write(true)
+                    .open(path)
+                    .unwrap()
+                    .set_times(fs::FileTimes::new().set_modified(modified))
+                    .unwrap();
+            }
+
+            let source_identity = crate::crop::source_identity(&original).unwrap();
+            let target_identity = crate::crop::source_identity(&destination).unwrap();
+            let with_edit = |image: &Path, identity: &crate::crop::SourceIdentity, x| {
+                let edit_path = companion_path(image).unwrap();
+                let edit = serde_json::json!({
+                    "app": "ATomImageViewer", "version": 1, "source_identity": identity,
+                    "original": [20, 10], "orientation": 1,
+                    "crop": {"x": x, "y": 1, "width": 8, "height": 6}
+                });
+                let bytes = serde_json::to_vec(&edit).unwrap();
+                fs::write(&edit_path, &bytes).unwrap();
+                fs::OpenOptions::new()
+                    .write(true)
+                    .open(edit_path)
+                    .unwrap()
+                    .set_times(fs::FileTimes::new().set_modified(modified))
+                    .unwrap();
+                bytes
+            };
+            let source_edit = with_edit(&original, &source_identity, 2);
+            let target_edit = with_edit(&destination, &target_identity, 4);
+            let read_edit = |image: &Path| fs::read(companion_path(image).unwrap()).unwrap();
+            assert!(
+                move_photo_checked(&original, &folder, None, &policy, Some(&source_identity))
+                    .is_err()
+            );
+            assert_eq!(fs::read(&original).unwrap(), b"source photo bytes");
+            assert_eq!(fs::read(&destination).unwrap(), b"destination photo bytes");
+
+            let (moved, identity, replacement) = move_photo_replace_with_undo(
+                &original,
+                &folder,
+                &policy,
+                &source_identity,
+                &target_identity,
+                Some(&local.path().join("recovery")),
+            )
+            .unwrap();
+            assert_eq!(moved, destination);
+            assert!(!original.exists());
+            assert_eq!(fs::read(&moved).unwrap(), b"source photo bytes");
+            assert!(!companion_path(&original).unwrap().exists());
+            assert_eq!(read_edit(&moved), source_edit);
+            let mut receipt = MoveReceipt {
+                original: original.clone(),
+                destination: moved,
+                identity,
+                replacement: Some(replacement),
+            };
+            receipt.undo(&policy).unwrap();
+            assert_eq!(read_edit(&original), source_edit);
+            assert_eq!(read_edit(&destination), target_edit);
+            assert_eq!(fs::read(&original).unwrap(), b"source photo bytes");
+            assert_eq!(fs::read(&destination).unwrap(), b"destination photo bytes");
+
+            let name = first_available_move_name(&original, &folder).unwrap();
+            let (moved, identity) = move_photo_checked(
+                &original,
+                &folder,
+                Some(&name),
+                &policy,
+                Some(&source_identity),
+            )
+            .unwrap();
+            assert!(!original.exists());
+            assert_eq!(fs::read(&moved).unwrap(), b"source photo bytes");
+            assert!(!companion_path(&original).unwrap().exists());
+            assert_eq!(read_edit(&moved), source_edit);
+            let mut receipt = MoveReceipt {
+                original: original.clone(),
+                destination: moved.clone(),
+                identity,
+                replacement: None,
+            };
+            receipt.undo(&policy).unwrap();
+            assert_eq!(read_edit(&original), source_edit);
+            assert_eq!(read_edit(&destination), target_edit);
+            assert_eq!(fs::read(&original).unwrap(), b"source photo bytes");
+            assert!(!moved.exists());
+            assert_eq!(fs::read(&destination).unwrap(), b"destination photo bytes");
+        }
     }
 
     #[test]
