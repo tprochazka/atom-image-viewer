@@ -21,9 +21,10 @@ WSLg je vhodný pro místní sestavení a zkoušku prohlížeče. Integrace s li
   plochy, fyzické externí disky, skutečný NAS a měření výkonu na reálném GPU.
 - **macOS Apple Silicon:** Starší nativní CI ověřilo `.app`, otevření
   dokumentů, listy AppKit, schránku, koš a odemčenou Klíčenku. Novější
-  kód prochází typovou kontrolou a Clippy pro Apple Silicon bez linkování.
-  Běh aktuální revize na macOS je otevřený. GitHub Actions poslední úlohy
-  nepřidělilo runneru kvůli platbám nebo rozpočtovému limitu účtu.
+  kód revize `d0e4b3a` prošel typovou kontrolou a Clippy pro Apple Silicon
+  bez linkování. Běh aktuální revize na macOS je otevřený.
+  [GitHub Actions](https://github.com/tprochazka/atom-image-viewer/actions/runs/46818450991)
+  úlohy nepřidělilo runneru kvůli platbám nebo rozpočtovému limitu účtu.
 - **Přejímka na fyzickém Macu:** Zbývá Touch ID, systémové potvrzení
   asociací, mediální klávesy, trackpad a Retina. Ke zkoušce veřejného vydání
   na čistém Macu je navíc potřeba podpis Developer ID a notarizace.
@@ -219,9 +220,22 @@ a výchozí aplikace PNG zůstaly stejné.
 Automatická kontrola balíčku macOS předá jeden dokument při startu a druhý
 stejné běžící instanci přes Launch Services. Používá oddělený profil,
 počítadlo zobrazených fotografií a diagnostickou stopu po ukončení.
-Při ukončení z AppKit aplikace dokončí zápisy i v případě, že se řízení
-nevrátí z nativní smyčky. Přejímka dvouklikem ve skutečném Finderu zůstává
-samostatná od kontroly virtuálního CI stroje.
+Test žádá AppKit o běžné ukončení. Při ukončení z AppKit aplikace dokončí
+zápisy i v případě, že se řízení nevrátí z nativní smyčky. Přejímka
+dvouklikem ve Finderu a klávesou Cmd+Q zůstává samostatná.
+
+Tentýž test lze spustit z Terminálu v přihlášené relaci na Macu.
+Použijte rozbalený balíček pro architekturu daného Macu a nejprve
+zavřete případnou běžící instanci. Test vytvoří čerstvý profil i oba
+syntetické snímky v dočasné složce. Nedotkne se výchozích asociací.
+
+```bash
+bundle="/úplná/cesta/ATomImageViewer.app"
+scratch="$(mktemp -d)"
+codesign --verify --strict "$bundle" &&
+  swiftc -parse-as-library scripts/smoke_macos_bundle.swift -o "$scratch/smoke" &&
+  "$scratch/smoke" "$bundle" "$scratch"
+```
 
 Na revizi `21f02fa` výběr obrázku v izolovaném Xvfb se Zenity ponechal
 po opakované zkratce otevřený jediný výběr. Zrušení zachovalo první fotografii

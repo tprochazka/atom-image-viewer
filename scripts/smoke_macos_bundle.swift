@@ -24,14 +24,28 @@ private struct Trace: Decodable {
 struct BundleSmoke {
     @MainActor
     static func main() async throws {
-        guard ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true",
-              CommandLine.arguments.count == 3 else {
-            throw SmokeFailure("Run the bundle smoke test on its isolated CI runner")
+        guard CommandLine.arguments.count == 3 else {
+            throw SmokeFailure("Usage: smoke <ATomImageViewer.app> <fresh scratch directory>")
         }
 
         let bundle = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
             .resolvingSymlinksInPath()
+        guard bundle.pathExtension == "app",
+              let application = Bundle(url: bundle),
+              let identifier = application.bundleIdentifier,
+              application.executableURL?.lastPathComponent == "ATomImageViewer" else {
+            throw SmokeFailure("Expected an ATomImageViewer application bundle")
+        }
+        guard NSRunningApplication.runningApplications(withBundleIdentifier: identifier).isEmpty else {
+            throw SmokeFailure("Close the running viewer before testing document delivery")
+        }
+
         let scratch = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
+            .resolvingSymlinksInPath()
+            .appendingPathComponent("launch-services", isDirectory: true)
+        // Keep all writes under a new directory and refuse to reuse a previous
+        // test profile, even when running next to an installed viewer.
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false)
         let profile = scratch.appendingPathComponent("profile", isDirectory: true)
         try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: false)
         let statistics = profile.appendingPathComponent("view-statistics.json")
