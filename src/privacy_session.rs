@@ -562,25 +562,51 @@ mod tests {
         assert!(!path.exists());
         credentials::remove(&account(&profile)).unwrap();
 
+        grant.issued = issued;
+        grant.expires = issued + 120;
+        store(&path, &grant).unwrap();
+        let marker = std::fs::read(&path).unwrap();
+
         #[cfg(target_os = "linux")]
         {
             use secret_service::{EncryptionType, blocking::SecretService};
 
-            grant.issued = issued;
-            grant.expires = issued + 120;
-            store(&path, &grant).unwrap();
-            let marker = std::fs::read(&path).unwrap();
             let service = SecretService::connect(EncryptionType::Dh).unwrap();
             let collection = service.get_default_collection().unwrap();
             collection.lock().unwrap();
             assert!(collection.is_locked().unwrap());
-
-            assert!(load(&path, &profile, &config).is_err());
-            assert!(!path.exists());
-            std::fs::write(&path, marker).unwrap();
-            remove(&path).unwrap();
-            assert!(!path.exists());
         }
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+            let root = PathBuf::from(std::env::var_os("RUNNER_TEMP").unwrap())
+                .canonicalize()
+                .unwrap();
+            let keychain =
+                PathBuf::from(std::env::var_os("ATOMIMAGEVIEWER_TEST_KEYCHAIN").unwrap())
+                    .canonicalize()
+                    .unwrap();
+            assert!(keychain.starts_with(root));
+            assert_eq!(keychain.file_name().unwrap(), "session.keychain-db");
+            assert!(
+                std::process::Command::new("/usr/bin/security")
+                    .arg("lock-keychain")
+                    .arg(keychain)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+
+        assert!(!matches!(
+            credentials::read(&account(&profile)),
+            Ok(Some(_))
+        ));
+        assert!(load(&path, &profile, &config).is_err());
+        assert!(!path.exists());
+        std::fs::write(&path, marker).unwrap();
+        remove(&path).unwrap();
+        assert!(!path.exists());
     }
 
     fn config(minutes: u32) -> PrivacyConfig {
