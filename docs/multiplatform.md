@@ -36,19 +36,22 @@ Otevření dokumentu z Finderu používá samostatnou událost Launch Services. 
 
 ## Rychlý náhled velkých JPEGů
 
-Windows používá WIC pro zmenšené dekódování. Linux a macOS v této cestě
-zatím dekódují celý obrázek. Pilot na Linuxu porovnal stejný výstupní rozměr
+Windows používá WIC pro zmenšené dekódování. Na Linuxu a macOS má tuto
+cestu nově i velké sekvenční JPEG. Pilot na Linuxu porovnal stejný výstupní rozměr
 z plného dekódování a ze zmenšeného dekódování. Pro dva syntetické sekvenční
 JPEGy vyšly mediány 672 proti 292 ms a 368 proti 165 ms. U dvou progresivních
 JPEGů kandidát překročil rozpočet paměti ještě před vytvořením náhledu.
 Pilot měří dekódování v paměti a nevypovídá o čase startu nebo vykreslení.
 Protokol je v [benchmarks](../benchmarks/linux-scaled-jpeg-pilot-2026-12-02.json).
 
-Integrace musí rozhodnout o náhledu před vytvořením obecného JPEG dekodéru:
-jeho konstruktor v image 0.25.10 už načte celý soubor. Druhé čtení by mohlo
-smazat zisk na síti. Při nepodporované variantě nebo vyčerpání limitu je
-třeba zachovat původní dekódovací cestu, formát barev, orientaci a operace
-vyžadující původní pixely.
+Rychlá cesta rozhoduje po přečtení hlavičky a pokračuje ze stejného
+otevřeného souboru, ještě před vytvořením obecného JPEG dekodéru.
+Při odmítnutí kandidátem může plný dekodér použít už načtená data.
+Progresivní a ostatní nepodporované varianty přejdou na plné dekódování.
+Test ověřil osm orientací, použití plných pixelů při vysoké kvalitě
+a zachování uloženého ořezu. V izolovaném X11 se vykreslil sekvenční i
+progresivní 54Mpx JPEG. První použil rychlý náhled, druhý plné dekódování.
+Měření času zobrazení a ověření na síti zůstává otevřené.
 
 ## Nativní funkční ověření Linuxu
 

@@ -87,6 +87,7 @@ def package_linux(binary, output, stage):
     install(ROOT / "third_party/arboard/LICENSE-MIT.txt", docs / "arboard-MIT.txt", 0o644)
     for license_name in ("LICENSE-APACHE", "LICENSE-MIT"):
         install(ROOT / "third_party/egui-winit" / license_name, docs / f"egui-winit-{license_name}", 0o644)
+        install(ROOT / "docs/licenses/libjpeg-turbo-rs" / license_name, docs / f"libjpeg-turbo-rs-{license_name}", 0o644)
     install(ROOT / "docs/licenses/ashpd/LICENSE", docs / "ashpd-MIT.txt", 0o644)
     run("dpkg-deb", "--root-owner-group", "--build", root, output)
     run("dpkg-deb", "--contents", output)
@@ -124,6 +125,7 @@ def package_macos(binary, output, stage, developer_id=None, notary_profile=None)
     install(ROOT / "third_party/arboard/LICENSE-MIT.txt", resources / "arboard-MIT.txt", 0o644)
     for license_name in ("LICENSE-APACHE", "LICENSE-MIT"):
         install(ROOT / "third_party/egui-winit" / license_name, resources / f"egui-winit-{license_name}", 0o644)
+        install(ROOT / "docs/licenses/libjpeg-turbo-rs" / license_name, resources / f"libjpeg-turbo-rs-{license_name}", 0o644)
     iconset = stage / f"{ICON}.iconset"
     iconset.mkdir()
     for points in (16, 32, 128, 256, 512):

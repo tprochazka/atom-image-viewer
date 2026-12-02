@@ -409,6 +409,7 @@ dependencies = [
  "jpeg-encoder",
  "kamadak-exif",
  "libc",
+ "libjpeg-turbo-rs",
  "mach2",
  "natord",
  "objc2 0.6.5",
@@ -436,6 +437,8 @@ dependencies = [
  "windows-future",
  "winreg",
  "winresource",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -2053,6 +2056,15 @@ name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+
+[[package]]
+name = "libjpeg-turbo-rs"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "28db3fb0ca18ac61f71c79b36bfc598cc8806bff605e0dbef768f97b1fc0c5bc"
+dependencies = [
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "libloading"
