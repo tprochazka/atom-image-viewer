@@ -115,7 +115,7 @@ jobs:
           mount="$scratch/volume"
           image="$scratch/fixture.dmg"
           mkdir "$mount"
-          hdiutil create -size 128m -format UDRW -fs ExFAT -volname ATOMTEST "$image"
+          hdiutil create -size 128m -fs ExFAT -volname ATOMTEST "$image"
           hdiutil attach -nobrowse -mountpoint "$mount" "$image"
           trap 'hdiutil detach -quiet "$mount"' EXIT
           ATOMIMAGEVIEWER_TEST_MOVE_VOLUME="$mount" \
