@@ -120,8 +120,13 @@ samostatná od kontroly virtuálního CI stroje.
 Na revizi `21f02fa` výběr obrázku v izolovaném Xvfb se Zenity ponechal
 po opakované zkratce otevřený jediný výběr. Zrušení zachovalo první fotografii
 a potvrzení druhé cesty ji zobrazilo. Skript pro balíček navíc zkouší X11
-mediální klávesy. To ověřuje obsluhu kláves předaných oknu; fyzická klávesnice
-a globální zachycení na běžné ploše se ověřují zvlášť.
+mediální klávesy. Další zkouška v izolovaném Sway bez XWaylandu použila
+virtuální vstup zařízení se skutečnými evdev kódy pro další, předchozí a
+přehrát/pozastavit. Obsluha změnila zobrazené fotografie v obou směrech,
+přehrávání spustila a zastavila a prohlížeč mimo focus nereagoval.
+Samostatné vodorovné kroky kolečka vyvolané nad velkou fotografií
+navigovaly dopředu i zpět. Zbývá ověřit předávání systémových kláves
+na běžné ploše a na macOS.
 
 Při ukončení linuxový prohlížeč zavře i vlastní výběr souboru nebo složky.
 Pokud se prohlížeč ukončí bez úklidu, pomocný proces zareaguje na ztrátu
