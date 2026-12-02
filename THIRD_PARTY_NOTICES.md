@@ -17,6 +17,12 @@ Autorské a licenční hlavičky převzatého kódu se zachovají.
 
 ## Závislosti
 
+arboard 3.7.0 (MIT OR Apache-2.0) pochází z vydání projektu
+[1Password/arboard](https://github.com/1Password/arboard/tree/5f5c8637911ba219edee619105a19b4f74e66a9f).
+Úprava přidává společný zápis obrázku a odkazu na původní soubor na Linuxu.
+Licenční texty a kontrolní součet jsou ve `third_party/arboard/`.
+
+
 Export výřezu JPEG používá jpeg-encoder 0.7.1, autor Volker Ströbel:
 https://github.com/vstroebel/jpeg-encoder. Deklarovaná licence crate je
 `(MIT OR Apache-2.0) AND IJG`; původní licenční texty jsou zachovány v

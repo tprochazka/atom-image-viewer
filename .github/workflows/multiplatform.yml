@@ -28,7 +28,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev libglib2.0-dev desktop-file-utils
+          sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev libglib2.0-dev desktop-file-utils xvfb xauth xclip sway wl-clipboard
       - name: Check host and formatting
         run: |
           rustc -vV | grep -Fx 'host: ${{ matrix.target }}'
@@ -41,6 +41,31 @@ jobs:
           # The file transaction tests intentionally reject symlink components.
           export TMPDIR="$(cd "$RUNNER_TEMP" && pwd -P)"
           cargo test --locked --all-targets
+      - name: Test X11 clipboard interoperability
+        if: runner.os == 'Linux'
+        run: |
+          env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u DBUS_SESSION_BUS_ADDRESS \
+            ATOMIMAGEVIEWER_CLIPBOARD_TEST_CLIENT=xclip xvfb-run -a \
+            cargo test --locked --lib clipboard_image_survives_the_copy_worker_and_is_readable_externally -- --ignored
+      - name: Test Wayland clipboard interoperability
+        if: runner.os == 'Linux'
+        run: |
+          unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS SWAYSOCK
+          export XDG_RUNTIME_DIR="$(mktemp -d "$RUNNER_TEMP/atomviewer-wayland.XXXXXX")"
+          export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
+          printf 'xwayland disable\n' > "$XDG_RUNTIME_DIR/sway.conf"
+          sway -c "$XDG_RUNTIME_DIR/sway.conf" > "$XDG_RUNTIME_DIR/sway.log" 2>&1 &
+          compositor=$!
+          trap 'kill "$compositor" 2>/dev/null || true; wait "$compositor" 2>/dev/null || true' EXIT
+          for _ in {1..50}; do
+            for socket in "$XDG_RUNTIME_DIR"/wayland-*; do
+              if [ -S "$socket" ]; then export WAYLAND_DISPLAY="${socket##*/}"; break 2; fi
+            done
+            sleep 0.1
+          done
+          if [ -z "${WAYLAND_DISPLAY:-}" ]; then cat "$XDG_RUNTIME_DIR/sway.log"; exit 1; fi
+          ATOMIMAGEVIEWER_CLIPBOARD_TEST_CLIENT=wl-paste \
+            cargo test --locked --lib clipboard_image_survives_the_copy_worker_and_is_readable_externally -- --ignored
       - name: Build native executable
         run: cargo build --locked --release --bin ATomImageViewer
       - name: Package desktop application

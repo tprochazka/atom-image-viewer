@@ -89,7 +89,10 @@ def package_linux(binary, output, stage):
         encoding="utf-8",
     )
     # The source release includes this license. No change to a user's MIME preferences.
-    install(ROOT / "LICENSE", root / "usr/share/doc/atom-image-viewer/copyright", 0o644)
+    docs = root / "usr/share/doc/atom-image-viewer"
+    install(ROOT / "LICENSE", docs / "copyright", 0o644)
+    install(ROOT / "THIRD_PARTY_NOTICES.md", docs / "THIRD_PARTY_NOTICES.md", 0o644)
+    install(ROOT / "third_party/arboard/LICENSE-MIT.txt", docs / "arboard-MIT.txt", 0o644)
     run("dpkg-deb", "--root-owner-group", "--build", root, output)
     run("dpkg-deb", "--contents", output)
 
@@ -120,6 +123,8 @@ def package_macos(binary, output, stage):
     run("plutil", "-lint", info)
     resources = contents / "Resources"
     install(ROOT / "LICENSE", resources / "LICENSE", 0o644)
+    install(ROOT / "THIRD_PARTY_NOTICES.md", resources / "THIRD_PARTY_NOTICES.md", 0o644)
+    install(ROOT / "third_party/arboard/LICENSE-MIT.txt", resources / "arboard-MIT.txt", 0o644)
     iconset = stage / f"{ICON}.iconset"
     iconset.mkdir()
     for points in (16, 32, 128, 256, 512):

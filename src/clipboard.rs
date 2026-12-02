@@ -2,7 +2,7 @@ use anyhow::Result;
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 use anyhow::{Context, ensure};
 use eframe::egui::ColorImage;
-#[cfg(any(windows, target_os = "macos", test))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 use image::ImageEncoder;
 use std::path::Path;
 
@@ -32,7 +32,7 @@ fn pixels(image: &ColorImage) -> Result<Vec<u8>> {
     Ok(rgba)
 }
 
-#[cfg(any(windows, target_os = "macos", test))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 fn png(image: &ColorImage, rgba: &[u8]) -> Result<Vec<u8>> {
     let mut output = Vec::new();
     image::codecs::png::PngEncoder::new(&mut output)
@@ -161,13 +161,17 @@ pub fn copy_image(
     source: &Path,
     _hwnd: isize,
     policy: &std::sync::RwLock<crate::privacy::PrivacySnapshot>,
-    _include_original_file: bool,
+    include_original_file: bool,
 ) -> Result<()> {
+    use arboard::SetExtLinux as _;
+    use gio::prelude::FileExt as _;
+
     ensure!(
         crate::privacy::allows_worker(policy, source),
         "Image is protected"
     );
-    let rgba = pixels(image)?;
+    let encoded = png(image, &pixels(image)?)?;
+    let file_uri = include_original_file.then(|| gio::File::for_path(source).uri());
     let mut slot = CLIPBOARD
         .lock()
         .map_err(|_| anyhow::anyhow!("Clipboard is busy"))?;
@@ -177,11 +181,8 @@ pub fn copy_image(
     let _guard = crate::privacy::commit_guard(policy, &[source])?;
     slot.as_mut()
         .expect("Clipboard initialized")
-        .set_image(arboard::ImageData {
-            width: image.size[0],
-            height: image.size[1],
-            bytes: rgba.into(),
-        })?;
+        .set()
+        .png_with_file_uri(encoded, file_uri.as_deref())?;
     Ok(())
 }
 
@@ -400,7 +401,10 @@ mod tests {
     #[test]
     #[ignore = "requires an isolated X11 or Wayland clipboard session"]
     fn clipboard_image_survives_the_copy_worker_and_is_readable_externally() {
+        use gio::prelude::FileExt as _;
+
         const CHILD: &str = "ATOMIMAGEVIEWER_CLIPBOARD_TEST_CHILD";
+        const SOURCE: &str = "ATOMIMAGEVIEWER_CLIPBOARD_TEST_SOURCE";
         let image = ColorImage::new(
             [2, 1],
             vec![
@@ -408,32 +412,103 @@ mod tests {
                 eframe::egui::Color32::from_rgba_unmultiplied(32, 96, 128, 128),
             ],
         );
-        let expected = pixels(&image).unwrap();
         if std::env::var_os(CHILD).is_some() {
-            let actual = arboard::Clipboard::new().unwrap().get_image().unwrap();
+            let mut clipboard = arboard::Clipboard::new().unwrap();
+            let actual = clipboard.get_image().unwrap();
             assert_eq!((actual.width, actual.height), (2, 1));
-            assert_eq!(actual.bytes.as_ref(), expected);
+            assert_eq!(actual.bytes.as_ref(), pixels(&image).unwrap());
+            if let Some(path) = std::env::var_os(SOURCE).map(std::path::PathBuf::from) {
+                assert_eq!(clipboard.get().file_list().unwrap(), [path]);
+            } else {
+                assert!(matches!(
+                    clipboard.get().file_list(),
+                    Err(arboard::Error::ContentNotAvailable)
+                ));
+            }
             return;
         }
-        let source = tempfile::NamedTempFile::new().unwrap();
-        let path = source.path().canonicalize().unwrap();
-        let policy = crate::privacy::snapshot(&Default::default(), false);
-        std::thread::spawn(move || {
-            copy_image(&image, &path, 0, &std::sync::RwLock::new(policy), false).unwrap();
-        })
-        .join()
-        .unwrap();
-        let reader = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--ignored",
-                "--exact",
-                "clipboard::tests::clipboard_image_survives_the_copy_worker_and_is_readable_externally",
-            ])
-            .env(CHILD, "1")
-            .output()
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let path = root.join("fotka žluťoučká #1.png");
+        std::fs::write(&path, png(&image, &pixels(&image).unwrap()).unwrap()).unwrap();
+        for include_original in [true, false] {
+            let worker_image = image.clone();
+            let worker_path = path.clone();
+            std::thread::spawn(move || {
+                let allowed = crate::privacy::snapshot(&Default::default(), false);
+                copy_image(
+                    &worker_image,
+                    &worker_path,
+                    0,
+                    &std::sync::RwLock::new(allowed),
+                    include_original,
+                )
+                .unwrap();
+
+                let private = crate::privacy::PrivacyConfig {
+                    protected_folders: vec![worker_path.parent().unwrap().to_path_buf()],
+                    ..Default::default()
+                };
+                let blocked = crate::privacy::snapshot(&private, false);
+                assert!(
+                    copy_image(
+                        &ColorImage::filled([1, 1], Color32::BLACK),
+                        &worker_path,
+                        0,
+                        &std::sync::RwLock::new(blocked),
+                        true,
+                    )
+                    .is_err()
+                );
+            })
+            .join()
             .unwrap();
+
+            let mut reader = std::process::Command::new(std::env::current_exe().unwrap());
+            reader
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "clipboard::tests::clipboard_image_survives_the_copy_worker_and_is_readable_externally",
+                ])
+                .env(CHILD, "1")
+                .env_remove(SOURCE);
+            if include_original {
+                reader.env(SOURCE, &path);
+            }
+            let reader = reader.output().unwrap();
+            assert!(reader.status.success(), "{reader:?}");
+
+            // On the isolated CI displays, independent clients also probe
+            // the file-copy MIME type used by Nautilus.
+            let mime = "x-special/gnome-copied-files";
+            let raw = match std::env::var("ATOMIMAGEVIEWER_CLIPBOARD_TEST_CLIENT").as_deref() {
+                Ok("xclip") => Some(
+                    std::process::Command::new("xclip")
+                        .args(["-o", "-selection", "clipboard", "-t", mime])
+                        .output()
+                        .unwrap(),
+                ),
+                Ok("wl-paste") => Some(
+                    std::process::Command::new("wl-paste")
+                        .args(["--no-newline", "--type", mime])
+                        .output()
+                        .unwrap(),
+                ),
+                _ => None,
+            };
+            if let Some(raw) = raw {
+                if include_original {
+                    assert!(raw.status.success(), "{raw:?}");
+                    let uri = gio::File::for_path(&path).uri();
+                    assert_eq!(raw.stdout, format!("copy\n{uri}").as_bytes());
+                } else {
+                    assert!(!raw.status.success(), "{raw:?}");
+                }
+            }
+        }
         finish();
-        assert!(reader.status.success(), "{reader:?}");
     }
 
     #[test]
