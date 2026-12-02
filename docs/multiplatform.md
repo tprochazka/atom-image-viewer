@@ -328,4 +328,9 @@ V izolovaném Sway opravená aplikace zobrazila přetažený obrázek i obsah
 složky s diakritikou. Při zrušení tahu nebo nepodporovaném formátu si data
 nevyžádala. Zamčený obrázek se nezobrazil. Po přetažení souboru ověřil
 nezávislý klient PNG i přesný URI původního souboru zkopírovaného Ctrl+C.
-Přejímka na dalších kompozitorech zůstává součástí ověření běžné plochy.
+Na čistém Ubuntu Base 24.04.5 přenesl také nativní Dolphin 23.08.5
+fotografii i složku s mezerami a diakritikou do nainstalovaného DEB
+revize `9e5c53b` v KWin 5.27.11 bez XWaylandu. Fotografie se otevřela
+v detailu. Složka otevřela galerii s náhledem a kliknutí zobrazilo
+správnou fotografii v detailu. Zkouška ověřila pixely výstupu v každém
+kroku. Přejímka na běžné ploše zůstává otevřená.
