@@ -105,6 +105,14 @@ Zapamatované odemčení používá Secret Service na Linuxu a Keychain na macOS
 
 Na macOS lze pro soukromé složky zapnout Touch ID. Pokud senzor chybí nebo systémové ověření uživatel zruší, aplikace nabídne PIN. Zkouška s fyzickým senzorem zůstává otevřená.
 
+V nainstalovaném Linux DEB revize `c55e5db` prošel celý postup
+v izolovaném KWin na Waylandu s odemčenou výchozí klíčenkou Secret Service.
+Při přímém otevření chráněné testovací fotografie ji zrušení dialogu ani
+nesprávný PIN nezobrazily. Správný PIN otevřel fotografii a běžné zavření
+uložilo 32bajtovou značku relace. Nové spuštění zobrazilo stejnou fotografii
+bez PINu. Ruční zamknutí ji skrylo, odstranilo značku a další spuštění
+opět vyžádalo PIN.
+
 Na macOS aplikace přijímá Command pro běžné zkratky a zobrazuje ho jako Cmd. Na Linuxu i macOS reaguje na mediální klávesy, které systém předá aktivnímu oknu. Předávání fyzických kláves se ověří v grafické relaci na obou systémech. Přepínač měřítka má funkční alternativu V. Fyzická klávesa Num * už přepíná měřítko v izolované relaci X11 i Wayland. Na macOS používá stejný příjem přes adaptér egui-winit. V editoru zkratek na nativním Waylandu při měřítku kompozitoru 2× se
 fyzický kód numerické hvězdičky zaznamenal jako Num *, uložil spolu s V
 a fungoval po novém spuštění. Testovací snímek se přepnul z přizpůsobení
