@@ -334,3 +334,9 @@ revize `9e5c53b` v KWin 5.27.11 bez XWaylandu. Fotografie se otevřela
 v detailu. Složka otevřela galerii s náhledem a kliknutí zobrazilo
 správnou fotografii v detailu. Zkouška ověřila pixely výstupu v každém
 kroku. Přejímka na běžné ploše zůstává otevřená.
+
+V opačném směru Ctrl+C v detailu a Ctrl+V v Dolphinu vytvořily v jiné
+složce bajtově shodnou kopii neupravené fotografie s diakritikou.
+U fotografie s uloženým nedestruktivním ořezem nezávislý klient přečetl
+jen obrazová data PNG o rozměru 410 × 480. Schránka nenabídla odkaz na
+originál, Dolphin další soubor nevytvořil a originál zůstal shodný.
