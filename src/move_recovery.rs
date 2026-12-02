@@ -594,6 +594,54 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires a disposable SSHFS mount over a controlled SFTP relay"]
+    fn native_move_journal_via_network_alias_waits_for_manual_inspection() {
+        let run = PathBuf::from(std::env::var_os("ATOMVIEWER_PROGRESS_SFTP_FIXTURE").unwrap());
+        let local = Fixture::new();
+        let backing = run.join("remote/blocked-one");
+        fs::create_dir(&backing).unwrap();
+        let alias = run.join("network-alias");
+        std::os::unix::fs::symlink(run.join("mount/blocked-one"), &alias).unwrap();
+        let signature = |path: &Path| Some(Signature::read(path).unwrap());
+        let record = Journal::create(
+            &local.journal_dir,
+            [&local.original, &alias.join("photo.jpg")],
+            [
+                &local.original_side,
+                &alias.join("photo.jpg.atomviewer.json"),
+            ],
+            [
+                &local.source_backup,
+                &alias.join(".atomviewer-move-backup-AbCd34"),
+            ],
+            Versions {
+                original: signature(&local.original),
+                destination: signature(&local.target),
+                published: signature(&local.copy),
+            },
+            Versions {
+                original: signature(&local.original_side),
+                destination: None,
+                published: signature(&local.copy_side),
+            },
+        )
+        .unwrap();
+        let path = record.path.to_path_buf();
+        record.keep();
+
+        assert!(matches!(
+            recover_one(&path, &public()).unwrap(),
+            Recovered::Retained
+        ));
+        assert!(path.exists());
+        assert!(
+            !run.join("entered").exists(),
+            "journal recovery contacted the network share"
+        );
+    }
+
     fn public() -> RwLock<PrivacySnapshot> {
         RwLock::new(crate::privacy::snapshot(&Default::default(), false))
     }

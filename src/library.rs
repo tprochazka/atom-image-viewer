@@ -897,8 +897,16 @@ pub(crate) fn network_path(path: &Path) -> bool {
             return unsafe { GetDriveTypeW(root.as_ptr()) } == 4;
         }
     }
-    #[cfg(not(windows))]
-    let _ = path;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        crate::network_mounts::Mounts::read().is_network(path)
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        let _ = path;
+        false
+    }
+    #[cfg(windows)]
     false
 }
 
@@ -918,11 +926,10 @@ impl ProgressReader {
                 if !progress_allowed(&policy, &root) {
                     return None;
                 }
-                let total = if crate::catalog::has_index(root.as_ref()) {
-                    Catalog::open(&root).ok().map(|db| db.len())
-                } else {
-                    None
-                };
+                let index = crate::catalog::existing_index_path(&root);
+                let total = Catalog::open_read_only_at(&root, &index)
+                    .ok()
+                    .map(|db| db.len());
                 SourceProgress::new(
                     job.root.clone(),
                     total,
@@ -980,6 +987,8 @@ impl ProgressReader {
         self.generation.store(id, Ordering::Release);
         let mut local = std::collections::VecDeque::new();
         let mut network = std::collections::VecDeque::new();
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let mut mounts = crate::network_mounts::Mounts::read();
         for root in roots {
             let active = active
                 .iter()
@@ -989,11 +998,11 @@ impl ProgressReader {
                     row.root = root.clone();
                     row
                 });
-            let jobs = if network_path(root) {
-                &mut network
-            } else {
-                &mut local
-            };
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            let remote = mounts.is_network(root);
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            let remote = network_path(root);
+            let jobs = if remote { &mut network } else { &mut local };
             jobs.push_back(ProgressJob {
                 id,
                 root: root.clone(),
@@ -3886,6 +3895,66 @@ mod preview_tests {
             }
         }
     }
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires a disposable SSHFS mount over a controlled SFTP relay"]
+    fn native_stalled_indexes_do_not_delay_local_slideshow_progress() {
+        use std::{fs, os::unix::fs::symlink, sync::atomic::AtomicBool};
+
+        let fixture = PathBuf::from(std::env::var_os("ATOMVIEWER_PROGRESS_SFTP_FIXTURE").unwrap());
+        let local = tempfile::tempdir_in(&fixture).unwrap();
+        let mount = fixture.join("mount");
+        let alias = fixture.join("network-alias");
+        symlink(mount.join("blocked-two"), &alias).unwrap();
+
+        // Build through the disposable backing directory because the client
+        // mounts the share read-only. The reader must still return its counts.
+        for root in [
+            local.path().to_path_buf(),
+            fixture.join("remote/blocked-one"),
+            fixture.join("remote/blocked-two"),
+        ] {
+            fs::create_dir_all(&root).unwrap();
+            fs::write(root.join("photo.png"), b"synthetic photo").unwrap();
+            Catalog::build(&root, false, |_| {}, &AtomicBool::new(false)).unwrap();
+        }
+        let roots = [mount.join("blocked-one"), alias, local.path().to_path_buf()];
+        let (tx, rx) = mpsc::channel();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
+            unlocked: true,
+            folders: vec![],
+        }));
+        let reader = ProgressReader::new(egui::Context::default(), policy, tx);
+        reader.submit(1, &roots, &[]);
+        let until = std::time::Instant::now() + Duration::from_secs(3);
+        while !fixture.join("entered").exists() {
+            assert!(
+                std::time::Instant::now() < until,
+                "SFTP request did not reach the relay"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (id, rows) = rx
+            .recv_timeout(Duration::from_secs(4))
+            .expect("local index must be reported while both remote reads wait");
+        assert_eq!(id, 1);
+        assert_eq!(rows, [SourceProgress::new(roots[2].clone(), Some(1), None)]);
+        assert!(!fixture.join("release").exists());
+
+        fs::write(fixture.join("release"), b"").unwrap();
+        let mut completed = std::collections::HashSet::new();
+        for _ in 0..2 {
+            let (id, rows) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(id, 1);
+            let row = &rows[0];
+            assert!(roots[..2].contains(&row.root));
+            assert_eq!((row.total, row.position), (Some(1), 0));
+            completed.insert(row.root.clone());
+        }
+        assert_eq!(completed.len(), 2);
+    }
+
     #[test]
     fn recursive_folder_and_snapshot_keep_root_and_respect_privacy() {
         let dir = tempfile::tempdir().unwrap();

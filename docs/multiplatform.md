@@ -135,6 +135,20 @@ místní náhledy. Se stejnými čtyřmi odkazy opravená verze zobrazila místn
 fotku během čekání. Nové směrování rozpoznává cíl odkazu i pro metadata
 oblíbených. Fyzický NAS s SMB/NFS a macOS zůstávají otevřené v T386.
 
+Stavy zdrojových indexů v panelu Prezentace používají stejné rozpoznání
+místních a síťových svazků. Každá fronta má vlastní pracovníky. Indexy se
+otevírají pouze pro čtení, takže stav lze získat i z připojení bez zápisu.
+V izolovaném SSHFS se dvě síťová čtení zastavila na časované bráně SFTP.
+Původní verze nevrátila stav místního indexu. Opravená jej vrátila ještě
+před uvolněním brány a poté načetla počty z obou vzdálených indexů, včetně
+jednoho přes místní symbolický odkaz. Jde o funkční zkoušku pracovníků,
+měření startu ani ověření nativní plochy macOS zatím neproběhlo.
+
+Nedokončený přesun s přepsáním přes síťový svazek zůstává pro ruční
+kontrolu stejně jako na Windows. Samostatná zkouška SSHFS ověřila, že
+kontrola startovacího žurnálu zachová záznam směřující přes místní
+symbolický odkaz a neodešle žádný požadavek na síťový cíl.
+
 Limit cache náhledů se na Linuxu přizpůsobuje hodnotě MemAvailable a na macOS odhadu z volných a znovu uvolnitelných stránek souborů. Sběr běží v existujícím vlákně monitoru. Bez údaje o rozpočtu paměti GPU zůstává horní mez 256 MiB.
 
 Ve skutečném okně Linuxu v izolovaném X11 pod WSL2 ukázal panel Výkon
