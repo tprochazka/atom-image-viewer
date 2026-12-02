@@ -141,8 +141,10 @@ otevírají pouze pro čtení, takže stav lze získat i z připojení bez zápi
 V izolovaném SSHFS se dvě síťová čtení zastavila na časované bráně SFTP.
 Původní verze nevrátila stav místního indexu. Opravená jej vrátila ještě
 před uvolněním brány a poté načetla počty z obou vzdálených indexů, včetně
-jednoho přes místní symbolický odkaz. Jde o funkční zkoušku pracovníků,
-měření startu ani ověření nativní plochy macOS zatím neproběhlo.
+jednoho přes místní symbolický odkaz. V běžícím okně z DEB v izolovaném
+X11 bylo během čekání vidět 7 místních fotografií a upozornění na dva
+chybějící počty. Po uvolnění SFTP se součet změnil na 12. Jde o funkční
+zkoušky. Měření startu ani nativní přejímka macOS zatím neproběhly.
 
 Nedokončený přesun s přepsáním přes síťový svazek zůstává pro ruční
 kontrolu stejně jako na Windows. Samostatná zkouška SSHFS ověřila, že
