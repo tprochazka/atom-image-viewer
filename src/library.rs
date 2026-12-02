@@ -3521,6 +3521,10 @@ mod preview_tests {
 
     #[test]
     fn blocked_background_root_does_not_block_reply_and_replay_preserves_fifo() {
+        // SQLite itself can wait five seconds for I/O and locks. The blocked
+        // probe remains held until every foreground reply arrives.
+        const REPLY_TIMEOUT: Duration = Duration::from_secs(15);
+
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         let first = root.join("a.jpg");
@@ -3543,7 +3547,7 @@ mod preview_tests {
             .unwrap();
         let opened = worker
             .rx
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(REPLY_TIMEOUT)
             .unwrap()
             .result
             .unwrap();
@@ -3554,13 +3558,13 @@ mod preview_tests {
             .unwrap();
         let staged = worker
             .rx
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(REPLY_TIMEOUT)
             .expect("main reply cannot wait for background root")
             .result
             .unwrap();
         assert_eq!(staged.path.as_ref(), Some(&second));
         entered_rx
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(REPLY_TIMEOUT)
             .expect("background worker entered blocked root");
         worker
             .tx
@@ -3578,7 +3582,7 @@ mod preview_tests {
             .unwrap();
         let active = worker
             .rx
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(REPLY_TIMEOUT)
             .unwrap()
             .result
             .unwrap();
@@ -3594,7 +3598,7 @@ mod preview_tests {
         assert_eq!(
             worker
                 .rx
-                .recv_timeout(Duration::from_secs(5))
+                .recv_timeout(REPLY_TIMEOUT)
                 .unwrap()
                 .result
                 .unwrap()
@@ -3607,7 +3611,7 @@ mod preview_tests {
             .unwrap();
         worker
             .rx
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(REPLY_TIMEOUT)
             .unwrap()
             .result
             .unwrap();
@@ -3627,7 +3631,7 @@ mod preview_tests {
             .unwrap();
         let reopened = worker
             .rx
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(REPLY_TIMEOUT)
             .expect("activation reconciles without waiting for unrelated blocked probe")
             .result
             .unwrap();
@@ -3644,7 +3648,7 @@ mod preview_tests {
         );
         release_tx.send(()).unwrap();
         done_rx
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(REPLY_TIMEOUT)
             .expect("shutdown drains queued maintenance");
         shutdown.join().unwrap();
         let db = Catalog::open(&root).unwrap();
