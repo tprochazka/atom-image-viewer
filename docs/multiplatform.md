@@ -47,8 +47,15 @@ Samostatná zkouška ve stejném prostředí ověřila, že se při čekání ul
 nová metadata místní oblíbené fotografie a zachovala se uložená metadata
 nedostupné fotografie. Obě zkoušky spouští
 `bash scripts/smoke-linux-network-route.sh` na Linuxu s FUSE 3 a povoleným
-vytvořením izolovaného uživatelského a přípojného prostoru. Zkouška s NAS
-a macOS zůstává otevřená v T386.
+vytvořením izolovaného uživatelského a přípojného prostoru.
+
+Obě zkoušky prošly také na skutečném svazku SSHFS s dočasným SFTP serverem
+na místní smyčce v odděleném síťovém prostoru. Server pozdržel požadavek
+na vzdálenou fotografii, zatímco se dokončil místní náhled a zápis metadat.
+V nativním okně prohlížeče v izolovaném X11 zůstala při řazení Oblíbených
+podle velikosti vzdálená karta bez obrázku, zatímco místní fotografie už
+byla vykreslená. Po uvolnění požadavku se vykreslila i vzdálená fotka.
+Fyzický NAS s SMB/NFS a macOS zůstávají otevřené v T386.
 
 Limit cache náhledů se na Linuxu přizpůsobuje hodnotě MemAvailable a na macOS odhadu z volných a znovu uvolnitelných stránek souborů. Sběr běží v existujícím vlákně monitoru. Bez údaje o rozpočtu paměti GPU zůstává horní mez 256 MiB.
 
