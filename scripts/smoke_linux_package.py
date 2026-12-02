@@ -40,7 +40,7 @@ def eventually(check, reason, seconds=15):
     raise RuntimeError(reason)
 
 
-def center_rgb(window):
+def horizontal_rgb(window, fractions):
     capture = subprocess.run(
         ["xwd", "-silent", "-id", window],
         capture_output=True, check=True, timeout=5,
@@ -48,15 +48,17 @@ def center_rgb(window):
     header = struct.unpack_from(">25I", capture)
     header_size, width, height = header[0], header[4], header[5]
     pixel_bytes, stride, colormap_size = header[11] // 8, header[12], header[19]
-    offset = header_size + colormap_size * 12 + height // 2 * stride + width // 2 * pixel_bytes
-    pixel = int.from_bytes(
-        capture[offset:offset + pixel_bytes], "little" if header[7] == 0 else "big"
-    )
-    rgb = []
-    for mask in header[14:17]:
-        shift = (mask & -mask).bit_length() - 1
-        rgb.append(round(((pixel & mask) >> shift) * 255 / (mask >> shift)))
-    return tuple(rgb)
+    row = header_size + colormap_size * 12 + height // 2 * stride
+    byte_order = "little" if header[7] == 0 else "big"
+    masks = [(mask, (mask & -mask).bit_length() - 1) for mask in header[14:17]]
+    for fraction in fractions:
+        offset = row + int(width * fraction) * pixel_bytes
+        pixel = int.from_bytes(capture[offset:offset + pixel_bytes], byte_order)
+        yield tuple(round(((pixel & mask) >> shift) * 255 / (mask >> shift)) for mask, shift in masks)
+
+
+def center_rgb(window):
+    return next(horizontal_rgb(window, (0.5,)))
 
 
 def own_window(executable):
@@ -196,6 +198,20 @@ def smoke(root, run_dir):
             return measured if all(abs(a - b) <= 35 for a, b in zip(measured, color)) else None
 
         print("Desktop launch photo", eventually(lambda: matches(COLORS[0]), "first photo not rendered"))
+        def photo_width():
+            return sum(r > 170 for r, _, _ in horizontal_rgb(window, (i / 50 for i in range(1, 50))))
+
+        time.sleep(0.35)
+        fit_width = photo_width()
+        subprocess.run(["xdotool", "key", "asterisk"], check=True, timeout=5)
+        time.sleep(0.35)
+        if photo_width() != fit_width:
+            raise RuntimeError("The regular asterisk was mistaken for Num *")
+        subprocess.run(["xdotool", "key", "KP_Multiply"], check=True, timeout=5)
+        eventually(lambda: photo_width() < fit_width, "Num * did not switch to 1:1")
+        subprocess.run(["xdotool", "key", "KP_Multiply"], check=True, timeout=5)
+        eventually(lambda: photo_width() == fit_width, "Num * did not switch back to fit")
+        print("Physical Num * cycled the image size without remapping asterisk")
         subprocess.run(["xdotool", "key", "Right"], check=True, timeout=5)
         print("Next photo", eventually(lambda: matches(COLORS[1]), "next photo not rendered"))
         for key, color in (("XF86AudioPrev", COLORS[0]), ("XF86AudioNext", COLORS[1])):

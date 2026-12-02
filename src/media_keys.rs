@@ -215,8 +215,8 @@ mod platform {
             self.wheel_receiver.try_recv().ok()
         }
 
-        pub(crate) fn poll_native_shortcut(&self) -> Option<crate::shortcuts::NativeShortcut> {
-            self.shortcut_receiver.try_recv().ok()
+        pub(crate) fn take_native_shortcuts(&self) -> Vec<crate::shortcuts::NativeShortcut> {
+            self.shortcut_receiver.try_iter().collect()
         }
     }
 
@@ -527,8 +527,19 @@ mod platform {
         pub(crate) fn poll_wheel(&self) -> Option<NativeHorizontalWheel> {
             None
         }
-        pub(crate) fn poll_native_shortcut(&self) -> Option<crate::shortcuts::NativeShortcut> {
-            None
+        pub(crate) fn take_native_shortcuts(&self) -> Vec<crate::shortcuts::NativeShortcut> {
+            egui_winit::take_numpad_multiply_presses(&self.context, egui::ViewportId::ROOT)
+                .into_iter()
+                .map(|(modifiers, repeat)| crate::shortcuts::NativeShortcut {
+                    binding: crate::shortcuts::Binding {
+                        key: "NumMultiply".into(),
+                        ctrl: modifiers.ctrl || modifiers.command,
+                        shift: modifiers.shift,
+                        alt: modifiers.alt,
+                    },
+                    repeat,
+                })
+                .collect()
         }
     }
 }

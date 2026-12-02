@@ -14,7 +14,7 @@ benchmark-backends = ["gui", "wgpu/vulkan"]
 motion-benchmark = ["gui"]
 native-dialog-probe = ["gui"]
 startup-profiling = ["gui", "dep:profiling", "profiling/profile-with-tracing", "dep:tracing"]
-gui = ["dep:eframe", "dep:wgpu", "dep:winreg", "dep:windows", "dep:windows-core", "dep:raw-window-handle", "dep:windows-future", "dep:pollster", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-uniform-type-identifiers", "dep:objc2-foundation", "dep:rfd", "dep:dispatch2", "dep:ashpd", "dep:arboard", "dep:gio", "dep:block2", "dep:secret-service", "dep:security-framework", "dep:core-foundation", "dep:objc2-local-authentication", "dep:libc", "dep:mach2"]
+gui = ["dep:eframe", "dep:egui-winit", "dep:wgpu", "dep:winreg", "dep:windows", "dep:windows-core", "dep:raw-window-handle", "dep:windows-future", "dep:pollster", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-uniform-type-identifiers", "dep:objc2-foundation", "dep:rfd", "dep:dispatch2", "dep:ashpd", "dep:arboard", "dep:gio", "dep:block2", "dep:secret-service", "dep:security-framework", "dep:core-foundation", "dep:objc2-local-authentication", "dep:libc", "dep:mach2"]
 
 [dependencies]
 anyhow = "1"
@@ -41,6 +41,7 @@ jpeg-encoder = "0.7.1"
 fluent-bundle = "0.16"
 
 [target.'cfg(not(windows))'.dependencies]
+egui-winit = { version = "0.37.0", default-features = false, optional = true }
 time = { version = "0.3.55", features = ["local-offset"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -100,6 +101,8 @@ winresource = { version = "0.1.34", default-features = false }
 serde_json = "1"
 
 [patch.crates-io]
+# Preserve the physical Num * key before egui reduces it to text.
+egui-winit = { path = "third_party/egui-winit" }
 # arboard's Linux writer needs to publish PNG and the source URI as one selection.
 arboard = { path = "third_party/arboard" }
 

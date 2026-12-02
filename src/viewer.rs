@@ -8049,9 +8049,10 @@ impl eframe::App for Viewer {
         }
         self.resolve_source_orders();
         let media_foreground = self.media_keys.update_activation();
-        let native_shortcuts = std::iter::from_fn(|| self.media_keys.poll_native_shortcut())
-            .filter(|_| media_foreground)
-            .collect();
+        let mut native_shortcuts = self.media_keys.take_native_shortcuts();
+        if !media_foreground {
+            native_shortcuts.clear();
+        }
         crate::shortcuts::publish_native(&ctx, native_shortcuts);
         self.keyboard(&ctx);
         while let Some(command) = self.media_keys.poll() {

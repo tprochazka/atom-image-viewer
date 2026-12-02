@@ -21,6 +21,10 @@ UPSTREAM_REVISIONS = {
     "intl_pluralrules": ("7.0.2", "d0715d5b7cca72e228d6e6c4de154bd30dfdd06a"),
     "profiling": ("1.0.18", "8271551172eb6fa4cba47369aedd93790c623df9"),
 }
+VENDORED = {
+    name: ROOT / "third_party" / name / "Cargo.toml"
+    for name in ("arboard", "egui-winit")
+}
 EGUI = {"ecolor", "eframe", "egui", "egui-wgpu", "egui-winit", "emath", "epaint", "epaint_default_fonts"}
 NOTICE_FILE = re.compile(r"^(licen[sc]e|notice|copying|unlicense|copyright)([._-]|$)", re.I)
 
@@ -77,7 +81,7 @@ def main(destination):
     ))["packages"]
     selected = [
         p for p in packages
-        if p["source"] and f'{p["name"]} v{p["version"]}' in package_ids
+        if (p["source"] or p["name"] in VENDORED) and f'{p["name"]} v{p["version"]}' in package_ids
     ]
     if len(selected) + 1 != len(package_ids):
         raise ValueError("Cargo's dependency list did not match its package metadata")
@@ -93,7 +97,10 @@ def main(destination):
     for package in sorted(selected, key=lambda p: (p["name"], p["version"])):
         name, version = package["name"], package["version"]
         location = Path(package["manifest_path"]).parent
-        if not package["source"].startswith("registry+https://github.com/rust-lang/crates.io-index"):
+        if name in VENDORED:
+            if Path(package["manifest_path"]).resolve() != VENDORED[name].resolve():
+                raise ValueError(f"Unexpected local checkout for {name} {version}")
+        elif not package["source"].startswith("registry+https://github.com/rust-lang/crates.io-index"):
             raise ValueError(f"Review source and licence for {name} {version}")
         section = f'{name} {version}\nDeclared license: {package["license"]}'
         if name == "self_cell":
