@@ -205,11 +205,13 @@ jobs:
           hdiutil create -size 128m -fs ExFAT -volname ATOMTEST "$image"
           hdiutil attach -nobrowse -mountpoint "$mount" "$image"
           trap 'hdiutil detach -quiet "$mount"' EXIT
+          failed=0
           ATOMIMAGEVIEWER_TEST_MOVE_VOLUME="$mount" \
             ATOMIMAGEVIEWER_TEST_EXPECT_MTIME_ROUNDING=1 \
-            cargo test --locked --lib mounted_volume_move_and_undo_preserve_both_photos -- --ignored
+            cargo test --locked --lib mounted_volume_move_and_undo_preserve_both_photos -- --ignored || failed=1
           ATOMIMAGEVIEWER_TEST_MOVE_VOLUME="$mount" \
-            cargo test --locked --lib macos_exfat_deletion_preserves_undo_and_recycle_backup -- --ignored
+            cargo test --locked --lib macos_exfat_deletion_preserves_undo_and_recycle_backup -- --ignored || failed=1
+          exit "$failed"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ATomImageViewer-${{ matrix.target }}

@@ -1694,7 +1694,7 @@ mod tests {
         {
             let from = network.path().join("source without replacement.jpg");
             fs::write(&from, b"photo for the exFAT copy fallback").unwrap();
-            let renamed = rename_photo(&from, "renamed image").expect("rename on exFAT");
+            let renamed = rename_photo(&from, "renamed image.jpg").expect("rename on exFAT");
             let (moved, identity) = move_photo_checked(&renamed, &folder, None, &policy, None)
                 .expect("move to a free name on exFAT");
             assert!(!from.exists() && !renamed.exists());
