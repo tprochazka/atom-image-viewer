@@ -230,6 +230,7 @@ impl Manager {
         self.config.pin_hash != config.pin_hash
             || self.config.protected_folders != config.protected_folders
             || self.config.use_windows_hello != config.use_windows_hello
+            || self.config.use_touch_id != config.use_touch_id
     }
     pub(crate) fn external_config(&mut self, config: &PrivacyConfig) -> bool {
         let access_rules_changed = self.access_rules_changed(config);

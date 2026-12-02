@@ -1,4 +1,9 @@
 use crate::localization::text as tr;
+
+#[cfg(all(target_os = "macos", feature = "gui"))]
+mod macos;
+#[cfg(all(target_os = "macos", feature = "gui"))]
+pub(crate) use macos::touch_id_verify;
 use std::{
     io,
     path::{Path, PathBuf},
@@ -16,6 +21,8 @@ pub struct PrivacyConfig {
     pub protected_folders: Vec<PathBuf>,
     pub pin_hash: Option<String>,
     pub use_windows_hello: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub use_touch_id: bool,
     /// Zero disables remembered unlock. Only the predefined durations are accepted.
     pub session_minutes: u32,
 }

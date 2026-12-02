@@ -890,20 +890,20 @@ impl Viewer {
             Dialog::Browse => tr("open"),
             _ => return,
         };
-        if let HelloUnlock::Pending(token) = self.hello_unlock
+        if let SystemUnlock::Pending(token) = self.system_unlock
             && token != self.operation_generation
         {
-            self.hello_unlock = HelloUnlock::PinFallback;
+            self.system_unlock = SystemUnlock::PinFallback;
         }
-        if self.dialog.is_unlock() && self.can_use_hello() {
-            if self.hello_unlock == HelloUnlock::Ready && !self.privacy_session.restoring() {
-                if self.hello_owner_visible() {
-                    self.start_hello_unlock();
+        if self.dialog.is_unlock() && self.can_use_system_unlock() {
+            if self.system_unlock == SystemUnlock::Ready && !self.privacy_session.restoring() {
+                if self.system_unlock_owner_visible() {
+                    self.start_system_unlock();
                 } else {
                     ctx.request_repaint_after(std::time::Duration::from_millis(16));
                 }
             }
-            if self.hello_unlock != HelloUnlock::PinFallback || self.privacy_session.restoring() {
+            if self.system_unlock != SystemUnlock::PinFallback || self.privacy_session.restoring() {
                 // Keep parent-window input modal without drawing a PIN form
                 // underneath the system prompt or while restoring a token.
                 egui::Modal::new(id)
@@ -916,7 +916,7 @@ impl Viewer {
         let width = 510.0_f32.min((ctx.content_rect().width() - 32.0).max(1.0));
         let mut close = false;
         let mut unlock = false;
-        let mut hello = false;
+        let mut system_unlock = false;
         let mut open_settings = false;
         let mut open_folder = None;
         let unlock_frame_key = egui::Id::unique("unlock-dialog-last-frame");
@@ -998,12 +998,19 @@ impl Viewer {
                                 {
                                     unlock = true;
                                 }
-                                if self.can_use_hello()
+                                if self.can_use_system_unlock()
                                     && ui
-                                        .add_enabled(!self.busy, egui::Button::new("Windows Hello"))
+                                        .add_enabled(
+                                            !self.busy,
+                                            egui::Button::new(if cfg!(target_os = "macos") {
+                                                "Touch ID"
+                                            } else {
+                                                "Windows Hello"
+                                            }),
+                                        )
                                         .clicked()
                                 {
-                                    hello = true;
+                                    system_unlock = true;
                                 }
                                 ui.with_layout(
                                     egui::Layout::left_to_right(egui::Align::Center),
@@ -1162,9 +1169,9 @@ impl Viewer {
         if unlock {
             self.unlock();
         }
-        if hello {
+        if system_unlock {
             ctx.data_mut(|d| d.remove::<String>(egui::Id::unique("unlock-dialog-error")));
-            self.start_hello_unlock();
+            self.start_system_unlock();
         }
         if open_settings {
             self.dialog = Dialog::Settings;
@@ -2250,6 +2257,16 @@ impl Viewer {
                             ui,
                             &mut self.config.privacy.use_windows_hello,
                             tr("try-windows-hello-before-entering-the-pin"),
+                        )
+                        .changed()
+                    {
+                        self.save();
+                    }
+                    if cfg!(target_os = "macos")
+                        && settings_checkbox(
+                            ui,
+                            &mut self.config.privacy.use_touch_id,
+                            tr("try-touch-id-before-entering-the-pin"),
                         )
                         .changed()
                     {
