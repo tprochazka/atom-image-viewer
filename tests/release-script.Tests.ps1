@@ -9,10 +9,10 @@ try {
     Set-Content -LiteralPath (Join-Path $root 'Build-Release.ps1') -Value $script -Encoding UTF8
     '{"manufacturer":"ATomSoft","app_id":"ATomSoft.ATomImageViewer","prog_id":"ATomSoft.ATomImageViewer.Image","executable_name":"ATomImageViewer.exe","install_folder":"ImageViewer","cargo_binary":"ATomImageViewer"}' | Set-Content (Join-Path $root 'app-identity.json')
     'version = "1.2.0"' | Set-Content (Join-Path $root 'Cargo.toml')
-    '' | Set-Content (Join-Path $root 'scripts\package.ps1')
+    '' | Set-Content (Join-Path $root 'scripts\New-ReleasePackage.ps1')
     'param($Jobs); if ($global:atomReleaseQualityFailure) { throw "Simulated quality failure" }' | Set-Content (Join-Path $root 'scripts\Test.ps1')
-    $shortcutScript = Join-Path $root 'scripts\install-shortcut.ps1'
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\scripts\install-shortcut.ps1') -Destination $shortcutScript
+    $shortcutScript = Join-Path $root 'scripts\Install-Shortcut.ps1'
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\scripts\Install-Shortcut.ps1') -Destination $shortcutScript
     $programs = Join-Path $base 'Start Menu'
     $script = $script.Replace('-ExecutablePath $exe', ('-ExecutablePath $exe -ProgramsDirectory ' + "'" + $programs.Replace("'", "''") + "'"))
     Set-Content -LiteralPath (Join-Path $root 'Build-Release.ps1') -Value $script -Encoding UTF8

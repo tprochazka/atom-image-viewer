@@ -65,7 +65,7 @@ def emit(name: str, value, global_name: str, target=None):
     (target / f'{name}.json').write_text(payload, encoding='utf-8')
     (target / f'{name}.js').write_text(f'window.{global_name} = {payload.rstrip()};\n', encoding='utf-8')
 
-def photo_data(demo_root: Path):
+def photo_data(demo_root: Path, *, web_stage: Path | None = None, curated_only: bool = False):
     manifest = read_json(DATA / 'demo-photos.json')
     result = []
     known_demo_paths = set()
@@ -74,6 +74,9 @@ def photo_data(demo_root: Path):
             if photo.get('status') not in {'active', 'pending', 'excluded'}:
                 raise ValueError(f'invalid photo status: {photo.get("id")}')
             if photo.get('status') != 'active':
+                continue
+            include_on_web = photo.get('includeOnWeb', False)
+            if curated_only and not include_on_web:
                 continue
             asset = photo.get('assetPath') or photo.get('localPath')
             asset_path = None
@@ -93,12 +96,21 @@ def photo_data(demo_root: Path):
             expected = photo['sha256']
             if not re.fullmatch(r'[a-f0-9]{64}', expected):
                 raise ValueError(f'invalid SHA-256: {photo["id"]}')
-            if sha(demo_path) != expected or (asset_path is not None and sha(asset_path) != expected):
+            if sha(demo_path) != expected:
                 raise ValueError(f'photo checksum mismatch: {photo["id"]}')
-            if not photo.get('includeOnWeb', False):
+            if asset_path is not None and (web_stage is None or asset_path.exists()):
+                if sha(asset_path) != expected:
+                    raise ValueError(f'web photo checksum mismatch: {photo["id"]}')
+            if not include_on_web:
                 continue
             if web_path is None:
                 raise ValueError(f'web photo lacks assetPath: {photo["id"]}')
+            if web_stage is not None:
+                staged_asset = inside(web_stage, web_path)
+                staged_asset.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(demo_path, staged_asset)
+                if sha(staged_asset) != expected:
+                    raise ValueError(f'photo changed while copying: {photo["id"]}')
             title = photo['title']
             result.append({'id': photo['id'], 'category': category['id'], 'src': web_path,
                            'title': title if isinstance(title, dict) else {'cs': title, 'en': title},
@@ -107,6 +119,18 @@ def photo_data(demo_root: Path):
     if not result:
         raise ValueError('photo manifest contains no photos')
     return result
+
+
+def prepare_web_photos(demo_root: Path):
+    with tempfile.TemporaryDirectory(prefix='.web-photos-', dir=WEB) as directory:
+        stage = Path(directory)
+        photos = photo_data(demo_root, web_stage=stage, curated_only=True)
+        for photo in photos:
+            relative = photo['src']
+            destination = inside(WEB, relative)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            inside(stage, relative).replace(destination)
+        return photos
 
 def source_hash():
     h = hashlib.sha256()
@@ -331,6 +355,7 @@ def main():
     parser.add_argument('--check-photos', action='store_true', help='verify demo inputs before capturing')
     parser.add_argument('--source-state', action='store_true', help='print current Git HEAD and Rust source digest')
     parser.add_argument('--record-capture', type=Path, metavar='EXPECTED_STATE_FILE', help='record capture after checking source state')
+    parser.add_argument('--prepare-web-photos', action='store_true', help='copy verified demo photos into the ignored web assets')
     args = parser.parse_args()
     try:
         if args.source_state:
@@ -339,6 +364,8 @@ def main():
             record_capture(args.raw_dir, args.record_capture)
         elif args.check_photos:
             print(f'OK: active demo photos verified; {len(photo_data(args.demo_root))} curated web photos')
+        elif args.prepare_web_photos:
+            print(f'OK: {len(prepare_web_photos(args.demo_root))} curated web photos prepared')
         elif args.check:
             verify_data(args.demo_root)
         else:
@@ -346,7 +373,7 @@ def main():
             # product tree. Staging on the same volume makes each replacement atomic.
             with tempfile.TemporaryDirectory(prefix='.product-update-', dir=WEB.parent) as directory:
                 stage = Path(directory)
-                photos = photo_data(args.demo_root)
+                photos = photo_data(args.demo_root, web_stage=stage)
                 screenshots = screenshot_data(args.raw_dir, stage, args.english_raw_dir)
                 release = release_data(args.skip_download, stage)
                 emit('demo-photos-flat', photos, 'ATOM_DEMO_PHOTOS', stage / 'data')

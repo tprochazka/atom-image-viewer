@@ -41,9 +41,9 @@ For the separate native API test, compile `scripts/startup-bench/d3d_device_prob
 The RAMMap 1.63 usage resource documents `-Es` as **Empty System Working Sets** and `-Et` as **Empty Standby List**. Those are the two commands, in that order. This affects system-wide cache state, not only ATomImageViewer; the runner never requests `-Ew` (all process working sets) or `-Em` (modified page list). Run the following from an **elevated PowerShell under the same Windows account**, with no viewer or RAMMap already running and the computer idle:
 
 ```powershell
-& 'C:\Projects\_Projekty\WindowsImageViewer\scripts\Measure-ColdStartup.ps1' -Mode Pilot -QuietMachine -AllowSystemCacheEviction
+& '.\scripts\Measure-ColdStartup.ps1' -Mode Pilot -QuietMachine -AllowSystemCacheEviction
 # After validating the Pilot:
-& 'C:\Projects\_Projekty\WindowsImageViewer\scripts\Measure-ColdStartup.ps1' -Mode Measure -QuietMachine -AllowSystemCacheEviction -PilotVerified -Runs 5
+& '.\scripts\Measure-ColdStartup.ps1' -Mode Measure -QuietMachine -AllowSystemCacheEviction -PilotVerified -Runs 5
 ```
 
 The explicit cache flag also runs RAMMap with `-accepteula`. Both cold-attempt and warm viewer children inherit the elevated controller token; this paired comparison must not be directly compared with previous ordinary-token timings. A callback runs only after bitmap/Graphics and ProcessStartInfo preparation, then executes the cache commands immediately before Process.Start. The legacy `LUMENVIEW_METRICS` pre-present file write is removed for both members; the in-memory startup trace is written only at close. There are no target EXE/runtime hashes, copies or diagnostic file reads between eviction and launch. RAMMap is locked against replacement after rechecking its pinned hash. A timeout aborts without launching the viewer, records the child PID and possible live helper, and never force-kills a process.

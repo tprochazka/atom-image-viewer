@@ -29,6 +29,7 @@ try {
         Invoke-Checked 'python' @('scripts/update_product_web.py', '--demo-root', $DemoRoot, '--raw-dir', $rawDir, '--check')
     } else {
         if (-not $SkipPhotoDownload) { Invoke-Checked 'python' @('scripts/prepare_demo_photos.py', '--root', $DemoRoot) }
+        Invoke-Checked 'python' @('scripts/update_product_web.py', '--demo-root', $DemoRoot, '--prepare-web-photos')
         Invoke-Checked 'python' @('scripts/update_product_web.py', '--demo-root', $DemoRoot, '--check-photos')
         if (-not $SkipScreenshots) {
             New-Item -ItemType Directory -Force -Path $profileDir | Out-Null
