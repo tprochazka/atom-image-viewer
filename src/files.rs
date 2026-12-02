@@ -170,12 +170,25 @@ fn rename_photo_checked(
         return Ok(dest);
     }
     ensure!(!dest.exists(), tr("the-destination-file-already-exists-2"));
-    with_companion_authorized(path, &dest, policy, |_| {
+    let renamed = with_companion_authorized(path, &dest, policy, |_| {
         if let Some(expected) = expected {
             verify_move_source(path, expected)?;
         }
         rename_no_replace(path, &dest).context(tr("could-not-rename-the-file"))
-    })?;
+    });
+    #[cfg(target_os = "macos")]
+    if renamed.as_ref().is_err_and(|error| {
+        error
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(macos_volume_rejects_exclusive_rename)
+    }) {
+        let folder = dest
+            .parent()
+            .context(tr("the-destination-folder-is-missing"))?;
+        move_photo_copy(path, &dest, folder, &source, policy, || {})?;
+        return Ok(dest);
+    }
+    renamed?;
     Ok(dest)
 }
 pub fn move_photo_authorized(path: &Path, folder: &Path, policy: &SharedPolicy) -> Result<PathBuf> {
@@ -680,10 +693,13 @@ pub(crate) fn move_photo_checked(
     match fast {
         Ok(()) => return Ok((dest, crate::crop::SourceIdentity::from_metadata(&meta))),
         Err(error)
-            if error
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(|e| e.raw_os_error() == Some(if cfg!(windows) { 17 } else { 18 })) => {
-        }
+            if error.downcast_ref::<std::io::Error>().is_some_and(|error| {
+                #[cfg(target_os = "macos")]
+                if macos_volume_rejects_exclusive_rename(error) {
+                    return true;
+                }
+                error.raw_os_error() == Some(if cfg!(windows) { 17 } else { 18 })
+            }) => {}
         Err(error) => return Err(error),
     }
     // A lock or collision aborts before creating a potentially large staging copy.
@@ -737,6 +753,97 @@ fn finish_staged_copy(
     }
 }
 
+pub(crate) fn persist_staged_file(
+    staged: tempfile::TempPath,
+    destination: &Path,
+) -> std::io::Result<()> {
+    match staged.persist_noclobber(destination) {
+        Ok(()) => Ok(()),
+        #[cfg(target_os = "macos")]
+        Err(error) if macos_volume_rejects_exclusive_rename(&error.error) => {
+            copy_staged_file_exclusively(&error.path, destination)
+        }
+        Err(error) => Err(error.error),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_volume_rejects_exclusive_rename(error: &std::io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(libc::ENOTSUP | libc::EOPNOTSUPP))
+}
+
+#[cfg(target_os = "macos")]
+fn copy_staged_file_exclusively(staged: &Path, destination: &Path) -> std::io::Result<()> {
+    use std::{
+        io,
+        os::unix::{
+            fs::{MetadataExt, OpenOptionsExt},
+            io::AsRawFd,
+        },
+    };
+
+    // exFAT lacks exclusive rename and hard links. Reserve the destination
+    // with O_EXCL and keep the original until the finished copy is verified.
+    let mut source = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(staged)?;
+    let source_metadata = source.metadata()?;
+    if !source_metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "staged path is not a file",
+        ));
+    }
+    let modified = source_metadata.modified()?;
+    let mut target = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(destination)?;
+    let created = target.metadata()?;
+    let our_target = |metadata: &fs::Metadata| {
+        metadata.is_file() && (metadata.dev(), metadata.ino()) == (created.dev(), created.ino())
+    };
+    let result = (|| {
+        if io::copy(&mut source, &mut target)? != source_metadata.len() {
+            return Err(io::Error::other("staged file length changed"));
+        }
+        target.set_times(fs::FileTimes::new().set_modified(modified))?;
+        if let Err(error) = target.sync_all() {
+            // Some macOS volumes do not implement F_FULLFSYNC. Retain the
+            // filesystem flush and propagate any other write failure.
+            if !matches!(error.raw_os_error(), Some(libc::ENOTSUP | libc::EOPNOTSUPP)) {
+                return Err(error);
+            }
+            loop {
+                // The descriptor is owned by target until the flush finishes.
+                if unsafe { libc::fsync(target.as_raw_fd()) } == 0 {
+                    break;
+                }
+                let error = io::Error::last_os_error();
+                if error.kind() != io::ErrorKind::Interrupted {
+                    return Err(error);
+                }
+            }
+        }
+        let current = fs::symlink_metadata(destination)?;
+        if !our_target(&current)
+            || current.len() != source_metadata.len()
+            || current.modified()? != modified
+        {
+            return Err(io::Error::other(
+                "the published copy changed during the operation",
+            ));
+        }
+        Ok(())
+    })();
+    if result.is_err() && fs::symlink_metadata(destination).is_ok_and(|meta| our_target(&meta)) {
+        let _ = fs::remove_file(destination);
+    }
+    result
+}
+
 fn move_photo_copy(
     path: &Path,
     dest: &Path,
@@ -763,7 +870,7 @@ fn move_photo_copy(
         },
         |_| {
             verify_move_source(path, &crate::crop::SourceIdentity::from_metadata(meta))?;
-            tmp.persist_noclobber(dest).map_err(|e| e.error)?;
+            persist_staged_file(tmp, dest)?;
             fs::remove_file(path).context(tr("the-copy-was-saved-but-the-original-could"))?;
             Ok(())
         },
@@ -1029,7 +1136,7 @@ where
     let result = authorized_commit(policy, &[source, dest], || {
         if let Some((tmp, bytes)) = new {
             let stamp = crate::crop::source_identity(&tmp)?;
-            tmp.persist_noclobber(&new_path).map_err(|e| e.error)?;
+            persist_staged_file(tmp, &new_path)?;
             published = Some((stamp, bytes));
         }
         operation(old.is_some())
@@ -1504,19 +1611,35 @@ mod tests {
 
         #[cfg(target_os = "macos")]
         {
-            let from = network.path().join("exclusive-rename-source");
-            let to = folder.join("exclusive-rename-destination");
-            fs::write(&from, b"probe").unwrap();
-            let renamed = rename_no_replace(&from, &to);
-            eprintln!("exclusive rename on test volume: {renamed:?}");
+            let from = network.path().join("source without replacement.jpg");
+            fs::write(&from, b"photo for the exFAT copy fallback").unwrap();
+            let renamed = rename_photo(&from, "renamed image").expect("rename on exFAT");
+            let (moved, identity) = move_photo_checked(&renamed, &folder, None, &policy, None)
+                .expect("move to a free name on exFAT");
+            assert!(!from.exists() && !renamed.exists());
+            let mut receipt = MoveReceipt {
+                original: renamed.clone(),
+                destination: moved.clone(),
+                identity,
+                replacement: None,
+            };
+            receipt.undo(&policy).expect("undo move on exFAT");
+            assert!(!moved.exists());
+            assert_eq!(
+                fs::read(&renamed).unwrap(),
+                b"photo for the exFAT copy fallback"
+            );
 
-            let temporary = tempfile::NamedTempFile::new_in(&folder)
-                .unwrap()
-                .into_temp_path();
-            let published = temporary.persist_noclobber(folder.join("staged-copy-destination"));
+            let mut staged = tempfile::NamedTempFile::new_in(network.path()).unwrap();
+            staged.write_all(b"should not overwrite").unwrap();
+            let error = persist_staged_file(staged.into_temp_path(), &renamed).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+            assert_eq!(
+                fs::read(&renamed).unwrap(),
+                b"photo for the exFAT copy fallback"
+            );
             eprintln!(
-                "staged copy publication on test volume: {:?}",
-                published.map_err(|e| e.error)
+                "Verified exFAT rename, move to a free name, Undo, and no-clobber publication"
             );
         }
 

@@ -106,21 +106,6 @@ jobs:
       - name: Test macOS native Trash and pending Undo
         if: runner.os == 'macOS'
         run: cargo test --locked --lib native_macos_trash_preserves_undo_and_commits_on_close -- --ignored
-      - name: Test macOS moves and Undo on a mounted exFAT volume
-        if: runner.os == 'macOS'
-        timeout-minutes: 5
-        run: |
-          scratch="$(mktemp -d "$RUNNER_TEMP/atomviewer-exfat.XXXXXX")"
-          scratch="$(cd "$scratch" && pwd -P)"
-          mount="$scratch/volume"
-          image="$scratch/fixture.dmg"
-          mkdir "$mount"
-          hdiutil create -size 128m -fs ExFAT -volname ATOMTEST "$image"
-          hdiutil attach -nobrowse -mountpoint "$mount" "$image"
-          trap 'hdiutil detach -quiet "$mount"' EXIT
-          ATOMIMAGEVIEWER_TEST_MOVE_VOLUME="$mount" \
-            ATOMIMAGEVIEWER_TEST_EXPECT_MTIME_ROUNDING=1 \
-            cargo test --locked --lib mounted_volume_move_and_undo_preserve_both_photos -- --ignored
       - name: Test macOS session grants in a disposable Keychain
         if: runner.os == 'macOS'
         timeout-minutes: 3
@@ -205,6 +190,21 @@ jobs:
       - name: Verify native macOS file panels attach and cancel
         if: runner.os == 'macOS'
         run: cargo run --locked --example probe_macos_file_panels --features native-dialog-probe
+      - name: Test macOS moves and Undo on a mounted exFAT volume
+        if: runner.os == 'macOS'
+        timeout-minutes: 5
+        run: |
+          scratch="$(mktemp -d "$RUNNER_TEMP/atomviewer-exfat.XXXXXX")"
+          scratch="$(cd "$scratch" && pwd -P)"
+          mount="$scratch/volume"
+          image="$scratch/fixture.dmg"
+          mkdir "$mount"
+          hdiutil create -size 128m -fs ExFAT -volname ATOMTEST "$image"
+          hdiutil attach -nobrowse -mountpoint "$mount" "$image"
+          trap 'hdiutil detach -quiet "$mount"' EXIT
+          ATOMIMAGEVIEWER_TEST_MOVE_VOLUME="$mount" \
+            ATOMIMAGEVIEWER_TEST_EXPECT_MTIME_ROUNDING=1 \
+            cargo test --locked --lib mounted_volume_move_and_undo_preserve_both_photos -- --ignored
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ATomImageViewer-${{ matrix.target }}

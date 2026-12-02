@@ -383,6 +383,14 @@ ověří, vyčká na schválení od Applu, připojí potvrzení k aplikaci a po 
 výsledného ZIPu znovu provede kontrolu podpisu, potvrzení a Gatekeeperu.
 Přístupové údaje zůstávají v Klíčence. Žádné skutečné odeslání zatím neproběhlo.
 
+## Diagnostické protokoly
+
+V nastavení Soubory otevře tlačítko složku protokolů přes GIO na Linuxu
+a přes NSWorkspace na macOS. Otevření běží na pracovním vlákně.
+Linuxové CI ověřilo, že výchozí správce složek dostane přesnou cestu
+k adresáři protokolů, i když cesta k profilu obsahuje mezery.
+[Výsledek Linux CI](https://github.com/tprochazka/atom-image-viewer/actions/runs/46934125448/job/143650959112).
+
 ## Výběr grafického rozhraní
 
 Linux v nastavení nabízí automatický výběr, Vulkan a OpenGL. Změna se
