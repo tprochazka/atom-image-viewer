@@ -24,7 +24,11 @@ Zapamatované odemčení používá Secret Service na Linuxu a Keychain na macOS
 
 Na macOS lze pro soukromé složky zapnout Touch ID. Pokud senzor chybí nebo systémové ověření uživatel zruší, aplikace nabídne PIN. Zkouška s fyzickým senzorem zůstává otevřená.
 
-Na macOS aplikace přijímá Command pro běžné zkratky a zobrazuje ho jako Cmd. Na Linuxu i macOS reaguje na mediální klávesy, které systém předá aktivnímu oknu. Předávání fyzických kláves se ověří v grafické relaci na obou systémech. Přepínač měřítka má funkční alternativu V. Fyzická klávesa Num * už přepíná měřítko v izolované relaci X11 i Wayland. Na macOS používá stejný příjem přes adaptér egui-winit. Nativní zkouška macOS je otevřená v T383.
+Na macOS aplikace přijímá Command pro běžné zkratky a zobrazuje ho jako Cmd. Na Linuxu i macOS reaguje na mediální klávesy, které systém předá aktivnímu oknu. Předávání fyzických kláves se ověří v grafické relaci na obou systémech. Přepínač měřítka má funkční alternativu V. Fyzická klávesa Num * už přepíná měřítko v izolované relaci X11 i Wayland. Na macOS používá stejný příjem přes adaptér egui-winit. V editoru zkratek na nativním Waylandu při měřítku kompozitoru 2× se
+fyzický kód numerické hvězdičky zaznamenal jako Num *, uložil spolu s V
+a fungoval po novém spuštění. Testovací snímek se přepnul z přizpůsobení
+na 640 fyzických pixelů v režimu 1:1 a zpět. Běžná hvězdička rozměr
+nezměnila. Nativní zkouška macOS je otevřená v T383.
 
 Při volbě Systém čte macOS primární jazyk přímo z Foundation, také při spuštění z Finderu. Čeština i slovenština zvolí češtinu a ostatní jazyky angličtinu. Datum souboru a EXIF používá v detailu formát jazyka aplikace. Testy na Linuxu ověřují obě jazykové varianty, půlnoc a přestupnou sekundu. Nativní zkouška macOS je otevřená v T384.
 
