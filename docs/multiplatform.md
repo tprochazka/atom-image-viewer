@@ -24,7 +24,7 @@ Zapamatované odemčení používá Secret Service na Linuxu a Keychain na macOS
 
 Na macOS lze pro soukromé složky zapnout Touch ID. Pokud senzor chybí nebo systémové ověření uživatel zruší, aplikace nabídne PIN. Zkouška s fyzickým senzorem zůstává otevřená.
 
-Na macOS aplikace přijímá Command pro běžné zkratky a zobrazuje ho jako Cmd. Na Linuxu i macOS reaguje na mediální klávesy, které systém předá aktivnímu oknu. Předávání fyzických kláves se ověří v grafické relaci na obou systémech.
+Na macOS aplikace přijímá Command pro běžné zkratky a zobrazuje ho jako Cmd. Na Linuxu i macOS reaguje na mediální klávesy, které systém předá aktivnímu oknu. Předávání fyzických kláves se ověří v grafické relaci na obou systémech. Přepínač měřítka má funkční alternativu V. Num * zatím přijímá jen Windows; přenos fyzické klávesy mimo Windows sleduje T383.
 
 Systémový motiv a akcent používají na Linuxu portál nastavení plochy, pokud je dostupný. macOS čte vzhled okna a akcent AppKit. Při chybějících údajích zůstává bezpečná výchozí paleta. Čtení systémového akcentu navazuje na existujícího pracovníka, který se spouští až po prvním potřebném překreslení ovládání.
 
