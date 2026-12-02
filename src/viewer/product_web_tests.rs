@@ -36,7 +36,7 @@ pub(super) fn demo_images(root: &Path) -> Vec<PathBuf> {
                 .unwrap()
                 .iter()
                 .filter(|p| p["status"] == "active")
-                .map(|photo| {
+                .filter_map(|photo| {
                     let name = photo["demoPath"].as_str().expect("active photo demoPath");
                     assert!(
                         !name.contains('\\') && !name.contains(':'),
@@ -49,12 +49,13 @@ pub(super) fn demo_images(root: &Path) -> Vec<PathBuf> {
                             .all(|c| matches!(c, Component::Normal(_))),
                         "unsafe photo path"
                     );
-                    let path = root
-                        .join(relative)
-                        .canonicalize()
-                        .expect("active photo missing");
+                    let path = match root.join(relative).canonicalize() {
+                        Ok(path) => path,
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+                        Err(error) => panic!("cannot read {}: {error}", relative.display()),
+                    };
                     assert!(path.starts_with(&root), "photo path escapes demo root");
-                    path
+                    Some(path)
                 })
                 .collect()
         })
@@ -279,25 +280,40 @@ fn render_product_web_screenshots() {
     )
     .unwrap();
     let mut available = Vec::new();
+    let mut groups_by_id = std::collections::HashMap::new();
     for category in manifest_source["categories"].as_array().unwrap() {
-        for photo in category["photos"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|p| p["status"] == "active")
-        {
-            available.push((
-                category["id"].as_str().unwrap(),
-                photo["id"].as_str().unwrap(),
-            ));
+        for photo in category["photos"].as_array().unwrap().iter() {
+            let group = category["id"].as_str().unwrap();
+            let id = photo["id"].as_str().unwrap();
+            groups_by_id.insert(id, group);
+            if photo["status"] == "active"
+                && root.join(photo["demoPath"].as_str().unwrap()).is_file()
+            {
+                available.push((group, id));
+            }
         }
     }
+    let available_ids: std::collections::HashSet<_> = available.iter().map(|(_, id)| *id).collect();
     let mut used: std::collections::HashSet<_> = scenes
         .iter()
         .flat_map(|(scene, _)| primary_photos(scene).iter().copied())
+        .filter(|id| available_ids.contains(id))
         .collect();
     for (scene, dark) in scenes {
-        let mut photo_ids = primary_photos(scene).to_vec();
+        let mut photo_ids = Vec::new();
+        for &preferred in primary_photos(scene) {
+            if available_ids.contains(preferred) {
+                photo_ids.push(preferred);
+                continue;
+            }
+            let group = groups_by_id[preferred];
+            let (_, replacement) = available
+                .iter()
+                .find(|(candidate_group, id)| *candidate_group == group && !used.contains(id))
+                .unwrap_or_else(|| panic!("not enough available photos in {group} for {scene}"));
+            used.insert(*replacement);
+            photo_ids.push(replacement);
+        }
         let (count, groups): (usize, &[&str]) = match scene {
             "folder-grid" => (16, &["Zvirata"]),
             "favorites-grid" => (20, &["Lide", "Modeling"]),
@@ -321,7 +337,12 @@ fn render_product_web_screenshots() {
                         .iter()
                         .find(|(group, id)| groups.contains(group) && !used.contains(id))
                 })
-                .unwrap_or_else(|| panic!("not enough assigned demo photos for {scene}"));
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{scene} needs {count} available photos, found {} with categories {groups:?}",
+                        photo_ids.len()
+                    )
+                });
             used.insert(*id);
             photo_ids.push(id);
             group_index += 1;

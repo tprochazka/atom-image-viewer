@@ -96,7 +96,11 @@ def photo_data(demo_root: Path, *, web_stage: Path | None = None, curated_only: 
             expected = photo['sha256']
             if not re.fullmatch(r'[a-f0-9]{64}', expected):
                 raise ValueError(f'invalid SHA-256: {photo["id"]}')
-            if sha(demo_path) != expected:
+            try:
+                actual = sha(demo_path)
+            except FileNotFoundError:
+                continue
+            if actual != expected:
                 raise ValueError(f'photo checksum mismatch: {photo["id"]}')
             if asset_path is not None and (web_stage is None or asset_path.exists()):
                 if sha(asset_path) != expected:
@@ -116,8 +120,6 @@ def photo_data(demo_root: Path, *, web_stage: Path | None = None, curated_only: 
                            'title': title if isinstance(title, dict) else {'cs': title, 'en': title},
                            'creator': photo['creator'], 'sourcePage': photo['sourcePage'],
                            'license': photo['license'], 'licenseUrl': photo['licenseUrl'], 'sha256': expected})
-    if not result:
-        raise ValueError('photo manifest contains no photos')
     return result
 
 

@@ -78,10 +78,11 @@ class ProductWebTests(unittest.TestCase):
                      'license': 'CC0', 'licenseUrl': 'https://example.org/license'}
             manifest = {'categories': [{'id': 'example', 'photos': [entry,
                         {'id': 'excluded', 'status': 'excluded', 'demoPath': 'other.jpg'},
-                        {'id': 'not-curated', 'status': 'active', 'demoPath': 'missing.jpg'}]}]}
+                        dict(entry, id='deleted', demoPath='missing.jpg', assetPath='web/missing.jpg')]}]}
             (data / 'demo-photos.json').write_text(json.dumps(manifest), encoding='utf-8')
             with patch.object(product, 'ROOT', root), patch.object(product, 'WEB', root / 'web'), patch.object(product, 'DATA', data):
                 result = product.prepare_web_photos(demo)
+                self.assertEqual(product.photo_data(demo), result)
             self.assertEqual([p['id'] for p in result], ['active'])
             self.assertEqual(asset.read_bytes(), b'active')
             self.assertEqual((demo / 'other.jpg').read_bytes(), b'unknown')

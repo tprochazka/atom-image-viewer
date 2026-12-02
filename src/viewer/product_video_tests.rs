@@ -18,6 +18,11 @@ fn render_product_web_videos() {
         .canonicalize()
         .expect("demo root");
     let photos = demo_images(&root);
+    assert!(
+        photos.len() >= 36,
+        "video captures need 36 available demo photos, found {}",
+        photos.len()
+    );
     let pilot = std::env::var("ATOMIMAGEVIEWER_VIDEO_PILOT").is_ok_and(|value| value == "1");
     eprintln!(
         "Product video capture mode: {}",
