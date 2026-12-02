@@ -85,14 +85,15 @@ Automatické převzetí focusu řídí kompozitor.
 Na macOS jsou výběr fotografie, složky a cíle ořezu systémové panely AppKit.
 Je-li nativní okno dostupné, mají podobu listu připojeného k danému oknu.
 Panel se vytvoří na hlavním vlákně a jeho výsledek převezme pracovní vlákno.
-Tím se vynechá druhá vnořená modální smyčka pro připojený list. Samostatná
-ověření listu a zrušení v nativním okně na macOS zůstávají otevřená.
+CI na macOS potvrdilo připojení všech tří listů ke skutečnému AppKit oknu
+a návrat po zrušení. Ruční zkouška focusu a výběru na ploše zůstává otevřená.
 
 CI na macOS zkouší také čtení schránky ze samostatného procesu přes AppKit.
 Používá unikátní pojmenovanou schránku se syntetickým PNG. Ověřuje alfa
 kanál, odkaz na originální soubor s diakritikou, chybějící odkaz po úpravě
 a zachování obsahu při odmítnutí kopie soukromé fotografie.
 
+Kontrola schránky i následující kontrola koše prošly v CI na macOS.
 Samostatná kontrola systémového koše vytvoří dva syntetické soubory.
 Oba čekají na potvrzení smazání; první se obnoví přes Undo, druhý se
 při běžném ukončení pracovníka přesune do systémového koše. Skript ověří

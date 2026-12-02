@@ -528,14 +528,15 @@ mod tests {
         assert!(match_ticket(stored, &marker[..31]).is_err());
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
-    #[ignore = "requires an isolated, unlocked Secret Service"]
-    fn linux_credential_store_round_trips_revokes_and_rejects_expired_grants() {
-        assert_eq!(
-            std::env::var("ATOMIMAGEVIEWER_TEST_ISOLATED_SECRET_SERVICE").as_deref(),
-            Ok("1")
-        );
+    #[ignore = "requires an isolated, unlocked system credential store"]
+    fn native_credential_store_round_trips_revokes_and_rejects_expired_grants() {
+        #[cfg(target_os = "linux")]
+        let isolation_flag = "ATOMIMAGEVIEWER_TEST_ISOLATED_SECRET_SERVICE";
+        #[cfg(target_os = "macos")]
+        let isolation_flag = "ATOMIMAGEVIEWER_TEST_ISOLATED_KEYCHAIN";
+        assert_eq!(std::env::var(isolation_flag).as_deref(), Ok("1"));
         let temporary = tempfile::tempdir().unwrap();
         let profile = temporary.path().canonicalize().unwrap();
         let config = config(2);

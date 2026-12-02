@@ -133,6 +133,31 @@ jobs:
       - name: Verify native macOS file panels attach and cancel
         if: runner.os == 'macOS'
         run: cargo run --locked --example probe_macos_file_panels --features native-dialog-probe
+      - name: Test macOS session grants in a disposable Keychain
+        if: runner.os == 'macOS'
+        run: |
+          scratch="$(mktemp -d "$RUNNER_TEMP/atomviewer-keychain.XXXXXX")"
+          keychain="$scratch/session.keychain-db"
+          original_default="$(security default-keychain -d user | sed -E 's/^[[:space:]]*"([^"]*)"$/\1/')"
+          original_search=()
+          while IFS= read -r entry; do
+            original_search+=("$entry")
+          done < <(security list-keychains -d user | sed -E 's/^[[:space:]]*"([^"]*)"$/\1/')
+          test -n "$original_default"
+          test "${#original_search[@]}" -gt 0
+          password="$(uuidgen)"
+          security create-keychain -p "$password" "$keychain"
+          restore_keychains() {
+            security list-keychains -d user -s "${original_search[@]}"
+            security default-keychain -d user -s "$original_default"
+            security delete-keychain "$keychain"
+          }
+          trap restore_keychains EXIT
+          security unlock-keychain -p "$password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          security default-keychain -d user -s "$keychain"
+          ATOMIMAGEVIEWER_TEST_ISOLATED_KEYCHAIN=1 \
+            cargo test --locked --lib native_credential_store_round_trips_revokes_and_rejects_expired_grants -- --ignored
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ATomImageViewer-${{ matrix.target }}
