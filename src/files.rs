@@ -789,7 +789,8 @@ pub(crate) fn macos_volume_needs_copy(path: &Path) -> std::io::Result<bool> {
         .collect();
     Ok(matches!(
         kind.as_slice(),
-        b"msdos" | b"exfat" | b"msdos_fskit" | b"exfat_fskit"
+        // Some SMB servers reject exclusive rename and hard links.
+        b"msdos" | b"exfat" | b"msdos_fskit" | b"exfat_fskit" | b"smbfs"
     ))
 }
 
@@ -864,7 +865,7 @@ fn copy_staged_file_exclusively(staged: &Path, destination: &Path) -> std::io::R
         os::unix::fs::{MetadataExt, OpenOptionsExt},
     };
 
-    // exFAT lacks exclusive rename and hard links. Reserve the destination
+    // exFAT and some SMB servers lack exclusive rename and hard links. Reserve the destination
     // with O_EXCL and keep the original until the finished copy is verified.
     let mut source = fs::OpenOptions::new()
         .read(true)
@@ -891,8 +892,19 @@ fn copy_staged_file_exclusively(staged: &Path, destination: &Path) -> std::io::R
         if io::copy(&mut source, &mut target)? != source_metadata.len() {
             return Err(io::Error::other("staged file length changed"));
         }
+        // SMB may update mtime when the data-writing handle closes. Set it
+        // through a separate handle and verify the actual published entry.
+        drop(target);
+        let target = fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(destination)?;
+        if !our_target(&target.metadata()?) {
+            return Err(io::Error::other("the published copy was replaced"));
+        }
         target.set_times(fs::FileTimes::new().set_modified(modified))?;
         sync_photo_copy(&target)?;
+        drop(target);
         let current = fs::symlink_metadata(destination)?;
         if !our_target(&current)
             || current.len() != source_metadata.len()
@@ -1711,11 +1723,23 @@ mod tests {
         let folder = network.path().join("another album");
         fs::create_dir(&folder).unwrap();
         let policy = unrestricted();
+        let modified = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        let set_modified = |path: &Path, time| {
+            fs::OpenOptions::new()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_times(fs::FileTimes::new().set_modified(time))
+                .unwrap();
+        };
 
         #[cfg(target_os = "macos")]
         {
             let from = network.path().join("source without replacement.jpg");
             fs::write(&from, b"photo for the mounted volume").unwrap();
+            // The test represents an existing photo, after SMB has finished
+            // updating timestamps from the writer that created the fixture.
+            set_modified(&from, modified);
             let renamed =
                 rename_photo(&from, "renamed image.jpg").expect("rename on the mounted volume");
             let (moved, identity) = move_photo_checked(&renamed, &folder, None, &policy, None)
@@ -1748,15 +1772,6 @@ mod tests {
             let destination = folder.join(original.file_name().unwrap());
             fs::write(&original, b"source photo bytes").unwrap();
             fs::write(&destination, b"destination photo bytes").unwrap();
-            let modified = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
-            let set_modified = |path: &Path, time| {
-                fs::OpenOptions::new()
-                    .write(true)
-                    .open(path)
-                    .unwrap()
-                    .set_times(fs::FileTimes::new().set_modified(time))
-                    .unwrap();
-            };
             let source_modified = if source == local.path() {
                 modified + std::time::Duration::from_nanos(123_456_789)
             } else {

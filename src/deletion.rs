@@ -1513,6 +1513,14 @@ mod tests {
                 fs::write(mount.join("first.txt"), b"first").unwrap();
                 fs::write(&original, bytes).unwrap();
                 fs::write(mount.join("last.txt"), b"last").unwrap();
+                // Model an existing photo whose server-side write time has settled.
+                let time = std::time::UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+                fs::OpenOptions::new()
+                    .write(true)
+                    .open(&original)
+                    .unwrap()
+                    .set_times(fs::FileTimes::new().set_modified(time))
+                    .unwrap();
                 let mut first = actor(&profile, Box::new(|_| Ok(())));
                 first.try_stage(&original, true).unwrap();
                 let pending = &first.pending[0].entry;
