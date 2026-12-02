@@ -125,6 +125,9 @@ impl Journal {
 
     pub(crate) fn keep(self) {
         let _ = self.path.keep();
+        // On Unix a cloned or briefly inherited descriptor can keep a flock
+        // alive after this handle closes. Release the completed journal explicitly.
+        let _ = self.file.unlock();
     }
 }
 
@@ -620,6 +623,24 @@ mod tests {
                 0
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keeping_a_journal_releases_the_lock_even_with_a_shared_descriptor() {
+        let fixture = Fixture::new();
+        let mut journal = fixture.journal();
+        let duplicate = journal.file.try_clone().unwrap();
+        fixture.forward(6);
+        journal.commit().unwrap();
+        let result = recover(&fixture.journal_dir, &public()).unwrap();
+        assert_eq!((result.restored, result.retained), (0, 0));
+        journal.keep();
+
+        let result = recover(&fixture.journal_dir, &public()).unwrap();
+        assert_eq!((result.restored, result.retained), (0, 1));
+        assert_eq!(fs::read_to_string(&fixture.target).unwrap(), "source image");
+        drop(duplicate);
     }
 
     #[test]
