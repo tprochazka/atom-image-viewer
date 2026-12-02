@@ -159,18 +159,21 @@ mod tests {
                     -1,
                     0,
                 );
-            let photo = Path::new("/tmp/Žlutá fotka #1.PNG");
+            let dir = tempfile::tempdir().unwrap();
+            let photo = dir.path().join("Žlutá fotka #1.PNG");
+            std::fs::write(&photo, b"photo fixture").unwrap();
+            let read_selected = || std::fs::read(open_event_path(&event).unwrap()).unwrap();
             let descriptor = |path| {
                 NSAppleEventDescriptor::descriptorWithFileURL(&NSURL::from_file_path(path).unwrap())
             };
             let list = NSAppleEventDescriptor::listDescriptor();
             list.insertDescriptor_atIndex(&descriptor(Path::new("/tmp/file.txt")), 1);
-            list.insertDescriptor_atIndex(&descriptor(photo), 2);
+            list.insertDescriptor_atIndex(&descriptor(&photo), 2);
             list.insertDescriptor_atIndex(&descriptor(Path::new("/tmp/next.jpg")), 3);
             event.setParamDescriptor_forKeyword(&list, DIRECT_OBJECT);
-            assert_eq!(open_event_path(&event).as_deref(), Some(photo));
-            event.setParamDescriptor_forKeyword(&descriptor(photo), DIRECT_OBJECT);
-            assert_eq!(open_event_path(&event).as_deref(), Some(photo));
+            assert_eq!(read_selected(), b"photo fixture");
+            event.setParamDescriptor_forKeyword(&descriptor(&photo), DIRECT_OBJECT);
+            assert_eq!(read_selected(), b"photo fixture");
             event.setParamDescriptor_forKeyword(
                 &descriptor(Path::new("/tmp/file.txt")),
                 DIRECT_OBJECT,
