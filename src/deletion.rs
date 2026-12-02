@@ -466,6 +466,7 @@ impl Actor {
                     false
                 }
             };
+            let _ = lock.unlock();
             drop(lock);
             if clear {
                 let _ = fs::remove_file(lock_path);
@@ -1001,15 +1002,20 @@ impl Actor {
 }
 impl Drop for Actor {
     fn drop(&mut self) {
-        if self.entries.is_empty() && self.session_lock.is_some() {
-            let remove_lock = match fs::remove_file(&self.journal) {
+        let Some(lock) = self.session_lock.take() else {
+            return;
+        };
+        let remove_lock = self.entries.is_empty()
+            && match fs::remove_file(&self.journal) {
                 Ok(()) => true,
                 Err(error) => error.kind() == io::ErrorKind::NotFound,
             };
-            self.session_lock.take();
-            if remove_lock {
-                let _ = fs::remove_file(self.journal.with_extension("lock"));
-            }
+        // On Unix, fork can keep the same locked file description alive until exec.
+        // Release ownership now so the next viewer can recover a pending journal.
+        let _ = lock.unlock();
+        drop(lock);
+        if remove_lock {
+            let _ = fs::remove_file(self.journal.with_extension("lock"));
         }
     }
 }
@@ -1790,11 +1796,16 @@ mod tests {
         let second = actor(dir.path(), Box::new(|_| Ok(())));
         assert!(!path.exists());
         assert_eq!(fs::read(&backup).unwrap(), b"pixels");
+        // A child before exec can still own a duplicate of the actor's descriptor.
+        #[cfg(unix)]
+        let inherited_lock = first.session_lock.as_ref().unwrap().try_clone().unwrap();
         drop(second);
         drop(first);
         let third = actor(dir.path(), Box::new(|_| Ok(())));
         assert_eq!(fs::read(&path).unwrap(), b"pixels");
         assert!(third.entries.is_empty());
+        #[cfg(unix)]
+        drop(inherited_lock);
     }
     #[test]
     fn worker_drop_commits_pending_even_with_sender_clone() {

@@ -41,6 +41,15 @@ nebo dokončení pracuje s otiskem obsahu souboru namísto inode. Zkouška
 ověřila totožná data po vrácení a dokončení druhého smazání. Samostatný
 test odmítl změněný obsah se stejnou délkou a časem změny.
 
+Správce mazání při ukončení výslovně uvolní zámek žurnálu. Na Unixu
+jinak může jeho duplikát přežít v pomocném procesu do okamžiku, kdy
+spustí nový program. Regresní test s otevřeným duplikátem dříve vynechal
+obnovu při dalším startu. Po opravě aktivní instanci dál chrání zámek
+a po jejím ukončení se čekající fotografie ihned obnoví. Zkouška
+v nativním okně KWin navíc ověřila, že souběžná instance ponechá
+čekající smazání být, restart po simulovaném pádu obnoví přesné bajty
+a běžné zavření dokončí další čekající smazání.
+
 Přejmenování a přesun používají na Linuxu a macOS systémovou operaci,
 která odmítne existující cíl. Pokud ji svazek neposkytuje, může stále
 fungovat dosavadní varianta s pevným odkazem (například na SSHFS).
