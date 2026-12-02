@@ -156,6 +156,11 @@ Samostatný příkaz pro změnu akcentu bez změny schématu v této izolované
 relaci hodnotu portálu nezměnil. Úplná relace Plasma a nativní macOS
 zůstávají otevřené v T371.
 
+Nainstalovaný DEB revize `c55e5db` v GNOME Shell 46 s Mutterem 46.2
+převzal z portálu GNOME změnu světlého motivu na tmavý za běhu. Obě
+varianty potvrdily pixely horní lišty. GNOME běželo vnořeně pod Xvfb
+v izolovaném Ubuntu 24.04, aplikace se připojila přímo přes Wayland.
+
 Metadatové úlohy oblíbených a náhledy rozlišují místní a síťové
 přípojné body. Linux používá mountinfo, macOS uložené údaje getfsstat.
 Směrování se obejde bez dotazu do připojeného síťového svazku. U místních
@@ -332,6 +337,11 @@ přímo přes Wayland bez XWaylandu. Pixely výstupu potvrdily viditelný
 dialog nad fullscreenem, zachování snímku po Escape i správnou fotografii
 po výběru souboru a potom složky. Klávesnice fungovala hned po otevření
 dialogu. Zkouška běžela bez úplné relace Plasma.
+
+V téže izolované instalaci ověřila nativní relace GNOME Shell 46
+s vypnutým XWaylandem také otevření systémového dialogu nad fullscreenem,
+zachování původního snímku po Escape, výběr jiného snímku a výběr složky
+s mezerami v názvu. Otevření správné fotografie ověřily pixely okna.
 
 Na macOS jsou výběr fotografie, složky a cíle ořezu systémové panely AppKit.
 Je-li nativní okno dostupné, mají podobu listu připojeného k danému oknu.
