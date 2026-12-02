@@ -109,8 +109,16 @@ zpět. Ručně zvolený tmavý režim zůstal aktivní i při světlém nastaven
 portálu. Starší GTK portál neposkytoval akcent. Ten samostatná zkouška
 ve stejném grafickém prostředí ověřila přes testovací službu portálu:
 změnily se vykreslené barvy lišty, neplatná hodnota použila výchozí akcent
-a ručně zvolená barva vydržela změny portálu. Nativní macOS a reálný
-linuxový portál poskytující akcent zůstávají otevřené v T371.
+a ručně zvolená barva vydržela změny portálu.
+
+Nainstalovaný DEB revize `9e5c53b` v čistém Ubuntu Base 24.04.5 převzal
+ze skutečného portálu KDE 5.27.11 za běhu střídání schémat Breeze Light,
+Breeze Dark a Breeze Light. Po načtení upraveného světlého schématu přes
+`plasma-apply-colorscheme` portál změnil akcent RGB (61, 174, 233) na
+(211, 43, 104). Obě hodnoty se shodovaly se skutečně vykresleným tlačítkem.
+Samostatný příkaz pro změnu akcentu bez změny schématu v této izolované
+relaci hodnotu portálu nezměnil. Úplná relace Plasma a nativní macOS
+zůstávají otevřené v T371.
 
 Metadatové úlohy oblíbených a náhledy rozlišují místní a síťové
 přípojné body. Linux používá mountinfo, macOS uložené údaje getfsstat.
