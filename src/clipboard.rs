@@ -172,6 +172,22 @@ pub fn copy_image(
     );
     let encoded = png(image, &pixels(image)?)?;
     let file_uri = include_original_file.then(|| gio::File::for_path(source).uri());
+    // The core Wayland device needs an input serial from this window. A
+    // separate data-control client works on some compositors but not Mutter.
+    if let Some(clipboard) = egui_winit::clipboard::WaylandSelection::active() {
+        let mut formats = vec![("image/png", encoded)];
+        if let Some(uri) = &file_uri {
+            formats.push(("text/uri-list", format!("{uri}\r\n").into_bytes()));
+            formats.push((
+                "x-special/gnome-copied-files",
+                format!("copy\n{uri}").into_bytes(),
+            ));
+        }
+        let _guard = crate::privacy::commit_guard(policy, &[source])?;
+        return clipboard
+            .publish(formats)
+            .context("Could not publish Wayland clipboard selection");
+    }
     let mut slot = CLIPBOARD
         .lock()
         .map_err(|_| anyhow::anyhow!("Clipboard is busy"))?;

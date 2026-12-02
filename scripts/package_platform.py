@@ -86,6 +86,7 @@ def package_linux(binary, output, stage):
     install(ROOT / "THIRD_PARTY_NOTICES.md", docs / "THIRD_PARTY_NOTICES.md", 0o644)
     install(ROOT / "third_party/arboard/LICENSE-MIT.txt", docs / "arboard-MIT.txt", 0o644)
     install(ROOT / "third_party/winit/LICENSE", docs / "winit-LICENSE-APACHE", 0o644)
+    install(ROOT / "third_party/smithay-clipboard/LICENSE", docs / "smithay-clipboard-MIT.txt", 0o644)
     for license_name in ("LICENSE-APACHE", "LICENSE-MIT"):
         install(ROOT / "third_party/egui-winit" / license_name, docs / f"egui-winit-{license_name}", 0o644)
         install(ROOT / "docs/licenses/libjpeg-turbo-rs" / license_name, docs / f"libjpeg-turbo-rs-{license_name}", 0o644)

@@ -1,5 +1,40 @@
 use raw_window_handle::RawDisplayHandle;
 
+#[cfg(all(target_os = "linux", feature = "smithay-clipboard"))]
+static WAYLAND_PUBLISHER: std::sync::Mutex<Option<smithay_clipboard::Publisher>> =
+    std::sync::Mutex::new(None);
+
+/// Selection publisher associated with the active Wayland window.
+#[cfg(target_os = "linux")]
+pub struct WaylandSelection {
+    #[cfg(feature = "smithay-clipboard")]
+    publisher: smithay_clipboard::Publisher,
+}
+
+#[cfg(target_os = "linux")]
+impl WaylandSelection {
+    pub fn active() -> Option<Self> {
+        #[cfg(feature = "smithay-clipboard")]
+        return WAYLAND_PUBLISHER
+            .lock()
+            .ok()?
+            .clone()
+            .map(|publisher| Self { publisher });
+        #[cfg(not(feature = "smithay-clipboard"))]
+        None
+    }
+
+    pub fn publish(&self, formats: Vec<(&'static str, Vec<u8>)>) -> std::io::Result<()> {
+        #[cfg(feature = "smithay-clipboard")]
+        return self.publisher.store(formats);
+        #[cfg(not(feature = "smithay-clipboard"))]
+        {
+            drop(formats);
+            Err(std::io::Error::other("clipboard is unavailable"))
+        }
+    }
+}
+
 /// Handles interfacing with the OS clipboard.
 ///
 /// If the "clipboard" feature is off, or we cannot connect to the OS clipboard,
@@ -23,6 +58,9 @@ pub struct Clipboard {
     ))]
     smithay: Option<smithay_clipboard::Clipboard>,
 
+    #[cfg(all(target_os = "linux", feature = "smithay-clipboard"))]
+    dropped_paths: std::sync::mpsc::Receiver<(usize, Vec<std::path::PathBuf>)>,
+
     /// Fallback manual clipboard.
     clipboard: String,
 }
@@ -35,7 +73,12 @@ impl Clipboard {
     /// If `raw_display_handle` is `Some`, the display handle must remain valid for the
     /// entire lifetime of the returned `Clipboard` instance.
     #[expect(unsafe_code)]
-    pub unsafe fn new(_raw_display_handle: Option<RawDisplayHandle>) -> Self {
+    pub unsafe fn new(
+        _raw_display_handle: Option<RawDisplayHandle>,
+        _context: &egui::Context,
+    ) -> Self {
+        #[cfg(all(target_os = "linux", feature = "smithay-clipboard"))]
+        let (send_drop, dropped_paths) = std::sync::mpsc::channel();
         Self {
             #[cfg(all(
                 not(any(target_os = "android", target_os = "ios")),
@@ -54,9 +97,45 @@ impl Clipboard {
                 feature = "smithay-clipboard"
             ))]
             // SAFETY: The caller guarantees that the display handle remains valid.
-            smithay: unsafe { init_smithay_clipboard(_raw_display_handle) },
+            smithay: unsafe {
+                init_smithay_clipboard(
+                    _raw_display_handle,
+                    #[cfg(target_os = "linux")]
+                    {
+                        let context = _context.clone();
+                        std::sync::Arc::new(move |surface, paths| {
+                            if send_drop.send((surface, paths)).is_ok() {
+                                context.request_repaint();
+                            }
+                        })
+                    },
+                )
+            },
+            #[cfg(all(target_os = "linux", feature = "smithay-clipboard"))]
+            dropped_paths,
 
             clipboard: Default::default(),
+        }
+    }
+
+    #[cfg(all(target_os = "linux", feature = "smithay-clipboard"))]
+    pub fn append_file_drops(&self, window: &winit::window::Window, input: &mut egui::RawInput) {
+        use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+
+        let Ok(handle) = window.window_handle() else {
+            return;
+        };
+        let RawWindowHandle::Wayland(handle) = handle.as_raw() else {
+            return;
+        };
+        for (surface, paths) in self.dropped_paths.try_iter() {
+            if surface == handle.surface.as_ptr() as usize {
+                for path in paths {
+                    input
+                        .dropped_files
+                        .push(std::sync::Arc::new(crate::NativeFile::from(path)));
+                }
+            }
         }
     }
 
@@ -357,12 +436,29 @@ fn init_arboard() -> Option<arboard::Clipboard> {
 #[expect(unsafe_code)]
 unsafe fn init_smithay_clipboard(
     raw_display_handle: Option<RawDisplayHandle>,
+    #[cfg(target_os = "linux")] file_drops: std::sync::Arc<
+        dyn Fn(usize, Vec<std::path::PathBuf>) + Send + Sync,
+    >,
 ) -> Option<smithay_clipboard::Clipboard> {
     profiling::function_scope!();
 
     if let Some(RawDisplayHandle::Wayland(display)) = raw_display_handle {
         log::trace!("Initializing smithay clipboard…");
         // SAFETY: The caller guarantees that the display handle remains valid.
+        #[cfg(target_os = "linux")]
+        {
+            let clipboard = unsafe {
+                smithay_clipboard::Clipboard::new_with_file_drops(
+                    display.display.as_ptr(),
+                    Some(file_drops),
+                )
+            };
+            if let Ok(mut publisher) = WAYLAND_PUBLISHER.lock() {
+                *publisher = Some(clipboard.publisher());
+            }
+            return Some(clipboard);
+        }
+        #[cfg(not(target_os = "linux"))]
         Some(unsafe { smithay_clipboard::Clipboard::new(display.display.as_ptr()) })
     } else {
         #[cfg(feature = "wayland")]

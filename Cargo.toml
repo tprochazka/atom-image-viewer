@@ -110,6 +110,7 @@ egui-winit = { path = "third_party/egui-winit" }
 winit = { path = "third_party/winit" }
 # arboard's Linux writer needs to publish PNG and the source URI as one selection.
 arboard = { path = "third_party/arboard" }
+smithay-clipboard = { path = "third_party/smithay-clipboard" }
 
 [profile.dev]
 debug = 0

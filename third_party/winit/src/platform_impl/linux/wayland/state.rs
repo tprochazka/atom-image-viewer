@@ -39,8 +39,6 @@ use crate::platform_impl::OsError;
 
 /// Winit's Wayland state.
 pub struct WinitState {
-    /// File drops use this event queue, so no second reader competes for the Wayland socket.
-    pub(super) file_drop: Option<super::file_drop::FileDropState>,
     /// The WlRegistry.
     pub registry_state: RegistryState,
 
@@ -144,9 +142,6 @@ impl WinitState {
         let monitors = output_state.outputs().map(MonitorHandle::new).collect();
 
         let seat_state = SeatState::new(globals, queue_handle);
-        let file_drop = super::file_drop::FileDropState::new(
-            globals, queue_handle, &loop_handle, seat_state.seats(),
-        );
 
         let mut seats = AHashMap::default();
         for seat in seat_state.seats() {
@@ -164,7 +159,6 @@ impl WinitState {
         let custom_cursor_pool = Arc::new(Mutex::new(SlotPool::new(2, &shm).unwrap()));
 
         Ok(Self {
-            file_drop,
             registry_state,
             compositor_state: Arc::new(compositor_state),
             subcompositor_state: subcompositor_state.map(Arc::new),

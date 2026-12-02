@@ -405,8 +405,8 @@ přetažení ve winit 0.30.13. GTK zdroj zahájil přetažení `text/uri-list`
 na sestavený prohlížeč. Prohlížeč nevyžádal data a GTK hlásilo chybu.
 Příjem souborů na Waylandu je součástí [nového API winit 0.31](https://github.com/rust-windowing/winit/pull/4571).
 [Přenesení do upstream řady 0.30](https://github.com/rust-windowing/winit/issues/4810)
-správci neplánují. Místní úprava obsluhuje přetažení ve stávající
-smyčce winit a omezuje velikost i dobu čtení dat. Aplikaci předává pouze
+správci neplánují. Příjem dokončeného tahu používá stávající Wayland
+zařízení schránky v egui a omezuje velikost i dobu čtení dat. Aplikaci předává pouze
 místní cesty po dokončeném přetažení, takže zůstávají v platnosti stávající
 kontroly soukromí a režimu prohlížeče.
 
@@ -431,12 +431,16 @@ Vnořené GNOME Shell 46 s Mutterem 46.2 a bez XWaylandu odhalilo
 nekompatibilitu s Nautilem 46.4. Nautilus při tahu nabídl mimo jiné
 `text/uri-list`. Protokolové hlášení potvrdilo, že nabídku a vstup do
 okna dostal objekt schránky egui na stejném Wayland spojení. Objekt
-winit pro příjem přetažení tuto událost nedostal. Po uvolnění myši se
-fotografie nezměnila. Je potřeba zajistit společný příjem schránky a
-přetažení přes jeden objekt Waylandu pro daný vstup.
+winit pro příjem přetažení tuto událost nedostal. Po sjednocení zařízení
+pro schránku a tah v nainstalovaném DEB přešel prohlížeč na přetaženou
+fotografii s diakritikou. Přetažená složka otevřela galerii a vykreslila
+očekávaný náhled.
 
-Samostatná zkouška přímého otevření fotografie a následného Ctrl+C
-v prohlížeči a Ctrl+V v Nautilu v téže relaci kopii nevytvořila.
-Nezávislý klient schránky hlásil prázdný obsah. Zkouška s nativním
-Nautilem na Sway a zkouška s Dolphinem na KWin zůstávají platné pro
-jejich prostředí.
+Souborovou schránku PNG a URI nyní publikuje stejné zařízení Waylandu.
+Nezávislý klient v GNOME přečetl PNG o rozměru 640 × 480 a přesné URI
+originálu. Nautilus 46.4 při Ctrl+V upřednostňuje obrazová data a vytvořil
+nový PNG se správným rozměrem i barvou. Stejný DEB v KWin ověřil přetažení,
+bajtově shodnou kopii souboru v Dolphinu a pouze PNG 410 × 480 u
+nedestruktivně oříznutého snímku. Originál oříznutého snímku zůstal shodný.
+V Sway stejný DEB po výběru složky systémovým dialogem znovu poskytl
+nezávislému procesu PNG i přesné URI zobrazené fotografie.

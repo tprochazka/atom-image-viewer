@@ -239,7 +239,10 @@ impl State {
         // duration of the event loop, which outlives any `State` instance.
         #[expect(unsafe_code)]
         let clipboard = unsafe {
-            clipboard::Clipboard::new(display_target.display_handle().ok().map(|h| h.as_raw()))
+            clipboard::Clipboard::new(
+                display_target.display_handle().ok().map(|h| h.as_raw()),
+                &egui_ctx,
+            )
         };
 
         let mut slf = Self {
@@ -389,6 +392,10 @@ impl State {
     /// viewport.
     pub fn take_egui_input(&mut self, window: &Window) -> egui::RawInput {
         profiling::function_scope!();
+
+        #[cfg(all(target_os = "linux", feature = "smithay-clipboard"))]
+        self.clipboard
+            .append_file_drops(window, &mut self.egui_input);
 
         self.egui_input.time = Some(self.start_time.elapsed().as_secs_f64());
 

@@ -23,8 +23,10 @@ arboard 3.7.0 (MIT OR Apache-2.0) pochází z vydání projektu
 Licenční texty a kontrolní součet jsou ve `third_party/arboard/`.
 
 winit 0.30.13 (Apache-2.0) pochází z [oficiálního vydání](https://github.com/rust-windowing/winit/releases/tag/v0.30.13).
-Místní úprava přidává příjem souborů přetažených do okna na Waylandu.
 Původní licence a původ zdrojů jsou ve `third_party/winit/`.
+Smithay Clipboard 0.7.3 (MIT) sdílí na Waylandu schránku s příjmem přetažených
+souborů a umožňuje publikovat PNG společně s odkazem na původní soubor.
+Původ, změny a původní licence jsou ve `third_party/smithay-clipboard/`.
 
 
 Systémový výběr souborů na Linuxu používá ashpd 0.13.13 (MIT).
