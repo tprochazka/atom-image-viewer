@@ -108,6 +108,7 @@ serde_json = "1"
 [patch.crates-io]
 # Preserve the physical Num * key before egui reduces it to text.
 egui-winit = { path = "third_party/egui-winit" }
+winit = { path = "third_party/winit" }
 # arboard's Linux writer needs to publish PNG and the source URI as one selection.
 arboard = { path = "third_party/arboard" }
 

@@ -85,6 +85,7 @@ def package_linux(binary, output, stage):
     install(ROOT / "LICENSE", docs / "copyright", 0o644)
     install(ROOT / "THIRD_PARTY_NOTICES.md", docs / "THIRD_PARTY_NOTICES.md", 0o644)
     install(ROOT / "third_party/arboard/LICENSE-MIT.txt", docs / "arboard-MIT.txt", 0o644)
+    install(ROOT / "third_party/winit/LICENSE", docs / "winit-LICENSE-APACHE", 0o644)
     for license_name in ("LICENSE-APACHE", "LICENSE-MIT"):
         install(ROOT / "third_party/egui-winit" / license_name, docs / f"egui-winit-{license_name}", 0o644)
         install(ROOT / "docs/licenses/libjpeg-turbo-rs" / license_name, docs / f"libjpeg-turbo-rs-{license_name}", 0o644)
@@ -123,6 +124,7 @@ def package_macos(binary, output, stage, developer_id=None, notary_profile=None)
     install(ROOT / "LICENSE", resources / "LICENSE", 0o644)
     install(ROOT / "THIRD_PARTY_NOTICES.md", resources / "THIRD_PARTY_NOTICES.md", 0o644)
     install(ROOT / "third_party/arboard/LICENSE-MIT.txt", resources / "arboard-MIT.txt", 0o644)
+    install(ROOT / "third_party/winit/LICENSE", resources / "winit-LICENSE-APACHE", 0o644)
     for license_name in ("LICENSE-APACHE", "LICENSE-MIT"):
         install(ROOT / "third_party/egui-winit" / license_name, resources / f"egui-winit-{license_name}", 0o644)
         install(ROOT / "docs/licenses/libjpeg-turbo-rs" / license_name, resources / f"libjpeg-turbo-rs-{license_name}", 0o644)

@@ -22,6 +22,10 @@ arboard 3.7.0 (MIT OR Apache-2.0) pochází z vydání projektu
 Úprava přidává společný zápis obrázku a odkazu na původní soubor na Linuxu.
 Licenční texty a kontrolní součet jsou ve `third_party/arboard/`.
 
+winit 0.30.13 (Apache-2.0) pochází z [oficiálního vydání](https://github.com/rust-windowing/winit/releases/tag/v0.30.13).
+Místní úprava přidává příjem souborů přetažených do okna na Waylandu.
+Původní licence a původ zdrojů jsou ve `third_party/winit/`.
+
 
 Systémový výběr souborů na Linuxu používá ashpd 0.13.13 (MIT).
 Původní oznámení je v `docs/licenses/ashpd/LICENSE`.

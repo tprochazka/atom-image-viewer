@@ -169,5 +169,13 @@ přetažení ve winit 0.30.13. GTK zdroj zahájil přetažení `text/uri-list`
 na sestavený prohlížeč. Prohlížeč nevyžádal data a GTK hlásilo chybu.
 Příjem souborů na Waylandu je součástí [nového API winit 0.31](https://github.com/rust-windowing/winit/pull/4571).
 [Přenesení do upstream řady 0.30](https://github.com/rust-windowing/winit/issues/4810)
-správci neplánují. T387 sleduje doplnění a nativní přejímku včetně
-fotografií, složek, zrušení a zachování schránky.
+správci neplánují. Místní úprava obsluhuje přetažení ve stávající
+smyčce winit a omezuje velikost i dobu čtení dat. Aplikaci předává pouze
+místní cesty po dokončeném přetažení, takže zůstávají v platnosti stávající
+kontroly soukromí a režimu prohlížeče.
+
+V izolovaném Sway opravená aplikace zobrazila přetažený obrázek i obsah
+složky s diakritikou. Při zrušení tahu nebo nepodporovaném formátu si data
+nevyžádala. Zamčený obrázek se nezobrazil. Po přetažení souboru ověřil
+nezávislý klient PNG i přesný URI původního souboru zkopírovaného Ctrl+C.
+Přejímka na dalších kompozitorech zůstává součástí ověření běžné plochy.
