@@ -449,3 +449,7 @@ schránky přesný text s diakritikou. Samostatný proces pak dodal text,
 který šel v dialogu přejmenování vložit a znovu zkopírovat. Escape
 ponechal zdrojový soubor. Tento průchod textové schránky spolu s PNG
 a URI z detailu ověřuje také `scripts/smoke_wayland_portal.py` v Sway.
+Stejná zkouška v linuxovém CI přesune fotku s diakritikou z
+nezávislého okna GTK do prohlížeče pomocí virtuálního ukazatele.
+Kontroluje, že aplikace otevřela přesnou cestu a že zdrojový soubor zůstal
+na místě. WayVNC slouží pouze jako vstup testu přes soukromý unixový socket.

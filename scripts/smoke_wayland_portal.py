@@ -5,9 +5,11 @@ from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
+from socket import AF_UNIX, socket as unix_socket
 import struct
 import subprocess
 import tempfile
+import time
 
 from smoke_linux_package import child_process, eventually, owns_executable, write_fixture
 
@@ -127,6 +129,11 @@ def verify(binary, dependencies, scratch):
         eventually(lambda: bus_owner("org.freedesktop.impl.portal.desktop.gtk"), "GTK backend missing")
         portal = start(dependencies / "usr/libexec/xdg-desktop-portal")
         eventually(lambda: bus_owner("org.freedesktop.portal.Desktop"), "XDG portal missing")
+        documents = runtime / "doc"
+        def detach_document_portal():
+            if documents.is_mount():
+                run("fusermount3", "-u", documents, check=False)
+        processes.callback(detach_document_portal)
         viewer = start(binary, photo)
         viewer_window = eventually(
             lambda: window if (window := own_window(viewer.pid)) and window["fullscreen_mode"] else None,
@@ -213,6 +220,87 @@ def verify(binary, dependencies, scratch):
         run(wtype, "-s", "2600")
         if views() != 3:
             raise RuntimeError("Wayland Media Pause did not stop playback")
+
+        external = scratch / "from another folder"
+        external.mkdir()
+        dropped = external / "žluťoučká fotka.png"
+        write_fixture(dropped, (18, 220, 48))
+
+        # The Sway cursor commands can move and focus windows even when the
+        # headless Wayland seat has no pointer. A private WayVNC connection
+        # supplies a real virtual pointer to both Wayland clients.
+        pointer_path = runtime / "pointer.sock"
+        start("wayvnc", "--unix-socket", pointer_path)
+        eventually(pointer_path.is_socket, "WayVNC did not create its private socket")
+        pointer = processes.enter_context(unix_socket(AF_UNIX))
+        pointer.settimeout(4)
+        pointer.connect(str(pointer_path))
+        stream = processes.enter_context(pointer.makefile("rb"))
+        version = stream.read(12)
+        if version != b"RFB 003.008\n":
+            raise RuntimeError(f"Unexpected WayVNC protocol: {version!r}")
+        pointer.sendall(version)
+        security_count = int.from_bytes(stream.read(1))
+        if 1 not in stream.read(security_count):
+            raise RuntimeError("The private WayVNC socket did not offer the expected no-auth mode")
+        pointer.sendall(b"\x01")
+        if stream.read(4) != bytes(4):
+            raise RuntimeError("WayVNC did not accept the private pointer connection")
+        pointer.sendall(b"\x01")
+        display = stream.read(24)
+        stream.read(struct.unpack_from(">I", display, 20)[0])
+
+        def pointer_at(x, y, pressed):
+            pointer.sendall(struct.pack(">BBHH", 5, int(pressed), x, y))
+
+        source = start("/usr/bin/python3", Path(__file__).with_name("wayland_drop_source.py"), dropped)
+        sway(f"[con_id={viewer_window['id']}]", "fullscreen", "disable")
+        drag_window = eventually(
+            lambda: window if (window := own_window(source.pid)) and window["visible"] else None,
+            "The GTK drag source was not visible",
+        )
+        origin = drag_window["rect"]
+        def tiled_viewer():
+            window = own_window(viewer.pid)
+            if window and window["visible"] and not window["fullscreen_mode"]:
+                box = window["rect"]
+                if box["x"] + box["width"] <= origin["x"] or origin["x"] + origin["width"] <= box["x"]:
+                    return box
+            return None
+
+        destination = eventually(tiled_viewer, "The viewer and drag source did not tile side by side")
+        start_x = origin["x"] + origin["width"] // 2
+        start_y = origin["y"] + origin["height"] // 2
+        end_x = destination["x"] + destination["width"] // 2
+        end_y = destination["y"] + destination["height"] // 2
+        pointer_at(start_x, start_y, False)
+        time.sleep(0.15)
+        pointer_at(start_x, start_y, True)
+        try:
+            time.sleep(0.1)
+            start_y += 24
+            pointer_at(start_x, start_y, True)
+            time.sleep(0.2)
+            for step in range(1, 21):
+                x = start_x + (end_x - start_x) * step // 20
+                y = start_y + (end_y - start_y) * step // 20
+                pointer_at(x, y, True)
+                time.sleep(0.035)
+            time.sleep(0.12)
+        finally:
+            pointer_at(end_x, end_y, False)
+        eventually(lambda: views() == 4, "The viewer did not open the dragged photo")
+        sway(f"[con_id={viewer_window['id']}]", "focus")
+        run(wtype, "-M", "ctrl", "c", "-m", "ctrl")
+        eventually(
+            lambda: (clipboard_text("text/uri-list") or "").splitlines() == [dropped.as_uri()],
+            "The viewer did not open the exact dragged path",
+        )
+        if not dropped.is_file():
+            raise RuntimeError("Dragging with Copy removed the source")
+        sway(f"[con_id={drag_window['id']}]", "kill")
+        sway(f"[con_id={viewer_window['id']}]", "fullscreen", "enable")
+
         helper, _ = open_picker()
         sway(f"[con_id={viewer_window['id']}]", "kill")
         if viewer.wait(10) != 0:
@@ -221,7 +309,7 @@ def verify(binary, dependencies, scratch):
         eventually(lambda: not own_window(gtk.pid), "Wayland portal window outlived viewer")
         if gtk.poll() is not None or portal.poll() is not None:
             raise RuntimeError("Viewer shutdown also stopped the desktop portal")
-        print("Wayland clipboard, Play/Pause and the fullscreen portal chooser passed")
+        print("Wayland file drop, clipboard, Play/Pause and the fullscreen portal chooser passed")
 
 
 def main():
