@@ -680,7 +680,8 @@ declare_class!(
             // phase is recorded (or rather, the started/ended cases of the momentum phase) then we
             // report the touch phase.
             #[allow(non_upper_case_globals)]
-            let phase = match unsafe { event.momentumPhase() } {
+            let momentum_phase = unsafe { event.momentumPhase() };
+            let phase = match momentum_phase {
                 NSEventPhase::MayBegin | NSEventPhase::Began => TouchPhase::Started,
                 NSEventPhase::Ended | NSEventPhase::Cancelled => TouchPhase::Ended,
                 _ => match unsafe { event.phase() } {
@@ -697,6 +698,7 @@ declare_class!(
                 device_id: DEVICE_ID,
                 delta,
                 phase,
+                momentum: momentum_phase != NSEventPhase::None,
             });
         }
 

@@ -13,7 +13,7 @@ qa-distribution = ["gui"]
 benchmark-backends = ["gui", "wgpu/vulkan"]
 motion-benchmark = ["gui"]
 native-dialog-probe = ["gui"]
-native-macos-input-probe = ["gui", "objc2-app-kit/NSGraphicsContext"]
+native-macos-input-probe = ["gui", "objc2-app-kit/NSGraphicsContext", "objc2-app-kit/objc2-core-graphics", "dep:objc2-core-graphics"]
 startup-profiling = ["gui", "dep:profiling", "profiling/profile-with-tracing", "dep:tracing"]
 gui = ["dep:eframe", "dep:egui-winit", "dep:wgpu", "dep:winreg", "dep:windows", "dep:windows-core", "dep:raw-window-handle", "dep:windows-future", "dep:pollster", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-uniform-type-identifiers", "dep:objc2-foundation", "dep:rfd", "dep:dispatch2", "dep:ashpd", "dep:arboard", "dep:gio", "dep:block2", "dep:secret-service", "dep:security-framework", "dep:core-foundation", "dep:objc2-local-authentication", "dep:mach2", "dep:libjpeg-turbo-rs", "dep:zune-core", "dep:zune-jpeg"]
 
@@ -70,6 +70,7 @@ objc2-local-authentication = { version = "0.3.2", default-features = false, feat
 objc2 = { version = "0.6.5", optional = true }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSColor", "NSColorSpace", "NSEvent", "objc2-core-foundation", "NSPasteboard", "NSPasteboardItem", "NSImage", "NSOpenPanel", "NSSavePanel", "NSPanel", "NSResponder", "NSView", "NSWindow", "NSRunningApplication", "NSWorkspace", "block2", "objc2-uniform-type-identifiers"], optional = true }
 objc2-uniform-type-identifiers = { version = "0.3.2", default-features = false, features = ["std", "UTType"], optional = true }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["CGEvent", "CGEventTypes"], optional = true }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSBundle", "NSFileManager", "NSLocale", "NSAppleEventDescriptor", "NSAppleEventManager", "objc2-core-services", "FoundationErrors", "NSError", "NSPathUtilities", "NSNotification", "NSObject", "NSString"], optional = true }
 wgpu = { version = "30.0.2", default-features = false, features = ["metal"], optional = true }
 

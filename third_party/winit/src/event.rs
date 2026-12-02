@@ -272,7 +272,14 @@ pub enum WindowEvent {
     CursorLeft { device_id: DeviceId },
 
     /// A mouse wheel movement or touchpad scroll occurred.
-    MouseWheel { device_id: DeviceId, delta: MouseScrollDelta, phase: TouchPhase },
+    MouseWheel {
+        device_id: DeviceId,
+        delta: MouseScrollDelta,
+        phase: TouchPhase,
+        /// Whether AppKit delivered this event as inertial scrolling.
+        #[cfg(target_os = "macos")]
+        momentum: bool,
+    },
 
     /// An mouse button press has been received.
     MouseInput { device_id: DeviceId, state: ElementState, button: MouseButton },
@@ -1055,6 +1062,8 @@ mod tests {
                     device_id: did,
                     delta: event::MouseScrollDelta::LineDelta(0.0, 0.0),
                     phase: event::TouchPhase::Started,
+                    #[cfg(target_os = "macos")]
+                    momentum: false,
                 });
                 with_window_event(MouseInput {
                     device_id: did,
