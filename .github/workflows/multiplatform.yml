@@ -28,7 +28,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev libglib2.0-dev desktop-file-utils xvfb xauth xclip sway wl-clipboard
+          sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev libglib2.0-dev desktop-file-utils xvfb xauth xclip sway wl-clipboard x11-apps xdotool mesa-vulkan-drivers
       - name: Check host and formatting
         run: |
           rustc -vV | grep -Fx 'host: ${{ matrix.target }}'
@@ -70,6 +70,38 @@ jobs:
         run: cargo build --locked --release --bin ATomImageViewer
       - name: Package desktop application
         run: python3 scripts/package_platform.py '${{ runner.os }}' target/release/ATomImageViewer '${{ matrix.package }}'
+      - name: Install, start and remove the packaged Linux viewer
+        if: runner.os == 'Linux'
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          scratch="$(mktemp -d "$RUNNER_TEMP/atomviewer-package.XXXXXX")"
+          export XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/share"
+          mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME/applications"
+          printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Probe default viewer' \
+            'Exec=/bin/true %f' 'MimeType=image/png;' > "$XDG_DATA_HOME/applications/probe-default.desktop"
+          printf '%s\n' '[Default Applications]' 'image/png=probe-default.desktop;' > "$XDG_CONFIG_HOME/mimeapps.list"
+          cp "$XDG_CONFIG_HOME/mimeapps.list" "$scratch/mimeapps-before.list"
+          gio mime image/png | head -n 1 > "$scratch/default-before.txt"
+          grep -F 'probe-default.desktop' "$scratch/default-before.txt"
+          sudo apt-get install -y --no-install-recommends "./$PACKAGE"
+          trap 'sudo dpkg --remove atom-image-viewer >/dev/null' EXIT
+          cmp target/release/ATomImageViewer /usr/bin/ATomImageViewer
+          gio mime image/png | head -n 1 > "$scratch/default-after.txt"
+          cmp "$scratch/default-before.txt" "$scratch/default-after.txt"
+          cmp "$scratch/mimeapps-before.list" "$XDG_CONFIG_HOME/mimeapps.list"
+          env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u DBUS_SESSION_BUS_ADDRESS \
+            xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' \
+            python3 scripts/smoke_linux_package.py "$scratch"
+          find "$scratch/profile" -type f -print0 | sort -z | xargs -0 -r sha256sum > "$scratch/profile.sha256"
+          test -s "$scratch/profile.sha256"
+          sudo dpkg --install "./$PACKAGE"
+          cmp target/release/ATomImageViewer /usr/bin/ATomImageViewer
+          sudo dpkg --remove atom-image-viewer
+          trap - EXIT
+          test ! -e /usr/bin/ATomImageViewer
+          sha256sum --check "$scratch/profile.sha256"
+          cmp "$scratch/mimeapps-before.list" "$XDG_CONFIG_HOME/mimeapps.list"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ATomImageViewer-${{ matrix.target }}

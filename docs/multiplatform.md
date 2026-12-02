@@ -41,3 +41,9 @@ snímek, klávesa doprava zobrazila druhý a Escape ukončil proces běžnou ces
 Výsledek byl potvrzen pixely z výstupu a diagnostickou stopou procesu.
 Použil se softwarový renderer Mesa Lavapipe pod WSL2. Jde o funkční zkoušku,
 nikoli měření výkonu, přejímku fyzického displeje nebo ověření instalace DEB.
+
+Automatická kontrola balíčku DEB spouští prohlížeč přes jeho distribuovaný
+soubor .desktop na izolované obrazovce. V dočasném profilu porovnává
+registrovaný výchozí prohlížeč a kontrolní součty nastavení při přeinstalaci
+i odebrání. Místní reprodukce používá binární soubor vybalený z DEB; instalace
+pomocí APT se ověřuje na samostatném runneru Ubuntu 24.04.

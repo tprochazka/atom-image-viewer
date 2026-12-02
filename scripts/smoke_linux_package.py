@@ -1,0 +1,155 @@
+"""Verify the installed Linux viewer through its desktop file on a private Xvfb display."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import signal
+import struct
+import subprocess
+import time
+import zlib
+
+
+PROJECT = Path(__file__).resolve().parents[1]
+APP = json.loads((PROJECT / "app-identity.json").read_text(encoding="utf-8"))
+COLORS = ((242, 25, 30), (23, 45, 237))
+
+
+def write_fixture(path, color):
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+    width, height = 640, 480
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    rows = (b"\x00" + bytes(color) * width) * height
+    path.write_bytes(
+        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+    )
+
+
+def eventually(check, reason, seconds=15):
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        result = check()
+        if result:
+            return result
+        time.sleep(0.1)
+    raise RuntimeError(reason)
+
+
+def center_rgb(window):
+    capture = subprocess.run(
+        ["xwd", "-silent", "-id", window],
+        capture_output=True, check=True, timeout=5,
+    ).stdout
+    header = struct.unpack_from(">25I", capture)
+    header_size, width, height = header[0], header[4], header[5]
+    pixel_bytes, stride, colormap_size = header[11] // 8, header[12], header[19]
+    offset = header_size + colormap_size * 12 + height // 2 * stride + width // 2 * pixel_bytes
+    pixel = int.from_bytes(
+        capture[offset:offset + pixel_bytes], "little" if header[7] == 0 else "big"
+    )
+    rgb = []
+    for mask in header[14:17]:
+        shift = (mask & -mask).bit_length() - 1
+        rgb.append(round(((pixel & mask) >> shift) * 255 / (mask >> shift)))
+    return tuple(rgb)
+
+
+def own_window(executable):
+    windows = subprocess.run(
+        ["xdotool", "search", "--onlyvisible", "--name", APP["display_name"]],
+        capture_output=True, text=True, timeout=5,
+    )
+    for window in windows.stdout.splitlines():
+        result = subprocess.run(
+            ["xdotool", "getwindowpid", window], capture_output=True, text=True, timeout=5
+        )
+        if result.returncode == 0 and result.stdout.strip().isdigit():
+            pid = int(result.stdout.strip())
+            if owns_executable(pid, executable):
+                return window, pid
+    return None
+
+
+def owns_executable(pid, executable):
+    try:
+        return (Path("/proc") / str(pid) / "exe").samefile(executable)
+    except FileNotFoundError:
+        return False
+
+
+def smoke(root, run_dir):
+    if not os.environ.get("DISPLAY", "").startswith(":") or not os.environ.get("XAUTHORITY"):
+        raise RuntimeError("Run this smoke test with xvfb-run on an isolated display")
+    if os.environ.get("WAYLAND_DISPLAY") or os.environ.get("WAYLAND_SOCKET"):
+        raise RuntimeError("Use an isolated X11 environment without a Wayland connection")
+
+    executable = root / "usr/bin" / APP["cargo_binary"]
+    desktop = root / "usr/share/applications" / (APP["app_id"] + ".desktop")
+    photos = run_dir / "photos"
+    profile = run_dir / "profile"
+    runtime = run_dir / "runtime"
+    for folder in (photos, profile, runtime):
+        folder.mkdir(mode=0o700)
+    fixture = photos / "01-Žlutá fotka.png"
+    write_fixture(fixture, COLORS[0])
+    write_fixture(photos / "02-druhá fotka.png", COLORS[1])
+    trace_file = run_dir / "startup.json"
+    app_log = run_dir / "viewer.log"
+    environment = os.environ | {
+        "ATOMIMAGEVIEWER_CONFIG_DIR": str(profile),
+        "ATOMIMAGEVIEWER_STARTUP_TRACE": str(trace_file),
+        "PATH": os.pathsep.join((str(executable.parent), os.environ["PATH"])),
+        "XDG_SESSION_TYPE": "x11",
+        "XDG_RUNTIME_DIR": str(runtime),
+        "LIBGL_ALWAYS_SOFTWARE": "1",
+        "VK_ICD_FILENAMES": "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json",
+    }
+    child = None
+    try:
+        # GIO invokes the registered Exec entry with a real, Unicode file argument.
+        with app_log.open("wb") as stream:
+            subprocess.run(
+                ["gio", "launch", desktop, fixture],
+                env=environment, stdout=stream, stderr=stream, check=True, timeout=10,
+            )
+        window, child = eventually(lambda: own_window(executable), "desktop launch opened no window")
+        subprocess.run(["xdotool", "windowfocus", window], check=True, timeout=5)
+
+        def matches(color):
+            measured = center_rgb(window)
+            return measured if all(abs(a - b) <= 35 for a, b in zip(measured, color)) else None
+
+        print("Desktop launch photo", eventually(lambda: matches(COLORS[0]), "first photo not rendered"))
+        subprocess.run(["xdotool", "key", "Right"], check=True, timeout=5)
+        print("Next photo", eventually(lambda: matches(COLORS[1]), "next photo not rendered"))
+        subprocess.run(["xdotool", "key", "Escape"], check=True, timeout=5)
+        eventually(lambda: not owns_executable(child, executable), "viewer did not close normally")
+        trace = json.loads(trace_file.read_text(encoding="utf-8"))
+        if trace["pid"] != child or not any(
+            event["name"] == "first_photo_paint_enqueued" for event in trace["events"]
+        ):
+            raise RuntimeError("startup trace did not match the launched viewer")
+        print("Startup trace and normal shutdown verified")
+    except Exception:
+        if app_log.is_file():
+            print(app_log.read_text(encoding="utf-8", errors="replace"))
+        raise
+    finally:
+        if child is not None and owns_executable(child, executable):
+            os.kill(child, signal.SIGTERM)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("run_directory", type=Path)
+    parser.add_argument("--root", type=Path, default=Path("/"))
+    args = parser.parse_args()
+    smoke(args.root.resolve(), args.run_directory.resolve())
+
+
+if __name__ == "__main__":
+    main()
