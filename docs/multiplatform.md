@@ -120,6 +120,15 @@ v běžné relaci macOS zůstává otevřené v T388.
 
 Při volbě Systém čte macOS primární jazyk přímo z Foundation, také při spuštění z Finderu. Čeština i slovenština zvolí češtinu a ostatní jazyky angličtinu. Datum souboru a EXIF používá v detailu formát jazyka aplikace. Testy na Linuxu ověřují obě jazykové varianty, půlnoc a přestupnou sekundu. Nativní zkouška macOS je otevřená v T384.
 
+Linux používá první jazyk z preferencí GLib. Slovenská preference
+rozhraní tak zvolí češtinu i při německém regionálním nastavení.
+Při samotném německém jazyku aplikace použije angličtinu. Nainstalovaný
+DEB v KWin ověřil všechny tyto kombinace včetně českého „2 soubory“.
+Zkouška také rozlišila datum souboru, které se převede do místního času,
+a EXIF, který zachová místní čas zapsaný fotoaparátem. Pro stejný
+časový údaj se v časovém pásmu Europe/Prague v létě zobrazilo datum
+změny 15. 7. 2024 00:30:45 a EXIF datum pořízení 14. 7. 2024 22:30:45.
+
 Systémový motiv a akcent používají na Linuxu portál nastavení plochy, pokud je dostupný. macOS čte vzhled okna a akcent AppKit. Při chybějících údajích zůstává bezpečná výchozí paleta. Čtení systémového akcentu navazuje na existujícího pracovníka, který se spouští až po prvním potřebném překreslení ovládání.
 
 V izolovaném X11 použila sestavená aplikace skutečný portál GTK. Změna

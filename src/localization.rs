@@ -57,7 +57,15 @@ fn system_uses_czech() -> bool {
             return is_czech_locale(&primary);
         }
     }
-    #[cfg(not(all(windows, feature = "gui")))]
+    #[cfg(all(target_os = "linux", feature = "gui"))]
+    {
+        // Desktop language can differ from regional formats. GLib orders the
+        // preferences used by native dialogs, including a LANGUAGE list.
+        gio::glib::language_names()
+            .first()
+            .is_some_and(|locale| is_czech_locale(locale.as_str()))
+    }
+    #[cfg(not(all(any(windows, target_os = "linux"), feature = "gui")))]
     {
         ["LC_ALL", "LC_MESSAGES", "LANG"]
             .iter()
@@ -193,6 +201,35 @@ mod tests {
         }
         for tag in ["", "C", "en-CZ", "fr-FR", "skipped"] {
             assert!(!super::is_czech_locale(tag), "{tag}");
+        }
+    }
+
+    #[cfg(all(target_os = "linux", feature = "gui"))]
+    #[test]
+    fn linux_uses_the_primary_desktop_language_before_regional_locale() {
+        const EXPECT_CZECH: &str = "ATOMIMAGEVIEWER_TEST_EXPECT_CZECH";
+        if let Some(expected) = std::env::var_os(EXPECT_CZECH) {
+            assert_eq!(system_uses_czech(), expected == "yes");
+            return;
+        }
+        // The GLib lookup uses the process locale. Give each case its own
+        // environment so tests running in parallel cannot change the result.
+        for (locale, preference, czech) in [
+            ("de_DE.UTF-8", "sk:de", "yes"),
+            ("cs_CZ.UTF-8", "de:cs", "no"),
+            ("cs_CZ.UTF-8", "", "yes"),
+        ] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "localization::tests::linux_uses_the_primary_desktop_language_before_regional_locale",
+                ])
+                .env("LC_ALL", locale)
+                .env("LANGUAGE", preference)
+                .env(EXPECT_CZECH, czech)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{locale}/{preference}: {output:?}");
         }
     }
 
