@@ -135,6 +135,12 @@ jobs:
           security default-keychain -d user -s "$keychain"
           ATOMIMAGEVIEWER_TEST_ISOLATED_KEYCHAIN=1 ATOMIMAGEVIEWER_TEST_KEYCHAIN="$keychain" \
             cargo test --locked --lib native_credential_store_round_trips_revokes_and_rejects_expired_grants -- --ignored --nocapture
+      - name: Verify keypad and media input through AppKit
+        if: runner.os == 'macOS'
+        timeout-minutes: 3
+        run: |
+          cargo clippy --locked --example probe_macos_input --features native-macos-input-probe -- -D warnings
+          cargo run --locked --example probe_macos_input --features native-macos-input-probe
       - name: Test release packaging policy
         run: python3 -m unittest discover -s scripts/startup-bench -p test_macos_notarization.py
       - name: Build native executable

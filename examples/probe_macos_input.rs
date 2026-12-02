@@ -1,0 +1,158 @@
+#[cfg(target_os = "macos")]
+mod macos {
+    use atom_image_viewer::media_keys::{MediaCommand, MediaKeys};
+    use eframe::egui;
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSWindow};
+    use objc2_foundation::{NSPoint, NSString};
+    use std::{
+        io,
+        sync::mpsc,
+        time::{Duration, Instant},
+    };
+
+    const EXPECTED: [MediaCommand; 3] = [
+        MediaCommand::Next,
+        MediaCommand::Previous,
+        MediaCommand::TogglePlayback,
+    ];
+
+    fn post_input(app: &NSApplication, window: &NSWindow) -> Result<(), &'static str> {
+        let star = NSString::from_str("*");
+        let digit = NSString::from_str("8");
+        let point = NSPoint::new(0.0, 0.0);
+
+        // These are the Apple virtual key codes for the 8/* key and Num *.
+        for (code, flags, unmodified) in [
+            (0x1c, NSEventModifierFlags::Shift, &digit),
+            (0x43, NSEventModifierFlags::NumericPad, &star),
+        ] {
+            for event_type in [NSEventType::KeyDown, NSEventType::KeyUp] {
+                let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+                    event_type, point, flags, 0.0, window.windowNumber(), None,
+                    &star, unmodified, false, code,
+                )
+                .ok_or("could not create keyboard event")?;
+                app.postEvent_atStart(&event, false);
+            }
+        }
+
+        // IOKit auxiliary keys encode the key in the high word, then
+        // down (0x0a), up (0x0b), and a repeat bit in the low word.
+        for key in [17, 18, 16] {
+            for state in [0x0a00, 0x0a01, 0x0b00] {
+                let event = NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
+                    NSEventType::SystemDefined, point, NSEventModifierFlags::empty(), 0.0,
+                    window.windowNumber(), None, 8, (key << 16) | state, 0,
+                )
+                .ok_or("could not create media event")?;
+                app.postEvent_atStart(&event, false);
+            }
+        }
+        Ok(())
+    }
+
+    struct Probe {
+        app: objc2::rc::Retained<NSApplication>,
+        keys: MediaKeys,
+        posted: Option<Instant>,
+        deadline: Instant,
+        numpad: Vec<(egui::Modifiers, bool)>,
+        commands: Vec<MediaCommand>,
+        report: mpsc::Sender<Result<(), &'static str>>,
+    }
+
+    impl Probe {
+        fn step(&mut self, ctx: &egui::Context) -> Result<bool, &'static str> {
+            if let Some(posted) = self.posted {
+                self.numpad.extend(egui_winit::take_numpad_multiply_presses(
+                    ctx,
+                    egui::ViewportId::ROOT,
+                ));
+                while let Some(command) = self.keys.poll() {
+                    self.commands.push(command);
+                }
+                // Give later events time to arrive before checking that the
+                // ordinary asterisk and repeated or released keys were ignored.
+                if posted.elapsed() >= Duration::from_secs(2) {
+                    if self.numpad != [(egui::Modifiers::NONE, false)] {
+                        eprintln!("Received keypad events: {:?}", self.numpad);
+                        return Err("only the unmodified keypad asterisk should be received");
+                    }
+                    if self.commands != EXPECTED {
+                        eprintln!("Received media commands: {:?}", self.commands);
+                        return Err("expected one command per initial media key press");
+                    }
+                    return Ok(true);
+                }
+            } else if self.app.isActive()
+                && self.keys.update_activation()
+                && let Some(window) = self.app.keyWindow()
+            {
+                post_input(&self.app, &window)?;
+                self.posted = Some(Instant::now());
+            } else if Instant::now() >= self.deadline {
+                return Err("the AppKit probe window never gained focus");
+            }
+            Ok(false)
+        }
+    }
+
+    impl eframe::App for Probe {
+        fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+            match self.step(ui.ctx()) {
+                Ok(false) => ui.ctx().request_repaint_after(Duration::from_millis(50)),
+                result => {
+                    let _ = self.report.send(result.map(|_| ()));
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
+    }
+
+    pub fn run() -> eframe::Result {
+        let fail =
+            |message: &'static str| eframe::Error::AppCreation(io::Error::other(message).into());
+        if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true") {
+            return Err(fail("run the AppKit input probe on its isolated CI runner"));
+        }
+
+        let (report, result) = mpsc::channel();
+        eframe::run_native(
+            "ATomImageViewer input probe",
+            eframe::NativeOptions::default(),
+            Box::new(move |cc| {
+                let mtm =
+                    MainThreadMarker::new().ok_or_else(|| fail("AppKit needs the main thread"))?;
+                let app = NSApplication::sharedApplication(mtm);
+                app.activate();
+                Ok(Box::new(Probe {
+                    app,
+                    keys: MediaKeys::install(0, cc.egui_ctx.clone()),
+                    posted: None,
+                    deadline: Instant::now() + Duration::from_secs(15),
+                    numpad: Vec::new(),
+                    commands: Vec::new(),
+                    report,
+                }))
+            }),
+        )?;
+        result
+            .try_recv()
+            .map_err(|_| fail("probe window closed before checking native keys"))?
+            .map_err(fail)?;
+        println!("AppKit delivered keypad multiply and one command for each media key press");
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn main() -> eframe::Result {
+    macos::run()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn main() {
+    eprintln!("This probe requires macOS");
+    std::process::exit(1);
+}
