@@ -103,7 +103,7 @@ Původní rešerše v `analyza-prohlizecu.html` a složce `research/` zůstává
 ## Experimentální sestavení pro Linux a macOS
 
 V Ubuntu ve WSL 2 nainstalujte projektový Rust toolchain přes rustup a balíčky
-`build-essential pkg-config libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 libegl1 libgl1-mesa-dri mesa-vulkan-drivers`.
+`build-essential pkg-config libglib2.0-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 libegl1 libgl1-mesa-dri mesa-vulkan-drivers`.
 Z kořene projektu spusťte `cargo test --locked --all-targets` a pro zkoušku otevření
 fotografie `cargo run --locked --bin ATomImageViewer -- /cesta/k/fotce.jpg`.
 Při práci z `/mnt/c` lze přes `CARGO_TARGET_DIR` uložit build na linuxový disk.

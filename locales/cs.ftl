@@ -900,3 +900,4 @@ windows-only = Pouze Windows
 system-file-dialog-unavailable = Systémový dialog pro výběr souboru není dostupný.
 same-image-format = Stejný formát obrázku
 images = Obrázky
+the-application-could-not-open-the-image = Obrázek se nepodařilo otevřít ve vybrané aplikaci.

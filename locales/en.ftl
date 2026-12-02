@@ -890,3 +890,4 @@ windows-only = Windows only
 system-file-dialog-unavailable = The system file chooser is unavailable.
 same-image-format = Same image format
 images = Images
+the-application-could-not-open-the-image = The selected application could not open the image.

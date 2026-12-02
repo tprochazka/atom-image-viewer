@@ -2372,7 +2372,7 @@ impl Viewer {
             .path
             .clone()
             .filter(|p| !self.busy && self.displayed_path.as_ref() == Some(p) && self.allowed(p));
-        ui.add_enabled_ui(self.path.is_some(), |ui| {
+        ui.add_enabled_ui(crate::open_with::available() && self.path.is_some(), |ui| {
             let open_with_label = if self
                 .photo
                 .as_ref()

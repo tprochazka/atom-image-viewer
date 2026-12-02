@@ -17,3 +17,5 @@ Milník 1 zahájen ve větvi `feature/multiplatform`. První nativní sestavení
 Milník 2 přidává nativní dialogy pro obrázky, složky a uložení ořezu. Linux vybere portál nebo Zenity. macOS používá AppKit. Kopírování obrazových dat pro obě platformy zachová alfa kanál a používá existující kontrolu soukromí. macOS zároveň nabízí odkaz na originál u neupravené fotky. Formát přenosu původního souboru do správce souborů na Linuxu zůstává k ověření a doplnění.
 
 Milník 3 zapojuje GIO na Linuxu a systémový koš Foundation na macOS do existujícího odloženého mazání. Na Linuxu se trvalý náhradní režim použije po výslovném výsledku, že koš není dostupný. Na macOS se při odmítnutí systémového koše soubor obnoví. Přejímka na samostatných svazcích zůstává otevřená.
+
+Nabídka Otevřít v vyhledává podle typu obrázku přes GIO na Linuxu a Launch Services na macOS. Při spuštění znovu ověří registraci vybrané aplikace a použije stejnou ochranu fotografií jako na Windows.
