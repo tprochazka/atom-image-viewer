@@ -276,6 +276,9 @@ jobs:
           read only = no
           valid users = $account
           force user = $account
+          # Samba's temporary-directory publication requires a non-replacing
+          # rename. Use direct creation for this isolated server on macOS.
+          vfs mkdir use tmp name = no
           EOF
           printf '%s\n%s\n' "$password" "$password" | sudo "$samba/bin/smbpasswd" -s -c "$config" -a "$account"
           chmod 0770 "$scratch/share"
@@ -296,7 +299,9 @@ jobs:
           done
           nc -z 127.0.0.1 "$port"
           PASSWD="$password" "$samba/bin/smbclient" --configfile="$config" --port="$port" \
-            -U "$account" //127.0.0.1/photos -c 'mkdir server-write-check; rmdir server-write-check'
+            -U "$account" //127.0.0.1/photos -c 'mkdir server-write-check'
+          test -d "$scratch/share/server-write-check"
+          rmdir "$scratch/share/server-write-check"
           mount_photo_share() {
             mount_smbfs -N -o nobrowse,soft -d 0700 -f 0600 \
               "//${account}:${password}@127.0.0.1:${port}/photos" "$mountpoint"
