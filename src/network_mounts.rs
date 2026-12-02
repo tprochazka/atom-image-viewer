@@ -1,28 +1,85 @@
 use std::{
     collections::HashMap,
     ffi::OsString,
+    io::ErrorKind,
     os::unix::ffi::OsStringExt,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
-pub(crate) struct Mounts(HashMap<PathBuf, bool>);
+pub(crate) struct Mounts {
+    mounts: HashMap<PathBuf, bool>,
+    has_network_mounts: bool,
+    // Reuse parent lookups within this batch, but recheck links in a later batch.
+    local_paths: HashMap<PathBuf, Option<PathBuf>>,
+}
 
 impl Mounts {
     pub(crate) fn read() -> Self {
-        Self(platform_mounts().into_iter().collect())
+        Self::new(platform_mounts())
     }
 
-    pub(crate) fn is_network(&self, path: &Path) -> bool {
+    fn new(mounts: Vec<(PathBuf, bool)>) -> Self {
+        Self {
+            has_network_mounts: mounts.iter().any(|(_, remote)| *remote),
+            mounts: mounts.into_iter().collect(),
+            local_paths: HashMap::new(),
+        }
+    }
+
+    fn mount_is_network(&self, path: &Path) -> bool {
         path.ancestors()
-            .find_map(|ancestor| self.0.get(ancestor).copied())
+            .find_map(|ancestor| self.mounts.get(ancestor).copied())
             .unwrap_or(true)
+    }
+
+    pub(crate) fn is_network(&mut self, path: &Path) -> bool {
+        if self.has_network_mounts {
+            self.resolve_local(path, 0).is_none()
+        } else {
+            self.mount_is_network(path)
+        }
+    }
+
+    fn resolve_local(&mut self, path: &Path, depth: u8) -> Option<PathBuf> {
+        // Stop before looking up a known remote mount, including one reached via
+        // a local symbolic link. Canonicalizing the entire path would query it.
+        if depth >= 128 || self.mount_is_network(path) {
+            return None;
+        }
+        if self.mounts.get(path) == Some(&false) {
+            return Some(path.to_owned());
+        }
+        if let Some(resolved) = self.local_paths.get(path) {
+            return resolved.clone();
+        }
+        let resolved = self.resolve_local_component(path, depth + 1);
+        self.local_paths.insert(path.to_owned(), resolved.clone());
+        resolved
+    }
+
+    fn resolve_local_component(&mut self, path: &Path, depth: u8) -> Option<PathBuf> {
+        let parent = self.resolve_local(path.parent()?, depth)?;
+        let candidate = match path.components().next_back()? {
+            Component::Normal(name) => parent.join(name),
+            Component::ParentDir => parent.parent().unwrap_or(&parent).to_owned(),
+            _ => return None,
+        };
+        if self.mount_is_network(&candidate) {
+            return None;
+        }
+        match std::fs::read_link(&candidate) {
+            Ok(target) => self.resolve_local(&parent.join(target), depth),
+            Err(error) if matches!(error.kind(), ErrorKind::InvalidInput | ErrorKind::NotFound) => {
+                Some(candidate)
+            }
+            Err(_) => None,
+        }
     }
 }
 
 #[cfg(target_os = "linux")]
 fn platform_mounts() -> Vec<(PathBuf, bool)> {
-    // The kernel publishes a snapshot. Do not query any target mount or resolve
-    // symlinks here: an idle server must not hold up the local worker.
+    // The kernel publishes a snapshot without contacting the target mounts.
     std::fs::read("/proc/self/mountinfo")
         .map(|data| parse_mountinfo(&data))
         .unwrap_or_default()
@@ -126,12 +183,12 @@ mod tests {
           2 1 0:2 / /mnt/My\\040Photos rw shared:42 - cifs //nas/photos rw\n\
           3 2 0:3 / /mnt/My\\040Photos/local rw - tmpfs tmpfs rw\n\
           4 1 0:4 / /run/gvfs rw - fuse.gvfsd-fuse gvfsd-fuse rw\n";
-        let mounts = Mounts(parse_mountinfo(table).into_iter().collect());
-        assert!(mounts.is_network(Path::new("/mnt/My Photos/photo.jpg")));
-        assert!(mounts.is_network(Path::new("/run/gvfs/folder/photo.jpg")));
-        assert!(!mounts.is_network(Path::new("/mnt/My Photos/local/photo.jpg")));
-        assert!(!mounts.is_network(Path::new("/mnt/My Photos2/photo.jpg")));
-        assert!(!mounts.is_network(Path::new("/home/user/photo.jpg")));
+        let mounts = Mounts::new(parse_mountinfo(table));
+        assert!(mounts.mount_is_network(Path::new("/mnt/My Photos/photo.jpg")));
+        assert!(mounts.mount_is_network(Path::new("/run/gvfs/folder/photo.jpg")));
+        assert!(!mounts.mount_is_network(Path::new("/mnt/My Photos/local/photo.jpg")));
+        assert!(!mounts.mount_is_network(Path::new("/mnt/My Photos2/photo.jpg")));
+        assert!(!mounts.mount_is_network(Path::new("/home/user/photo.jpg")));
     }
 
     #[cfg(target_os = "linux")]
@@ -145,9 +202,29 @@ mod tests {
     }
 
     #[test]
-    fn native_mounts_can_classify_an_existing_local_path_lexically() {
+    fn native_mounts_can_classify_a_missing_file_on_a_local_path() {
         let path = std::env::temp_dir().canonicalize().unwrap();
-        let mounts = Mounts::read();
+        let mut mounts = Mounts::read();
         assert!(!mounts.is_network(&path.join("not-present/photo.jpg")));
+    }
+
+    #[test]
+    fn local_aliases_follow_relative_links_and_stop_at_remote_mounts() {
+        use std::{fs, os::unix::fs::symlink};
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        fs::create_dir(root.join("local")).unwrap();
+        fs::create_dir(root.join("links")).unwrap();
+        symlink("../remote", root.join("links/network")).unwrap();
+        symlink("../local", root.join("links/folder")).unwrap();
+        symlink("network/photo.jpg", root.join("links/photo.jpg")).unwrap();
+        symlink("loop", root.join("links/loop")).unwrap();
+
+        let mut mounts = Mounts::new(vec![(root.clone(), false), (root.join("remote"), true)]);
+        assert!(mounts.is_network(&root.join("links/network/photo.jpg")));
+        assert!(mounts.is_network(&root.join("links/photo.jpg")));
+        assert!(!mounts.is_network(&root.join("links/folder/photo.jpg")));
+        assert!(mounts.is_network(&root.join("links/loop/photo.jpg")));
     }
 }

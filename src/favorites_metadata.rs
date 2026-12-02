@@ -244,7 +244,7 @@ pub(crate) fn snapshot(
     }
     let (mut local, mut network) = (Vec::new(), Vec::new());
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    let mounts = crate::network_mounts::Mounts::read();
+    let mut mounts = crate::network_mounts::Mounts::read();
     for path in paths {
         let task = Task {
             path: path.clone(),
@@ -334,7 +334,9 @@ mod tests {
         let settings = crate::settings::Settings::path();
         assert_eq!(settings.parent(), Some(config.as_path()));
 
-        let remote = mount.join("slow.jpg");
+        let alias = fixture.join("alias");
+        std::os::unix::fs::symlink(&mount, &alias).unwrap();
+        let remote = alias.join("slow.jpg");
         let local = fixture.join("local.png");
         image::RgbImage::new(4, 4).save(&local).unwrap();
         let expected_size = std::fs::metadata(&local).unwrap().len();

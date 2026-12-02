@@ -52,7 +52,10 @@ linuxový portál poskytující akcent zůstávají otevřené v T371.
 
 Metadatové úlohy oblíbených a náhledy rozlišují místní a síťové
 přípojné body. Linux používá mountinfo, macOS uložené údaje getfsstat.
-Směrování se obejde bez dotazu do připojeného svazku. V izolovaném
+Směrování se obejde bez dotazu do připojeného síťového svazku. U místních
+cest čte symbolické odkazy po jednotlivých částech a na hranici síťového
+svazku zastaví průchod. Výsledky nadřazených cest znovu používá v jedné
+dávce. Pokud systém nehlásí síťový svazek, odkazy číst nemusí. V izolovaném
 FUSE svazku místní náhled dorazil, zatímco čtení ze svazku stále čekalo.
 Samostatná zkouška ve stejném prostředí ověřila, že se při čekání uložila
 nová metadata místní oblíbené fotografie a zachovala se uložená metadata
@@ -65,8 +68,11 @@ na místní smyčce v odděleném síťovém prostoru. Server pozdržel požadav
 na vzdálenou fotografii, zatímco se dokončil místní náhled a zápis metadat.
 V nativním okně prohlížeče v izolovaném X11 zůstala při řazení Oblíbených
 podle velikosti vzdálená karta bez obrázku, zatímco místní fotografie už
-byla vykreslená. Po uvolnění požadavku se vykreslila i vzdálená fotka.
-Fyzický NAS s SMB/NFS a macOS zůstávají otevřené v T386.
+byla vykreslená. Po uvolnění požadavku se vykreslila i vzdálená fotka. Čtyři oblíbené přes
+místní odkaz na SSHFS v předchozí verzi obsadily všechna vlákna určená pro
+místní náhledy. Se stejnými čtyřmi odkazy opravená verze zobrazila místní
+fotku během čekání. Nové směrování rozpoznává cíl odkazu i pro metadata
+oblíbených. Fyzický NAS s SMB/NFS a macOS zůstávají otevřené v T386.
 
 Limit cache náhledů se na Linuxu přizpůsobuje hodnotě MemAvailable a na macOS odhadu z volných a znovu uvolnitelných stránek souborů. Sběr běží v existujícím vlákně monitoru. Bez údaje o rozpočtu paměti GPU zůstává horní mez 256 MiB.
 

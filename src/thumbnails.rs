@@ -39,7 +39,7 @@ impl Batch {
         }
     }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    fn split(self, is_network: impl Fn(&Path) -> bool) -> [Option<Self>; 2] {
+    fn split(self, mut is_network: impl FnMut(&Path) -> bool) -> [Option<Self>; 2] {
         let (local, network): (VecDeque<_>, VecDeque<_>) = self
             .items
             .into_iter()
@@ -165,7 +165,7 @@ impl Worker {
                             };
                             #[cfg(any(target_os = "linux", target_os = "macos"))]
                             let routed = {
-                                let mounts = crate::network_mounts::Mounts::read();
+                                let mut mounts = crate::network_mounts::Mounts::read();
                                 batch.split(|path| mounts.is_network(path))
                             };
                             #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
@@ -834,7 +834,9 @@ mod tests {
 
         let mount = PathBuf::from(std::env::var_os("ATOMVIEWER_FUSE_MOUNT").unwrap());
         let entered = PathBuf::from(std::env::var_os("ATOMVIEWER_FUSE_ENTERED").unwrap());
-        let remote = mount.join("slow.jpg");
+        let alias = mount.with_file_name("alias");
+        std::os::unix::fs::symlink(&mount, &alias).unwrap();
+        let remote = alias.join("slow.jpg");
         assert!(!entered.exists());
         assert!(crate::network_mounts::Mounts::read().is_network(&remote));
         assert!(
