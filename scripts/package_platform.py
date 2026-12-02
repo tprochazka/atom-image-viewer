@@ -97,7 +97,7 @@ def package_linux(binary, output, stage):
     run("dpkg-deb", "--contents", output)
 
 
-def package_macos(binary, output, stage):
+def package_macos(binary, output, stage, developer_id=None, notary_profile=None):
     bundle = stage / f"{NAME}.app"
     contents = bundle / "Contents"
     install(binary, contents / "MacOS" / BINARY, 0o755)
@@ -135,6 +135,9 @@ def package_macos(binary, output, stage):
                 "--out", iconset / f"icon_{points}x{points}{suffix}.png",
             )
     run("iconutil", "-c", "icns", iconset, "-o", resources / f"{ICON}.icns")
+    if developer_id:
+        notarize(bundle, output, stage, developer_id, notary_profile)
+        return
     # Ad-hoc signing preserves a verifiable bundle for internal testing.
     run("codesign", "--force", "--sign", "-", bundle)
     run("codesign", "--verify", "--strict", bundle)
@@ -142,17 +145,59 @@ def package_macos(binary, output, stage):
         archive.add(bundle, arcname=bundle.name)
 
 
+def notarize(bundle, output, stage, developer_id, notary_profile):
+    run("codesign", "--force", "--options", "runtime", "--timestamp", "--sign", developer_id, bundle)
+    run("codesign", "--verify", "--strict", bundle)
+    submission = stage / "submission.zip"
+    run("ditto", "-c", "-k", "--keepParent", bundle, submission)
+    result = subprocess.run(
+        [
+            "xcrun", "notarytool", "submit", submission,
+            "--keychain-profile", notary_profile, "--wait", "--output-format", "json",
+        ],
+        check=True, capture_output=True, text=True, timeout=1200,
+    )
+    receipt = json.loads(result.stdout)
+    if receipt.get("status") != "Accepted":
+        raise RuntimeError(f"Apple notarization returned {receipt.get('status')}: {receipt.get('id')}")
+    run("xcrun", "stapler", "staple", bundle)
+    run("xcrun", "stapler", "validate", bundle)
+    archive = stage / "notarized.zip"
+    run("ditto", "-c", "-k", "--keepParent", bundle, archive)
+
+    # Reopen the actual distribution archive to check packaging kept its ticket.
+    extracted = stage / "verified"
+    run("ditto", "-x", "-k", archive, extracted)
+    restored = extracted / bundle.name
+    run("codesign", "--verify", "--strict", restored)
+    run("xcrun", "stapler", "validate", restored)
+    run("spctl", "--assess", "--type", "execute", restored)
+    archive.replace(output)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("platform", choices=("Linux", "macOS"))
     parser.add_argument("binary", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--developer-id", help="macOS Developer ID Application signing identity")
+    parser.add_argument("--notary-profile", help="profile already stored with notarytool")
     args = parser.parse_args()
+    if args.developer_id or args.notary_profile:
+        if args.platform != "macOS" or not args.developer_id or not args.notary_profile:
+            parser.error("--developer-id and --notary-profile must be supplied together for macOS")
+        if args.output.suffix.lower() != ".zip":
+            parser.error("notarized macOS bundles must use a .zip output")
+
     output = args.output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="atomviewer-package-") as stage:
-        package = package_macos if args.platform == "macOS" else package_linux
-        package(args.binary, output, Path(stage))
+    with tempfile.TemporaryDirectory(
+        prefix="atomviewer-package-", dir=output.parent if args.developer_id else None
+    ) as stage:
+        if args.platform == "macOS":
+            package_macos(args.binary, output, Path(stage), args.developer_id, args.notary_profile)
+        else:
+            package_linux(args.binary, output, Path(stage))
 
 
 if __name__ == "__main__":

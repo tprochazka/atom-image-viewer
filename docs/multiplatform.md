@@ -54,3 +54,18 @@ počítadlo zobrazených fotografií a diagnostickou stopu po ukončení.
 Při ukončení z AppKit aplikace dokončí zápisy i v případě, že se řízení
 nevrátí z nativní smyčky. Přejímka dvouklikem ve skutečném Finderu zůstává
 samostatná od kontroly virtuálního CI stroje.
+
+## Distribuční podpis macOS
+
+Interní CI používá zkušební podpis. Pro veřejný ZIP použijte na Macu
+certifikát Developer ID Application a profil `notarytool` uložený v Klíčence:
+
+```sh
+python3 scripts/package_platform.py macOS target/release/ATomImageViewer ATomImageViewer-macos.zip \
+  --developer-id 'Developer ID Application: ATomSoft' --notary-profile atomviewer
+```
+
+Identitu nahraďte přesným názvem nebo otiskem certifikátu. Skript podpis
+ověří, vyčká na schválení od Applu, připojí potvrzení k aplikaci a po rozbalení
+výsledného ZIPu znovu provede kontrolu podpisu, potvrzení a Gatekeeperu.
+Přístupové údaje zůstávají v Klíčence. Žádné skutečné odeslání zatím neproběhlo.

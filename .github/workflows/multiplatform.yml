@@ -66,6 +66,8 @@ jobs:
           if [ -z "${WAYLAND_DISPLAY:-}" ]; then cat "$XDG_RUNTIME_DIR/sway.log"; exit 1; fi
           ATOMIMAGEVIEWER_CLIPBOARD_TEST_CLIENT=wl-paste \
             cargo test --locked --lib clipboard_image_survives_the_copy_worker_and_is_readable_externally -- --ignored
+      - name: Test release packaging policy
+        run: python3 -m unittest discover -s scripts/startup-bench -p test_macos_notarization.py
       - name: Build native executable
         run: cargo build --locked --release --bin ATomImageViewer
       - name: Package desktop application
