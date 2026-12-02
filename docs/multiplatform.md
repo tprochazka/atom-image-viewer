@@ -26,6 +26,9 @@ WSLg je vhodný pro místní sestavení a zkoušku prohlížeče. Integrace s li
   Tentýž běh ověřil balíček pro Linux, včetně nuceného OpenGL, Vulkanu
   a přechodu na OpenGL při chybějícím ovladači.
   [Výsledky CI](https://github.com/tprochazka/atom-image-viewer/actions/runs/46935562918).
+  Po změnách pro SMB znovu prošly balíčky a běžné nativní kontroly všech
+  tří cílů na revizi `b1691ed`.
+  [Výsledky CI](https://github.com/tprochazka/atom-image-viewer/actions/runs/46969492316).
 - **Přejímka na fyzickém Macu:** Zbývá Touch ID, systémové potvrzení
   asociací, mediální klávesy, trackpad a Retina. Ke zkoušce veřejného vydání
   na čistém Macu je navíc potřeba podpis Developer ID a notarizace.
@@ -88,16 +91,17 @@ prošly na skutečném NFSv4.1 s dočasným serverem NFS-Ganesha a jiným
 identifikátorem zařízení po připojení. Fyzické výměnné disky a skutečný
 NAS zůstávají otevřené.
 
-Na Intel Macu revize `7828031` ověřila nativní klient SMB 3.1.1 proti
-dočasnému serveru Samba. Přejmenování, přesun na volné jméno, potvrzené
-přepsání a Zpět zachovaly data. Třífázová zkouška odloženého smazání
-ověřila zachování žurnálu bez připojeného svazku a návrat původních bajtů
-po jeho připojení. Server odmítal výhradní přejmenování, proto aplikace
-použila ověřenou kopii s výhradním vytvořením cíle. Zkouška používá
-fotografie s ustáleným časem změny. Pokud server během operace ještě
-aktualizuje identitu právě zapisované fotografie, aplikace zachová
-originál.
-[Výsledky SMB na Intelu](https://github.com/tprochazka/atom-image-viewer/actions/runs/46967663694).
+Na Apple Silicon i Intelu revize `b1691ed` ověřila nativní klient
+SMB 3.1.1 proti dočasnému serveru Samba. Přejmenování, přesun na volné
+jméno, potvrzené přepsání a Zpět zachovaly data. Třífázová zkouška
+odloženého smazání ověřila zachování žurnálu bez připojeného svazku a
+návrat původních bajtů po jeho připojení. Server odmítal výhradní
+přejmenování, proto aplikace použila ověřenou kopii s výhradním vytvořením
+cíle. Zkouška používá fotografie s ustáleným časem změny. Pokud server
+během operace ještě aktualizuje identitu právě zapisované fotografie,
+aplikace zachová originál.
+[Apple Silicon](https://github.com/tprochazka/atom-image-viewer/actions/runs/46969495789),
+[Intel](https://github.com/tprochazka/atom-image-viewer/actions/runs/46969489281).
 
 Přesun fotografie s nedestruktivním ořezem prošel na SMB 3, NFSv4.1,
 FAT a exFAT. Zkouška přesouvala soubor s diakritikou uvnitř připojeného
