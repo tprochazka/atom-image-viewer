@@ -1502,6 +1502,24 @@ mod tests {
         fs::create_dir(&folder).unwrap();
         let policy = unrestricted();
 
+        #[cfg(target_os = "macos")]
+        {
+            let from = network.path().join("exclusive-rename-source");
+            let to = folder.join("exclusive-rename-destination");
+            fs::write(&from, b"probe").unwrap();
+            let renamed = rename_no_replace(&from, &to);
+            eprintln!("exclusive rename on test volume: {renamed:?}");
+
+            let temporary = tempfile::NamedTempFile::new_in(&folder)
+                .unwrap()
+                .into_temp_path();
+            let published = temporary.persist_noclobber(folder.join("staged-copy-destination"));
+            eprintln!(
+                "staged copy publication on test volume: {:?}",
+                published.map_err(|e| e.error)
+            );
+        }
+
         for source in [network.path(), local.path()] {
             let original = source.join("žlutá fotka.png");
             let destination = folder.join(original.file_name().unwrap());
