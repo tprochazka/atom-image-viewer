@@ -976,8 +976,13 @@ fn move_photo_copy(
             Ok(())
         },
         |_| {
-            verify_move_source(path, &crate::crop::SourceIdentity::from_metadata(meta))?;
+            let expected = crate::crop::SourceIdentity::from_metadata(meta);
+            verify_move_source(path, &expected)?;
             persist_staged_file(tmp, dest)?;
+            // Publication may copy the whole file again on SMB. If the
+            // source changed meanwhile, keep both files and report the error.
+            verify_move_source(path, &expected)
+                .context(tr("the-copy-was-saved-but-the-original-could"))?;
             fs::remove_file(path).context(tr("the-copy-was-saved-but-the-original-could"))?;
             Ok(())
         },
