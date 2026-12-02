@@ -426,3 +426,17 @@ složce bajtově shodnou kopii neupravené fotografie s diakritikou.
 U fotografie s uloženým nedestruktivním ořezem nezávislý klient přečetl
 jen obrazová data PNG o rozměru 410 × 480. Schránka nenabídla odkaz na
 originál, Dolphin další soubor nevytvořil a originál zůstal shodný.
+
+Vnořené GNOME Shell 46 s Mutterem 46.2 a bez XWaylandu odhalilo
+nekompatibilitu s Nautilem 46.4. Nautilus při tahu nabídl mimo jiné
+`text/uri-list`. Protokolové hlášení potvrdilo, že nabídku a vstup do
+okna dostal objekt schránky egui na stejném Wayland spojení. Objekt
+winit pro příjem přetažení tuto událost nedostal. Po uvolnění myši se
+fotografie nezměnila. Je potřeba zajistit společný příjem schránky a
+přetažení přes jeden objekt Waylandu pro daný vstup.
+
+Samostatná zkouška přímého otevření fotografie a následného Ctrl+C
+v prohlížeči a Ctrl+V v Nautilu v téže relaci kopii nevytvořila.
+Nezávislý klient schránky hlásil prázdný obsah. Zkouška s nativním
+Nautilem na Sway a zkouška s Dolphinem na KWin zůstávají platné pro
+jejich prostředí.
