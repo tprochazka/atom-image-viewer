@@ -1,10 +1,11 @@
-"""Exercise a real XDG file chooser in a private Wayland compositor and bus."""
+"""Exercise the file chooser, clipboard and playback in a private Wayland session."""
 
 import argparse
 from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 
@@ -35,7 +36,7 @@ def verify(binary, dependencies, scratch):
         XDG_DATA_HOME=str(scratch / "data"),
         XDG_CACHE_HOME=str(scratch / "cache"),
         XDG_SESSION_TYPE="wayland",
-        XDG_CURRENT_DESKTOP="GNOME",
+        XDG_CURRENT_DESKTOP="sway",
         XDG_DESKTOP_PORTAL_DIR=str(dependencies / "usr/share/xdg-desktop-portal/portals"),
         ATOMIMAGEVIEWER_CONFIG_DIR=str(scratch / "viewer"),
         WLR_BACKENDS="headless",
@@ -48,7 +49,7 @@ def verify(binary, dependencies, scratch):
         env["LD_LIBRARY_PATH"] = str(dependencies / "usr/lib/x86_64-linux-gnu")
     portal_config = scratch / "config/xdg-desktop-portal"
     portal_config.mkdir(parents=True)
-    (portal_config / "portals.conf").write_text("[preferred]\ndefault=gtk\n", encoding="utf-8")
+    (portal_config / "sway-portals.conf").write_text("[preferred]\ndefault=gtk\n", encoding="utf-8")
     sway_config = scratch / "sway.conf"
     sway_config.write_text("xwayland disable\n", encoding="utf-8")
     photos = scratch / "photos"
@@ -174,6 +175,36 @@ def verify(binary, dependencies, scratch):
         eventually(lambda: views() == 2, "Confirmed photo was not displayed")
 
         sway(f"[con_id={viewer_window['id']}]", "focus")
+        # The real view must publish both representations, then allow its
+        # text field to paste and replace the image offer with plain text.
+        def clipboard_text(mime):
+            probe = run("wl-paste", "--no-newline", "--type", mime, check=False)
+            return probe.stdout if probe.returncode == 0 else None
+
+        run(wtype, "-M", "ctrl", "c", "-m", "ctrl")
+        eventually(
+            lambda: (clipboard_text("text/uri-list") or "").splitlines()
+            == [selected_photo.as_uri()],
+            "The viewer did not publish the exact original path",
+        )
+        png = subprocess.check_output(["wl-paste", "--type", "image/png"], env=env, timeout=5)
+        if png[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack_from(">II", png, 16) != (640, 480):
+            raise RuntimeError("The viewer clipboard did not provide the expected PNG")
+
+        run(wtype, "-k", "F2")
+        text_mime = "text/plain;charset=utf-8"
+        draft = "Příliš žluťoučký název"
+        owner = start("wl-copy", "--foreground", "--type", text_mime, draft)
+        eventually(lambda: clipboard_text(text_mime) == draft, "Could not publish test text")
+        run(wtype, "-s", "350", "-M", "ctrl", "a", "v", "-m", "ctrl")
+        run(wtype, "-s", "400", "-M", "ctrl", "a", "c", "-m", "ctrl")
+        eventually(lambda: owner.poll() is not None, "Copy from the rename input did not replace the selection")
+        if clipboard_text(text_mime) != draft or clipboard_text("text/uri-list") is not None:
+            raise RuntimeError("The rename input did not round-trip the text")
+        run(wtype, "-k", "Escape")
+        if not selected_photo.is_file() or views() != 2:
+            raise RuntimeError("Canceling the rename changed the source photo")
+
         # A virtual Wayland keyboard can send distinct Play and Pause keysyms.
         # Play has to advance within the open folder and Pause must stop the timer.
         run(wtype, "-k", "XF86AudioPlay")
@@ -190,7 +221,7 @@ def verify(binary, dependencies, scratch):
         eventually(lambda: not own_window(gtk.pid), "Wayland portal window outlived viewer")
         if gtk.poll() is not None or portal.poll() is not None:
             raise RuntimeError("Viewer shutdown also stopped the desktop portal")
-        print("Wayland Play/Pause worked and the fullscreen portal chooser opened a photo and closed")
+        print("Wayland clipboard, Play/Pause and the fullscreen portal chooser passed")
 
 
 def main():

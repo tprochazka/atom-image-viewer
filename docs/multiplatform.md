@@ -444,3 +444,8 @@ bajtově shodnou kopii souboru v Dolphinu a pouze PNG 410 × 480 u
 nedestruktivně oříznutého snímku. Originál oříznutého snímku zůstal shodný.
 V Sway stejný DEB po výběru složky systémovým dialogem znovu poskytl
 nezávislému procesu PNG i přesné URI zobrazené fotografie.
+V GNOME kliknutí na cestu fotografie po kopírování obrázku vložilo do
+schránky přesný text s diakritikou. Samostatný proces pak dodal text,
+který šel v dialogu přejmenování vložit a znovu zkopírovat. Escape
+ponechal zdrojový soubor. Tento průchod textové schránky spolu s PNG
+a URI z detailu ověřuje také `scripts/smoke_wayland_portal.py` v Sway.
