@@ -96,8 +96,8 @@ jobs:
           mount="$scratch/volume"
           image="$scratch/fixture.dmg"
           mkdir "$mount"
-          hdiutil create -quiet -size 128m -format UDRW -fs ExFAT -volname AtomViewerFixture "$image"
-          hdiutil attach -quiet -nobrowse -mountpoint "$mount" "$image"
+          hdiutil create -size 128m -format UDRW -fs ExFAT -volname ATOMTEST "$image"
+          hdiutil attach -nobrowse -mountpoint "$mount" "$image"
           trap 'hdiutil detach -quiet "$mount"' EXIT
           ATOMIMAGEVIEWER_TEST_MOVE_VOLUME="$mount" \
             ATOMIMAGEVIEWER_TEST_EXPECT_MTIME_ROUNDING=1 \

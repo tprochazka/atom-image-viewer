@@ -67,6 +67,7 @@ struct BundleSmoke {
         ]
 
         let workspace = NSWorkspace.shared
+        let existingDefault = workspace.urlForApplication(toOpen: first)?.resolvingSymlinksInPath().path
         let app = try await workspace.open([first], withApplicationAt: bundle, configuration: configuration)
         guard app.bundleURL?.resolvingSymlinksInPath().path == bundle.path else {
             throw SmokeFailure("Launch Services returned a different application bundle")
@@ -94,6 +95,15 @@ struct BundleSmoke {
         }
         try await wait("the viewer did not terminate") { app.isTerminated }
 
+        try await wait("Launch Services did not register the bundle as a PNG viewer") {
+            workspace.urlsForApplications(toOpen: first).contains {
+                $0.resolvingSymlinksInPath().path == bundle.path
+            }
+        }
+        if let existingDefault,
+           workspace.urlForApplication(toOpen: first)?.resolvingSymlinksInPath().path != existingDefault {
+            throw SmokeFailure("Opening the bundled viewer changed the existing default PNG application")
+        }
         let trace = try JSONDecoder().decode(Trace.self, from: Data(contentsOf: startupTrace))
         let events = trace.events.map(\.name)
         guard trace.pid == pid,
@@ -101,7 +111,7 @@ struct BundleSmoke {
               events.contains("first_photo_paint_enqueued") else {
             throw SmokeFailure("the startup trace does not contain both document opens")
         }
-        print("Launch Services delivered both photos to the same viewer, which then closed normally")
+        print("Launch Services recognized the PNG viewer, preserved the existing default, and delivered both photos")
     }
 
     private static func fixture(color: NSColor, at url: URL) throws {

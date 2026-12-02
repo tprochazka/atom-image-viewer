@@ -16,13 +16,18 @@ spec.loader.exec_module(photos)
 
 class DemoPhotoSafetyTests(unittest.TestCase):
     def setUp(self):
-        self.asset = REPO_ROOT / "web" / "assets" / "photos" / "Krajina" / "nepal-chola-valley.jpg"
-        self.assertTrue(self.asset.is_file(), "use an already-packaged sample asset")
-        self.digest = photos.sha256_file(self.asset)
+        fixture_root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(photos, "REPO_ROOT", fixture_root))
+        self.enterContext(patch.object(photos, "PACK_STATE", fixture_root / "pack-state.json"))
+        # The downloader checks the bytes, so this fixture needs no image decoder.
+        self.asset_path = "web/assets/photos/Krajina/sample.jpg"
+        asset = fixture_root / self.asset_path
+        asset.parent.mkdir(parents=True)
+        asset.write_bytes(b"synthetic packaged fixture")
+        self.digest = photos.sha256_file(asset)
 
     def make_manifest(self, directory, demo_path="Krajina/sample.jpg"):
         directory = Path(directory)
-        asset_path = self.asset.relative_to(REPO_ROOT).as_posix()
         payload = {
             "schemaVersion": 1,
             "demoRootLabel": "FotoDemo",
@@ -40,7 +45,7 @@ class DemoPhotoSafetyTests(unittest.TestCase):
                             "imageUrl": "https://example.invalid/image.jpg",
                             "license": "CC0",
                             "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
-                            "assetPath": asset_path,
+                            "assetPath": self.asset_path,
                             "status": "active",
                             "includeOnWeb": True,
                             "provisioned": True,
