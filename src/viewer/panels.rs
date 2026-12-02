@@ -2201,7 +2201,7 @@ impl Viewer {
                         tr("the-log-folder-is-not-writable"),
                     );
                 }
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
                 {
                     ui.add_space(
                         (crate::ui_design::group_gap(ui) - ui.spacing().item_spacing.y).max(0.0),
@@ -2209,19 +2209,23 @@ impl Viewer {
                     let open = ui.button(tr("open-log-folder"));
                     panel_focus_item(ui, &open, false);
                     if open.clicked() {
-                        let path = crate::support_log::directory();
-                        self.status = std::fs::create_dir_all(&path)
-                            .and_then(|()| {
-                                std::process::Command::new("explorer.exe").arg(path).spawn()
+                        let events = self.send.clone();
+                        let ctx = ui.ctx().clone();
+                        if let Err(error) = std::thread::Builder::new()
+                            .name("open-log-folder".into())
+                            .spawn(move || {
+                                if let Err(error) = crate::support_log::open_directory() {
+                                    let _ =
+                                        events.send(Event::LogFolderOpenFailed(error.to_string()));
+                                    ctx.request_repaint();
+                                }
                             })
-                            .err()
-                            .map(|error| {
-                                trf(
-                                    "could-not-open-the-log-folder",
-                                    &[("error", (error).to_string())],
-                                )
-                            })
-                            .unwrap_or_default();
+                        {
+                            let _ = self
+                                .send
+                                .send(Event::LogFolderOpenFailed(error.to_string()));
+                            ui.ctx().request_repaint();
+                        }
                     }
                 }
             });

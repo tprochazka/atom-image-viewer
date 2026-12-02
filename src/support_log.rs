@@ -87,6 +87,38 @@ pub(crate) fn directory() -> PathBuf {
     crate::settings::Settings::path().with_file_name("logs")
 }
 
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub(crate) fn open_directory() -> io::Result<()> {
+    let path = directory();
+    fs::create_dir_all(&path)?;
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg(path)
+            .spawn()?;
+        Ok(())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use gio::prelude::FileExt;
+        let uri = gio::File::for_path(path).uri();
+        gio::AppInfo::launch_default_for_uri(&uri, None::<&gio::AppLaunchContext>)
+            .map_err(io::Error::other)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        objc2::rc::autoreleasepool(|_| {
+            let url = objc2_foundation::NSURL::from_file_path(&path)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid folder URL"))?;
+            if objc2_app_kit::NSWorkspace::sharedWorkspace().openURL(&url) {
+                Ok(())
+            } else {
+                Err(io::Error::other("Finder could not open the folder"))
+            }
+        })
+    }
+}
+
 pub(crate) fn write_failed() -> bool {
     WRITE_FAILED.load(Ordering::Relaxed)
 }
@@ -345,6 +377,34 @@ fn write_records(dir: &Path, receiver: Receiver<Record>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires an isolated default directory handler"]
+    fn native_linux_log_folder_reaches_default_handler() {
+        let marker = PathBuf::from(
+            std::env::var_os("ATOMIMAGEVIEWER_TEST_DIRECTORY_RECEIPT")
+                .expect("disposable directory handler required"),
+        );
+        let expected = directory();
+        assert!(!expected.exists());
+        open_directory().unwrap();
+        assert!(expected.is_dir());
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while Instant::now() < deadline {
+            match fs::read_to_string(&marker) {
+                Ok(opened) => {
+                    assert_eq!(Path::new(opened.trim_end_matches('\n')), expected);
+                    return;
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    thread::sleep(Duration::from_millis(25));
+                }
+                Err(error) => panic!("read directory handler receipt: {error}"),
+            }
+        }
+        panic!("default handler did not receive the log folder");
+    }
 
     #[test]
     fn legacy_and_new_settings_leave_logging_off() {

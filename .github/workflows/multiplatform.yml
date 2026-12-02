@@ -53,6 +53,25 @@ jobs:
             ATOMIMAGEVIEWER_TEST_ISOLATED_SECRET_SERVICE=1 \
               cargo test --locked --lib native_credential_store_round_trips_revokes_and_rejects_expired_grants -- --ignored
           '
+      - name: Test opening the Linux diagnostic folder
+        if: runner.os == 'Linux'
+        run: |
+          scratch="$(mktemp -d "$RUNNER_TEMP/atomviewer-log-folder.XXXXXX")"
+          export XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/share"
+          mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME/applications"
+          export ATOMIMAGEVIEWER_CONFIG_DIR="$scratch/profile with space"
+          export ATOMIMAGEVIEWER_TEST_DIRECTORY_RECEIPT="$scratch/opened"
+          cat > "$scratch/handler" <<'SH'
+          #!/bin/sh
+          printf '%s\n' "$1" > "$ATOMIMAGEVIEWER_TEST_DIRECTORY_RECEIPT.tmp"
+          mv "$ATOMIMAGEVIEWER_TEST_DIRECTORY_RECEIPT.tmp" "$ATOMIMAGEVIEWER_TEST_DIRECTORY_RECEIPT"
+          SH
+          chmod +x "$scratch/handler"
+          printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Directory probe' \
+            "Exec=$scratch/handler %f" 'MimeType=inode/directory;' \
+            > "$XDG_DATA_HOME/applications/directory-probe.desktop"
+          gio mime inode/directory directory-probe.desktop
+          cargo test --locked --lib native_linux_log_folder_reaches_default_handler -- --ignored
       - name: Test X11 clipboard interoperability
         if: runner.os == 'Linux'
         run: |

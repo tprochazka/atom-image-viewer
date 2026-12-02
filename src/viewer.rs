@@ -548,6 +548,8 @@ enum Event {
     OpenWithListed(PathBuf, Result<Vec<crate::open_with::Handler>, String>),
     OpenWithInvoked(String, Result<(), String>),
     Copied(Result<(), String>),
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    LogFolderOpenFailed(String),
     SourceOrders(Vec<(PathBuf, SlideshowOrder, bool)>),
     Listing(u64, BrowseResult),
     FolderPicked(u64, u64, bool, Result<Option<PathBuf>, String>),
@@ -5089,6 +5091,10 @@ impl Viewer {
                 });
             }
             match e {
+                #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+                Event::LogFolderOpenFailed(error) => {
+                    self.status = trf("could-not-open-the-log-folder", &[("error", error)]);
+                }
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 Event::DefaultAppUpdated(result) => {
                     self.default_app_pending = false;
