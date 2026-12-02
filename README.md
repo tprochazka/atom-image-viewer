@@ -29,7 +29,7 @@ Download the [Windows x64 beta](https://www.atomsoft.cz/imageviewer/#download). 
 | `F11` or `Alt+Enter` | Toggle full screen |
 | `F1` | Open keyboard help |
 
-This branch also builds on Ubuntu 24.04 x64 and macOS 15 on Apple Silicon. See the [port status and platform checks](docs/multiplatform.md) for what has been verified on each system.
+This branch also builds and tests packages for Ubuntu 24.04 x64 and macOS 15 on Apple Silicon and Intel. The [port status and platform checks](docs/multiplatform.md) link to the verified builds and list the remaining checks on physical hardware.
 
 ## Build and test
 
