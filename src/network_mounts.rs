@@ -33,18 +33,21 @@ impl Mounts {
         }
     }
 
-    fn mount_kind(&self, path: &Path) -> MountKind {
+    fn mount_for<'a>(&self, path: &'a Path) -> Option<(&'a Path, MountKind)> {
         path.ancestors()
-            .find_map(|ancestor| self.mounts.get(ancestor).copied())
-            .unwrap_or(MountKind::Network)
+            .find_map(|ancestor| self.mounts.get(ancestor).map(|&kind| (ancestor, kind)))
     }
 
     fn mount_is_network(&self, path: &Path) -> bool {
-        self.mount_kind(path) == MountKind::Network
+        self.mount_for(path)
+            .is_none_or(|(_, kind)| kind == MountKind::Network)
     }
 
     pub(crate) fn needs_content_identity(&self, canonical_path: &Path) -> bool {
-        self.mount_kind(canonical_path) != MountKind::Local
+        // A separately mounted volume can get another device number after
+        // reconnecting, even if its own inode numbers are stable.
+        self.mount_for(canonical_path)
+            .is_none_or(|(root, kind)| root != Path::new("/") || kind != MountKind::Local)
     }
 
     pub(crate) fn is_network(&mut self, path: &Path) -> bool {
@@ -238,8 +241,10 @@ mod tests {
             ),
         ]);
         assert!(!mounts.mount_is_network(Path::new("/external/photo.jpg")));
+        assert!(!mounts.mount_is_network(Path::new("/external/stable/photo.jpg")));
         assert!(mounts.needs_content_identity(Path::new("/external/photo.jpg")));
-        assert!(!mounts.needs_content_identity(Path::new("/external/stable/photo.jpg")));
+        assert!(mounts.needs_content_identity(Path::new("/external/stable/photo.jpg")));
+        assert!(!mounts.needs_content_identity(Path::new("/home/photo.jpg")));
     }
 
     #[cfg(target_os = "linux")]

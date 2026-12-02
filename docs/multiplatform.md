@@ -56,7 +56,14 @@ Ponechá záznam pro další spuštění. Tři oddělené procesy na Linuxu ově
 odložení smazání na FAT i exFAT, zachování žurnálu při startu bez svazku
 a obnovu stejných bajtů po připojení svazku s novým inode. FAT a exFAT
 zůstávají při běžném načítání náhledů ve frontě pro místní disky.
-Ověření tohoto scénáře na nativním macOS zůstává otevřené.
+Samostatně připojené místní svazky používají otisk také tehdy, když
+zachovávají inode. Dva dočasné obrazy ext4 vynutily připojení stejného
+svazku pod jiným číslem zařízení. Žurnál přežil start bez svazku a poté
+se obnovila stejná data. Stejnou třífázovou zkoušku splnilo také připojení
+SMB 3 přes skutečný server Samba v izolovaném síťovém prostoru.
+Po opětovném připojení hlásil jiný čas změny a identifikátor souboru.
+Silný otisk umožnil bezpečně obnovit shodná data. Nativní macOS,
+fyzické výměnné disky a skutečný NAS zůstávají otevřené.
 
 Nabídka Otevřít v vyhledává podle typu obrázku přes GIO na Linuxu a Launch Services na macOS. Při spuštění znovu ověří registraci vybrané aplikace a použije stejnou ochranu fotografií jako na Windows.
 

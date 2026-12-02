@@ -147,12 +147,14 @@ impl Fingerprint {
 
     fn matches_file(&self, current: &Self) -> bool {
         self.len == current.len
-            && self.seconds == current.seconds
-            && self.nanos == current.nanos
             && if let Some(content) = self.content {
+                // A server can report a different mtime after remounting.
+                // The digest still identifies the actual bytes.
                 current.content == Some(content)
             } else {
-                self.file_id.is_none_or(|id| current.file_id == Some(id))
+                self.seconds == current.seconds
+                    && self.nanos == current.nanos
+                    && self.file_id.is_none_or(|id| current.file_id == Some(id))
             }
     }
 }
@@ -666,8 +668,8 @@ impl Actor {
         let recycle_unavailable = !permanent
             && (expected_fingerprint.is_some() || !(self.location_validator)(&original)?);
         let permanent = permanent || recycle_unavailable;
-        // SSHFS can change an inode when staging a path. FAT can change it
-        // after remounting. Use the contents on volumes with unstable IDs.
+        // SSHFS can change an inode when staging a path. Remounting can
+        // also change a file ID, so use contents where IDs are not durable.
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         let with_content = crate::network_mounts::Mounts::read().needs_content_identity(&original);
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -1246,6 +1248,16 @@ mod tests {
 
         assert!(local.matches(&path));
         assert!(!network.matches(&path));
+
+        fs::write(&path, b"before").unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(modified + Duration::from_secs(10)))
+            .unwrap();
+        assert!(!local.matches(&path));
+        assert!(network.matches(&path));
     }
 
     #[cfg(target_os = "linux")]
@@ -1381,13 +1393,19 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    #[ignore = "requires a disposable FAT volume and a separate local profile"]
-    fn linux_fat_recovers_pending_photo_after_remount() {
+    #[ignore = "requires a disposable mounted volume and a separate local profile"]
+    fn linux_recovers_pending_photo_after_volume_remount() {
         use std::os::unix::fs::MetadataExt;
 
-        let mount = PathBuf::from(std::env::var_os("ATOMIMAGEVIEWER_TEST_FAT_MOUNT").unwrap());
-        let profile = PathBuf::from(std::env::var_os("ATOMIMAGEVIEWER_TEST_FAT_PROFILE").unwrap());
-        let phase = std::env::var("ATOMIMAGEVIEWER_TEST_FAT_PHASE").unwrap();
+        fn file_id(path: &Path) -> String {
+            let metadata = path.metadata().unwrap();
+            format!("{}:{}", metadata.dev(), metadata.ino())
+        }
+
+        let mount = PathBuf::from(std::env::var_os("ATOMIMAGEVIEWER_TEST_REMOUNT_VOLUME").unwrap());
+        let profile =
+            PathBuf::from(std::env::var_os("ATOMIMAGEVIEWER_TEST_REMOUNT_PROFILE").unwrap());
+        let phase = std::env::var("ATOMIMAGEVIEWER_TEST_REMOUNT_PHASE").unwrap();
         let original = mount.join("photo.png");
         let bytes = b"synthetic photo preserved after unplugging a disk";
         match phase.as_str() {
@@ -1398,11 +1416,7 @@ mod tests {
                 let mut first = actor(&profile, Box::new(|_| Ok(())));
                 first.try_stage(&original, true).unwrap();
                 let staged = &first.pending[0].entry.staged;
-                fs::write(
-                    profile.join("inode"),
-                    staged.metadata().unwrap().ino().to_string(),
-                )
-                .unwrap();
+                fs::write(profile.join("file-id"), file_id(staged)).unwrap();
                 assert!(!original.exists());
             }
             "unmounted" => {
@@ -1427,8 +1441,8 @@ mod tests {
                         (path.extension().is_some_and(|ext| ext == "pending")).then_some(path)
                     })
                     .unwrap();
-                let before = fs::read_to_string(profile.join("inode")).unwrap();
-                assert_ne!(before, staged.metadata().unwrap().ino().to_string());
+                let before = fs::read_to_string(profile.join("file-id")).unwrap();
+                assert_ne!(before, file_id(&staged));
                 let _ = actor(&profile, Box::new(|_| Ok(())));
                 assert_eq!(fs::read(&original).unwrap(), bytes);
                 assert!(!staged.exists());
