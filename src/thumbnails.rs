@@ -826,6 +826,51 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires an isolated FUSE mount that blocks a file lookup"]
+    fn native_stalled_mount_does_not_delay_local_thumbnail() {
+        use std::time::{Duration, Instant};
+
+        let mount = PathBuf::from(std::env::var_os("ATOMVIEWER_FUSE_MOUNT").unwrap());
+        let entered = PathBuf::from(std::env::var_os("ATOMVIEWER_FUSE_ENTERED").unwrap());
+        let remote = mount.join("slow.jpg");
+        assert!(!entered.exists());
+        assert!(crate::network_mounts::Mounts::read().is_network(&remote));
+        assert!(
+            !entered.exists(),
+            "classifying a volume accessed a remote file"
+        );
+
+        let temp = tempfile::tempdir().unwrap();
+        let local = temp.path().canonicalize().unwrap().join("local.png");
+        image::RgbImage::new(4, 4).save(&local).unwrap();
+        let mut worker = Worker::new(
+            egui::Context::default(),
+            Arc::new(RwLock::new(PrivacySnapshot {
+                epoch: 0,
+                folders: vec![],
+                unlocked: true,
+            })),
+        );
+        worker.request(1, vec![(remote, 16), (local.clone(), 16)]);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut local_ready = false;
+        while Instant::now() < deadline {
+            if let Some(ready) = worker.poll() {
+                assert_eq!(ready.path, local);
+                assert!(ready.image.is_ok());
+                local_ready = true;
+            }
+            if local_ready && entered.exists() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        panic!("local result or blocked remote request missing");
+    }
+
     #[test]
     fn blocked_network_lane_does_not_delay_local_thumbnail() {
         use std::{
