@@ -241,6 +241,16 @@ fn recycle(path: &Path) -> anyhow::Result<()> {
 fn validate_recycle_location(path: &Path) -> anyhow::Result<bool> {
     crate::deletion_windows::validate_location(path)
 }
+#[derive(Debug)]
+struct RecycleUnavailable;
+
+impl std::fmt::Display for RecycleUnavailable {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(tr("a-safe-move-to-the-recycle-bin-is"))
+    }
+}
+impl std::error::Error for RecycleUnavailable {}
+
 pub(crate) const fn available() -> bool {
     cfg!(any(windows, target_os = "linux", target_os = "macos"))
 }
@@ -251,7 +261,13 @@ fn recycle(path: &Path) -> anyhow::Result<()> {
 
     gio::File::for_path(path)
         .trash(None::<&gio::Cancellable>)
-        .map_err(|_| anyhow::anyhow!(tr("a-safe-move-to-the-recycle-bin-is")))
+        .map_err(|error| {
+            if error.matches(gio::IOErrorEnum::NotSupported) {
+                RecycleUnavailable.into()
+            } else {
+                anyhow::anyhow!(tr("a-safe-move-to-the-recycle-bin-is"))
+            }
+        })
 }
 
 #[cfg(target_os = "linux")]
@@ -276,23 +292,10 @@ fn validate_recycle_location(path: &Path) -> anyhow::Result<bool> {
 }
 
 #[cfg(target_os = "macos")]
-fn recycle(path: &Path) -> anyhow::Result<()> {
-    use objc2_foundation::{NSFileManager, NSURL};
-    objc2::rc::autoreleasepool(|_| {
-        let url = NSURL::from_file_path(path)
-            .ok_or_else(|| anyhow::anyhow!(tr("a-safe-move-to-the-recycle-bin-is")))?;
-        NSFileManager::defaultManager()
-            .trashItemAtURL_resultingItemURL_error(&url, None)
-            .map_err(|_| anyhow::anyhow!(tr("a-safe-move-to-the-recycle-bin-is")))
-    })
-}
+mod macos;
 
 #[cfg(target_os = "macos")]
-fn validate_recycle_location(_path: &Path) -> anyhow::Result<bool> {
-    // Foundation specifies trash support when the operation is attempted. If
-    // it fails, restore the photo instead of assuming permanence is safe.
-    Ok(true)
-}
+use macos::{recycle, validate_recycle_location};
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn validate_recycle_location(_path: &Path) -> anyhow::Result<bool> {
@@ -824,7 +827,12 @@ impl Actor {
                             .is_some_and(|expected| expected.matches(&entry.original));
                         matches && remove_staged(&entry).is_ok()
                     };
-                    if restored && matches!((self.location_validator)(&entry.original), Ok(false)) {
+                    // Some filesystems only report missing Trash support when trying
+                    // the operation. Only an explicit result earns a fresh Undo window.
+                    if restored
+                        && (e.is::<RecycleUnavailable>()
+                            || matches!((self.location_validator)(&entry.original), Ok(false)))
+                    {
                         if let Err(save) = self.forget(id) {
                             self.error(Some(id), entry.original, save, true);
                             return;
@@ -1048,8 +1056,9 @@ mod tests {
         let id = a.pending[0].entry.id;
         a.pending[0].expires = Instant::now();
         a.commit(id);
-        assert!(!path.exists());
-        assert!(a.entries.is_empty());
+        let events: Vec<_> = rx.try_iter().collect();
+        assert!(!path.exists(), "{events:?}");
+        assert!(a.entries.is_empty(), "{events:?}");
     }
     #[test]
     fn normal_and_explicit_permanent_use_ten_seconds_and_errors_do_not_fallback() {
@@ -1108,6 +1117,37 @@ mod tests {
         a.undo(fallback_id);
         assert_eq!(fs::read(path).unwrap(), b"pixels");
     }
+    #[test]
+    fn native_trash_unsupported_starts_fresh_undo_with_an_inconclusive_probe() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        fs::write(&path, b"pixels").unwrap();
+        let mut a = actor(dir.path(), Box::new(|_| Err(RecycleUnavailable.into())));
+        let (tx, rx) = mpsc::channel();
+        a.events = tx;
+        a.try_stage(&path, false).unwrap();
+        let id = a.pending[0].entry.id;
+        rx.try_recv().unwrap();
+        let before = Instant::now();
+        a.commit(id);
+        let event = rx.try_recv().unwrap();
+        let Event::Staged {
+            id: fallback,
+            permanent: true,
+            recycle_unavailable: true,
+            expires,
+            ..
+        } = event
+        else {
+            panic!("expected permanent staging with Undo, got {event:?}");
+        };
+        assert_ne!(id, fallback);
+        assert!(expires.duration_since(before) >= Duration::from_secs(30));
+        a.undo(fallback);
+        assert_eq!(fs::read(path).unwrap(), b"pixels");
+        assert!(a.pending.is_empty() && a.entries.is_empty());
+    }
+
     #[test]
     fn late_fallback_failure_reports_restored_file() {
         use std::sync::atomic::{AtomicUsize, Ordering};
