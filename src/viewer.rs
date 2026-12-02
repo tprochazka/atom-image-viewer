@@ -1080,6 +1080,7 @@ struct Viewer {
     media: media::Worker,
     library: library::Worker,
     deletion: crate::deletion::Worker,
+    shutdown_started: bool,
     delete_pending: bool,
     delete_timing: Option<(crate::support_log::DeleteTiming, DeletePhase)>,
     delete_capture: Option<PreviousFrame>,
@@ -1397,6 +1398,7 @@ impl Viewer {
             dock_rect: None,
             settings_warning: false,
             settings_writer: crate::settings_writer::Writer::for_viewer(config.clone()),
+            shutdown_started: false,
             config,
             theme,
             settings_path,
@@ -7665,6 +7667,16 @@ impl Viewer {
     }
 }
 impl eframe::App for Viewer {
+    #[cfg(target_os = "macos")]
+    fn on_exit(&mut self) {
+        // AppKit Quit can terminate the process without returning from run_native.
+        self.shutdown();
+        self.privacy_session.finish();
+        self.view_stats.finish();
+        crate::startup_profile::finish();
+        crate::support_log::finish();
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         #[cfg(feature = "motion-benchmark")]
         let probe_clock = self
@@ -8755,6 +8767,15 @@ fn raise_open_popups(ctx: &egui::Context) {
 }
 impl Drop for Viewer {
     fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+impl Viewer {
+    fn shutdown(&mut self) {
+        if std::mem::replace(&mut self.shutdown_started, true) {
+            return;
+        }
         self.end_delete_timing("viewer_closed");
         #[cfg(windows)]
         if self.hwnd != 0 {

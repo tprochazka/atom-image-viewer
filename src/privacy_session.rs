@@ -266,15 +266,19 @@ impl Manager {
         }
         restored
     }
+
+    pub(crate) fn finish(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            // Close the channel after queued revocation and write operations.
+            let (replacement, _) = mpsc::channel();
+            drop(std::mem::replace(&mut self.tx, replacement));
+            let _ = worker.join();
+        }
+    }
 }
 impl Drop for Manager {
     fn drop(&mut self) {
-        // Drain queued revocation/write even if the window has already closed.
-        let (replacement, _) = mpsc::channel();
-        drop(std::mem::replace(&mut self.tx, replacement));
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
+        self.finish();
     }
 }
 fn load(path: &Path, profile: &Path, config: &PrivacyConfig) -> anyhow::Result<Option<Grant>> {

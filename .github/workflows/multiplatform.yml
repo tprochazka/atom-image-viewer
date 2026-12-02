@@ -102,6 +102,18 @@ jobs:
           test ! -e /usr/bin/ATomImageViewer
           sha256sum --check "$scratch/profile.sha256"
           cmp "$scratch/mimeapps-before.list" "$XDG_CONFIG_HOME/mimeapps.list"
+      - name: Open files through the packaged macOS application
+        if: runner.os == 'macOS'
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          scratch="$(mktemp -d "$RUNNER_TEMP/atomviewer-bundle.XXXXXX")"
+          tar -xzf "$PACKAGE" -C "$scratch"
+          bundle="$scratch/ATomImageViewer.app"
+          codesign --verify --strict "$bundle"
+          test "$(lipo -archs "$bundle/Contents/MacOS/ATomImageViewer")" = "$(uname -m)"
+          swiftc -parse-as-library scripts/smoke_macos_bundle.swift -o "$scratch/smoke"
+          "$scratch/smoke" "$bundle" "$scratch"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ATomImageViewer-${{ matrix.target }}

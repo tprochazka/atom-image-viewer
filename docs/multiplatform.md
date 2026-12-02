@@ -47,3 +47,10 @@ soubor .desktop na izolované obrazovce. V dočasném profilu porovnává
 registrovaný výchozí prohlížeč a kontrolní součty nastavení při přeinstalaci
 i odebrání. Místní reprodukce používá binární soubor vybalený z DEB; instalace
 pomocí APT se ověřuje na samostatném runneru Ubuntu 24.04.
+
+Automatická kontrola balíčku macOS předá jeden dokument při startu a druhý
+stejné běžící instanci přes Launch Services. Používá oddělený profil,
+počítadlo zobrazených fotografií a diagnostickou stopu po ukončení.
+Při ukončení z AppKit aplikace dokončí zápisy i v případě, že se řízení
+nevrátí z nativní smyčky. Přejímka dvouklikem ve skutečném Finderu zůstává
+samostatná od kontroly virtuálního CI stroje.
