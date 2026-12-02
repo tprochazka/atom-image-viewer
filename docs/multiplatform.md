@@ -31,3 +31,13 @@ Systémový motiv a akcent používají na Linuxu portál nastavení plochy, pok
 Limit cache náhledů se na Linuxu přizpůsobuje hodnotě MemAvailable a na macOS odhadu z volných a znovu uvolnitelných stránek souborů. Sběr běží v existujícím vlákně monitoru. Bez údaje o rozpočtu paměti GPU zůstává horní mez 256 MiB.
 
 Otevření dokumentu z Finderu používá samostatnou událost Launch Services. winit dál obsluhuje start aplikace a její okno. Automatický test zpracuje nativní seznam souborů i samostatnou cestu s diakritikou; dvojklik ve Finderu zůstává součástí nativní přejímky.
+
+## Nativní funkční ověření Linuxu
+
+Na revizi `26dd6d9` se v izolovaném Xvfb a v izolovaném Sway bez XWaylandu
+spustilo skutečné binární okno prohlížeče s dočasným profilem a dvěma
+syntetickými PNG. V obou relacích byl na obrazovce zjištěn správný první
+snímek, klávesa doprava zobrazila druhý a Escape ukončil proces běžnou cestou.
+Výsledek byl potvrzen pixely z výstupu a diagnostickou stopou procesu.
+Použil se softwarový renderer Mesa Lavapipe pod WSL2. Jde o funkční zkoušku,
+nikoli měření výkonu, přejímku fyzického displeje nebo ověření instalace DEB.
