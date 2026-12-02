@@ -553,26 +553,57 @@ mod tests {
             repeat,
             modifiers,
         };
-        let _ = ctx.run_ui(
+        ctx.run_ui(
+            RawInput {
+                focused: true,
+                events: vec![
+                    press(Key::MediaTrackNext, false, Modifiers::NONE),
+                    press(Key::MediaPlayPause, false, Modifiers::NONE),
+                ],
+                ..Default::default()
+            },
+            |_| {
+                assert_eq!(keys.poll(), Some(MediaCommand::Next));
+                assert_eq!(keys.poll(), Some(MediaCommand::TogglePlayback));
+            },
+        )
+        .textures_delta
+        .clear();
+        let release = Event::Key {
+            key: Key::MediaTrackNext,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        ctx.run_ui(
             RawInput {
                 focused: true,
                 events: vec![
                     press(Key::MediaTrackNext, true, Modifiers::NONE),
+                    release,
                     press(Key::MediaTrackPrevious, false, Modifiers::SHIFT),
-                    press(Key::MediaPlayPause, false, Modifiers::NONE),
-                    press(Key::MediaTrackNext, false, Modifiers::NONE),
+                    Event::Key {
+                        key: Key::MediaTrackPrevious,
+                        physical_key: None,
+                        pressed: false,
+                        repeat: false,
+                        modifiers: Modifiers::SHIFT,
+                    },
                     press(Key::MediaTrackPrevious, false, Modifiers::NONE),
+                    press(Key::MediaTrackNext, false, Modifiers::NONE),
                 ],
                 ..Default::default()
             },
             |_| {
                 assert!(keys.update_activation());
-                assert_eq!(keys.poll(), Some(MediaCommand::TogglePlayback));
-                assert_eq!(keys.poll(), Some(MediaCommand::Next));
                 assert_eq!(keys.poll(), Some(MediaCommand::Previous));
+                assert_eq!(keys.poll(), Some(MediaCommand::Next));
                 assert_eq!(keys.poll(), None);
             },
-        );
+        )
+        .textures_delta
+        .clear();
     }
 
     #[test]
