@@ -21,10 +21,12 @@ WSLg je vhodný pro místní sestavení a zkoušku prohlížeče. Integrace s li
   plochy, fyzické externí disky, skutečný NAS a měření výkonu na reálném GPU.
 - **macOS Apple Silicon:** Starší nativní CI ověřilo `.app`, otevření
   dokumentů, listy AppKit, schránku, koš a odemčenou Klíčenku. Novější
-  kód revize `d0e4b3a` prošel typovou kontrolou a Clippy pro Apple Silicon
-  bez linkování. Běh aktuální revize na macOS je otevřený.
-  [GitHub Actions](https://github.com/tprochazka/atom-image-viewer/actions/runs/46818450991)
+  kód revize `69790ce` prošel typovou kontrolou a Clippy pro Apple Silicon
+  bez linkování. Tři místní testy postupu balení a notarizace také prošly.
+  Běh aktuální revize na macOS je otevřený.
+  [GitHub Actions](https://github.com/tprochazka/atom-image-viewer/actions/runs/46831838320)
   úlohy nepřidělilo runneru kvůli platbám nebo rozpočtovému limitu účtu.
+  Repozitář nemá připojený vlastní runner.
 - **Přejímka na fyzickém Macu:** Zbývá Touch ID, systémové potvrzení
   asociací, mediální klávesy, trackpad a Retina. Ke zkoušce veřejného vydání
   na čistém Macu je navíc potřeba podpis Developer ID a notarizace.
