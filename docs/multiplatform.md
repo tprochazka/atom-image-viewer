@@ -52,6 +52,16 @@ a macOS zůstává otevřená v T386.
 
 Limit cache náhledů se na Linuxu přizpůsobuje hodnotě MemAvailable a na macOS odhadu z volných a znovu uvolnitelných stránek souborů. Sběr běží v existujícím vlákně monitoru. Bez údaje o rozpočtu paměti GPU zůstává horní mez 256 MiB.
 
+Ve skutečném okně Linuxu v izolovaném X11 pod WSL2 ukázal panel Výkon
+60,4 GiB dostupných z 62,7 GiB a automatický limit 256 MiB. Po procházení
+768 syntetických fotografií cache obsahovala 623 náhledů (52,0 MiB).
+Podvržený vzorek omezený na testovací přípojný prostor snížil dostupnou
+paměť na 0,5 GiB z 8 GiB. Běžící aplikace snížila limit na 32 MiB,
+uvolnila 240 náhledů a fotografie ve viditelné části zůstaly vykreslené.
+Po zvýšení vzorku na 6 GiB limit postupně vzrostl na 192 MiB. Tato
+zkouška ověřuje reakci aplikace na vzorky, bez tlaku na paměť počítače.
+Ověření na macOS zůstává otevřené v T372.
+
 Otevření dokumentu z Finderu používá samostatnou událost Launch Services. winit dál obsluhuje start aplikace a její okno. Automatický test zpracuje nativní seznam souborů i samostatnou cestu s diakritikou; dvojklik ve Finderu zůstává součástí nativní přejímky.
 
 ## Rychlý náhled velkých JPEGů
