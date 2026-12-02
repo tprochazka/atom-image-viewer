@@ -332,6 +332,7 @@ more-gallery-options = More gallery options
 more-options = More options
 mouse-left-and-right-buttons-go-to-the = Mouse: left and right buttons go to the previous and next photo. Scroll to zoom and drag to pan. Media keys also go to the previous and next photo.
 move = Move
+move-by-one-pixel = move by 1 px
 move-crop = move crop
 move-m = Move · M
 move-photo = Move photo

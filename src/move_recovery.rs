@@ -190,14 +190,28 @@ pub(crate) fn recover(directory: &Path, policy: &RwLock<PrivacySnapshot>) -> io:
 #[cfg(feature = "gui")]
 fn recover_one(path: &Path, policy: &RwLock<PrivacySnapshot>) -> Result<Recovered> {
     reject_reparse(path)?;
-    let mut file = fs::OpenOptions::new().read(true).write(true).open(path)?;
+    let file = fs::OpenOptions::new().read(true).write(true).open(path)?;
+    recover_open_file(file, policy)
+}
+
+#[cfg(feature = "gui")]
+fn recover_open_file(mut file: fs::File, policy: &RwLock<PrivacySnapshot>) -> Result<Recovered> {
     match file.try_lock() {
         Ok(()) => {}
         Err(fs::TryLockError::WouldBlock) => return Ok(Recovered::Ignored),
         Err(error) => return Err(error.into()),
     }
+    let result = recover_locked_file(&mut file, policy);
+    // A briefly inherited Unix descriptor can outlive this handle. Release
+    // the lock on every exit so the next viewer can retry retained journals.
+    let _ = file.unlock();
+    result
+}
+
+#[cfg(feature = "gui")]
+fn recover_locked_file(file: &mut fs::File, policy: &RwLock<PrivacySnapshot>) -> Result<Recovered> {
     let mut bytes = Vec::new();
-    (&mut file).take(64 * 1024 + 1).read_to_end(&mut bytes)?;
+    (&mut *file).take(64 * 1024 + 1).read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= 64 * 1024, tr("the-move-record-is-too-long"));
     let mut lines = bytes.split(|b| *b == b'\n');
     let entry: Entry = serde_json::from_slice(lines.next().unwrap_or_default())?;
@@ -688,6 +702,30 @@ mod tests {
         let result = recover(&fixture.journal_dir, &public()).unwrap();
         assert_eq!((result.restored, result.retained), (0, 1));
         assert_eq!(fs::read_to_string(&fixture.target).unwrap(), "source image");
+        drop(duplicate);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn retaining_a_journal_releases_the_recovery_lock_with_a_shared_descriptor() {
+        let fixture = Fixture::new();
+        let mut journal = fixture.journal();
+        fixture.forward(6);
+        journal.commit().unwrap();
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&journal.path)
+            .unwrap();
+        let duplicate = file.try_clone().unwrap();
+        journal.keep();
+
+        assert!(matches!(
+            recover_open_file(file, &public()).unwrap(),
+            Recovered::Retained
+        ));
+        let outcome = recover(&fixture.journal_dir, &public()).unwrap();
+        assert_eq!((outcome.restored, outcome.retained), (0, 1));
         drop(duplicate);
     }
 

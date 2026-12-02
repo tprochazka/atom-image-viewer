@@ -332,6 +332,7 @@ more-gallery-options = Další možnosti galerie
 more-options = Další možnosti
 mouse-left-and-right-buttons-go-to-the = Myš: levé / pravé tlačítko přechází na předchozí / další fotografii; kolečko a tažení ovládají zoom a posun. Mediální tlačítka přechází na předchozí / další fotografii.
 move = Přesunout
+move-by-one-pixel = posun o 1 px
 move-crop = posun výřezu
 move-m = Přesunout · M
 move-photo = Přesunout fotografii

@@ -79,7 +79,7 @@ fn crop_help_rows(state: &crate::crop_ui::CropInteraction) -> Vec<(&'static str,
         rows.push(("", tr("hold-at-the-edge-to-fine-tune")));
     }
     if state.focused {
-        rows.push((tr("arrow-keys"), "posun o 1 px"));
+        rows.push((tr("arrow-keys"), tr("move-by-one-pixel")));
         rows.push(("Shift", tr("with-an-arrow-key-10-px")));
     }
     if state.fine {

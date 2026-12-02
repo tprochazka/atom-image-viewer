@@ -50,6 +50,11 @@ v nativním okně KWin navíc ověřila, že souběžná instance ponechá
 čekající smazání být, restart po simulovaném pádu obnoví přesné bajty
 a běžné zavření dokončí další čekající smazání.
 
+Čtení žurnálu přesunu uvolňuje zámek i při ponechání záznamu. Na Unixu
+regresní test drží sdílený deskriptor otevřený a ověřuje, že jej další
+spuštění obnovy může zpracovat. Dokončený přesun a jeho zálohy zůstávají
+ve stejném stavu.
+
 Přejmenování a přesun používají na Linuxu a macOS systémovou operaci,
 která odmítne existující cíl. Pokud ji svazek neposkytuje, může stále
 fungovat dosavadní varianta s pevným odkazem (například na SSHFS).
@@ -342,6 +347,9 @@ V téže izolované instalaci ověřila nativní relace GNOME Shell 46
 s vypnutým XWaylandem také otevření systémového dialogu nad fullscreenem,
 zachování původního snímku po Escape, výběr jiného snímku a výběr složky
 s mezerami v názvu. Otevření správné fotografie ověřily pixely okna.
+Dialog pro uložení oříznuté kopie prošel ve stejné relaci. Zrušení
+nevytvořilo kopii, potvrzení uložilo PNG 639 × 480 px a zdrojové
+PNG 640 × 480 px zůstalo bajtově shodné.
 
 Na macOS jsou výběr fotografie, složky a cíle ořezu systémové panely AppKit.
 Je-li nativní okno dostupné, mají podobu listu připojeného k danému oknu.
