@@ -144,7 +144,7 @@ Rust typová kontrola a Clippy pro Apple Silicon prošly bez linkování,
 dekódování stisku ověřily společné testy. Doručení z fyzické klávesnice
 v běžné relaci macOS zůstává otevřené v T388.
 
-Při volbě Systém čte macOS primární jazyk přímo z Foundation, také při spuštění z Finderu. Čeština i slovenština zvolí češtinu a ostatní jazyky angličtinu. Datum souboru a EXIF používá v detailu formát jazyka aplikace. Testy na Linuxu ověřují obě jazykové varianty, půlnoc a přestupnou sekundu. Nativní zkouška macOS je otevřená v T384.
+Při volbě Systém čte macOS primární jazyk přímo z Foundation, také při spuštění z Finderu. Čeština i slovenština zvolí češtinu a ostatní jazyky angličtinu. Datum souboru a EXIF používá v detailu formát jazyka aplikace. Testy na Linuxu ověřují obě jazykové varianty, půlnoc a přestupnou sekundu. Nativní test Foundation na Apple Silicon i Intelu potvrdil češtinu pro českou a slovenskou první preferenci a angličtinu pro německou první preferenci i s českým regionem a češtinou jako druhým jazykem. Test používá parametry jednotlivých procesů. Přepnutí jazyka z běžného uživatelského účtu ve Finderu zůstává k ověření. [Výsledek nativních testů](https://github.com/tprochazka/atom-image-viewer/actions/runs/46940708781).
 
 Linux používá první jazyk z preferencí GLib. Slovenská preference
 rozhraní tak zvolí češtinu i při německém regionálním nastavení.
