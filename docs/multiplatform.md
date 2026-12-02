@@ -135,14 +135,16 @@ Na macOS aplikace přijímá Command pro běžné zkratky a zobrazuje ho jako Cm
 fyzický kód numerické hvězdičky zaznamenal jako Num *, uložil spolu s V
 a fungoval po novém spuštění. Testovací snímek se přepnul z přizpůsobení
 na 640 fyzických pixelů v režimu 1:1 a zpět. Běžná hvězdička rozměr
-nezměnila. Nativní zkouška macOS je otevřená v T383.
+nezměnila.
 
-Vedle kláves předaných adaptérem přijímá macOS také systémové události
-mediálních tlačítek AppKit. Aplikace čte jen místní události v aktivním
-okně. Přijímá první stisk a předává jej do stávající obsluhy prezentace.
-Rust typová kontrola a Clippy pro Apple Silicon prošly bez linkování,
-dekódování stisku ověřily společné testy. Doručení z fyzické klávesnice
-v běžné relaci macOS zůstává otevřené v T388.
+Na macOS přijímá aplikace také systémové události mediálních tlačítek
+AppKit v aktivním okně. Zkouška na Apple Silicon i Intelu poslala do fronty
+skutečného testovacího okna syntetické události obyčejné hvězdičky a Num *.
+Adaptér nahlásil jen Num *. Z událostí stisku, opakování a uvolnění každé
+mediální klávesy dostal prohlížeč přes běžnou obsluhu právě jeden příkaz
+Další, Předchozí nebo Přehrát/Pozastavit. Zbývá přejímka fyzické klávesnice
+v běžné relaci macOS, včetně samotné akce přepnutí velikosti v prohlížeči.
+[Výsledek zkoušky AppKit](https://github.com/tprochazka/atom-image-viewer/actions/runs/46945841811).
 
 Při volbě Systém čte macOS primární jazyk přímo z Foundation, také při spuštění z Finderu. Čeština i slovenština zvolí češtinu a ostatní jazyky angličtinu. Datum souboru a EXIF používá v detailu formát jazyka aplikace. Testy na Linuxu ověřují obě jazykové varianty, půlnoc a přestupnou sekundu. Nativní test Foundation na Apple Silicon i Intelu potvrdil češtinu pro českou a slovenskou první preferenci a angličtinu pro německou první preferenci i s českým regionem a češtinou jako druhým jazykem. Test používá parametry jednotlivých procesů. Přepnutí jazyka z běžného uživatelského účtu ve Finderu zůstává k ověření. [Výsledek nativních testů](https://github.com/tprochazka/atom-image-viewer/actions/runs/46940708781).
 
