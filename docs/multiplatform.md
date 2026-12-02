@@ -16,8 +16,9 @@ WSLg je vhodný pro místní sestavení a zkoušku prohlížeče. Integrace s li
 
 - **Linux x86-64:** DEB prošel instalací, přeinstalací a odebráním na
   Ubuntu 24.04 v CI. Izolované X11 a Wayland ověřily nativní okno,
-  dialogy, přetažení, schránku a mediální klávesy. Zbývají běžné linuxové
-  plochy, fyzické externí disky, SMB/NFS a měření výkonu na reálném GPU.
+  dialogy, přetažení, schránku a mediální klávesy. Obnova po odpojení
+  prošla i proti izolovaným serverům SMB a NFS. Zbývají běžné linuxové
+  plochy, fyzické externí disky, skutečný NAS a měření výkonu na reálném GPU.
 - **macOS Apple Silicon:** Starší nativní CI ověřilo `.app`, otevření
   dokumentů, listy AppKit, schránku, koš a odemčenou Klíčenku. Novější
   kód prochází typovou kontrolou a Clippy pro Apple Silicon bez linkování.
@@ -245,6 +246,14 @@ Samostatná zkouška v témže prostředí potvrdila také výběr složky a ote
 její fotografie, a pak uložení oříznuté kopie. Výsledný PNG měl 639 × 479 px,
 původní PNG měl 640 × 480 px a jeho obsah se nezměnil.
 Automatické převzetí focusu řídí kompozitor.
+
+Zkouška s nainstalovaným DEB revize `9e5c53b` prošla také na čistém
+Ubuntu Base 24.04.5 v izolovaném Sway bez XWaylandu. Systémový portál GTK
+získal focus po kliknutí nad fullscreenem. Zrušení ponechalo původní
+fotografii, potvrzení otevřelo jiný soubor a výběr složky vykreslil její
+testovací fotografii, potvrzenou pixely výstupu. Zavření prohlížeče
+ukončilo vlastní výběr a pomocný proces. Oba procesy portálu zůstaly
+funkční.
 
 Na macOS jsou výběr fotografie, složky a cíle ořezu systémové panely AppKit.
 Je-li nativní okno dostupné, mají podobu listu připojeného k danému oknu.
