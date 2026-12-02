@@ -146,6 +146,10 @@ X11 bylo během čekání vidět 7 místních fotografií a upozornění na dva
 chybějící počty. Po uvolnění SFTP se součet změnil na 12. Jde o funkční
 zkoušky. Měření startu ani nativní přejímka macOS zatím neproběhly.
 
+Nativní okno na X11 ověřilo také jazyk tlačítka v panelu. Anglické
+popisky Start slideshow a Pause i české Spustit prezentaci a Pozastavit
+se přepnuly při spuštění a pozastavení stejné prezentace.
+
 Nedokončený přesun s přepsáním přes síťový svazek zůstává pro ruční
 kontrolu stejně jako na Windows. Samostatná zkouška SSHFS ověřila, že
 kontrola startovacího žurnálu zachová záznam směřující přes místní

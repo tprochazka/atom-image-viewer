@@ -543,6 +543,7 @@ start-menu-folder = Složka nabídky Start: { $e }
 start-menu-shortcut = Zástupce Start: { $e }
 start-over-after-the-last-photo = Po poslední fotografii pokračovat od začátku
 start-pause-slideshow = Spustit / pozastavit prezentaci
+start-slideshow = Spustit prezentaci
 stay-unlocked-between-launches = Zůstat odemčený i mezi spuštěními
 swap-aspect-ratio-orientation = Prohodit orientaci poměru stran
 system = Systém

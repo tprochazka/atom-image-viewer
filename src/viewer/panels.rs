@@ -3641,22 +3641,21 @@ fn panel_footer(ui: &mut egui::Ui, status: &str, settings: bool, playing: bool) 
 }
 
 fn slideshow_play_button(ui: &mut egui::Ui, playing: bool) -> egui::Response {
-    let label = if playing {
-        "     Pozastavit"
-    } else {
-        "     Spustit prezentaci"
-    };
-    let response = ui
-        .add_sized(
-            [128.0, 36.0],
-            egui::Button::new(
-                RichText::new(label)
-                    .strong()
-                    .color(crate::theme::on_accent(ui.ctx())),
-            )
-            .fill(crate::theme::accent(ui.ctx())),
+    let label = tr(if playing { "pause" } else { "start-slideshow" });
+    let response = ui.add_sized(
+        [128.0, 36.0],
+        egui::Button::new(
+            RichText::new(format!("     {label}"))
+                .strong()
+                .color(crate::theme::on_accent(ui.ctx())),
         )
-        .on_hover_text(tr("play-selected-sources"));
+        .fill(crate::theme::accent(ui.ctx())),
+    );
+    let response = if playing {
+        response
+    } else {
+        response.on_hover_text(tr("play-selected-sources"))
+    };
     let center = egui::pos2(response.rect.left() + 19.0, response.rect.center().y);
     let color = crate::theme::on_accent(ui.ctx());
     if playing {

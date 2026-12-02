@@ -542,6 +542,7 @@ start-menu-folder = Start menu folder: { $e }
 start-menu-shortcut = Start menu shortcut: { $e }
 start-over-after-the-last-photo = Start over after the last photo
 start-pause-slideshow = Start / pause slideshow
+start-slideshow = Start slideshow
 stay-unlocked-between-launches = Stay unlocked between launches
 swap-aspect-ratio-orientation = Swap aspect ratio orientation
 system = System
