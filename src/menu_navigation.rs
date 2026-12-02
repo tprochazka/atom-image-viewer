@@ -172,6 +172,18 @@ pub(crate) fn popup<R>(
     show(response, egui::Popup::menu(response), neighbors, contents)
 }
 
+pub(crate) fn popup_above<R>(
+    response: &Response,
+    contents: impl FnOnce(&mut Ui, &mut Items) -> R,
+) -> Option<egui::InnerResponse<R>> {
+    show(
+        response,
+        egui::Popup::menu(response).align(egui::RectAlign::TOP_START),
+        None,
+        contents,
+    )
+}
+
 pub(crate) fn context_menu<R>(
     response: &Response,
     contents: impl FnOnce(&mut Ui, &mut Items) -> R,

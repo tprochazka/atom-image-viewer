@@ -83,6 +83,15 @@ oba původní soubory i oba původní záznamy o ořezu.
 
 Nabídka Otevřít v vyhledává podle typu obrázku přes GIO na Linuxu a Launch Services na macOS. Při spuštění znovu ověří registraci vybrané aplikace a použije stejnou ochranu fotografií jako na Windows.
 
+V izolovaném KWin zobrazila nabídka zaregistrované obsluhy PNG a vynechala
+samotný prohlížeč i testovací textový editor registrovaný jen pro text.
+Vybraná obsluha obdržela přesnou cestu včetně mezery a diakritiky a při
+dalším otevření se přesunula na první místo mezi nedávnými. Krátká
+nabídka se nyní otevře nad dolním tlačítkem a výškou odpovídá obsahu.
+Chybějící ikonu vykreslí stejný obrys okna nezávislý na písmu.
+Zobrazení obou řádků bylo ověřeno v tmavém motivu i ve světlém motivu
+při 1024 × 640, písmu 18 a zvětšení rozhraní 125 %.
+
 Zapamatované odemčení používá Secret Service na Linuxu a Keychain na macOS. Profil na disku uchovává jen náhodnou značku. Oprávnění platí pouze při shodě značky, profilu, pravidel soukromí a doby platnosti. Ruční zamknutí značku odstraní i se zamčeným systémovým úložištěm. Izolovaná zkouška v Linuxu ověřila uložení a obnovu, vypršení i zamítnutí při zamčeném systému Secret Service. Zkouška uložení, obnovy, zrušení a vypršení prošla také v odemčené dočasné Klíčence na runneru macOS. Ověření úpravy pro zamčenou Klíčenku čeká na dostupnost macOS runneru.
 
 Na macOS lze pro soukromé složky zapnout Touch ID. Pokud senzor chybí nebo systémové ověření uživatel zruší, aplikace nabídne PIN. Zkouška s fyzickým senzorem zůstává otevřená.

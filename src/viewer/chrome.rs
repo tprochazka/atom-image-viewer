@@ -2397,9 +2397,8 @@ impl Viewer {
             ui.ctx().data_mut(|data| {
                 data.insert_temp(egui::Id::unique("test-open-with-anchor"), response.id)
             });
-            crate::menu_navigation::popup(&response, None, |ui, menu| {
+            crate::menu_navigation::popup_above(&response, |ui, menu| {
                 ui.set_min_width(260.0);
-                ui.set_min_height(320.0);
                 let Some(path) = open_path.clone() else {
                     ui.label(tr("wait-for-the-photo-to-load"));
                     return;
@@ -2443,8 +2442,13 @@ impl Viewer {
             ui.label(tr("no-registered-applications"));
         } else {
             let mut selected = None;
+            let list_height = (ctx.content_rect().height() - 2.0 * ui.spacing().interact_size.y)
+                .clamp(0.0, 320.0);
             egui::ScrollArea::vertical()
-                .max_height(320.0)
+                // Allow the list to grow after asynchronous enumeration.
+                // Auto-shrink still fits short lists to their content.
+                .min_scrolled_height(list_height)
+                .max_height(list_height)
                 .show(ui, |ui| {
                     let mut row = |ui: &mut egui::Ui, entry: &OpenWithEntry| {
                         let (rect, response) = ui.allocate_exact_size(
@@ -2478,13 +2482,13 @@ impl Viewer {
                                 egui::Color32::WHITE,
                             );
                         } else {
-                            ui.painter().text(
-                                icon_rect.center(),
-                                egui::Align2::CENTER_CENTER,
-                                "▣",
-                                egui::FontId::proportional(crate::theme::font_size(ui.ctx(), 18.0)),
-                                ui.visuals().text_color(),
-                            );
+                            // Draw a window instead of relying on symbol coverage in the UI font.
+                            let window = icon_rect.shrink(2.0);
+                            let stroke = egui::Stroke::new(1.5, ui.visuals().text_color());
+                            ui.painter()
+                                .rect_stroke(window, 2.0, stroke, egui::StrokeKind::Inside);
+                            ui.painter()
+                                .hline(window.x_range(), window.top() + 5.0, stroke);
                         }
                         ui.painter().with_clip_rect(rect).text(
                             egui::pos2(rect.left() + 32.0, rect.center().y),
@@ -3078,7 +3082,11 @@ mod shortcut_hint_tests {
     }
     #[test]
     fn open_with_menu_focus_waits_for_handlers_and_returns_to_anchor() {
-        fn frame(app: &mut Viewer, ctx: &egui::Context, key: Option<egui::Key>) {
+        fn frame(
+            app: &mut Viewer,
+            ctx: &egui::Context,
+            key: Option<egui::Key>,
+        ) -> egui::FullOutput {
             let events = key
                 .into_iter()
                 .flat_map(|key| {
@@ -3110,6 +3118,7 @@ mod shortcut_hint_tests {
                 },
             );
             output.textures_delta.clear();
+            output
         }
         let temp = tempfile::tempdir().unwrap();
         let (ctx, mut app) = hint_viewer(Settings::default(), temp.path().join("settings.json"));
@@ -3141,7 +3150,15 @@ mod shortcut_hint_tests {
             .collect();
         app.open_with_loading = false;
         frame(&mut app, &ctx, None);
-        frame(&mut app, &ctx, None);
+        let output = frame(&mut app, &ctx, None);
+        for index in 0..3 {
+            let label = format!("Application {index}");
+            assert!(output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Text(text)
+                    if text.galley.text() == label
+                        && shape.clip_rect.contains_rect(text.galley.rect.translate(text.pos.to_vec2())))
+            }), "Short menu should show the whole row for {label}");
+        }
         let first = ctx.memory(|m| m.focused()).unwrap();
         assert_ne!(first, anchor);
         frame(&mut app, &ctx, Some(egui::Key::ArrowDown));
