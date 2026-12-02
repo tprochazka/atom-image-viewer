@@ -2569,6 +2569,11 @@ impl Viewer {
 
 #[cfg(test)]
 mod shortcut_hint_tests {
+    const PRIMARY_MODIFIER: &str = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    };
     use super::*;
 
     #[test]
@@ -2773,15 +2778,8 @@ mod shortcut_hint_tests {
         let action = icon_action(&Icon::Star, false);
         assert_eq!(action, Some(crate::shortcuts::Action::Favorite));
         let (accessible, tooltip) = icon_help(&ctx, action, "Oblíbená", "Oblíbená · F");
-        assert_eq!(accessible, "Oblíbená · Ctrl+F8");
-        assert_eq!(
-            tooltip,
-            if cfg!(target_os = "macos") {
-                "Cmd+F8"
-            } else {
-                "Ctrl+F8"
-            }
-        );
+        assert_eq!(accessible, format!("Oblíbená · {PRIMARY_MODIFIER}+F8"));
+        assert_eq!(tooltip, format!("{PRIMARY_MODIFIER}+F8"));
         assert_eq!(
             icon_action(&Icon::Fit, false),
             Some(crate::shortcuts::Action::CycleImageScale)
@@ -3287,8 +3285,14 @@ mod shortcut_hint_tests {
                 ..Default::default()
             }],
         );
-        assert!(controls_restore_text(&config, true).ends_with("nebo stiskněte Ctrl+F8"));
-        assert_eq!(controls_restore_text(&config, false), "Ovládání · Ctrl+F8");
+        assert!(
+            controls_restore_text(&config, true)
+                .ends_with(&format!("nebo stiskněte {PRIMARY_MODIFIER}+F8"))
+        );
+        assert_eq!(
+            controls_restore_text(&config, false),
+            format!("Ovládání · {PRIMARY_MODIFIER}+F8")
+        );
         config
             .shortcuts
             .insert(crate::shortcuts::Action::Overlay, vec![]);
@@ -4090,7 +4094,7 @@ mod shortcut_hint_tests {
         crate::shortcuts::publish(&ctx, &map);
         assert_eq!(
             shortcut_hint(&ctx, "Galerie · G", crate::shortcuts::Action::Gallery),
-            "Galerie · Ctrl+F6"
+            format!("Galerie · {PRIMARY_MODIFIER}+F6")
         );
         map.insert(crate::shortcuts::Action::Gallery, vec![]);
         crate::shortcuts::publish(&ctx, &map);
