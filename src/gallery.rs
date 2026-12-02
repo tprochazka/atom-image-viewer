@@ -10359,7 +10359,9 @@ mod tests {
             serde_json::from_slice(&settings_bytes).expect("invalid settings; aborting probe");
         let snapshot = crate::privacy::snapshot(&settings.privacy, false);
         let policy = Arc::new(RwLock::new(snapshot));
-        let root = PathBuf::from(r"D:\ExampleArchive\B\pic");
+        let root = PathBuf::from(
+            std::env::var_os("ATOM_THUMB_PROBE_ROOT").expect("explicit photo root required"),
+        );
         assert!(
             root.is_dir() && policy.read().unwrap().allows(&root),
             "root unavailable or protected"
@@ -10392,7 +10394,7 @@ mod tests {
                 2,
                 library::Command::GalleryFolderSnapshot {
                     path: view.path.clone(),
-                    root: Some(root),
+                    root: Some(root.clone()),
                     recursive: true,
                     sort: library::Sort::Name,
                     descending: false,
@@ -10508,7 +10510,7 @@ mod tests {
                 }
             }
         }
-        let result = serde_json::json!({"root":"D:\\ExampleArchive\\B\\pic", "recursive":true, "privacy_locked":true, "protected_folder_count":settings.privacy.protected_folders.len(), "folders_with_allowed_files":folders, "allowed_file_total":paths.len(), "scan_ms":scan_ms, "active_pc":true, "cache_purged":false, "native_ui":false, "gpu_upload_measured":false, "metric":"CPU and egui texture registration readiness", "phases":phases});
+        let result = serde_json::json!({"root":&root, "recursive":true, "privacy_locked":true, "protected_folder_count":settings.privacy.protected_folders.len(), "folders_with_allowed_files":folders, "allowed_file_total":paths.len(), "scan_ms":scan_ms, "active_pc":true, "cache_purged":false, "native_ui":false, "gpu_upload_measured":false, "metric":"CPU and egui texture registration readiness", "phases":phases});
         let out =
             std::env::var_os("ATOM_THUMB_PROBE_OUTPUT").expect("explicit output path required");
         std::fs::write(out, serde_json::to_vec_pretty(&result).unwrap()).unwrap();

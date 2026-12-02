@@ -24,6 +24,7 @@ try {
     if ($CheckOnly) {
         Invoke-Checked 'python' @('scripts/update_product_videos.py', '--check')
     } else {
+        Invoke-Checked 'python' @('scripts/update_product_web.py', '--demo-root', $DemoRoot, '--prepare-web-photos')
         Invoke-Checked 'python' @('scripts/update_product_web.py', '--demo-root', $DemoRoot, '--check-photos')
         if (-not $SkipCapture) {
             New-Item -ItemType Directory -Force -Path $rawDir | Out-Null

@@ -14,7 +14,7 @@
 
 ## Project records
 
-- Keep `specification.html`, `analysys.html`, and `tasks.html` current through `docs/documents.py`.
+- Keep `specification.html`, `analysys.html`, and `tasks.html` current locally through `.internal-docs/documents.py`. The internal documents and evidence are intentionally outside Git.
 - Distinguish automated checks, native GUI observations, and performance measurements.
 - Stop and reset computer use immediately once it is no longer needed.
 
@@ -33,7 +33,7 @@
 
 ## Design contract (platí pro nové i upravované rozhraní)
 
-Podrobná zadání a změny rozhodnutí jsou ve `specification.html`, návrhy v `ux-proposal.html` a `analysys.html`. Tento kontrakt je závazný souhrn společných pravidel; nová komponenta je musí použít i bez opakované připomínky uživatele. Novější výslovné zadání uživatele má přednost před historickou maketou.
+Podrobná zadání a změny rozhodnutí jsou v místní složce `.internal-docs/`, v souborech `specification.html`, `ux-proposal.html` a `analysys.html`. Tento kontrakt je závazný souhrn společných pravidel; nová komponenta je musí použít i bez opakované připomínky uživatele. Novější výslovné zadání uživatele má přednost před historickou maketou.
 
 ### Společný vizuální jazyk
 

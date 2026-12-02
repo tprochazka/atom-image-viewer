@@ -54,7 +54,7 @@ pro externí distribuci.
 
 ## Fotografie pro produktový web a demo
 
-Fotografie v `web/assets/photos/` nejsou přelicencovány pod GPL aplikace.
+Fotografie připravené pro web v místní složce `web/assets/photos/` nejsou přelicencovány pod GPL aplikace.
 Zachovávají si jednotlivé licence a autory uvedené v
 `web/data/photo-credits.html`, `.md`, `.csv` a `demo-photos.json`.
 Sada obsahuje veřejná díla, CC0, CC BY a CC BY-SA fotografie z Wikimedia

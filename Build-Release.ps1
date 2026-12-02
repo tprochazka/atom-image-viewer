@@ -46,7 +46,7 @@ $performanceStatus = 'unmeasured'
 Push-Location $root
 try {
     if (-not $SkipBuild) {
-        & (Join-Path $root "scripts\build-release-binary.ps1") -Jobs $Jobs
+        & (Join-Path $root "scripts\Build-ReleaseBinary.ps1") -Jobs $Jobs
     }
     # A measured comparison may approve only this exact executable. Never reuse
     # a passing result from another build, or publish a known measured regression.
@@ -68,7 +68,7 @@ try {
         }
         if ($matchesCurrent) { $performanceStatus = 'pass' }
     }
-    & (Join-Path $root 'scripts\package.ps1')
+    & (Join-Path $root 'scripts\New-ReleasePackage.ps1')
 } finally { Pop-Location }
 
 $bundle = Join-Path $root 'dist\ATomImageViewer'
@@ -121,7 +121,7 @@ try {
         if ((Get-FileHash -LiteralPath (Join-Path $install $name) -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath (Join-Path $bundle $name) -Algorithm SHA256).Hash) { throw "Installed hash changed during registration: $name" }
     }
     # Keep the rollback files until the required Start menu entry is ready.
-    & (Join-Path $root 'scripts\install-shortcut.ps1') -ExecutablePath $exe
+    & (Join-Path $root 'scripts\Install-Shortcut.ps1') -ExecutablePath $exe
     Write-Host "Deployed: $exe"
     Write-Host "SHA256: $sourceHash"
 } catch {

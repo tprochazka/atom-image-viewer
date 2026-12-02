@@ -140,9 +140,28 @@
           "transformation": "Commons-provided 1280 px resized rendition; no local pixel edits.",
           "sourceWidth": 14766,
           "sourceHeight": 1414,
+          "status": "excluded",
+          "includeOnWeb": false,
+          "provisioned": true,
+          "exclusionReason": "Removed intentionally by the owner. Do not restore this photo or another rendition of the same source."
+        },
+        {
+          "id": "krajina-bulk-043-waterfall-trail-at-fossil-creek",
+          "title": "Waterfall Trail at Fossil Creek",
+          "creator": "Coconino National Forest",
+          "sourcePage": "https://commons.wikimedia.org/wiki/File:Waterfall_Trail_at_Fossil_Creek_(24858278823).jpg",
+          "imageUrl": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/36/Waterfall_Trail_at_Fossil_Creek_%2824858278823%29.jpg/1280px-Waterfall_Trail_at_Fossil_Creek_%2824858278823%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+          "license": "Public domain",
+          "licenseUrl": "https://creativecommons.org/publicdomain/mark/1.0/",
+          "demoPath": "Krajina/bulk-043-waterfall-trail-at-fossil-creek.jpg",
+          "originalFilename": "Waterfall Trail at Fossil Creek (24858278823).jpg",
           "status": "active",
           "includeOnWeb": false,
-          "provisioned": true
+          "provisioned": true,
+          "sha256": "1fb42755e488bbb051c276d723a7550c3efa0493016d89ab75f4b45193d911d2",
+          "sourceWidth": 4460,
+          "sourceHeight": 2963,
+          "description": "This large, natural waterfall on Fossil Creek is the destination of hikers on Waterfall Trail. A large, deep pool at the base of the fall is a popular swimming hole.\nFossil Creek seems to appear out of nowhere, gushing 20,000 gallons a minute out of a series of springs at the bottom of a 1,600 foot deep canyon. Over the years these calcium laden waters have laid down huge deposits of a type of limestone called travertine. That rock-like substance encases whatever happens to fall into the streambed, forming the fossils for which the area is named. Fossil Creek is one of two \"Wild and Scenic\" rivers in Arizona. This special designation was achieved when the Irving power plant was decommissioned, and removal of flume and dam on the creek allowed this magnificent creek to once again flow freely through Arizona's arid landscape.\nMost people come to Fossil Creek to sunbathe, wade, hike and birdwatch. It's also a great place to take photographs. The lushness of the riparian area strikes a sharp contrast to the brittle desert that surrounds it. Increasing popularity has led to the Coconino and Tonto National Forests to implement a parking permit reservation system in 2016. Reserved parking permits give visitors the peace of mind knowing they'll have a spot waiting for them in this remote location. Many visitors drive two or three hours to get to the creek. The final descent to the creek at the bottom of a canyon is on an extremely rough, rocky jeep road.\n\nPhoto by Deborah Lee Soltesz, March 2, 2016. Credit: USFS Coconino National Forest. Learn more about visiting <a href=\"http://www.fs.usda.gov/recarea/coconino/recarea/?recid=75356\" rel=\"nofollow\">Fossil Creek</a>, <a href=\"http://www.fs.usda.gov/recarea/coconino/recarea/?recid=72078\" rel=\"nofollow\">Fossil Springs Wilderness</a>, and the <a href=\"http://www.fs.usda.gov/coconino\" rel=\"nofollow\">Coconino National Forest</a>."
         },
         {
           "id": "new-004-jokulsarlon-lake-iceland",
@@ -779,24 +798,6 @@
           "sourceWidth": 4672,
           "sourceHeight": 3104,
           "description": "Fossil Creek seems to appear out of nowhere, gushing 20,000 gallons a minute out of a series of springs at the bottom of a 1,600 foot deep canyon. Over the years these calcium laden waters have laid down huge deposits of a type of limestone called travertine. That rock-like substance encases whatever happens to fall into the streambed, forming the fossils for which the area is named. Fossil Creek is one of two \"Wild and Scenic\" rivers in Arizona. This special designation was achieved when the Irving power plant was decommissioned, and removal of flume and dam on the creek allowed this magnificent creek to once again flow freely through Arizona's arid landscape.\nMost people come to Fossil Creek to sunbathe, wade, hike and birdwatch. It's also a great place to take photographs. The lushness of the riparian area strikes a sharp contrast to the brittle desert that surrounds it. Increasing popularity has led to the Coconino and Tonto National Forests to implement a parking permit reservation system in 2016. Reserved parking permits give visitors the peace of mind knowing they'll have a spot waiting for them in this remote location. Many visitors drive two or three hours to get to the creek. The final descent to the creek at the bottom of a canyon is on an extremely rough, rocky jeep road.\n\nPhoto by Deborah Lee Soltesz, March 2, 2016. Credit: USFS Coconino National Forest. Learn more about visiting <a href=\"http://www.fs.usda.gov/recarea/coconino/recarea/?recid=75356\" rel=\"nofollow\">Fossil Creek</a>, <a href=\"http://www.fs.usda.gov/recarea/coconino/recarea/?recid=72078\" rel=\"nofollow\">Fossil Springs Wilderness</a>, and the <a href=\"http://www.fs.usda.gov/coconino\" rel=\"nofollow\">Coconino National Forest</a>."
-        },
-        {
-          "id": "krajina-bulk-043-waterfall-trail-at-fossil-creek",
-          "title": "Waterfall Trail at Fossil Creek",
-          "creator": "Coconino National Forest",
-          "sourcePage": "https://commons.wikimedia.org/wiki/File:Waterfall_Trail_at_Fossil_Creek_(24858278823).jpg",
-          "imageUrl": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/36/Waterfall_Trail_at_Fossil_Creek_%2824858278823%29.jpg/1280px-Waterfall_Trail_at_Fossil_Creek_%2824858278823%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
-          "license": "Public domain",
-          "licenseUrl": "https://creativecommons.org/publicdomain/mark/1.0/",
-          "demoPath": "Krajina/bulk-043-waterfall-trail-at-fossil-creek.jpg",
-          "originalFilename": "Waterfall Trail at Fossil Creek (24858278823).jpg",
-          "status": "active",
-          "includeOnWeb": false,
-          "provisioned": true,
-          "sha256": "1fb42755e488bbb051c276d723a7550c3efa0493016d89ab75f4b45193d911d2",
-          "sourceWidth": 4460,
-          "sourceHeight": 2963,
-          "description": "This large, natural waterfall on Fossil Creek is the destination of hikers on Waterfall Trail. A large, deep pool at the base of the fall is a popular swimming hole.\nFossil Creek seems to appear out of nowhere, gushing 20,000 gallons a minute out of a series of springs at the bottom of a 1,600 foot deep canyon. Over the years these calcium laden waters have laid down huge deposits of a type of limestone called travertine. That rock-like substance encases whatever happens to fall into the streambed, forming the fossils for which the area is named. Fossil Creek is one of two \"Wild and Scenic\" rivers in Arizona. This special designation was achieved when the Irving power plant was decommissioned, and removal of flume and dam on the creek allowed this magnificent creek to once again flow freely through Arizona's arid landscape.\nMost people come to Fossil Creek to sunbathe, wade, hike and birdwatch. It's also a great place to take photographs. The lushness of the riparian area strikes a sharp contrast to the brittle desert that surrounds it. Increasing popularity has led to the Coconino and Tonto National Forests to implement a parking permit reservation system in 2016. Reserved parking permits give visitors the peace of mind knowing they'll have a spot waiting for them in this remote location. Many visitors drive two or three hours to get to the creek. The final descent to the creek at the bottom of a canyon is on an extremely rough, rocky jeep road.\n\nPhoto by Deborah Lee Soltesz, March 2, 2016. Credit: USFS Coconino National Forest. Learn more about visiting <a href=\"http://www.fs.usda.gov/recarea/coconino/recarea/?recid=75356\" rel=\"nofollow\">Fossil Creek</a>, <a href=\"http://www.fs.usda.gov/recarea/coconino/recarea/?recid=72078\" rel=\"nofollow\">Fossil Springs Wilderness</a>, and the <a href=\"http://www.fs.usda.gov/coconino\" rel=\"nofollow\">Coconino National Forest</a>."
         },
         {
           "id": "krajina-bulk-044-waterfall-trail-at-fossil-creek",

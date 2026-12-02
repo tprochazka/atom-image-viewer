@@ -35,7 +35,7 @@ try {
     # Target-specific flags leave build scripts and proc macros on the host CRT.
     $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = '-C target-feature=+crt-static'
     $env:CARGO_TARGET_DIR = $targetRoot
-    $env:ATOM_BUILD_VERSION = & (Join-Path $source 'scripts\next-production-version.ps1') -ProjectRoot $root
+    $env:ATOM_BUILD_VERSION = & (Join-Path $source 'scripts\Get-NextProductionVersion.ps1') -ProjectRoot $root
     Write-Host "Production version $env:ATOM_BUILD_VERSION"
     Push-Location $source
     try {

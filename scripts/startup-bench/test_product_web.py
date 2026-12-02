@@ -72,17 +72,19 @@ class ProductWebTests(unittest.TestCase):
             (demo / 'other.jpg').write_bytes(b'unknown')
             digest = hashlib.sha256(b'active').hexdigest()
             asset = root / 'web' / 'active.jpg'
-            asset.write_bytes(b'active')
             entry = {'id': 'active', 'status': 'active', 'includeOnWeb': True,
                      'demoPath': 'active.jpg', 'assetPath': 'web/active.jpg', 'sha256': digest,
                      'title': 'Title', 'creator': 'Creator', 'sourcePage': 'https://example.org',
                      'license': 'CC0', 'licenseUrl': 'https://example.org/license'}
             manifest = {'categories': [{'id': 'example', 'photos': [entry,
-                        {'id': 'excluded', 'status': 'excluded', 'demoPath': 'other.jpg'}]}]}
+                        {'id': 'excluded', 'status': 'excluded', 'demoPath': 'other.jpg'},
+                        dict(entry, id='deleted', demoPath='missing.jpg', assetPath='web/missing.jpg')]}]}
             (data / 'demo-photos.json').write_text(json.dumps(manifest), encoding='utf-8')
             with patch.object(product, 'ROOT', root), patch.object(product, 'WEB', root / 'web'), patch.object(product, 'DATA', data):
-                result = product.photo_data(demo)
+                result = product.prepare_web_photos(demo)
+                self.assertEqual(product.photo_data(demo), result)
             self.assertEqual([p['id'] for p in result], ['active'])
+            self.assertEqual(asset.read_bytes(), b'active')
             self.assertEqual((demo / 'other.jpg').read_bytes(), b'unknown')
 
     def test_capture_provenance_binds_each_raw_image(self):
