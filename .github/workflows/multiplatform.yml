@@ -121,6 +121,9 @@ jobs:
           test "$(lipo -archs "$bundle/Contents/MacOS/ATomImageViewer")" = "$(uname -m)"
           swiftc -parse-as-library scripts/smoke_macos_bundle.swift -o "$scratch/smoke"
           "$scratch/smoke" "$bundle" "$scratch"
+      - name: Verify native macOS file panels attach and cancel
+        if: runner.os == 'macOS'
+        run: cargo run --locked --example probe_macos_file_panels --features native-dialog-probe
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ATomImageViewer-${{ matrix.target }}

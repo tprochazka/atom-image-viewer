@@ -12,6 +12,7 @@ default = ["gui"]
 qa-distribution = ["gui"]
 benchmark-backends = ["gui", "wgpu/vulkan"]
 motion-benchmark = ["gui"]
+native-dialog-probe = ["gui"]
 startup-profiling = ["gui", "dep:profiling", "profiling/profile-with-tracing", "dep:tracing"]
 gui = ["dep:eframe", "dep:wgpu", "dep:winreg", "dep:windows", "dep:windows-core", "dep:raw-window-handle", "dep:windows-future", "dep:pollster", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-uniform-type-identifiers", "dep:objc2-foundation", "dep:rfd", "dep:dispatch2", "dep:ashpd", "dep:arboard", "dep:gio", "dep:block2", "dep:secret-service", "dep:security-framework", "dep:core-foundation", "dep:objc2-local-authentication", "dep:libc", "dep:mach2"]
 
@@ -82,6 +83,10 @@ required-features = ["gui"]
 [[bin]]
 name = "catalog-bench"
 path = "src/bin/catalog_bench.rs"
+
+[[example]]
+name = "probe_macos_file_panels"
+required-features = ["native-dialog-probe"]
 
 [profile.release]
 opt-level = 3

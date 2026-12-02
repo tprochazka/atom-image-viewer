@@ -1,3 +1,6 @@
+#[cfg(feature = "native-dialog-probe")]
+pub(super) mod probe;
+
 use super::{Owner, run_dialog, tr};
 use block2::RcBlock;
 use objc2::rc::{Retained, autoreleasepool};

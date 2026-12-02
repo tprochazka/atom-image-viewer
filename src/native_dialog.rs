@@ -6,6 +6,9 @@ use std::path::PathBuf;
 #[cfg(target_os = "macos")]
 mod macos;
 
+#[cfg(all(target_os = "macos", feature = "native-dialog-probe"))]
+pub use macos::probe::run as probe_macos_file_panels;
+
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
