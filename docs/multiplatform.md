@@ -161,3 +161,13 @@ Instalace pouze zaregistruje podporované formáty. Výchozí aplikaci lze změn
 výslovným kliknutím v sekci Soubory. Linux používá GIO a nainstalovaný soubor
 .desktop. Na macOS používá zabalená aplikace NSWorkspace. Systém může požádat
 o potvrzení jednotlivých formátů. Po odmítnutí se další potvrzení nevyvolávají.
+
+## Přetažení fotografie nebo složky
+
+Nativní kontrola v Sway bez XWaylandu odhalila chybějící příjem
+přetažení ve winit 0.30.13. GTK zdroj zahájil přetažení `text/uri-list`
+na sestavený prohlížeč. Prohlížeč nevyžádal data a GTK hlásilo chybu.
+Příjem souborů na Waylandu je součástí [nového API winit 0.31](https://github.com/rust-windowing/winit/pull/4571).
+[Přenesení do upstream řady 0.30](https://github.com/rust-windowing/winit/issues/4810)
+správci neplánují. T387 sleduje doplnění a nativní přejímku včetně
+fotografií, složek, zrušení a zachování schránky.
