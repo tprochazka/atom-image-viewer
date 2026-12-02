@@ -1011,6 +1011,92 @@ mod tests {
         assert!(info.contains("photo%20with%20spaces.png"));
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires a disposable mounted volume with no GIO Trash"]
+    fn linux_trashless_volume_stages_thirty_seconds_and_restores_bytes() {
+        use std::os::unix::fs::MetadataExt;
+
+        assert_eq!(std::env::var("GIO_USE_VFS").as_deref(), Ok("local"));
+        let mount =
+            PathBuf::from(std::env::var_os("ATOMIMAGEVIEWER_TEST_TRASHLESS_MOUNT").unwrap())
+                .canonicalize()
+                .unwrap();
+        assert_ne!(
+            mount.metadata().unwrap().dev(),
+            mount.parent().unwrap().metadata().unwrap().dev(),
+            "Use a separate disposable mount",
+        );
+        let temporary = tempfile::tempdir_in(&mount).unwrap();
+        let root = temporary.path();
+        let path = root.join("photo with spaces.png");
+        let bytes = b"synthetic photo bytes";
+        fs::write(&path, bytes).unwrap();
+        assert!(!validate_recycle_location(&path).unwrap());
+
+        let mut actor = actor(root, Box::new(recycle));
+        let (tx, rx) = mpsc::channel();
+        actor.events = tx;
+        actor.location_validator = Box::new(validate_recycle_location);
+        let before = Instant::now();
+        actor.try_stage(&path, false).unwrap();
+        let Event::Staged {
+            id,
+            permanent: true,
+            recycle_unavailable: true,
+            expires,
+            ..
+        } = rx.try_recv().unwrap()
+        else {
+            panic!("GIO should have selected permanent staging with Undo");
+        };
+        assert!(expires.duration_since(before) >= Duration::from_secs(30));
+        assert!(!path.exists());
+        actor.undo(id);
+        assert!(matches!(rx.try_recv().unwrap(), Event::Restored { .. }));
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+
+        // Recreate a positive preflight result followed by a real GIO refusal.
+        actor.location_validator = Box::new(|_| Ok(true));
+        actor.try_stage(&path, false).unwrap();
+        let original_id = actor.pending[0].entry.id;
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            Event::Staged {
+                permanent: false,
+                ..
+            }
+        ));
+        actor.location_validator = Box::new(validate_recycle_location);
+        let before = Instant::now();
+        actor.commit(original_id);
+        let Event::Staged {
+            id,
+            permanent: true,
+            recycle_unavailable: true,
+            expires,
+            ..
+        } = rx.try_recv().unwrap()
+        else {
+            panic!("A late GIO refusal should start a fresh Undo period");
+        };
+        assert_ne!(id, original_id);
+        assert!(expires.duration_since(before) >= Duration::from_secs(30));
+        actor.undo(id);
+        assert!(matches!(rx.try_recv().unwrap(), Event::Restored { .. }));
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+
+        actor.try_stage(&path, false).unwrap();
+        let id = actor.pending[0].entry.id;
+        let staged = actor.pending[0].entry.staged.clone();
+        assert!(staged.exists());
+        actor.commit(id);
+        assert!(matches!(rx.try_recv().unwrap(), Event::Staged { .. }));
+        assert!(matches!(rx.try_recv().unwrap(), Event::Committed { .. }));
+        assert!(!path.exists() && !staged.exists());
+        assert!(actor.pending.is_empty() && actor.entries.is_empty());
+    }
+
     #[test]
     fn expected_delete_rejects_replaced_source_without_staging() {
         let dir = tempfile::tempdir().unwrap();
