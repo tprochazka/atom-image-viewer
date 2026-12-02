@@ -308,6 +308,14 @@ Samostatné vodorovné kroky kolečka vyvolané nad velkou fotografií
 navigovaly dopředu i zpět. Zbývá ověřit předávání systémových kláves
 na běžné ploše a na macOS.
 
+U vodorovného gesta na macOS nese každá událost z AppKitu údaj
+o setrvačnosti. Po uvolnění trackpadu proto doběh nevyvolá další posun
+fotky ani po vypršení krátké prodlevy. Test navigace ověřuje také to,
+že setrvačnost nedokončí příliš krátké gesto. V nativním okně na
+Apple Silicon prošla série přímého posunu, doběhu a opačného přímého
+posunu zadaná bez čekání mezi událostmi. Fyzický trackpad zůstává
+k ověření. [Výsledek CI](https://github.com/tprochazka/atom-image-viewer/actions/runs/46948614866).
+
 V Sway původní sestavení ztratilo oddělené klávesy Play a Pause při
 převodu z winit do egui. Adaptér je nyní předává do společné obsluhy
 přehrávání a podle fyzického kódu rozpozná také kombinované tlačítko,
