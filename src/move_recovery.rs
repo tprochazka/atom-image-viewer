@@ -21,6 +21,8 @@ use std::{
 pub(crate) struct Signature {
     stamp: SourceIdentity,
     id: Option<(u64, u64)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    content: Option<[u8; 32]>,
 }
 
 impl Signature {
@@ -41,11 +43,52 @@ impl Signature {
         };
         #[cfg(not(any(unix, all(windows, feature = "gui"))))]
         let id = None;
-        Ok(Self { stamp, id })
+        Ok(Self {
+            stamp,
+            id,
+            content: None,
+        })
     }
 
     pub(crate) fn read(path: &Path) -> Result<Self> {
         Self::from_file(&fs::File::open(path)?)
+    }
+
+    pub(crate) fn for_move(path: &Path, portable: bool) -> Result<Self> {
+        if !portable {
+            return Self::read(path);
+        }
+        use blake2::{Blake2s256, Digest};
+        use std::io::Read;
+        // A copy to a newly created name gets a new inode on these volumes.
+        // Match the exact bytes and timestamp when recovering a copy-based move.
+        let mut file = fs::File::open(path)?;
+        let before = Self::from_file(&file)?;
+        let mut digest = Blake2s256::new();
+        let mut buffer = [0; 64 * 1024];
+        let mut read = 0;
+        loop {
+            let count = file.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            read += count as u64;
+            ensure!(read <= before.stamp.len, tr("the-backup-has-changed"));
+            digest.update(&buffer[..count]);
+        }
+        ensure!(
+            read == before.stamp.len && Self::from_file(&file)? == before,
+            tr("the-backup-has-changed")
+        );
+        Ok(Self {
+            stamp: before.stamp,
+            id: None,
+            content: Some(digest.finalize().into()),
+        })
+    }
+
+    fn is_portable(&self) -> bool {
+        self.content.is_some()
     }
 }
 
@@ -300,11 +343,11 @@ fn restore_file(
     #[cfg(not(all(windows, feature = "gui")))]
     {
         ensure!(
-            read_signature(from)?.as_ref() == Some(expected),
+            read_signature(from, expected.is_portable())?.as_ref() == Some(expected),
             tr("the-backup-has-changed")
         );
         let _guard = restore_guard(policy, snapshot)?;
-        crate::files::rename_no_replace(from, to)?;
+        crate::files::relocate_for_move(from, to, expected.is_portable())?;
         Ok(())
     }
 }
@@ -406,11 +449,16 @@ impl Entry {
             let source_backup = self.source_backup.join(name);
             let target_backup = self.target_backup.join(name);
             let displaced = self.target_backup.join(format!("moved-{name}"));
-            let source = read_signature(original)?;
-            let source_old = read_signature(&source_backup)?;
-            let target = read_signature(destination)?;
-            let target_old = read_signature(&target_backup)?;
-            let already_displaced = read_signature(&displaced)?;
+            let portable = self
+                .image
+                .original
+                .as_ref()
+                .is_some_and(Signature::is_portable);
+            let source = read_signature(original, portable)?;
+            let source_old = read_signature(&source_backup, portable)?;
+            let target = read_signature(destination, portable)?;
+            let target_old = read_signature(&target_backup, portable)?;
+            let already_displaced = read_signature(&displaced, portable)?;
             for version in [
                 &versions.original,
                 &versions.destination,
@@ -420,7 +468,7 @@ impl Entry {
             .flatten()
             {
                 ensure!(
-                    version.id.is_some(),
+                    version.id.is_some() || version.is_portable(),
                     tr("the-volume-does-not-support-verifiable-backup-identity")
                 );
             }
@@ -468,12 +516,18 @@ fn owned_location(
 }
 
 #[cfg(feature = "gui")]
-fn read_signature(path: &Path) -> Result<Option<Signature>> {
+fn read_signature(path: &Path, portable: bool) -> Result<Option<Signature>> {
     reject_reparse(path)?;
-    match fs::File::open(path) {
-        Ok(file) => Signature::from_file(&file).map(Some),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.into()),
+    match Signature::for_move(path, portable) {
+        Ok(signature) => Ok(Some(signature)),
+        Err(error)
+            if error
+                .downcast_ref::<io::Error>()
+                .is_some_and(|error| error.kind() == io::ErrorKind::NotFound) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -510,6 +564,35 @@ fn reject_reparse(path: &Path) -> Result<()> {
 
 #[cfg(all(test, feature = "gui", any(unix, windows)))]
 mod tests {
+    #[test]
+    fn portable_signature_matches_verified_copies_and_rejects_changed_bytes() {
+        let temp = tempfile::tempdir().unwrap();
+        let original = temp.path().join("original.jpg");
+        let copy = temp.path().join("copy.jpg");
+        let modified = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        let write = |path: &std::path::Path, bytes: &[u8]| {
+            std::fs::write(path, bytes).unwrap();
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_times(std::fs::FileTimes::new().set_modified(modified))
+                .unwrap();
+        };
+        write(&original, b"photo");
+        write(&copy, b"photo");
+        let expected = super::Signature::for_move(&original, true).unwrap();
+        assert_eq!(
+            serde_json::to_value(&expected).unwrap(),
+            serde_json::to_value(super::Signature::for_move(&copy, true).unwrap()).unwrap()
+        );
+        write(&copy, b"other");
+        assert!(
+            expected != super::Signature::for_move(&copy, true).unwrap(),
+            "equal-sized replacements with the same timestamp do not match"
+        );
+    }
+
     use super::*;
 
     struct Fixture {

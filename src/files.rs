@@ -230,6 +230,7 @@ pub(crate) struct MoveReplacement {
     target_backup: tempfile::TempDir,
     source_backup: tempfile::TempDir,
     recovery: Option<crate::move_recovery::Journal>,
+    portable: bool,
 }
 
 pub(crate) struct MoveReceipt {
@@ -265,6 +266,7 @@ impl MoveReceipt {
             return Ok(());
         }
         let backup = self.replacement.as_mut().unwrap();
+        let portable = backup.portable;
         let source_image = backup.source_backup.path().join("image");
         let source_side = backup.source_backup.path().join("sidecar");
         let target_image = backup.target_backup.path().join("image");
@@ -327,7 +329,7 @@ impl MoveReceipt {
                     );
                 }
                 for (from, to) in &steps {
-                    rename_no_replace(from, to)?;
+                    relocate_for_move(from, to, portable)?;
                     completed += 1;
                 }
                 Ok(())
@@ -336,7 +338,7 @@ impl MoveReceipt {
         if let Err(error) = result {
             let mut restored = true;
             for (from, to) in steps[..completed].iter().rev() {
-                restored &= rename_no_replace(to, from).is_ok();
+                restored &= relocate_for_move(to, from, portable).is_ok();
             }
             if !restored {
                 let backup = self.replacement.take().unwrap();
@@ -434,6 +436,10 @@ pub(crate) fn move_photo_replace_with_undo(
     let source_image = tombstone.path().join("image");
     let source_side_path = companion_path(path)?;
     let source_side_backup = tombstone.path().join("sidecar");
+    #[cfg(target_os = "macos")]
+    let portable = macos_volume_needs_copy(path)? || macos_volume_needs_copy(folder)?;
+    #[cfg(not(target_os = "macos"))]
+    let portable = false;
     // Record the original names before either rename. Only the profile stores
     // full paths: a backup on a shared disk must not reveal another location.
     let mut recovery = if let Some(directory) = recovery_dir {
@@ -441,7 +447,7 @@ pub(crate) fn move_photo_replace_with_undo(
         let capture = |companion: &Option<Companion>| {
             companion
                 .as_ref()
-                .map(|side| Signature::read(&side.path))
+                .map(|side| Signature::for_move(&side.path, portable))
                 .transpose()
         };
         Some(Journal::create(
@@ -450,16 +456,16 @@ pub(crate) fn move_photo_replace_with_undo(
             [&source_side_path, &target_side_path],
             [tombstone.path(), backup.path()],
             Versions {
-                original: Some(Signature::read(path)?),
-                destination: Some(Signature::read(&dest)?),
-                published: Some(Signature::read(&image)?),
+                original: Some(Signature::for_move(path, portable)?),
+                destination: Some(Signature::for_move(&dest, portable)?),
+                published: Some(Signature::for_move(&image, portable)?),
             },
             Versions {
                 original: capture(&source_side)?,
                 destination: capture(&target_side)?,
                 published: side_copy
                     .as_ref()
-                    .map(|(side, _)| Signature::read(side))
+                    .map(|(side, _)| Signature::for_move(side, portable))
                     .transpose()?,
             },
         )?)
@@ -495,11 +501,11 @@ pub(crate) fn move_photo_replace_with_undo(
                 tr("a-destination-edit-file-appeared-during-the-operation")
             );
         }
-        rename_no_replace(&dest, &backup_image)?;
+        relocate_for_move(&dest, &backup_image, portable)?;
         image_backed = true;
         verify_move_source(&backup_image, expected_target)?;
         if target_side.is_some() {
-            rename_no_replace(&target_side_path, &backup_side)?;
+            relocate_for_move(&target_side_path, &backup_side, portable)?;
             side_backed = true;
             let backed = read_companion(&backup_side)?
                 .context(tr("the-destination-edit-file-disappeared"))?;
@@ -515,20 +521,19 @@ pub(crate) fn move_photo_replace_with_undo(
                 tr("a-destination-edit-file-appeared-during-the-operation")
             );
         }
-        image.persist_noclobber(&dest).map_err(|e| e.error)?;
+        publish_move_copy(image, &dest, portable)?;
         image_published = true;
         if let Some((tmp, bytes)) = side_copy.take() {
             let stamp = crate::crop::source_identity(&tmp)?;
-            tmp.persist_noclobber(&target_side_path)
-                .map_err(|e| e.error)?;
+            publish_move_copy(tmp, &target_side_path, portable)?;
             side_published = Some((stamp, bytes));
         }
-        rename_no_replace(path, &source_image)?;
+        relocate_for_move(path, &source_image, portable)?;
         source_backed = true;
         verify_move_source(&source_image, expected_source)?;
         verify_move_source(&dest, &published_identity)?;
         if let Some(side) = &source_side {
-            rename_no_replace(&source_side_path, &source_side_backup)?;
+            relocate_for_move(&source_side_path, &source_side_backup, portable)?;
             source_side_backed = true;
             let backed = read_companion(&source_side_backup)?
                 .context(tr("the-source-edit-file-disappeared"))?;
@@ -561,10 +566,10 @@ pub(crate) fn move_photo_replace_with_undo(
         // any recovery step cannot be completed.
         let mut restored = true;
         if source_side_backed {
-            restored &= rename_no_replace(&source_side_backup, &source_side_path).is_ok();
+            restored &= relocate_for_move(&source_side_backup, &source_side_path, portable).is_ok();
         }
         if source_backed {
-            restored &= rename_no_replace(&source_image, path).is_ok();
+            restored &= relocate_for_move(&source_image, path, portable).is_ok();
         }
         if let Some((stamp, bytes)) = side_published {
             restored &= read_companion(&target_side_path)
@@ -580,10 +585,10 @@ pub(crate) fn move_photo_replace_with_undo(
                 && fs::remove_file(&dest).is_ok();
         }
         if side_backed {
-            restored &= rename_no_replace(&backup_side, &target_side_path).is_ok();
+            restored &= relocate_for_move(&backup_side, &target_side_path, portable).is_ok();
         }
         if image_backed {
-            restored &= rename_no_replace(&backup_image, &dest).is_ok();
+            restored &= relocate_for_move(&backup_image, &dest, portable).is_ok();
         }
         if !restored {
             if let Some(recovery) = recovery {
@@ -609,6 +614,7 @@ pub(crate) fn move_photo_replace_with_undo(
             target_backup: backup,
             source_backup: tombstone,
             recovery,
+            portable,
         },
     ))
 }
@@ -750,6 +756,74 @@ fn finish_staged_copy(
             .set_times(fs::FileTimes::new().set_modified(modified))?;
         copy.as_file().sync_all()?;
         Ok(copy.into_temp_path())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_volume_needs_copy(path: &Path) -> std::io::Result<bool> {
+    use std::{ffi::CString, mem::MaybeUninit, os::unix::ffi::OsStrExt};
+
+    let path = CString::new(path.as_os_str().as_bytes())?;
+    let mut info = MaybeUninit::<libc::statfs>::uninit();
+    // statfs only writes to the aligned storage supplied here.
+    if unsafe { libc::statfs(path.as_ptr(), info.as_mut_ptr()) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let info = unsafe { info.assume_init() };
+    let kind: Vec<u8> = info
+        .f_fstypename
+        .into_iter()
+        .take_while(|&byte| byte != 0)
+        .map(|byte| byte as u8)
+        .collect();
+    Ok(matches!(
+        kind.as_slice(),
+        b"msdos" | b"exfat" | b"msdos_fskit" | b"exfat_fskit"
+    ))
+}
+
+fn publish_move_copy(
+    staged: tempfile::TempPath,
+    destination: &Path,
+    portable: bool,
+) -> std::io::Result<()> {
+    if portable {
+        persist_staged_file(staged, destination)
+    } else {
+        staged
+            .persist_noclobber(destination)
+            .map_err(|error| error.error)
+    }
+}
+
+pub(crate) fn relocate_for_move(from: &Path, to: &Path, portable: bool) -> std::io::Result<()> {
+    #[cfg(not(target_os = "macos"))]
+    let _ = portable;
+    match rename_no_replace(from, to) {
+        Ok(()) => Ok(()),
+        #[cfg(target_os = "macos")]
+        Err(error) if portable && macos_volume_rejects_exclusive_rename(&error) => {
+            use std::{io, os::unix::fs::MetadataExt};
+            let before = fs::symlink_metadata(from)?;
+            copy_staged_file_exclusively(from, to)?;
+            if !same_file_contents(from, to) {
+                return Err(io::Error::other("the source and backup no longer match"));
+            }
+            let after = fs::symlink_metadata(from)?;
+            if !after.is_file()
+                || (after.dev(), after.ino(), after.len())
+                    != (before.dev(), before.ino(), before.len())
+                || after.modified()? != before.modified()?
+            {
+                return Err(io::Error::other(
+                    "the source changed while making its backup",
+                ));
+            }
+            // Keep both copies on an uncertain result. Nothing may remove an
+            // original until the completed copy exists under the new name.
+            fs::remove_file(from)
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -1630,8 +1704,8 @@ mod tests {
                 b"photo for the exFAT copy fallback"
             );
 
-            let mut staged = tempfile::NamedTempFile::new_in(network.path()).unwrap();
-            staged.write_all(b"should not overwrite").unwrap();
+            let staged = tempfile::NamedTempFile::new_in(network.path()).unwrap();
+            fs::write(staged.path(), b"should not overwrite").unwrap();
             let error = persist_staged_file(staged.into_temp_path(), &renamed).unwrap_err();
             assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
             assert_eq!(
