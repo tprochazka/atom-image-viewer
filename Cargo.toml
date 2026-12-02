@@ -65,7 +65,7 @@ objc2-local-authentication = { version = "0.3.2", default-features = false, feat
 objc2 = { version = "0.6.5", optional = true }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSColor", "NSColorSpace", "objc2-core-foundation", "NSPasteboard", "NSPasteboardItem", "NSImage", "NSOpenPanel", "NSSavePanel", "NSPanel", "NSResponder", "NSView", "NSWindow", "NSRunningApplication", "NSWorkspace", "block2", "objc2-uniform-type-identifiers"], optional = true }
 objc2-uniform-type-identifiers = { version = "0.3.2", default-features = false, features = ["std", "UTType"], optional = true }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSBundle", "NSFileManager", "NSAppleEventDescriptor", "NSAppleEventManager", "objc2-core-services", "FoundationErrors", "NSError", "NSPathUtilities", "NSNotification", "NSObject", "NSString"], optional = true }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSBundle", "NSFileManager", "NSLocale", "NSAppleEventDescriptor", "NSAppleEventManager", "objc2-core-services", "FoundationErrors", "NSError", "NSPathUtilities", "NSNotification", "NSObject", "NSString"], optional = true }
 wgpu = { version = "30.0.2", default-features = false, features = ["metal"], optional = true }
 
 [target.'cfg(windows)'.dependencies]

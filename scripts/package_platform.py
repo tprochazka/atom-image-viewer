@@ -104,6 +104,8 @@ def package_macos(binary, output, stage, developer_id=None, notary_profile=None)
         "CFBundleIdentifier": MACOS_ID,
         "CFBundleExecutable": BINARY,
         "CFBundlePackageType": "APPL",
+        "CFBundleDevelopmentRegion": "en",
+        "CFBundleLocalizations": ["en", "cs"],
         "CFBundleShortVersionString": version(),
         "CFBundleVersion": version(),
         "CFBundleIconFile": ICON,

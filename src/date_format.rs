@@ -102,11 +102,15 @@ pub(crate) fn wall_clock(value: PlainDateTime) -> String {
             );
         }
     }
-    calendar_text(value, value.second())
+    calendar_text(value, value.second(), crate::localization::english())
 }
 
 pub(crate) fn short_date(date: time::Date) -> String {
-    if crate::localization::english() {
+    date_in_language(date, crate::localization::english())
+}
+
+fn date_in_language(date: time::Date, english: bool) -> String {
+    if english {
         format!("{}/{}/{}", u8::from(date.month()), date.day(), date.year())
     } else {
         format!(
@@ -118,25 +122,51 @@ pub(crate) fn short_date(date: time::Date) -> String {
     }
 }
 
-fn calendar_text(value: PlainDateTime, second: u8) -> String {
-    format!(
-        "{} {:02}:{:02}:{second:02}",
-        value.date(),
-        value.hour(),
-        value.minute(),
-    )
+fn calendar_text(value: PlainDateTime, second: u8, english: bool) -> String {
+    let date = date_in_language(value.date(), english);
+    let hour = value.hour();
+    let minute = value.minute();
+    if english {
+        let period = if hour < 12 { "AM" } else { "PM" };
+        let hour = (hour + 11) % 12 + 1;
+        format!("{date} {hour}:{minute:02}:{second:02} {period}")
+    } else {
+        format!("{date} {hour:02}:{minute:02}:{second:02}")
+    }
 }
 
 pub(crate) fn exif_datetime(raw: &str) -> String {
     match crate::metadata::parse_exif_datetime(raw) {
         Some((date, false)) => wall_clock(date),
-        Some((date, true)) => calendar_text(date, 60),
+        Some((date, true)) => calendar_text(date, 60, crate::localization::english()),
         None => raw.to_owned(),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn fallback_calendar_text_uses_the_app_language_and_preserves_leap_seconds() {
+        let midnight = time::macros::datetime!(2024-02-29 00:04:05);
+        let afternoon = time::macros::datetime!(2024-02-29 13:04:59);
+        assert_eq!(
+            super::calendar_text(midnight, 5, true),
+            "2/29/2024 12:04:05 AM"
+        );
+        assert_eq!(
+            super::calendar_text(afternoon, 60, true),
+            "2/29/2024 1:04:60 PM"
+        );
+        assert_eq!(
+            super::calendar_text(midnight, 5, false),
+            "29. 2. 2024 00:04:05"
+        );
+        assert_eq!(
+            super::calendar_text(afternoon, 60, false),
+            "29. 2. 2024 13:04:60"
+        );
+    }
+
     #[cfg(windows)]
     #[test]
     fn wall_clock_matches_windows_locale_for_the_app_language() {
@@ -217,7 +247,11 @@ mod tests {
         }
         assert_eq!(
             super::exif_datetime("2024:02:29 13:04:60"),
-            "2024-02-29 13:04:60"
+            super::calendar_text(
+                time::macros::datetime!(2024-02-29 13:04:59),
+                60,
+                crate::localization::english()
+            )
         );
     }
 
