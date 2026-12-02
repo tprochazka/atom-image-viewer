@@ -2,19 +2,21 @@ use crate::settings::{PaletteSource, Settings, ThemeMode};
 use eframe::egui::{self, Color32};
 use std::{sync::mpsc, time::Duration};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct SystemColors {
-    dark: bool,
-    accent: [u8; 3],
+    dark: Option<bool>,
+    accent: Option<[u8; 3]>,
 }
-impl Default for SystemColors {
-    fn default() -> Self {
-        Self {
-            dark: true,
-            accent: [40, 170, 180],
-        }
-    }
+const FALLBACK_ACCENT: [u8; 3] = [40, 170, 180];
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn srgb_bytes(components: [f64; 3]) -> Option<[u8; 3]> {
+    components
+        .iter()
+        .all(|component| (0.0..=1.0).contains(component))
+        .then(|| components.map(|component| (component * 255.0).round() as u8))
 }
+
 #[derive(Clone, Copy, Debug)]
 struct Palette {
     surface: Color32,
@@ -27,7 +29,7 @@ struct Palette {
 }
 impl Default for Palette {
     fn default() -> Self {
-        palette(true, [40, 170, 180], 14.0)
+        palette(true, FALLBACK_ACCENT, 14.0)
     }
 }
 fn luminance(c: Color32) -> f32 {
@@ -153,8 +155,12 @@ impl ThemeState {
             let (tx, rx) = mpsc::channel();
             let ctx = ctx.clone();
             std::thread::spawn(move || {
+                let mut previous = None;
                 loop {
-                    if let Some(colors) = read_system() {
+                    if let Some(colors) = read_system()
+                        && previous != Some(colors)
+                    {
+                        previous = Some(colors);
                         if tx.send(colors).is_err() {
                             break;
                         }
@@ -174,13 +180,16 @@ impl ThemeState {
             }
         }
         let dark = match settings.theme_mode {
-            ThemeMode::System => self.system.dark,
+            ThemeMode::System => self
+                .system
+                .dark
+                .unwrap_or_else(|| cfg!(windows) || ctx.system_theme() != Some(egui::Theme::Light)),
             ThemeMode::Dark => true,
             ThemeMode::Light => false,
         };
         let base = match settings.palette_source {
             PaletteSource::Original => ORIGINAL_ACCENT,
-            PaletteSource::System => self.system.accent,
+            PaletteSource::System => self.system.accent.unwrap_or(FALLBACK_ACCENT),
             PaletteSource::Custom => settings.base_color,
         };
         let size = if settings.font_size.is_finite() {
@@ -280,12 +289,36 @@ fn read_system() -> Option<SystemColors> {
     let fg = ui.GetColorValue(UIColorType::Foreground).ok()?;
     let accent = ui.GetColorValue(UIColorType::Accent).ok()?;
     Some(SystemColors {
-        dark: luminance(Color32::from_rgb(bg.R, bg.G, bg.B))
-            < luminance(Color32::from_rgb(fg.R, fg.G, fg.B)),
-        accent: [accent.R, accent.G, accent.B],
+        dark: Some(
+            luminance(Color32::from_rgb(bg.R, bg.G, bg.B))
+                < luminance(Color32::from_rgb(fg.R, fg.G, fg.B)),
+        ),
+        accent: Some([accent.R, accent.G, accent.B]),
     })
 }
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux::read_system;
+
+#[cfg(target_os = "macos")]
+fn read_system() -> Option<SystemColors> {
+    use objc2::rc::autoreleasepool;
+    use objc2_app_kit::{NSColor, NSColorSpace};
+
+    autoreleasepool(|_| {
+        let color =
+            NSColor::controlAccentColor().colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())?;
+        let accent = srgb_bytes([
+            color.redComponent(),
+            color.greenComponent(),
+            color.blueComponent(),
+        ]);
+        Some(SystemColors { dark: None, accent })
+    })
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn read_system() -> Option<SystemColors> {
     None
 }
@@ -293,6 +326,52 @@ fn read_system() -> Option<SystemColors> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(windows))]
+    #[test]
+    fn native_appearance_is_the_fallback_only_for_system_mode() {
+        let ctx = egui::Context::default();
+        let mut state = ThemeState::default();
+        let input = || egui::RawInput {
+            system_theme: Some(egui::Theme::Light),
+            ..Default::default()
+        };
+        let mut settings = Settings {
+            theme_mode: ThemeMode::System,
+            palette_source: PaletteSource::System,
+            ..Default::default()
+        };
+        ctx.run_ui(input(), |_| {
+            state.update(&ctx, &settings, false);
+            assert!(ctx.theme() == egui::Theme::Light);
+            assert!(!state.system_worker_started());
+        })
+        .textures_delta
+        .clear();
+
+        state.system = SystemColors {
+            dark: Some(true),
+            accent: Some([10, 70, 180]),
+        };
+        ctx.run_ui(input(), |_| {
+            state.update(&ctx, &settings, false);
+            assert!(ctx.theme() == egui::Theme::Dark);
+            assert_eq!(accent(&ctx), Color32::from_rgb(10, 70, 180));
+        })
+        .textures_delta
+        .clear();
+
+        settings.theme_mode = ThemeMode::Light;
+        settings.palette_source = PaletteSource::Custom;
+        settings.base_color = [200, 80, 20];
+        ctx.run_ui(input(), |_| {
+            state.update(&ctx, &settings, false);
+            assert!(ctx.theme() == egui::Theme::Light);
+            assert_eq!(accent(&ctx), Color32::from_rgb(200, 80, 20));
+        })
+        .textures_delta
+        .clear();
+    }
+
     #[test]
     fn text_styles_and_explicit_small_text_respect_body_size() {
         let ctx = egui::Context::default();
@@ -360,7 +439,7 @@ mod tests {
     fn original_palette_restores_dark_visuals_and_switches_without_stale_cache() {
         let ctx = egui::Context::default();
         let mut state = ThemeState::default();
-        state.system.accent = ORIGINAL_ACCENT;
+        state.system.accent = Some(ORIGINAL_ACCENT);
         let mut settings = Settings {
             theme_mode: ThemeMode::Dark,
             palette_source: PaletteSource::Original,
