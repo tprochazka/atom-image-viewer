@@ -254,6 +254,9 @@ fotografii, potvrzení otevřelo jiný soubor a výběr složky vykreslil její
 testovací fotografii, potvrzenou pixely výstupu. Zavření prohlížeče
 ukončilo vlastní výběr a pomocný proces. Oba procesy portálu zůstaly
 funkční.
+Po otevření složky bylo možné hned použít Ctrl+C v detailu. Nezávislý
+klient Waylandu přečetl PNG o rozměru 640 × 480 a přesné URI souboru
+s mezerou a diakritikou v názvu.
 
 Na macOS jsou výběr fotografie, složky a cíle ořezu systémové panely AppKit.
 Je-li nativní okno dostupné, mají podobu listu připojeného k danému oknu.
