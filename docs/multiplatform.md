@@ -19,12 +19,13 @@ WSLg je vhodný pro místní sestavení a zkoušku prohlížeče. Integrace s li
   dialogy, přetažení, schránku a mediální klávesy. Obnova po odpojení
   prošla i proti izolovaným serverům SMB a NFS. Zbývají běžné linuxové
   plochy, fyzické externí disky, skutečný NAS a měření výkonu na reálném GPU.
-- **macOS Apple Silicon:** Nativní CI revize `3086a43` sestavilo
-  a zabalilo `.app`. Prošly zkoušky otevření dokumentu, připojení a
-  zrušení listů AppKit, obsahu schránky, systémového koše a dočasné
-  Klíčenky. Tentýž běh ověřil instalaci DEB a nativní zkoušky X11 a
-  Wayland na Linuxu.
-  [Výsledky CI](https://github.com/tprochazka/atom-image-viewer/actions/runs/46925033462).
+- **macOS Apple Silicon a Intel:** Nativní CI revize `1e47281`
+  sestavilo a zabalilo samostatné aplikace pro obě architektury na
+  macOS 15. Prošly zkoušky Launch Services, připojení a zrušení listů
+  AppKit, obsahu schránky, systémového koše a dočasné Klíčenky.
+  Tentýž běh ověřil balíček pro Linux, včetně nuceného OpenGL, Vulkanu
+  a přechodu na OpenGL při chybějícím ovladači.
+  [Výsledky CI](https://github.com/tprochazka/atom-image-viewer/actions/runs/46935562918).
 - **Přejímka na fyzickém Macu:** Zbývá Touch ID, systémové potvrzení
   asociací, mediální klávesy, trackpad a Retina. Ke zkoušce veřejného vydání
   na čistém Macu je navíc potřeba podpis Developer ID a notarizace.
@@ -94,6 +95,18 @@ Pokud cílový svazek uloží čas s jinou přesností, kopie souboru s ořezem
 použije identitu skutečně zapsané fotografie. Test potvrdil rozdílnou
 přesnost času na SMB, FAT i exFAT. Zpět po potvrzeném přepsání obnovilo
 oba původní soubory i oba původní záznamy o ořezu.
+
+Na macOS připojený obraz exFAT ověřil na Apple Silicon i Intelu
+přejmenování, přesun na volné jméno, potvrzené přepsání a obnovu obou
+fotografií s ořezem. Svazek odmítá výhradní přejmenování. Aplikace jej
+nahrazuje ověřenou kopií vytvořenou pod výhradně rezervovaným názvem.
+Stejný svazek ověřil odložené mazání, vrácení a trvalé dokončení.
+Simulovaný koš odebral původní cestu a následně ohlásil nepodporovanou
+funkci. Fotografie se obnovila ze zálohy a zůstala dostupná pro Zpět
+po dobu nového odpočtu. Skutečný systémový koš prošel samostatným
+testem na standardním svazku runneru.
+[Zkouška Apple Silicon](https://github.com/tprochazka/atom-image-viewer/actions/runs/46935562918/job/143656173217)
+a [zkouška Intel](https://github.com/tprochazka/atom-image-viewer/actions/runs/46935562918/job/143656173118).
 
 Nabídka Otevřít v vyhledává podle typu obrázku přes GIO na Linuxu a Launch Services na macOS. Při spuštění znovu ověří registraci vybrané aplikace a použije stejnou ochranu fotografií jako na Windows.
 
