@@ -294,6 +294,14 @@ výslovným kliknutím v sekci Soubory. Linux používá GIO a nainstalovaný so
 .desktop. Na macOS používá zabalená aplikace NSWorkspace. Systém může požádat
 o potvrzení jednotlivých formátů. Po odmítnutí se další potvrzení nevyvolávají.
 
+V čistém Ubuntu Base 24.04.5 byl DEB revize `9e5c53b` spuštěn v
+izolovaném Sway. Samotné spuštění a otevření nastavení ponechaly všech
+osm výchozích asociací beze změny. Až po kliknutí v sekci Soubory
+potvrdilo rozhraní výsledek a GIO v nezávislém procesu vrátilo novou
+výchozí aplikaci u všech osmi typů včetně aliasu ICO. Po zavření
+prohlížeče otevřelo `gio open` PNG s mezerami a diakritikou v novém
+okně nainstalované aplikace. Správný snímek potvrdily pixely výstupu.
+
 ## Přetažení fotografie nebo složky
 
 Nativní kontrola v Sway bez XWaylandu odhalila chybějící příjem
