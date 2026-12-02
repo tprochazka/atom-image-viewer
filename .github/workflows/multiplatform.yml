@@ -269,34 +269,47 @@ jobs:
           private dir = $scratch/private
           pid directory = $scratch/state
           log file = $scratch/server.log
+          log level = 1 auth_audit:3
 
           [photos]
           path = $scratch/share
           read only = no
           valid users = $account
+          force user = $account
           EOF
           printf '%s\n%s\n' "$password" "$password" | sudo "$samba/bin/smbpasswd" -s -c "$config" -a "$account"
-          sudo "$smbd" --foreground --no-process-group --configfile="$config" >"$scratch/daemon.log" 2>&1 &
-          server=$!
+          chmod 0770 "$scratch/share"
           mounted=false
           cleanup() {
+            local status=$?
             if [[ "$mounted" = true ]]; then umount "$mountpoint" || true; fi
-            sudo "$samba/bin/smbcontrol" --configfile="$config" smbd shutdown 2>/dev/null \
-              || sudo kill -TERM "$server" 2>/dev/null || true
+            sudo "$samba/bin/smbcontrol" --configfile="$config" smbd shutdown 2>/dev/null || true
+            if [[ "$status" != 0 ]]; then
+              sudo tail -n 80 "$scratch/server.log" "$scratch/daemon.log" 2>/dev/null || true
+            fi
           }
           trap cleanup EXIT
+          sudo "$smbd" --daemon --configfile="$config" >"$scratch/daemon.log" 2>&1
           for (( attempt=0; attempt<50; attempt++ )); do
             if nc -z 127.0.0.1 "$port"; then break; fi
-            if ! kill -0 "$server" 2>/dev/null; then cat "$scratch/daemon.log"; exit 1; fi
             sleep 0.1
           done
           nc -z 127.0.0.1 "$port"
+          PASSWD="$password" "$samba/bin/smbclient" --configfile="$config" --port="$port" \
+            -U "$account" //127.0.0.1/photos -c 'mkdir server-write-check; rmdir server-write-check'
           mount_photo_share() {
-            mount_smbfs -N -o nobrowse,soft "//${account}:${password}@127.0.0.1:${port}/photos" "$mountpoint"
+            mount_smbfs -N -o nobrowse,soft -d 0700 -f 0600 \
+              "//${account}:${password}@127.0.0.1:${port}/photos" "$mountpoint"
             mounted=true
             smbutil statshares -m "$mountpoint"
           }
           mount_photo_share
+          stat -f '%Su %Sg %Sp %N' "$scratch/share" "$mountpoint"
+          mkdir -m 0700 "$mountpoint/.native-write-check"
+          printf '%s\n' 'synthetic SMB data' >"$mountpoint/.native-write-check/fixture.txt"
+          cmp "$mountpoint/.native-write-check/fixture.txt" "$scratch/share/.native-write-check/fixture.txt"
+          rm "$mountpoint/.native-write-check/fixture.txt"
+          rmdir "$mountpoint/.native-write-check"
           export TMPDIR="$scratch"
           ATOMIMAGEVIEWER_TEST_MOVE_VOLUME="$mountpoint" ATOMIMAGEVIEWER_TEST_NETWORK_VOLUME=1 \
             cargo test --locked --lib mounted_volume_move_and_undo_preserve_both_photos -- --ignored
