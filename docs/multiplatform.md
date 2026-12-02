@@ -27,3 +27,5 @@ Na macOS lze pro soukromé složky zapnout Touch ID. Pokud senzor chybí nebo sy
 Na macOS aplikace přijímá Command pro běžné zkratky a zobrazuje ho jako Cmd. Na Linuxu i macOS reaguje na mediální klávesy, které systém předá aktivnímu oknu. Předávání fyzických kláves se ověří v grafické relaci na obou systémech.
 
 Systémový motiv a akcent používají na Linuxu portál nastavení plochy, pokud je dostupný. macOS čte vzhled okna a akcent AppKit. Při chybějících údajích zůstává bezpečná výchozí paleta. Čtení systémového akcentu navazuje na existujícího pracovníka, který se spouští až po prvním potřebném překreslení ovládání.
+
+Limit cache náhledů se na Linuxu přizpůsobuje hodnotě MemAvailable a na macOS odhadu z volných a znovu uvolnitelných stránek souborů. Sběr běží v existujícím vlákně monitoru. Bez údaje o rozpočtu paměti GPU zůstává horní mez 256 MiB.
