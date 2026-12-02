@@ -62,8 +62,10 @@ svazku pod jiným číslem zařízení. Žurnál přežil start bez svazku a pot
 se obnovila stejná data. Stejnou třífázovou zkoušku splnilo také připojení
 SMB 3 přes skutečný server Samba v izolovaném síťovém prostoru.
 Po opětovném připojení hlásil jiný čas změny a identifikátor souboru.
-Silný otisk umožnil bezpečně obnovit shodná data. Nativní macOS,
-fyzické výměnné disky a skutečný NAS zůstávají otevřené.
+Silný otisk umožnil bezpečně obnovit shodná data. Stejné tři fáze
+prošly na skutečném NFSv4.1 s dočasným serverem NFS-Ganesha a jiným
+identifikátorem zařízení po připojení. Nativní macOS, fyzické výměnné
+disky a skutečný NAS zůstávají otevřené.
 
 Nabídka Otevřít v vyhledává podle typu obrázku přes GIO na Linuxu a Launch Services na macOS. Při spuštění znovu ověří registraci vybrané aplikace a použije stejnou ochranu fotografií jako na Windows.
 
