@@ -258,6 +258,13 @@ Po otevření složky bylo možné hned použít Ctrl+C v detailu. Nezávislý
 klient Waylandu přečetl PNG o rozměru 640 × 480 a přesné URI souboru
 s mezerou a diakritikou v názvu.
 
+Tentýž DEB prošel také v KWin 5.27.11 se skutečným portálem KDE 5.27.11.
+KWin byl vnořený do izolovaného Xvfb a prohlížeč i dialog se připojily
+přímo přes Wayland bez XWaylandu. Pixely výstupu potvrdily viditelný
+dialog nad fullscreenem, zachování snímku po Escape i správnou fotografii
+po výběru souboru a potom složky. Klávesnice fungovala hned po otevření
+dialogu. Zkouška běžela bez úplné relace Plasma.
+
 Na macOS jsou výběr fotografie, složky a cíle ořezu systémové panely AppKit.
 Je-li nativní okno dostupné, mají podobu listu připojeného k danému oknu.
 Panel se vytvoří na hlavním vlákně a jeho výsledek převezme pracovní vlákno.
