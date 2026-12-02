@@ -13,6 +13,26 @@ pub enum MediaCommand {
     Pause,
 }
 
+#[cfg(target_os = "macos")]
+mod macos;
+
+#[cfg(any(target_os = "macos", test))]
+fn macos_media_press(subtype: i16, data: u32) -> Option<MediaCommand> {
+    // IOKit auxiliary keys encode their kind in the high word. The low
+    // word holds the key-down/up event type and a repeat bit.
+    const AUXILIARY_CONTROL_BUTTONS: i16 = 8;
+    const KEY_DOWN: u32 = 0x0a;
+    if subtype != AUXILIARY_CONTROL_BUTTONS || (data >> 8) & 0xff != KEY_DOWN || data & 1 != 0 {
+        return None;
+    }
+    match data >> 16 {
+        16 => Some(MediaCommand::TogglePlayback),
+        17 | 19 => Some(MediaCommand::Next),
+        18 | 20 => Some(MediaCommand::Previous),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct NativeHorizontalWheel {
     pub delta: i16,
@@ -500,10 +520,21 @@ mod platform {
 
     pub struct MediaKeys {
         context: egui::Context,
+        #[cfg(target_os = "macos")]
+        monitor: Option<macos::Monitor>,
     }
     impl MediaKeys {
         pub fn install(_hwnd: isize, context: egui::Context) -> Self {
-            Self { context }
+            #[cfg(target_os = "macos")]
+            let monitor = {
+                let context = context.clone();
+                macos::Monitor::install(move || context.request_repaint())
+            };
+            Self {
+                context,
+                #[cfg(target_os = "macos")]
+                monitor,
+            }
         }
         pub fn is_attached(&self) -> bool {
             false
@@ -512,7 +543,16 @@ mod platform {
             self.context.input(|input| input.focused)
         }
         pub fn poll(&self) -> Option<MediaCommand> {
-            if egui::Popup::is_any_open(&self.context) {
+            let menu_open = egui::Popup::is_any_open(&self.context);
+            #[cfg(target_os = "macos")]
+            if let Some(monitor) = &self.monitor {
+                if menu_open || !self.update_activation() {
+                    monitor.clear();
+                } else if let Some(command) = monitor.poll() {
+                    return Some(command);
+                }
+            }
+            if menu_open {
                 return None;
             }
             self.context.input_mut(|input| {
@@ -549,6 +589,24 @@ pub use platform::MediaKeys;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn macos_auxiliary_keys_require_a_supported_nonrepeated_press() {
+        for (kind, command) in [
+            (16, MediaCommand::TogglePlayback),
+            (17, MediaCommand::Next),
+            (18, MediaCommand::Previous),
+            (19, MediaCommand::Next),
+            (20, MediaCommand::Previous),
+        ] {
+            let down = (kind << 16) | 0x0a00;
+            assert_eq!(macos_media_press(8, down), Some(command));
+            assert_eq!(macos_media_press(8, down | 1), None);
+            assert_eq!(macos_media_press(8, down | 0x0100), None);
+            assert_eq!(macos_media_press(0, down), None);
+        }
+        assert_eq!(macos_media_press(8, 0x0a00), None); // Volume up.
+    }
 
     #[cfg(not(windows))]
     #[test]

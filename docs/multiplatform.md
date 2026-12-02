@@ -30,6 +30,13 @@ a fungoval po novém spuštění. Testovací snímek se přepnul z přizpůsoben
 na 640 fyzických pixelů v režimu 1:1 a zpět. Běžná hvězdička rozměr
 nezměnila. Nativní zkouška macOS je otevřená v T383.
 
+Vedle kláves předaných adaptérem přijímá macOS také systémové události
+mediálních tlačítek AppKit. Aplikace čte jen místní události v aktivním
+okně. Přijímá první stisk a předává jej do stávající obsluhy prezentace.
+Rust typová kontrola a Clippy pro Apple Silicon prošly bez linkování,
+dekódování stisku ověřily společné testy. Doručení z fyzické klávesnice
+v běžné relaci macOS zůstává otevřené v T388.
+
 Při volbě Systém čte macOS primární jazyk přímo z Foundation, také při spuštění z Finderu. Čeština i slovenština zvolí češtinu a ostatní jazyky angličtinu. Datum souboru a EXIF používá v detailu formát jazyka aplikace. Testy na Linuxu ověřují obě jazykové varianty, půlnoc a přestupnou sekundu. Nativní zkouška macOS je otevřená v T384.
 
 Systémový motiv a akcent používají na Linuxu portál nastavení plochy, pokud je dostupný. macOS čte vzhled okna a akcent AppKit. Při chybějících údajích zůstává bezpečná výchozí paleta. Čtení systémového akcentu navazuje na existujícího pracovníka, který se spouští až po prvním potřebném překreslení ovládání.
