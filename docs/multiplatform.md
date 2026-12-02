@@ -23,3 +23,5 @@ Nabídka Otevřít v vyhledává podle typu obrázku přes GIO na Linuxu a Launc
 Zapamatované odemčení používá Secret Service na Linuxu a Keychain na macOS. Profil na disku uchovává jen náhodnou značku. Oprávnění platí pouze při shodě značky, profilu, pravidel soukromí a doby platnosti. Ruční zamknutí značku odstraní i se zamčeným systémovým úložištěm.
 
 Na macOS lze pro soukromé složky zapnout Touch ID. Pokud senzor chybí nebo systémové ověření uživatel zruší, aplikace nabídne PIN. Zkouška s fyzickým senzorem zůstává otevřená.
+
+Na macOS aplikace přijímá Command pro běžné zkratky a zobrazuje ho jako Cmd. Na Linuxu i macOS reaguje na mediální klávesy, které systém předá aktivnímu oknu. Předávání fyzických kláves se ověří v grafické relaci na obou systémech.

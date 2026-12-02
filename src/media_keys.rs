@@ -1,6 +1,7 @@
-//! Foreground-only handling of Windows media keys for the viewer window.
+//! Foreground-only media input for the viewer window.
 
 use eframe::egui;
+#[cfg(windows)]
 use std::sync::mpsc::{self, Receiver};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -478,22 +479,50 @@ mod platform {
 mod platform {
     use super::*;
 
+    fn media_press(event: &egui::Event) -> Option<MediaCommand> {
+        use egui::{Event, Key, Modifiers};
+        match event {
+            Event::Key {
+                key,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+                ..
+            } => match key {
+                Key::MediaTrackNext => Some(MediaCommand::Next),
+                Key::MediaTrackPrevious => Some(MediaCommand::Previous),
+                Key::MediaPlayPause => Some(MediaCommand::TogglePlayback),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     pub struct MediaKeys {
-        receiver: Receiver<MediaCommand>,
+        context: egui::Context,
     }
     impl MediaKeys {
-        pub fn install(_hwnd: isize, _context: egui::Context) -> Self {
-            let (_, receiver) = mpsc::channel();
-            Self { receiver }
+        pub fn install(_hwnd: isize, context: egui::Context) -> Self {
+            Self { context }
         }
         pub fn is_attached(&self) -> bool {
             false
         }
         pub fn update_activation(&self) -> bool {
-            false
+            self.context.input(|input| input.focused)
         }
         pub fn poll(&self) -> Option<MediaCommand> {
-            self.receiver.try_recv().ok()
+            if egui::Popup::is_any_open(&self.context) {
+                return None;
+            }
+            self.context.input_mut(|input| {
+                let (index, command) =
+                    input.events.iter().enumerate().find_map(|(index, event)| {
+                        media_press(event).map(|command| (index, command))
+                    })?;
+                input.events.remove(index);
+                Some(command)
+            })
         }
         pub(crate) fn poll_wheel(&self) -> Option<NativeHorizontalWheel> {
             None
@@ -509,6 +538,42 @@ pub use platform::MediaKeys;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(windows))]
+    #[test]
+    fn polls_foreground_media_presses_once_and_in_order() {
+        use egui::{Event, Key, Modifiers, RawInput};
+
+        let ctx = egui::Context::default();
+        let keys = MediaKeys::install(0, ctx.clone());
+        let press = |key, repeat, modifiers| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat,
+            modifiers,
+        };
+        let _ = ctx.run_ui(
+            RawInput {
+                focused: true,
+                events: vec![
+                    press(Key::MediaTrackNext, true, Modifiers::NONE),
+                    press(Key::MediaTrackPrevious, false, Modifiers::SHIFT),
+                    press(Key::MediaPlayPause, false, Modifiers::NONE),
+                    press(Key::MediaTrackNext, false, Modifiers::NONE),
+                    press(Key::MediaTrackPrevious, false, Modifiers::NONE),
+                ],
+                ..Default::default()
+            },
+            |_| {
+                assert!(keys.update_activation());
+                assert_eq!(keys.poll(), Some(MediaCommand::TogglePlayback));
+                assert_eq!(keys.poll(), Some(MediaCommand::Next));
+                assert_eq!(keys.poll(), Some(MediaCommand::Previous));
+                assert_eq!(keys.poll(), None);
+            },
+        );
+    }
 
     #[test]
     fn parses_native_multiply_with_modifiers_and_repeat() {

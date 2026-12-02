@@ -2774,7 +2774,14 @@ mod shortcut_hint_tests {
         assert_eq!(action, Some(crate::shortcuts::Action::Favorite));
         let (accessible, tooltip) = icon_help(&ctx, action, "Oblíbená", "Oblíbená · F");
         assert_eq!(accessible, "Oblíbená · Ctrl+F8");
-        assert_eq!(tooltip, "Ctrl+F8");
+        assert_eq!(
+            tooltip,
+            if cfg!(target_os = "macos") {
+                "Cmd+F8"
+            } else {
+                "Ctrl+F8"
+            }
+        );
         assert_eq!(
             icon_action(&Icon::Fit, false),
             Some(crate::shortcuts::Action::CycleImageScale)
