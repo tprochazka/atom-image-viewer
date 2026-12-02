@@ -243,6 +243,8 @@ pub(crate) fn snapshot(
         mark_dirty(&w.persistence);
     }
     let (mut local, mut network) = (Vec::new(), Vec::new());
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let mounts = crate::network_mounts::Mounts::read();
     for path in paths {
         let task = Task {
             path: path.clone(),
@@ -250,7 +252,13 @@ pub(crate) fn snapshot(
             cache: w.cache.clone(),
             persistence: w.persistence.clone(),
         };
-        if crate::thumbnails::is_network_path(path) {
+        #[cfg(windows)]
+        let is_network = crate::thumbnails::is_network_path(path);
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let is_network = mounts.is_network(path);
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+        let is_network = false;
+        if is_network {
             network.push(task);
         } else {
             local.push(task);

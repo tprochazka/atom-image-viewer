@@ -62,6 +62,8 @@ pub mod motion_probe;
 mod move_recovery;
 #[cfg(feature = "gui")]
 pub mod native_dialog;
+#[cfg(all(feature = "gui", any(target_os = "linux", target_os = "macos")))]
+mod network_mounts;
 pub mod number_format;
 #[cfg(feature = "gui")]
 pub mod open_with;
