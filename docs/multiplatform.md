@@ -19,14 +19,12 @@ WSLg je vhodný pro místní sestavení a zkoušku prohlížeče. Integrace s li
   dialogy, přetažení, schránku a mediální klávesy. Obnova po odpojení
   prošla i proti izolovaným serverům SMB a NFS. Zbývají běžné linuxové
   plochy, fyzické externí disky, skutečný NAS a měření výkonu na reálném GPU.
-- **macOS Apple Silicon:** Starší nativní CI ověřilo `.app`, otevření
-  dokumentů, listy AppKit, schránku, koš a odemčenou Klíčenku. Novější
-  kód revize `69790ce` prošel typovou kontrolou a Clippy pro Apple Silicon
-  bez linkování. Tři místní testy postupu balení a notarizace také prošly.
-  Běh aktuální revize na macOS je otevřený.
-  [GitHub Actions](https://github.com/tprochazka/atom-image-viewer/actions/runs/46831838320)
-  úlohy nepřidělilo runneru kvůli platbám nebo rozpočtovému limitu účtu.
-  Repozitář nemá připojený vlastní runner.
+- **macOS Apple Silicon:** Nativní CI revize `3086a43` sestavilo
+  a zabalilo `.app`. Prošly zkoušky otevření dokumentu, připojení a
+  zrušení listů AppKit, obsahu schránky, systémového koše a dočasné
+  Klíčenky. Tentýž běh ověřil instalaci DEB a nativní zkoušky X11 a
+  Wayland na Linuxu.
+  [Výsledky CI](https://github.com/tprochazka/atom-image-viewer/actions/runs/46925033462).
 - **Přejímka na fyzickém Macu:** Zbývá Touch ID, systémové potvrzení
   asociací, mediální klávesy, trackpad a Retina. Ke zkoušce veřejného vydání
   na čistém Macu je navíc potřeba podpis Developer ID a notarizace.
@@ -108,7 +106,7 @@ Chybějící ikonu vykreslí stejný obrys okna nezávislý na písmu.
 Zobrazení obou řádků bylo ověřeno v tmavém motivu i ve světlém motivu
 při 1024 × 640, písmu 18 a zvětšení rozhraní 125 %.
 
-Zapamatované odemčení používá Secret Service na Linuxu a Keychain na macOS. Profil na disku uchovává jen náhodnou značku. Oprávnění platí pouze při shodě značky, profilu, pravidel soukromí a doby platnosti. Ruční zamknutí značku odstraní i se zamčeným systémovým úložištěm. Izolovaná zkouška v Linuxu ověřila uložení a obnovu, vypršení i zamítnutí při zamčeném systému Secret Service. Zkouška uložení, obnovy, zrušení a vypršení prošla také v odemčené dočasné Klíčence na runneru macOS. Ověření úpravy pro zamčenou Klíčenku čeká na dostupnost macOS runneru.
+Zapamatované odemčení používá Secret Service na Linuxu a Keychain na macOS. Profil na disku uchovává jen náhodnou značku. Oprávnění platí pouze při shodě značky, profilu, pravidel soukromí a doby platnosti. Ruční zamknutí značku odstraní i se zamčeným systémovým úložištěm. Izolovaná zkouška v Linuxu ověřila uložení a obnovu, vypršení i zamítnutí při zamčeném systému Secret Service. Zkouška uložení, obnovy, zrušení a vypršení prošla také v odemčené dočasné Klíčence na runneru macOS. Ve veřejném CI prošla i systémová zkouška zamčené dočasné Klíčenky.
 
 Na macOS lze pro soukromé složky zapnout Touch ID. Pokud senzor chybí nebo systémové ověření uživatel zruší, aplikace nabídne PIN. Zkouška s fyzickým senzorem zůstává otevřená.
 

@@ -1485,10 +1485,10 @@ mod tests {
         assert_eq!(fs::read(companion_path(&dest).unwrap()).unwrap(), bytes);
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     #[ignore = "requires a disposable mounted volume"]
-    fn linux_mounted_volume_move_and_undo_preserve_both_photos() {
+    fn mounted_volume_move_and_undo_preserve_both_photos() {
         use std::os::unix::fs::MetadataExt;
 
         let mount = PathBuf::from(std::env::var_os("ATOMIMAGEVIEWER_TEST_MOVE_VOLUME").unwrap());
