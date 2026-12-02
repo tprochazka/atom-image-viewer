@@ -185,7 +185,7 @@ fn query_memory(_adapter: AdapterKeyOption) -> Option<Snapshot> {
     #[cfg(target_os = "linux")]
     let sample = linux::physical_memory();
     #[cfg(target_os = "macos")]
-    let sample = macos::physical_memory();
+    let sample = macos::physical_memory().ok();
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let sample: Option<(u64, u64)> = None;
     let (total_ram, available_ram) = sample?;
@@ -302,6 +302,8 @@ mod tests {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn native_ram_sample_reports_coherent_physical_figures() {
+        #[cfg(target_os = "macos")]
+        macos::physical_memory().expect("native macOS memory query");
         let sample = query_memory(None).expect("native RAM counters");
         assert!(sample.total_ram > 0);
         assert!(sample.available_ram <= sample.total_ram);
