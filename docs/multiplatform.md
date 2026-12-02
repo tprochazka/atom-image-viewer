@@ -79,7 +79,11 @@ svazku pod jiným číslem zařízení. Žurnál přežil start bez svazku a pot
 se obnovila stejná data. Stejnou třífázovou zkoušku splnilo také připojení
 SMB 3 přes skutečný server Samba v izolovaném síťovém prostoru.
 Po opětovném připojení hlásil jiný čas změny a identifikátor souboru.
-Silný otisk umožnil bezpečně obnovit shodná data. Stejné tři fáze
+Silný otisk umožnil bezpečně obnovit shodná data. Na revizi `84e413a`
+prošel v odděleném síťovém a přípojném prostoru WSL i nativní klient
+CIFS. Přesun zachoval oba soubory při kolizi a Zpět obnovilo původní data.
+Po odpojení zůstal záznam smazání uložený a po připojení se vrátila
+bajtově shodná fotografie s jiným inode. Stejné tři fáze
 prošly na skutečném NFSv4.1 s dočasným serverem NFS-Ganesha a jiným
 identifikátorem zařízení po připojení. Nativní macOS, fyzické výměnné
 disky a skutečný NAS zůstávají otevřené.
@@ -312,8 +316,8 @@ U vodorovného gesta na macOS nese každá událost z AppKitu údaj
 o setrvačnosti. Po uvolnění trackpadu proto doběh nevyvolá další posun
 fotky ani po vypršení krátké prodlevy. Test navigace ověřuje také to,
 že setrvačnost nedokončí příliš krátké gesto. V nativním okně na
-Apple Silicon prošla série přímého posunu, doběhu a opačného přímého
-posunu zadaná bez čekání mezi událostmi. Fyzický trackpad zůstává
+Apple Silicon i Intelu prošla série přímého posunu, doběhu a opačného
+přímého posunu zadaná bez čekání mezi událostmi. Fyzický trackpad zůstává
 k ověření. [Výsledek CI](https://github.com/tprochazka/atom-image-viewer/actions/runs/46948614866).
 
 V Sway původní sestavení ztratilo oddělené klávesy Play a Pause při
