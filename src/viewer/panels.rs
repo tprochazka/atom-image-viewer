@@ -2280,7 +2280,9 @@ impl Viewer {
             Self::settings_card(ui, |ui| {
                 Self::settings_card_heading(ui, tr("remember-access"));
                 ui.add_enabled_ui(
-                    self.unlocked && self.config.privacy.pin_hash.is_some() && cfg!(windows),
+                    self.unlocked
+                        && self.config.privacy.pin_hash.is_some()
+                        && crate::privacy_session::available(),
                     |ui| {
                         let mut remember = self.config.privacy.session_minutes > 0;
                         if settings_checkbox(
