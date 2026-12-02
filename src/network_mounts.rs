@@ -6,8 +6,15 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MountKind {
+    Local,
+    LocalWithVolatileFileIds,
+    Network,
+}
+
 pub(crate) struct Mounts {
-    mounts: HashMap<PathBuf, bool>,
+    mounts: HashMap<PathBuf, MountKind>,
     has_network_mounts: bool,
     // Reuse parent lookups within this batch, but recheck links in a later batch.
     local_paths: HashMap<PathBuf, Option<PathBuf>>,
@@ -18,18 +25,26 @@ impl Mounts {
         Self::new(platform_mounts())
     }
 
-    fn new(mounts: Vec<(PathBuf, bool)>) -> Self {
+    fn new(mounts: Vec<(PathBuf, MountKind)>) -> Self {
         Self {
-            has_network_mounts: mounts.iter().any(|(_, remote)| *remote),
+            has_network_mounts: mounts.iter().any(|(_, kind)| *kind == MountKind::Network),
             mounts: mounts.into_iter().collect(),
             local_paths: HashMap::new(),
         }
     }
 
-    fn mount_is_network(&self, path: &Path) -> bool {
+    fn mount_kind(&self, path: &Path) -> MountKind {
         path.ancestors()
             .find_map(|ancestor| self.mounts.get(ancestor).copied())
-            .unwrap_or(true)
+            .unwrap_or(MountKind::Network)
+    }
+
+    fn mount_is_network(&self, path: &Path) -> bool {
+        self.mount_kind(path) == MountKind::Network
+    }
+
+    pub(crate) fn needs_content_identity(&self, canonical_path: &Path) -> bool {
+        self.mount_kind(canonical_path) != MountKind::Local
     }
 
     pub(crate) fn is_network(&mut self, path: &Path) -> bool {
@@ -46,7 +61,7 @@ impl Mounts {
         if depth >= 128 || self.mount_is_network(path) {
             return None;
         }
-        if self.mounts.get(path) == Some(&false) {
+        if self.mounts.contains_key(path) {
             return Some(path.to_owned());
         }
         if let Some(resolved) = self.local_paths.get(path) {
@@ -78,7 +93,7 @@ impl Mounts {
 }
 
 #[cfg(target_os = "linux")]
-fn platform_mounts() -> Vec<(PathBuf, bool)> {
+fn platform_mounts() -> Vec<(PathBuf, MountKind)> {
     // The kernel publishes a snapshot without contacting the target mounts.
     std::fs::read("/proc/self/mountinfo")
         .map(|data| parse_mountinfo(&data))
@@ -86,7 +101,7 @@ fn platform_mounts() -> Vec<(PathBuf, bool)> {
 }
 
 #[cfg(target_os = "linux")]
-fn parse_mountinfo(data: &[u8]) -> Vec<(PathBuf, bool)> {
+fn parse_mountinfo(data: &[u8]) -> Vec<(PathBuf, MountKind)> {
     data.split(|byte| *byte == b'\n')
         .filter_map(|line| {
             let separator = line.windows(3).position(|bytes| bytes == b" - ")?;
@@ -107,7 +122,7 @@ fn parse_mountinfo(data: &[u8]) -> Vec<(PathBuf, bool)> {
                     | b"davfs"
                     | b"sshfs"
             ) || fs_type.starts_with(b"fuse.");
-            Some((mount_path(mount)?, remote))
+            Some((mount_path(mount)?, mount_kind(remote, fs_type)))
         })
         .collect()
 }
@@ -135,7 +150,7 @@ fn mount_path(field: &[u8]) -> Option<PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
-fn platform_mounts() -> Vec<(PathBuf, bool)> {
+fn platform_mounts() -> Vec<(PathBuf, MountKind)> {
     use std::{
         mem::{MaybeUninit, size_of},
         ptr,
@@ -166,10 +181,31 @@ fn platform_mounts() -> Vec<(PathBuf, bool)> {
                 .map(|byte| byte as u8)
                 .collect();
             let root = PathBuf::from(OsString::from_vec(name));
+            let fs_type: Vec<u8> = entry
+                .f_fstypename
+                .into_iter()
+                .take_while(|byte| *byte != 0)
+                .map(|byte| byte as u8)
+                .collect();
+            let remote = entry.f_flags & libc::MNT_LOCAL as u32 == 0;
             root.is_absolute()
-                .then_some((root, entry.f_flags & libc::MNT_LOCAL as u32 == 0))
+                .then_some((root, mount_kind(remote, &fs_type)))
         })
         .collect()
+}
+
+fn mount_kind(remote: bool, fs_type: &[u8]) -> MountKind {
+    if remote {
+        MountKind::Network
+    } else if matches!(
+        fs_type,
+        b"vfat" | b"msdos" | b"exfat" | b"msdos_fskit" | b"exfat_fskit"
+    ) {
+        // A FAT file can get another inode after the same volume is reattached.
+        MountKind::LocalWithVolatileFileIds
+    } else {
+        MountKind::Local
+    }
 }
 
 #[cfg(test)]
@@ -189,6 +225,21 @@ mod tests {
         assert!(!mounts.mount_is_network(Path::new("/mnt/My Photos/local/photo.jpg")));
         assert!(!mounts.mount_is_network(Path::new("/mnt/My Photos2/photo.jpg")));
         assert!(!mounts.mount_is_network(Path::new("/home/user/photo.jpg")));
+    }
+
+    #[test]
+    fn removable_file_ids_do_not_force_the_network_queue() {
+        let mounts = Mounts::new(vec![
+            (PathBuf::from("/"), mount_kind(false, b"ext4")),
+            (PathBuf::from("/external"), mount_kind(false, b"vfat")),
+            (
+                PathBuf::from("/external/stable"),
+                mount_kind(false, b"apfs"),
+            ),
+        ]);
+        assert!(!mounts.mount_is_network(Path::new("/external/photo.jpg")));
+        assert!(mounts.needs_content_identity(Path::new("/external/photo.jpg")));
+        assert!(!mounts.needs_content_identity(Path::new("/external/stable/photo.jpg")));
     }
 
     #[cfg(target_os = "linux")]
@@ -221,7 +272,10 @@ mod tests {
         symlink("network/photo.jpg", root.join("links/photo.jpg")).unwrap();
         symlink("loop", root.join("links/loop")).unwrap();
 
-        let mut mounts = Mounts::new(vec![(root.clone(), false), (root.join("remote"), true)]);
+        let mut mounts = Mounts::new(vec![
+            (root.clone(), MountKind::Local),
+            (root.join("remote"), MountKind::Network),
+        ]);
         assert!(mounts.is_network(&root.join("links/network/photo.jpg")));
         assert!(mounts.is_network(&root.join("links/photo.jpg")));
         assert!(!mounts.is_network(&root.join("links/folder/photo.jpg")));

@@ -50,6 +50,14 @@ kopii. Na stejném svazku test simuloval chybu po odebrání původní cesty
 a potvrdil obnovu stejných dat. Přejímka na fyzickém disku a na macOS
 zůstává otevřená.
 
+Po odpojení FAT nebo při výpadku síťového svazku nevyhodnotí aplikace
+chybějící cesty jako dokončené smazání, pokud byl uložen otisk obsahu.
+Ponechá záznam pro další spuštění. Tři oddělené procesy na Linuxu ověřily
+odložení smazání na FAT i exFAT, zachování žurnálu při startu bez svazku
+a obnovu stejných bajtů po připojení svazku s novým inode. FAT a exFAT
+zůstávají při běžném načítání náhledů ve frontě pro místní disky.
+Ověření tohoto scénáře na nativním macOS zůstává otevřené.
+
 Nabídka Otevřít v vyhledává podle typu obrázku přes GIO na Linuxu a Launch Services na macOS. Při spuštění znovu ověří registraci vybrané aplikace a použije stejnou ochranu fotografií jako na Windows.
 
 Zapamatované odemčení používá Secret Service na Linuxu a Keychain na macOS. Profil na disku uchovává jen náhodnou značku. Oprávnění platí pouze při shodě značky, profilu, pravidel soukromí a doby platnosti. Ruční zamknutí značku odstraní i se zamčeným systémovým úložištěm. Izolovaná zkouška v Linuxu ověřila uložení a obnovu, vypršení i zamítnutí při zamčeném systému Secret Service. Zkouška uložení, obnovy, zrušení a vypršení prošla také v odemčené dočasné Klíčence na runneru macOS. Ověření úpravy pro zamčenou Klíčenku čeká na dostupnost macOS runneru.

@@ -491,7 +491,25 @@ impl Actor {
                 self.error(Some(entry.id), entry.original, e, false);
                 continue;
             }
-            if entry.staged.exists() {
+            let staged_exists = match entry.staged.try_exists() {
+                Ok(exists) => exists,
+                Err(error) => {
+                    self.error(Some(entry.id), entry.original, error, false);
+                    continue;
+                }
+            };
+            let original_exists = if staged_exists {
+                false
+            } else {
+                match entry.original.try_exists() {
+                    Ok(exists) => exists,
+                    Err(error) => {
+                        self.error(Some(entry.id), entry.original, error, false);
+                        continue;
+                    }
+                }
+            };
+            if staged_exists {
                 if let Err(error) = verify_staged(&entry) {
                     self.error(Some(entry.id), entry.original, error, false);
                     continue;
@@ -508,7 +526,7 @@ impl Actor {
                     }
                     Err(e) => self.error(Some(entry.id), entry.original, e, false),
                 }
-            } else if entry.original.exists() {
+            } else if original_exists {
                 let matches = entry
                     .fingerprint
                     .as_ref()
@@ -529,7 +547,13 @@ impl Actor {
                         false,
                     );
                 }
-            } else {
+            } else if entry
+                .fingerprint
+                .as_ref()
+                .is_none_or(|fingerprint| fingerprint.content.is_none())
+            {
+                // Both paths being absent on an unplugged or offline volume
+                // is not proof of deletion. Keep its journal for the next start.
                 if let Err(e) = self.forget(entry.id) {
                     self.error(Some(entry.id), entry.original.clone(), e, false);
                 }
@@ -642,10 +666,10 @@ impl Actor {
         let recycle_unavailable = !permanent
             && (expected_fingerprint.is_some() || !(self.location_validator)(&original)?);
         let permanent = permanent || recycle_unavailable;
-        // SSHFS can give the same bytes a different inode at the staged path.
-        // On network mounts verify the contents instead of trusting an inode alias.
+        // SSHFS can change an inode when staging a path. FAT can change it
+        // after remounting. Use the contents on volumes with unstable IDs.
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        let with_content = crate::network_mounts::Mounts::read().is_network(&original);
+        let with_content = crate::network_mounts::Mounts::read().needs_content_identity(&original);
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         let with_content = false;
         let fingerprint = Some(fingerprint(&original, with_content)?);
@@ -1353,6 +1377,70 @@ mod tests {
         );
         assert_eq!(fs::read(&path).unwrap(), bytes);
         assert!(actor.entries.is_empty() && actor.pending.is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires a disposable FAT volume and a separate local profile"]
+    fn linux_fat_recovers_pending_photo_after_remount() {
+        use std::os::unix::fs::MetadataExt;
+
+        let mount = PathBuf::from(std::env::var_os("ATOMIMAGEVIEWER_TEST_FAT_MOUNT").unwrap());
+        let profile = PathBuf::from(std::env::var_os("ATOMIMAGEVIEWER_TEST_FAT_PROFILE").unwrap());
+        let phase = std::env::var("ATOMIMAGEVIEWER_TEST_FAT_PHASE").unwrap();
+        let original = mount.join("photo.png");
+        let bytes = b"synthetic photo preserved after unplugging a disk";
+        match phase.as_str() {
+            "stage" => {
+                fs::write(mount.join("first.txt"), b"first").unwrap();
+                fs::write(&original, bytes).unwrap();
+                fs::write(mount.join("last.txt"), b"last").unwrap();
+                let mut first = actor(&profile, Box::new(|_| Ok(())));
+                first.try_stage(&original, true).unwrap();
+                let staged = &first.pending[0].entry.staged;
+                fs::write(
+                    profile.join("inode"),
+                    staged.metadata().unwrap().ino().to_string(),
+                )
+                .unwrap();
+                assert!(!original.exists());
+            }
+            "unmounted" => {
+                let _ = actor(&profile, Box::new(|_| Ok(())));
+                assert!(!original.exists());
+                let records = profile.join("state/deletions");
+                assert!(fs::read_dir(records).unwrap().any(|entry| {
+                    entry
+                        .unwrap()
+                        .path()
+                        .extension()
+                        .is_some_and(|ext| ext == "json")
+                }));
+            }
+            "remounted" => {
+                fs::metadata(mount.join("last.txt")).unwrap();
+                fs::metadata(mount.join("first.txt")).unwrap();
+                let staged = fs::read_dir(&mount)
+                    .unwrap()
+                    .find_map(|file| {
+                        let path = file.unwrap().path();
+                        (path.extension().is_some_and(|ext| ext == "pending")).then_some(path)
+                    })
+                    .unwrap();
+                let before = fs::read_to_string(profile.join("inode")).unwrap();
+                assert_ne!(before, staged.metadata().unwrap().ino().to_string());
+                let _ = actor(&profile, Box::new(|_| Ok(())));
+                assert_eq!(fs::read(&original).unwrap(), bytes);
+                assert!(!staged.exists());
+                assert_eq!(
+                    fs::read_dir(profile.join("state/deletions"))
+                        .unwrap()
+                        .count(),
+                    0
+                );
+            }
+            _ => panic!("Unknown test phase: {phase}"),
+        }
     }
 
     #[test]
