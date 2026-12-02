@@ -194,11 +194,26 @@ pub fn copy_image(
     policy: &std::sync::RwLock<crate::privacy::PrivacySnapshot>,
     include_original_file: bool,
 ) -> Result<()> {
+    publish_macos_image(
+        image,
+        source,
+        policy,
+        include_original_file,
+        objc2_app_kit::NSPasteboard::generalPasteboard,
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn publish_macos_image(
+    image: &ColorImage,
+    source: &Path,
+    policy: &std::sync::RwLock<crate::privacy::PrivacySnapshot>,
+    include_original_file: bool,
+    pasteboard: impl FnOnce() -> objc2::rc::Retained<objc2_app_kit::NSPasteboard>,
+) -> Result<()> {
     use objc2::rc::autoreleasepool;
     use objc2::runtime::ProtocolObject;
-    use objc2_app_kit::{
-        NSPasteboard, NSPasteboardItem, NSPasteboardTypeFileURL, NSPasteboardTypePNG,
-    };
+    use objc2_app_kit::{NSPasteboardItem, NSPasteboardTypeFileURL, NSPasteboardTypePNG};
     use objc2_foundation::{NSArray, NSData, NSURL};
 
     ensure!(
@@ -225,7 +240,7 @@ pub fn copy_image(
             );
         }
         let items = NSArray::from_slice(&[ProtocolObject::from_ref(&*item)]);
-        let board = NSPasteboard::generalPasteboard();
+        let board = pasteboard();
         let _guard = crate::privacy::commit_guard(policy, &[source])?;
         board.clearContents();
         ensure!(board.writeObjects(&items), "Could not write clipboard");
@@ -509,6 +524,82 @@ mod tests {
             }
         }
         finish();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires the native AppKit pasteboard server and the separate Swift probe"]
+    fn native_macos_clipboard_is_readable_from_appkit() {
+        use objc2::rc::autoreleasepool;
+        use objc2_app_kit::NSPasteboard;
+        use objc2_foundation::NSString;
+        use std::{process::Command, sync::RwLock};
+
+        let executable = std::env::var_os("ATOMIMAGEVIEWER_CLIPBOARD_TEST_READER")
+            .expect("set the Swift clipboard probe path");
+        let temp = tempfile::tempdir().unwrap();
+        let directory = temp.path().canonicalize().unwrap();
+        let source = directory.join("fotka žluťoučká #1.png");
+        let image = ColorImage::new(
+            [2, 1],
+            vec![
+                Color32::from_rgb(25, 50, 75),
+                Color32::from_rgba_unmultiplied(32, 96, 128, 128),
+            ],
+        );
+        std::fs::write(&source, png(&image, &pixels(&image).unwrap()).unwrap()).unwrap();
+
+        // Use an isolated named board even when running this probe manually.
+        autoreleasepool(|_| {
+            let board = NSPasteboard::pasteboardWithUniqueName();
+            let board_name = board.name().to_string();
+            for include_original in [true, false] {
+                let name = board_name.clone();
+                let source_in_worker = source.clone();
+                let protected_folder = directory.clone();
+                let image_in_worker = image.clone();
+                std::thread::spawn(move || {
+                    let allowed = RwLock::new(crate::privacy::snapshot(&Default::default(), false));
+                    let pasteboard =
+                        || NSPasteboard::pasteboardWithName(&NSString::from_str(&name));
+                    publish_macos_image(
+                        &image_in_worker,
+                        &source_in_worker,
+                        &allowed,
+                        include_original,
+                        pasteboard,
+                    )
+                    .unwrap();
+
+                    let private = crate::privacy::PrivacyConfig {
+                        protected_folders: vec![protected_folder],
+                        ..Default::default()
+                    };
+                    let denied = RwLock::new(crate::privacy::snapshot(&private, false));
+                    assert!(
+                        publish_macos_image(
+                            &ColorImage::filled([1, 1], Color32::BLACK),
+                            &source_in_worker,
+                            &denied,
+                            true,
+                            pasteboard,
+                        )
+                        .is_err()
+                    );
+                })
+                .join()
+                .unwrap();
+
+                let mut reader = Command::new(&executable);
+                reader.arg(&board_name);
+                if include_original {
+                    reader.arg(&source);
+                }
+                let reader = reader.output().unwrap();
+                assert!(reader.status.success(), "{reader:?}");
+            }
+            board.clearContents();
+        });
     }
 
     #[test]

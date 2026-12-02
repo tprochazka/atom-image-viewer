@@ -66,6 +66,15 @@ jobs:
           if [ -z "${WAYLAND_DISPLAY:-}" ]; then cat "$XDG_RUNTIME_DIR/sway.log"; exit 1; fi
           ATOMIMAGEVIEWER_CLIPBOARD_TEST_CLIENT=wl-paste \
             cargo test --locked --lib clipboard_image_survives_the_copy_worker_and_is_readable_externally -- --ignored
+      - name: Test macOS pasteboard interoperability
+        if: runner.os == 'macOS'
+        run: |
+          swiftc scripts/probe_macos_clipboard.swift -o "$RUNNER_TEMP/clipboard-probe"
+          ATOMIMAGEVIEWER_CLIPBOARD_TEST_READER="$RUNNER_TEMP/clipboard-probe" \
+            cargo test --locked --lib native_macos_clipboard_is_readable_from_appkit -- --ignored
+      - name: Test macOS native Trash and pending Undo
+        if: runner.os == 'macOS'
+        run: cargo test --locked --lib native_macos_trash_preserves_undo_and_commits_on_close -- --ignored
       - name: Test release packaging policy
         run: python3 -m unittest discover -s scripts/startup-bench -p test_macos_notarization.py
       - name: Build native executable

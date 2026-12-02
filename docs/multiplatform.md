@@ -88,6 +88,16 @@ Panel se vytvoří na hlavním vlákně a jeho výsledek převezme pracovní vl�
 Tím se vynechá druhá vnořená modální smyčka pro připojený list. Samostatná
 ověření listu a zrušení v nativním okně na macOS zůstávají otevřená.
 
+CI na macOS zkouší také čtení schránky ze samostatného procesu přes AppKit.
+Používá unikátní pojmenovanou schránku se syntetickým PNG. Ověřuje alfa
+kanál, odkaz na originální soubor s diakritikou, chybějící odkaz po úpravě
+a zachování obsahu při odmítnutí kopie soukromé fotografie.
+
+Samostatná kontrola systémového koše vytvoří dva syntetické soubory.
+Oba čekají na potvrzení smazání; první se obnoví přes Undo, druhý se
+při běžném ukončení pracovníka přesune do systémového koše. Skript ověří
+obsah souboru v koši a uklidí pouze tento vytvořený soubor.
+
 ## Distribuční podpis macOS
 
 Interní CI používá zkušební podpis. Pro veřejný ZIP použijte na Macu
