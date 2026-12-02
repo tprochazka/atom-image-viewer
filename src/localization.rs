@@ -233,6 +233,39 @@ mod tests {
         }
     }
 
+    #[cfg(all(target_os = "macos", feature = "gui"))]
+    #[test]
+    fn macos_uses_the_primary_foundation_language_before_regional_locale() {
+        const EXPECT_CZECH: &str = "ATOMIMAGEVIEWER_TEST_EXPECT_CZECH";
+        if let Some(expected) = std::env::var_os(EXPECT_CZECH) {
+            assert_eq!(system_uses_czech(), expected == "yes");
+            return;
+        }
+        // Foundation reads these per-process overrides from the command line.
+        // Leave the host's language preferences and other tests untouched.
+        for (languages, region, locale, expected) in [
+            ("(sk,de)", "de_DE", "de_DE.UTF-8", "yes"),
+            ("(cs,en)", "en_US", "en_US.UTF-8", "yes"),
+            ("(de,cs)", "cs_CZ", "cs_CZ.UTF-8", "no"),
+        ] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "localization::tests::macos_uses_the_primary_foundation_language_before_regional_locale",
+                    "--",
+                    "-AppleLanguages",
+                    languages,
+                    "-AppleLocale",
+                    region,
+                ])
+                .env("LC_ALL", locale)
+                .env(EXPECT_CZECH, expected)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{languages}/{region}: {output:?}");
+        }
+    }
+
     #[test]
     fn both_catalogs_have_the_same_message_ids() {
         fn ids(source: &str) -> std::collections::BTreeSet<&str> {
