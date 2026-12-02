@@ -775,11 +775,72 @@ impl Actor {
             Err(e) => self.error(Some(id), entry.original, e, false),
         }
     }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn prepare_recycle_backup(&mut self, entry: &mut Entry) -> anyhow::Result<()> {
+        match fs::hard_link(&entry.original, &entry.staged) {
+            Ok(()) => return Ok(()),
+            Err(error)
+                if !matches!(
+                    error.raw_os_error(),
+                    Some(libc::EPERM | libc::ENOSYS | libc::EOPNOTSUPP)
+                ) =>
+            {
+                return Err(error.into());
+            }
+            Err(_) => {}
+        }
+
+        // The recycler must receive the original name. Preserve a checked copy
+        // on filesystems such as FAT, where a second hard link cannot be made.
+        let identity = fingerprint(&entry.original, true)?;
+        anyhow::ensure!(
+            entry
+                .fingerprint
+                .as_ref()
+                .is_some_and(|expected| expected.matches_file(&identity)),
+            tr("the-photo-changed-before-it-could-be-moved")
+        );
+        let mut original = fs::File::open(&entry.original)?;
+        let metadata = original.metadata()?;
+        let parent = entry
+            .original
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!(tr("the-file-s-parent-folder-is-missing")))?;
+        let mut copy = tempfile::NamedTempFile::new_in(parent)?;
+        io::copy(&mut original, &mut copy)?;
+        copy.as_file()
+            .set_times(fs::FileTimes::new().set_modified(metadata.modified()?))?;
+        copy.as_file().set_permissions(metadata.permissions())?;
+        copy.as_file().sync_all()?;
+        anyhow::ensure!(
+            identity.matches(copy.path()),
+            tr("the-photo-changed-before-it-could-be-moved")
+        );
+
+        // Save the content identity before publishing the copy, so reopening
+        // the journal can validate it independently of the original inode.
+        let index = self
+            .entries
+            .iter()
+            .position(|saved| saved.id == entry.id)
+            .ok_or_else(|| anyhow::anyhow!(tr("could-not-read-the-deletion-record")))?;
+        let previous = self.entries[index].fingerprint.replace(identity.clone());
+        if let Err(error) = self.save() {
+            self.entries[index].fingerprint = previous;
+            return Err(error);
+        }
+        entry.fingerprint = Some(identity);
+        rename_no_replace(copy.path(), &entry.staged)?;
+        Ok(())
+    }
+
     fn commit(&mut self, id: u64) {
         let Some(index) = self.pending.iter().position(|p| p.entry.id == id) else {
             return;
         };
         let entry = self.pending.remove(index).entry;
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let mut entry = entry;
         if let Err(e) = validate_entry(&entry).and_then(|()| verify_staged(&entry)) {
             self.error(Some(id), entry.original, e, false);
             return;
@@ -818,7 +879,11 @@ impl Actor {
                 self.error(Some(id), entry.original, e, false);
                 return;
             }
-            if let Err(e) = fs::hard_link(&entry.original, &entry.staged) {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            let backup = self.prepare_recycle_backup(&mut entry);
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            let backup = fs::hard_link(&entry.original, &entry.staged).map_err(anyhow::Error::from);
+            if let Err(e) = backup {
                 if let Err(save) = self.forget(id) {
                     self.error(Some(id), entry.original.clone(), save, true);
                 }
@@ -839,7 +904,12 @@ impl Actor {
                 );
                 return;
             }
-            match (self.recycler)(&entry.original) {
+            let result = if self.allowed(&entry.original) && self.allowed(&entry.staged) {
+                (self.recycler)(&entry.original)
+            } else {
+                Err(anyhow::anyhow!(tr("the-file-is-protected")))
+            };
+            match result {
                 Ok(()) => {
                     if let Err(e) = remove_staged(&entry) {
                         self.error(Some(id), entry.original, e, false);
@@ -1191,6 +1261,97 @@ mod tests {
             actor.commit(second.entry.id);
         }
         assert!(!path.exists());
+        assert!(actor.entries.is_empty() && actor.pending.is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires a disposable mounted volume without hard links"]
+    fn linux_volume_without_hard_links_preserves_photos_and_undo() {
+        let mount =
+            PathBuf::from(std::env::var_os("ATOMIMAGEVIEWER_TEST_NO_HARD_LINK_MOUNT").unwrap());
+        let fixture = tempfile::tempdir_in(&mount).unwrap();
+        let path = fixture.path().join("photo with spaces.png");
+        let target = fixture.path().join("target.png");
+        let bytes = b"synthetic photo bytes";
+        fs::write(&path, bytes).unwrap();
+        let error = fs::hard_link(&path, &target).unwrap_err();
+        assert!(matches!(
+            error.raw_os_error(),
+            Some(libc::EPERM | libc::EOPNOTSUPP)
+        ));
+
+        fs::write(&target, b"existing target").unwrap();
+        let error = rename_no_replace(&path, &target).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(fs::read(&target).unwrap(), b"existing target");
+        fs::remove_file(&target).unwrap();
+        rename_no_replace(&path, &target).unwrap();
+        assert!(!path.exists());
+        assert_eq!(fs::read(&target).unwrap(), bytes);
+        rename_no_replace(&target, &path).unwrap();
+
+        let profile = tempfile::tempdir().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let mut actor = actor(profile.path(), Box::new(recycle));
+        actor.events = tx;
+        actor.location_validator = Box::new(validate_recycle_location);
+
+        actor.try_stage(&path, true).unwrap();
+        assert!(matches!(rx.try_recv().unwrap(), Event::Staged { .. }));
+        actor.undo(actor.pending[0].entry.id);
+        let event = rx.try_recv().unwrap();
+        assert!(matches!(event, Event::Restored { .. }), "{event:?}");
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+
+        actor.try_stage(&path, true).unwrap();
+        assert!(matches!(rx.try_recv().unwrap(), Event::Staged { .. }));
+        actor.commit(actor.pending[0].entry.id);
+        let event = rx.try_recv().unwrap();
+        assert!(matches!(event, Event::Committed { .. }), "{event:?}");
+        assert!(!path.exists());
+        assert!(actor.entries.is_empty() && actor.pending.is_empty());
+
+        fs::write(&path, bytes).unwrap();
+        assert!(validate_recycle_location(&path).unwrap());
+        actor.try_stage(&path, false).unwrap();
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            Event::Staged {
+                permanent: false,
+                ..
+            }
+        ));
+        actor.commit(actor.pending[0].entry.id);
+        let event = rx.try_recv().unwrap();
+        assert!(matches!(event, Event::Committed { .. }), "{event:?}");
+        assert!(!path.exists());
+        assert!(actor.entries.is_empty() && actor.pending.is_empty());
+
+        let trash = mount.join(format!(".Trash-{}/files", unsafe { libc::geteuid() }));
+        let trashed: Vec<_> = fs::read_dir(trash).unwrap().collect();
+        assert_eq!(trashed.len(), 1);
+        let trashed = trashed.into_iter().next().unwrap().unwrap().path();
+        assert_eq!(trashed.file_name(), path.file_name());
+        assert_eq!(fs::read(trashed).unwrap(), bytes);
+
+        // A failure after the recycler removed the original name must still
+        // restore the checked copy rather than losing the photo.
+        actor.recycler = Box::new(|path| {
+            fs::remove_file(path)?;
+            anyhow::bail!("synthetic recycler failure after removing the path")
+        });
+        fs::write(&path, bytes).unwrap();
+        actor.try_stage(&path, false).unwrap();
+        assert!(matches!(rx.try_recv().unwrap(), Event::Staged { .. }));
+        actor.commit(actor.pending[0].entry.id);
+        let event = rx.try_recv().unwrap();
+        assert!(
+            matches!(event, Event::Error { restored: true, .. }),
+            "{event:?}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), bytes);
         assert!(actor.entries.is_empty() && actor.pending.is_empty());
     }
 

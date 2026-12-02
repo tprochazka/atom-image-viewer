@@ -39,6 +39,17 @@ nebo dokončení pracuje s otiskem obsahu souboru namísto inode. Zkouška
 ověřila totožná data po vrácení a dokončení druhého smazání. Samostatný
 test odmítl změněný obsah se stejnou délkou a časem změny.
 
+Přejmenování a přesun používají na Linuxu a macOS systémovou operaci,
+která odmítne existující cíl. Pokud ji svazek neposkytuje, může stále
+fungovat dosavadní varianta s pevným odkazem (například na SSHFS).
+Na skutečném FAT svazku v dočasném obrazu disku Linux ověřil zachování
+obou souborů při kolizi a poté přejmenování, odložené mazání, Zpět
+a přesun přes GIO do systémového koše pod původním názvem.
+Bez podpory pevných odkazů si aplikace před předáním koši uloží ověřenou
+kopii. Na stejném svazku test simuloval chybu po odebrání původní cesty
+a potvrdil obnovu stejných dat. Přejímka na fyzickém disku a na macOS
+zůstává otevřená.
+
 Nabídka Otevřít v vyhledává podle typu obrázku přes GIO na Linuxu a Launch Services na macOS. Při spuštění znovu ověří registraci vybrané aplikace a použije stejnou ochranu fotografií jako na Windows.
 
 Zapamatované odemčení používá Secret Service na Linuxu a Keychain na macOS. Profil na disku uchovává jen náhodnou značku. Oprávnění platí pouze při shodě značky, profilu, pravidel soukromí a doby platnosti. Ruční zamknutí značku odstraní i se zamčeným systémovým úložištěm. Izolovaná zkouška v Linuxu ověřila uložení a obnovu, vypršení i zamítnutí při zamčeném systému Secret Service. Zkouška uložení, obnovy, zrušení a vypršení prošla také v odemčené dočasné Klíčence na runneru macOS. Ověření úpravy pro zamčenou Klíčenku čeká na dostupnost macOS runneru.

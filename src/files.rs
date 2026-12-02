@@ -1081,8 +1081,50 @@ pub fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
         Ok(())
     }
 }
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::{ffi::CString, io, os::unix::ffi::OsStrExt};
+
+    let from_name = CString::new(from.as_os_str().as_bytes())?;
+    let to_name = CString::new(to.as_os_str().as_bytes())?;
+    // The paths are NUL-terminated and valid for the duration of the call.
+    #[cfg(target_os = "linux")]
+    let result = unsafe {
+        libc::renameat2(
+            libc::AT_FDCWD,
+            from_name.as_ptr(),
+            libc::AT_FDCWD,
+            to_name.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    #[cfg(target_os = "macos")]
+    let result =
+        unsafe { libc::renamex_np(from_name.as_ptr(), to_name.as_ptr(), libc::RENAME_EXCL) };
+    if result == 0 {
+        return Ok(());
+    }
+
+    let error = io::Error::last_os_error();
+    if !matches!(
+        error.raw_os_error(),
+        Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)
+    ) {
+        return Err(error);
+    }
+
+    // Some volumes, including SSHFS, support hard links but lack exclusive rename.
+    // An ordinary rename would risk silently overwriting an existing file.
+    link_then_unlink(from, to)
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+pub fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    link_then_unlink(from, to)
+}
+
+#[cfg(not(windows))]
+fn link_then_unlink(from: &Path, to: &Path) -> std::io::Result<()> {
     fs::hard_link(from, to)?;
     fs::remove_file(from)
 }

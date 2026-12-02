@@ -14,7 +14,7 @@ benchmark-backends = ["gui", "wgpu/vulkan"]
 motion-benchmark = ["gui"]
 native-dialog-probe = ["gui"]
 startup-profiling = ["gui", "dep:profiling", "profiling/profile-with-tracing", "dep:tracing"]
-gui = ["dep:eframe", "dep:egui-winit", "dep:wgpu", "dep:winreg", "dep:windows", "dep:windows-core", "dep:raw-window-handle", "dep:windows-future", "dep:pollster", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-uniform-type-identifiers", "dep:objc2-foundation", "dep:rfd", "dep:dispatch2", "dep:ashpd", "dep:arboard", "dep:gio", "dep:block2", "dep:secret-service", "dep:security-framework", "dep:core-foundation", "dep:objc2-local-authentication", "dep:libc", "dep:mach2", "dep:libjpeg-turbo-rs", "dep:zune-core", "dep:zune-jpeg"]
+gui = ["dep:eframe", "dep:egui-winit", "dep:wgpu", "dep:winreg", "dep:windows", "dep:windows-core", "dep:raw-window-handle", "dep:windows-future", "dep:pollster", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-uniform-type-identifiers", "dep:objc2-foundation", "dep:rfd", "dep:dispatch2", "dep:ashpd", "dep:arboard", "dep:gio", "dep:block2", "dep:secret-service", "dep:security-framework", "dep:core-foundation", "dep:objc2-local-authentication", "dep:mach2", "dep:libjpeg-turbo-rs", "dep:zune-core", "dep:zune-jpeg"]
 
 [dependencies]
 anyhow = "1"
@@ -45,13 +45,13 @@ egui-winit = { version = "0.37.0", default-features = false, optional = true }
 time = { version = "0.3.55", features = ["local-offset"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+libc = "0.2.191"
 libjpeg-turbo-rs = { version = "=0.10.0", optional = true }
 zune-core = { version = "0.5.3", optional = true }
 zune-jpeg = { version = "0.5.15", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.13.13", default-features = false, features = ["async-io", "file_chooser", "raw_handle", "wayland"], optional = true }
-libc = { version = "0.2.191", optional = true }
 gio = { version = "0.22.11", optional = true }
 secret-service = { version = "5.2.0", features = ["rt-async-io-crypto-rust"], optional = true }
 arboard = { version = "3.7.0", default-features = false, features = ["image-data", "wayland-data-control"], optional = true }
@@ -61,7 +61,6 @@ wgpu = { version = "30.0.2", default-features = false, features = ["vulkan", "gl
 
 [target.'cfg(target_os = "macos")'.dependencies]
 dispatch2 = { version = "0.3.1", optional = true }
-libc = { version = "0.2.191", optional = true }
 mach2 = { version = "0.8.0", optional = true }
 block2 = { version = "0.6.2", optional = true }
 core-foundation = { version = "0.10.1", optional = true }
