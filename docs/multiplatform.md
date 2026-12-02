@@ -34,11 +34,12 @@ Metadatové úlohy oblíbených a náhledy rozlišují místní a síťové
 přípojné body. Linux používá mountinfo, macOS uložené údaje getfsstat.
 Směrování se obejde bez dotazu do připojeného svazku. V izolovaném
 FUSE svazku místní náhled dorazil, zatímco čtení ze svazku stále čekalo.
-Test `native_stalled_mount_does_not_delay_local_thumbnail` očekává svazek
-typu `fuse.*` v `ATOMVIEWER_FUSE_MOUNT`. Při přístupu k `slow.jpg` má
-svazek vytvořit soubor uvedený v `ATOMVIEWER_FUSE_ENTERED` mimo svazek
-a pozdržet odpověď déle než pět sekund. Zkouška s NAS a macOS zůstává
-otevřená v T386.
+Samostatná zkouška ve stejném prostředí ověřila, že se při čekání uložila
+nová metadata místní oblíbené fotografie a zachovala se uložená metadata
+nedostupné fotografie. Obě zkoušky spouští
+`bash scripts/smoke-linux-network-route.sh` na Linuxu s FUSE 3 a povoleným
+vytvořením izolovaného uživatelského a přípojného prostoru. Zkouška s NAS
+a macOS zůstává otevřená v T386.
 
 Limit cache náhledů se na Linuxu přizpůsobuje hodnotě MemAvailable a na macOS odhadu z volných a znovu uvolnitelných stránek souborů. Sběr běží v existujícím vlákně monitoru. Bez údaje o rozpočtu paměti GPU zůstává horní mez 256 MiB.
 

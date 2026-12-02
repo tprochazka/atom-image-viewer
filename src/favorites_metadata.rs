@@ -316,6 +316,66 @@ pub(crate) fn refresh_async(paths: Vec<PathBuf>, policy: Arc<RwLock<PrivacySnaps
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires an isolated FUSE mount and a fresh settings directory"]
+    fn native_stalled_mount_preserves_cached_favorite_and_refreshes_local_metadata() {
+        use std::time::{Duration, Instant};
+
+        let mount = PathBuf::from(std::env::var_os("ATOMVIEWER_FUSE_MOUNT").unwrap());
+        let entered = PathBuf::from(std::env::var_os("ATOMVIEWER_FUSE_ENTERED").unwrap());
+        let config = PathBuf::from(std::env::var_os("ATOMIMAGEVIEWER_CONFIG_DIR").unwrap());
+        let fixture = mount.parent().unwrap();
+        assert_eq!(entered.parent(), Some(fixture));
+        assert_eq!(config.parent(), Some(fixture));
+        assert!(!entered.exists());
+        std::fs::create_dir(&config).unwrap();
+        let settings = crate::settings::Settings::path();
+        assert_eq!(settings.parent(), Some(config.as_path()));
+
+        let remote = mount.join("slow.jpg");
+        let local = fixture.join("local.png");
+        image::RgbImage::new(4, 4).save(&local).unwrap();
+        let expected_size = std::fs::metadata(&local).unwrap().len();
+        let previous = Cache {
+            version: 1,
+            entries: HashMap::from([(
+                remote.clone(),
+                Metadata {
+                    size: 42,
+                    ..Default::default()
+                },
+            )]),
+        };
+        write(
+            &settings.with_file_name("favorites-metadata.json"),
+            &previous,
+        )
+        .unwrap();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 0,
+            folders: vec![],
+            unlocked: true,
+        }));
+        refresh_async(vec![remote.clone(), local.clone()], policy);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let cached = read_cached(&settings);
+            if entered.exists()
+                && cached
+                    .get(&local)
+                    .is_some_and(|item| item.size == expected_size)
+            {
+                assert_eq!(cached[&remote].size, 42);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("local metadata was not saved while the remote lookup was pending");
+    }
+
     #[test]
     fn cache_writer_waits_for_full_window_when_notified_again() {
         use std::time::Duration;
