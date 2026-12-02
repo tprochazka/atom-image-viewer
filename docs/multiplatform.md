@@ -30,6 +30,15 @@ Při volbě Systém čte macOS primární jazyk přímo z Foundation, také při
 
 Systémový motiv a akcent používají na Linuxu portál nastavení plochy, pokud je dostupný. macOS čte vzhled okna a akcent AppKit. Při chybějících údajích zůstává bezpečná výchozí paleta. Čtení systémového akcentu navazuje na existujícího pracovníka, který se spouští až po prvním potřebném překreslení ovládání.
 
+V izolovaném X11 použila sestavená aplikace skutečný portál GTK. Změna
+preference plochy za běhu přepnula horní lištu ze světlé na tmavou a
+zpět. Ručně zvolený tmavý režim zůstal aktivní i při světlém nastavení
+portálu. Starší GTK portál neposkytoval akcent. Ten samostatná zkouška
+ve stejném grafickém prostředí ověřila přes testovací službu portálu:
+změnily se vykreslené barvy lišty, neplatná hodnota použila výchozí akcent
+a ručně zvolená barva vydržela změny portálu. Nativní macOS a reálný
+linuxový portál poskytující akcent zůstávají otevřené v T371.
+
 Metadatové úlohy oblíbených a náhledy rozlišují místní a síťové
 přípojné body. Linux používá mountinfo, macOS uložené údaje getfsstat.
 Směrování se obejde bez dotazu do připojeného svazku. V izolovaném
