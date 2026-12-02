@@ -544,6 +544,18 @@ mod platform {
         }
         pub fn poll(&self) -> Option<MediaCommand> {
             let menu_open = egui::Popup::is_any_open(&self.context);
+            #[cfg(target_os = "linux")]
+            if let Some(key) = egui_winit::poll_linux_playback_key(
+                &self.context,
+                egui::ViewportId::ROOT,
+                !menu_open && self.update_activation(),
+            ) {
+                return Some(match key {
+                    egui_winit::LinuxPlaybackKey::Play => MediaCommand::Play,
+                    egui_winit::LinuxPlaybackKey::Pause => MediaCommand::Pause,
+                    egui_winit::LinuxPlaybackKey::Toggle => MediaCommand::TogglePlayback,
+                });
+            }
             #[cfg(target_os = "macos")]
             if let Some(monitor) = &self.monitor {
                 if menu_open || !self.update_activation() {

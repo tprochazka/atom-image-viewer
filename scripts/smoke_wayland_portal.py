@@ -59,7 +59,9 @@ def verify(binary, dependencies, scratch):
     write_fixture(selected_photo, (20, 35, 229))
     profile = scratch / "viewer"
     profile.mkdir()
-    (profile / "settings.json").write_text('{"fullscreen": true}', encoding="utf-8")
+    (profile / "settings.json").write_text(
+        '{"fullscreen": true, "slideshow_seconds": 2}', encoding="utf-8",
+    )
     statistics = profile / "view-statistics.json"
 
     with ExitStack() as processes:
@@ -170,6 +172,16 @@ def verify(binary, dependencies, scratch):
         run(wtype, "-s", "600", "-k", "Return")
         eventually(lambda: not owns_executable(accepted, binary), "Confirm left the helper running")
         eventually(lambda: views() == 2, "Confirmed photo was not displayed")
+
+        sway(f"[con_id={viewer_window['id']}]", "focus")
+        # A virtual Wayland keyboard can send distinct Play and Pause keysyms.
+        # Play has to advance within the open folder and Pause must stop the timer.
+        run(wtype, "-k", "XF86AudioPlay")
+        eventually(lambda: views() == 3, "Wayland Media Play did not start playback")
+        run(wtype, "-k", "XF86AudioPause")
+        run(wtype, "-s", "2600")
+        if views() != 3:
+            raise RuntimeError("Wayland Media Pause did not stop playback")
         helper, _ = open_picker()
         sway(f"[con_id={viewer_window['id']}]", "kill")
         if viewer.wait(10) != 0:
@@ -178,7 +190,7 @@ def verify(binary, dependencies, scratch):
         eventually(lambda: not own_window(gtk.pid), "Wayland portal window outlived viewer")
         if gtk.poll() is not None or portal.poll() is not None:
             raise RuntimeError("Viewer shutdown also stopped the desktop portal")
-        print("Wayland portal chooser appeared above fullscreen, took focus, opened a photo, and closed")
+        print("Wayland Play/Pause worked and the fullscreen portal chooser opened a photo and closed")
 
 
 def main():

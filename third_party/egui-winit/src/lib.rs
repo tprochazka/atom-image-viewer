@@ -60,6 +60,60 @@ pub fn take_numpad_multiply_presses(
         .unwrap_or_default()
 }
 
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LinuxPlaybackKey {
+    Play,
+    Pause,
+    Toggle,
+}
+
+#[cfg(target_os = "linux")]
+fn linux_playback_id(viewport: ViewportId) -> egui::Id {
+    egui::Id::unique(("egui-winit::linux-playback", viewport))
+}
+
+/// Polls a Linux playback key that egui cannot represent, or clears pending
+/// presses when the caller cannot handle them.
+#[cfg(target_os = "linux")]
+pub fn poll_linux_playback_key(
+    context: &egui::Context,
+    viewport: ViewportId,
+    accept: bool,
+) -> Option<LinuxPlaybackKey> {
+    context.data_mut(|data| {
+        let id = linux_playback_id(viewport);
+        if accept {
+            data.get_temp_mut_or_default::<std::collections::VecDeque<LinuxPlaybackKey>>(id)
+                .pop_front()
+        } else {
+            data.remove_temp::<std::collections::VecDeque<LinuxPlaybackKey>>(id);
+            None
+        }
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn linux_playback_key(
+    logical: &winit::keyboard::Key,
+    physical: winit::keyboard::PhysicalKey,
+) -> Option<LinuxPlaybackKey> {
+    use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
+
+    match logical {
+        // XKB also reports XF86AudioPlay for the combined Play/Pause key.
+        // Keep its physical identity so a second press still pauses playback.
+        Key::Named(NamedKey::MediaPlay)
+            if physical == PhysicalKey::Code(KeyCode::MediaPlayPause) =>
+        {
+            Some(LinuxPlaybackKey::Toggle)
+        }
+        Key::Named(NamedKey::MediaPlay) => Some(LinuxPlaybackKey::Play),
+        Key::Named(NamedKey::MediaPause) => Some(LinuxPlaybackKey::Pause),
+        _ => None,
+    }
+}
+
 pub fn screen_size_in_pixels(window: &Window) -> egui::Vec2 {
     let size = if cfg!(target_os = "ios") {
         // `outer_size` Includes the area behind the "dynamic island".
@@ -1093,6 +1147,20 @@ impl State {
     }
 
     fn on_keyboard_input(&mut self, event: &winit::event::KeyEvent) {
+        #[cfg(target_os = "linux")]
+        if let Some(key) = linux_playback_key(&event.logical_key, event.physical_key) {
+            if event.state.is_pressed() && !event.repeat && self.modifiers == egui::Modifiers::NONE
+            {
+                self.egui_ctx.data_mut(|data| {
+                    data.get_temp_mut_or_default::<std::collections::VecDeque<LinuxPlaybackKey>>(
+                        linux_playback_id(self.viewport_id),
+                    )
+                    .push_back(key);
+                });
+            }
+            return;
+        }
+
         // egui has no separate key for Num *, and a text event loses its physical identity.
         // Leave the normal keyboard and text paths intact for editing text.
         if cfg!(not(target_os = "windows"))
@@ -1101,9 +1169,9 @@ impl State {
                 == winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::NumpadMultiply)
         {
             self.egui_ctx.data_mut(|data| {
-                data.get_temp_mut_or_default::<Vec<(egui::Modifiers, bool)>>(
-                    numpad_multiply_id(self.viewport_id),
-                )
+                data.get_temp_mut_or_default::<Vec<(egui::Modifiers, bool)>>(numpad_multiply_id(
+                    self.viewport_id,
+                ))
                 .push((self.modifiers, event.repeat));
             });
         }

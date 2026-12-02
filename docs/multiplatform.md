@@ -234,6 +234,17 @@ Samostatné vodorovné kroky kolečka vyvolané nad velkou fotografií
 navigovaly dopředu i zpět. Zbývá ověřit předávání systémových kláves
 na běžné ploše a na macOS.
 
+V Sway původní sestavení ztratilo oddělené klávesy Play a Pause při
+převodu z winit do egui. Adaptér je nyní předává do společné obsluhy
+přehrávání a podle fyzického kódu rozpozná také kombinované tlačítko,
+které XKB může hlásit jako Play. Zkouška z nainstalovaného DEB v Sway
+potvrdila spuštění a zastavení časovače samostatnými klávesami.
+Nainstalovaný DEB prošel také zkouškou kombinované klávesy na X11. V KWin
+potvrdila vstupní diagnostika dva příkazy z kombinované klávesy a výstup
+potvrdil přehrání i zastavení. V témže okně prošly také Next, Previous
+a oba směry vodorovného kolečka. Předávání fyzických kláves v plné
+relaci Plasma zůstává k ověření.
+
 Při ukončení linuxový prohlížeč zavře i vlastní výběr souboru nebo složky.
 Pokud se prohlížeč ukončí bez úklidu, pomocný proces zareaguje na ztrátu
 spojení. V Xvfb se skutečným Zenity prošlo normální zavření okna, simulovaný
