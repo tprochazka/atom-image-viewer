@@ -34,6 +34,22 @@ Limit cache náhledů se na Linuxu přizpůsobuje hodnotě MemAvailable a na mac
 
 Otevření dokumentu z Finderu používá samostatnou událost Launch Services. winit dál obsluhuje start aplikace a její okno. Automatický test zpracuje nativní seznam souborů i samostatnou cestu s diakritikou; dvojklik ve Finderu zůstává součástí nativní přejímky.
 
+## Rychlý náhled velkých JPEGů
+
+Windows používá WIC pro zmenšené dekódování. Linux a macOS v této cestě
+zatím dekódují celý obrázek. Pilot na Linuxu porovnal stejný výstupní rozměr
+z plného dekódování a ze zmenšeného dekódování. Pro dva syntetické sekvenční
+JPEGy vyšly mediány 672 proti 292 ms a 368 proti 165 ms. U dvou progresivních
+JPEGů kandidát překročil rozpočet paměti ještě před vytvořením náhledu.
+Pilot měří dekódování v paměti a nevypovídá o čase startu nebo vykreslení.
+Protokol je v [benchmarks](../benchmarks/linux-scaled-jpeg-pilot-2026-12-02.json).
+
+Integrace musí rozhodnout o náhledu před vytvořením obecného JPEG dekodéru:
+jeho konstruktor v image 0.25.10 už načte celý soubor. Druhé čtení by mohlo
+smazat zisk na síti. Při nepodporované variantě nebo vyčerpání limitu je
+třeba zachovat původní dekódovací cestu, formát barev, orientaci a operace
+vyžadující původní pixely.
+
 ## Nativní funkční ověření Linuxu
 
 Na revizi `26dd6d9` se v izolovaném Xvfb a v izolovaném Sway bez XWaylandu
