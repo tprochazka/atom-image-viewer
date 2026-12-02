@@ -72,10 +72,35 @@ struct Fingerprint {
     nanos: u32,
     #[serde(default)]
     file_id: Option<(u64, u64)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    content: Option<[u8; 32]>,
 }
-fn fingerprint(path: &Path) -> anyhow::Result<Fingerprint> {
-    let file = fs::File::open(path)?;
-    fingerprint_of_file(&file)
+fn fingerprint(path: &Path, with_content: bool) -> anyhow::Result<Fingerprint> {
+    use blake2::{Blake2s256, Digest};
+    use std::io::Read;
+
+    let mut file = fs::File::open(path)?;
+    let mut identity = fingerprint_of_file(&file)?;
+    if with_content {
+        let mut digest = Blake2s256::new();
+        let mut buffer = [0; 64 * 1024];
+        let mut total = 0;
+        loop {
+            let count = file.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            total += count as u64;
+            anyhow::ensure!(total <= identity.len, tr("the-staged-photo-has-changed"));
+            digest.update(&buffer[..count]);
+        }
+        anyhow::ensure!(
+            total == identity.len && fingerprint_of_file(&file)? == identity,
+            tr("the-staged-photo-has-changed")
+        );
+        identity.content = Some(digest.finalize().into());
+    }
+    Ok(identity)
 }
 
 fn fingerprint_of_file(file: &fs::File) -> anyhow::Result<Fingerprint> {
@@ -86,6 +111,7 @@ fn fingerprint_of_file(file: &fs::File) -> anyhow::Result<Fingerprint> {
         seconds: modified.as_secs(),
         nanos: modified.subsec_nanos(),
         file_id: stable_file_id(file, &meta),
+        content: None,
     })
 }
 
@@ -116,14 +142,18 @@ fn stable_file_id(_: &fs::File, _: &fs::Metadata) -> Option<(u64, u64)> {
 
 impl Fingerprint {
     fn matches(&self, path: &Path) -> bool {
-        fingerprint(path).is_ok_and(|current| self.matches_file(&current))
+        fingerprint(path, self.content.is_some()).is_ok_and(|current| self.matches_file(&current))
     }
 
     fn matches_file(&self, current: &Self) -> bool {
         self.len == current.len
             && self.seconds == current.seconds
             && self.nanos == current.nanos
-            && self.file_id.is_none_or(|id| current.file_id == Some(id))
+            && if let Some(content) = self.content {
+                current.content == Some(content)
+            } else {
+                self.file_id.is_none_or(|id| current.file_id == Some(id))
+            }
     }
 }
 
@@ -612,7 +642,13 @@ impl Actor {
         let recycle_unavailable = !permanent
             && (expected_fingerprint.is_some() || !(self.location_validator)(&original)?);
         let permanent = permanent || recycle_unavailable;
-        let fingerprint = Some(fingerprint(&original)?);
+        // SSHFS can give the same bytes a different inode at the staged path.
+        // On network mounts verify the contents instead of trusting an inode alias.
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let with_content = crate::network_mounts::Mounts::read().is_network(&original);
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let with_content = false;
+        let fingerprint = Some(fingerprint(&original, with_content)?);
         if let Some(expected) = expected_fingerprint {
             anyhow::ensure!(
                 expected.matches(&original),
@@ -1095,6 +1131,67 @@ mod tests {
         assert!(matches!(rx.try_recv().unwrap(), Event::Committed { .. }));
         assert!(!path.exists() && !staged.exists());
         assert!(actor.pending.is_empty() && actor.entries.is_empty());
+    }
+
+    #[test]
+    fn content_fingerprint_rejects_modified_bytes_with_original_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        fs::write(&path, b"before").unwrap();
+        let modified = path.metadata().unwrap().modified().unwrap();
+        let local = fingerprint(&path, false).unwrap();
+        let network = fingerprint(&path, true).unwrap();
+
+        fs::write(&path, b"after!").unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(modified))
+            .unwrap();
+
+        assert!(local.matches(&path));
+        assert!(!network.matches(&path));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires a disposable SSHFS mount over SFTP"]
+    fn linux_sshfs_volume_preserves_undo_across_inode_changes() {
+        use std::os::unix::fs::MetadataExt;
+
+        assert_eq!(std::env::var("GIO_USE_VFS").as_deref(), Ok("local"));
+        let mount = PathBuf::from(std::env::var_os("ATOMIMAGEVIEWER_TEST_SSHFS_MOUNT").unwrap())
+            .canonicalize()
+            .unwrap();
+        assert_ne!(
+            mount.metadata().unwrap().dev(),
+            mount.parent().unwrap().metadata().unwrap().dev()
+        );
+        assert!(crate::network_mounts::Mounts::read().is_network(&mount));
+        let fixture = tempfile::tempdir_in(&mount).unwrap();
+        let path = fixture.path().join("photo with spaces.png");
+        let bytes = b"synthetic photo bytes";
+        fs::write(&path, bytes).unwrap();
+        let mut actor = actor(fixture.path(), Box::new(recycle));
+        actor.location_validator = Box::new(validate_recycle_location);
+
+        let original_inode = path.metadata().unwrap().ino();
+        actor.try_stage(&path, false).unwrap();
+        let pending = &actor.pending[0].entry;
+        assert_ne!(original_inode, pending.staged.metadata().unwrap().ino());
+        let id = pending.id;
+        actor.undo(id);
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+
+        actor.try_stage(&path, false).unwrap();
+        actor.commit(actor.pending[0].entry.id);
+        if let Some(second) = actor.pending.first() {
+            assert!(second.entry.permanent);
+            actor.commit(second.entry.id);
+        }
+        assert!(!path.exists());
+        assert!(actor.entries.is_empty() && actor.pending.is_empty());
     }
 
     #[test]

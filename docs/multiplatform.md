@@ -12,11 +12,32 @@ Cílem je stejný prohlížeč, galerie a prezentace na všech systémech. Syst�
 
 WSLg je vhodný pro místní sestavení a zkoušku prohlížeče. Integrace s linuxovým správcem souborů, portálem a košem vyžaduje i přihlášenou linuxovou plochu. GitHub Actions sestaví a otestuje kód na macOS, interaktivní přejímku Finderu, grafiky a klávesnice provedeme v grafické relaci na Macu.
 
+## Stav přejímky
+
+- **Linux x86-64:** DEB prošel instalací, přeinstalací a odebráním na
+  Ubuntu 24.04 v CI. Izolované X11 a Wayland ověřily nativní okno,
+  dialogy, přetažení, schránku a mediální klávesy. Zbývají běžné linuxové
+  plochy, fyzické externí disky, SMB/NFS a měření výkonu na reálném GPU.
+- **macOS Apple Silicon:** Starší nativní CI ověřilo `.app`, otevření
+  dokumentů, listy AppKit, schránku, koš a odemčenou Klíčenku. Novější
+  kód prochází typovou kontrolou a Clippy pro Apple Silicon bez linkování.
+  Běh aktuální revize na macOS je otevřený. GitHub Actions poslední úlohy
+  nepřidělilo runneru kvůli platbám nebo rozpočtovému limitu účtu.
+- **Přejímka na fyzickém Macu:** Zbývá Touch ID, systémové potvrzení
+  asociací, mediální klávesy, trackpad a Retina. Ke zkoušce veřejného vydání
+  na čistém Macu je navíc potřeba podpis Developer ID a notarizace.
+
 Milník 1 zahájen ve větvi `feature/multiplatform`. První nativní sestavení aplikace a společné testy pro obě platformy prošly na revizi `b0aa349`.
 
 Milník 2 přidává nativní dialogy pro obrázky, složky a uložení ořezu. Linux vybere portál nebo Zenity. macOS používá AppKit. Kopírování obrazových dat pro obě platformy zachová alfa kanál a používá existující kontrolu soukromí. macOS zároveň nabízí odkaz na originál u neupravené fotky. Na Linuxu lze neupravenou fotku vložit buď jako PNG, nebo jako odkaz na původní soubor ze stejné schránky. Upravený snímek nabízí pouze obrazová data. Testy ověřují obě varianty mezi oddělenými procesy na izolovaném X11 i Waylandu. V nativním Nautilu 42.6 v izolovaném Sway bez XWaylandu vytvořilo Ctrl+V přesnou kopii původního souboru s diakritikou. Po uložení nedestruktivního ořezu schránka obsahovala jen oříznuté PNG, Nautilus soubor nevložil a původní soubor měl stejné bajty.
 
 Milník 3 zapojuje GIO na Linuxu a systémový koš Foundation na macOS do existujícího odloženého mazání. Na Linuxu se trvalý náhradní režim použije po výslovném výsledku, že koš není dostupný. Na macOS se aplikace předem dotáže na koš zdrojového svazku. Pokud systém výslovně potvrdí, že koš nepodporuje, začne 30sekundové odpočítávání s možností vrácení. Když se nepodpora zjistí až při přesunu do koše, původní soubor se nejprve obnoví a aplikace spustí nové odpočítávání. Při neurčité chybě nebo nedostatku práv aplikace k trvalému smazání nepřejde. Na izolovaném připojeném svazku tmpfs skutečný GIO odmítl koš. Test ověřil třicetisekundový odpočet od první kontroly i po pozdním odmítnutí, obnovu původních dat přes Undo a dokončení trvalého smazání. Fyzické externí disky a síťové svazky zůstávají k ověření.
+
+Na Linuxu skutečné SSHFS přes izolovaný SFTP server přidělilo původní a
+odložené cestě rozdílné inode. Pro síťový svazek kontrola při vrácení
+nebo dokončení pracuje s otiskem obsahu souboru namísto inode. Zkouška
+ověřila totožná data po vrácení a dokončení druhého smazání. Samostatný
+test odmítl změněný obsah se stejnou délkou a časem změny.
 
 Nabídka Otevřít v vyhledává podle typu obrázku přes GIO na Linuxu a Launch Services na macOS. Při spuštění znovu ověří registraci vybrané aplikace a použije stejnou ochranu fotografií jako na Windows.
 
