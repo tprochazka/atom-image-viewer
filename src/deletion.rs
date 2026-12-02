@@ -185,6 +185,23 @@ fn verified_staged_file(entry: &Entry) -> anyhow::Result<fs::File> {
     Ok(file)
 }
 
+fn rename_for_deletion(entry: &Entry, from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(target_os = "macos")]
+    if entry
+        .fingerprint
+        .as_ref()
+        .is_some_and(|fingerprint| fingerprint.content.is_some())
+        && crate::files::macos_volume_needs_copy(from)?
+    {
+        // The content fingerprint still identifies the staged copy after the
+        // volume assigns it a new file ID.
+        return crate::files::relocate_for_move(from, to, true);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = entry;
+    rename_no_replace(from, to)
+}
+
 fn restore_staged(entry: &Entry) -> anyhow::Result<()> {
     #[cfg(windows)]
     {
@@ -198,7 +215,7 @@ fn restore_staged(entry: &Entry) -> anyhow::Result<()> {
     #[cfg(not(windows))]
     {
         verify_staged(entry)?;
-        rename_no_replace(&entry.staged, &entry.original)?;
+        rename_for_deletion(entry, &entry.staged, &entry.original)?;
         Ok(())
     }
 }
@@ -737,7 +754,18 @@ impl Actor {
                 anyhow::bail!(tr("the-source-photo-has-changed-deletion-was-cancelled"));
             }
         }
-        if let Err(e) = rename_no_replace(&original, &staged) {
+        if let Err(e) = rename_for_deletion(&entry, &original, &staged) {
+            // If a non-atomic relocation left a copy, retain the receipt so
+            // recovery can inspect it without deleting either path.
+            #[cfg(target_os = "macos")]
+            if entry
+                .fingerprint
+                .as_ref()
+                .is_some_and(|f| f.content.is_some())
+                && !matches!(staged.try_exists(), Ok(false))
+            {
+                return Err(e.into());
+            }
             self.forget(id)?;
             return Err(e.into());
         }
@@ -809,7 +837,7 @@ impl Actor {
             Err(error)
                 if !matches!(
                     error.raw_os_error(),
-                    Some(libc::EPERM | libc::ENOSYS | libc::EOPNOTSUPP)
+                    Some(libc::EPERM | libc::ENOSYS | libc::ENOTSUP | libc::EOPNOTSUPP)
                 ) =>
             {
                 return Err(error.into());
@@ -838,6 +866,9 @@ impl Actor {
         copy.as_file()
             .set_times(fs::FileTimes::new().set_modified(metadata.modified()?))?;
         copy.as_file().set_permissions(metadata.permissions())?;
+        #[cfg(target_os = "macos")]
+        crate::files::sync_photo_copy(copy.as_file())?;
+        #[cfg(target_os = "linux")]
         copy.as_file().sync_all()?;
         anyhow::ensure!(
             identity.matches(copy.path()),
@@ -857,6 +888,9 @@ impl Actor {
             return Err(error);
         }
         entry.fingerprint = Some(identity);
+        #[cfg(target_os = "macos")]
+        crate::files::persist_staged_file(copy.into_temp_path(), &entry.staged)?;
+        #[cfg(target_os = "linux")]
         rename_no_replace(copy.path(), &entry.staged)?;
         Ok(())
     }
@@ -1104,6 +1138,67 @@ mod tests {
         actor.ready = true;
         actor
     }
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires a disposable mounted exFAT volume"]
+    fn macos_exfat_deletion_preserves_undo_and_recycle_backup() {
+        let mount = PathBuf::from(std::env::var_os("ATOMIMAGEVIEWER_TEST_MOVE_VOLUME").unwrap());
+        let fixture = tempfile::tempdir_in(mount).unwrap();
+        let profile = tempfile::tempdir().unwrap();
+        let photo = fixture.path().join("photo with spaces.png");
+        let bytes = b"synthetic photo bytes";
+        fs::write(&photo, bytes).unwrap();
+
+        // Simulate the shell discovering that Trash is unsupported only
+        // after removing the original name. The backup must preserve Undo.
+        let mut actor = actor(
+            profile.path(),
+            Box::new(|original| {
+                fs::remove_file(original)?;
+                Err(RecycleUnavailable.into())
+            }),
+        );
+        let (events, received) = mpsc::channel();
+        actor.events = events;
+        actor.try_stage(&photo, false).unwrap();
+        let staged = &actor.pending[0].entry;
+        assert!(staged.fingerprint.as_ref().unwrap().content.is_some());
+        assert_eq!(fs::read(&staged.staged).unwrap(), bytes);
+        assert!(!photo.exists());
+        assert!(matches!(received.try_recv().unwrap(), Event::Staged { .. }));
+
+        actor.commit(staged.id);
+        let event = received.try_recv().unwrap();
+        assert!(
+            matches!(
+                event,
+                Event::Staged {
+                    permanent: true,
+                    recycle_unavailable: true,
+                    ..
+                }
+            ),
+            "{event:?}"
+        );
+        actor.undo(actor.pending[0].entry.id);
+        assert!(matches!(
+            received.try_recv().unwrap(),
+            Event::Restored { .. }
+        ));
+        assert_eq!(fs::read(&photo).unwrap(), bytes);
+        assert!(actor.entries.is_empty() && actor.pending.is_empty());
+
+        actor.try_stage(&photo, true).unwrap();
+        assert!(matches!(received.try_recv().unwrap(), Event::Staged { .. }));
+        actor.commit(actor.pending[0].entry.id);
+        assert!(matches!(
+            received.try_recv().unwrap(),
+            Event::Committed { .. }
+        ));
+        assert!(!photo.exists());
+        assert!(actor.entries.is_empty() && actor.pending.is_empty());
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn linux_trash_preserves_the_name_and_bytes_after_undo_expires() {

@@ -190,7 +190,7 @@ jobs:
       - name: Verify native macOS file panels attach and cancel
         if: runner.os == 'macOS'
         run: cargo run --locked --example probe_macos_file_panels --features native-dialog-probe
-      - name: Test macOS moves and Undo on a mounted exFAT volume
+      - name: Test macOS moves, deletion and Undo on a mounted exFAT volume
         if: runner.os == 'macOS'
         timeout-minutes: 5
         run: |
@@ -205,6 +205,8 @@ jobs:
           ATOMIMAGEVIEWER_TEST_MOVE_VOLUME="$mount" \
             ATOMIMAGEVIEWER_TEST_EXPECT_MTIME_ROUNDING=1 \
             cargo test --locked --lib mounted_volume_move_and_undo_preserve_both_photos -- --ignored
+          ATOMIMAGEVIEWER_TEST_MOVE_VOLUME="$mount" \
+            cargo test --locked --lib macos_exfat_deletion_preserves_undo_and_recycle_backup -- --ignored
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ATomImageViewer-${{ matrix.target }}

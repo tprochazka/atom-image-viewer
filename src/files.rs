@@ -760,7 +760,7 @@ fn finish_staged_copy(
 }
 
 #[cfg(target_os = "macos")]
-fn macos_volume_needs_copy(path: &Path) -> std::io::Result<bool> {
+pub(crate) fn macos_volume_needs_copy(path: &Path) -> std::io::Result<bool> {
     use std::{ffi::CString, mem::MaybeUninit, os::unix::ffi::OsStrExt};
 
     let path = CString::new(path.as_os_str().as_bytes())?;
@@ -850,10 +850,7 @@ fn macos_volume_rejects_exclusive_rename(error: &std::io::Error) -> bool {
 fn copy_staged_file_exclusively(staged: &Path, destination: &Path) -> std::io::Result<()> {
     use std::{
         io,
-        os::unix::{
-            fs::{MetadataExt, OpenOptionsExt},
-            io::AsRawFd,
-        },
+        os::unix::fs::{MetadataExt, OpenOptionsExt},
     };
 
     // exFAT lacks exclusive rename and hard links. Reserve the destination
@@ -884,23 +881,7 @@ fn copy_staged_file_exclusively(staged: &Path, destination: &Path) -> std::io::R
             return Err(io::Error::other("staged file length changed"));
         }
         target.set_times(fs::FileTimes::new().set_modified(modified))?;
-        if let Err(error) = target.sync_all() {
-            // Some macOS volumes do not implement F_FULLFSYNC. Retain the
-            // filesystem flush and propagate any other write failure.
-            if !matches!(error.raw_os_error(), Some(libc::ENOTSUP | libc::EOPNOTSUPP)) {
-                return Err(error);
-            }
-            loop {
-                // The descriptor is owned by target until the flush finishes.
-                if unsafe { libc::fsync(target.as_raw_fd()) } == 0 {
-                    break;
-                }
-                let error = io::Error::last_os_error();
-                if error.kind() != io::ErrorKind::Interrupted {
-                    return Err(error);
-                }
-            }
-        }
+        sync_photo_copy(&target)?;
         let current = fs::symlink_metadata(destination)?;
         if !our_target(&current)
             || current.len() != source_metadata.len()
@@ -916,6 +897,29 @@ fn copy_staged_file_exclusively(staged: &Path, destination: &Path) -> std::io::R
         let _ = fs::remove_file(destination);
     }
     result
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn sync_photo_copy(file: &fs::File) -> std::io::Result<()> {
+    use std::{io, os::fd::AsRawFd};
+
+    match file.sync_all() {
+        Ok(()) => return Ok(()),
+        Err(error) if macos_volume_rejects_exclusive_rename(&error) => {}
+        Err(error) => return Err(error),
+    }
+    // Some volumes lack F_FULLFSYNC. Retain the filesystem flush and
+    // propagate any other write failure.
+    loop {
+        // The descriptor is borrowed from the file throughout the flush.
+        if unsafe { libc::fsync(file.as_raw_fd()) } == 0 {
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
 }
 
 fn move_photo_copy(
