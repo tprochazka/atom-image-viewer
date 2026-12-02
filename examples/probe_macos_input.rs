@@ -56,6 +56,7 @@ mod macos {
         app: objc2::rc::Retained<NSApplication>,
         keys: MediaKeys,
         posted: Option<Instant>,
+        requested_focus: bool,
         deadline: Instant,
         numpad: Vec<(egui::Modifiers, bool)>,
         commands: Vec<MediaCommand>,
@@ -91,7 +92,18 @@ mod macos {
             {
                 post_input(&self.app, &window)?;
                 self.posted = Some(Instant::now());
+            } else if !self.requested_focus {
+                // The eframe window is now visible. Request focus through
+                // winit so AppKit also makes that exact window the key window.
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                self.requested_focus = true;
             } else if Instant::now() >= self.deadline {
+                eprintln!(
+                    "Probe focus: active={}, key_window={}, egui_focused={}",
+                    self.app.isActive(),
+                    self.app.keyWindow().is_some(),
+                    self.keys.update_activation(),
+                );
                 return Err("the AppKit probe window never gained focus");
             }
             Ok(false)
@@ -125,11 +137,11 @@ mod macos {
                 let mtm =
                     MainThreadMarker::new().ok_or_else(|| fail("AppKit needs the main thread"))?;
                 let app = NSApplication::sharedApplication(mtm);
-                app.activate();
                 Ok(Box::new(Probe {
                     app,
                     keys: MediaKeys::install(0, cc.egui_ctx.clone()),
                     posted: None,
+                    requested_focus: false,
                     deadline: Instant::now() + Duration::from_secs(15),
                     numpad: Vec::new(),
                     commands: Vec::new(),
