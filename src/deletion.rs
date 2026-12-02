@@ -1491,10 +1491,10 @@ mod tests {
         assert!(actor.entries.is_empty() && actor.pending.is_empty());
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     #[ignore = "requires a disposable mounted volume and a separate local profile"]
-    fn linux_recovers_pending_photo_after_volume_remount() {
+    fn unix_recovers_pending_photo_after_volume_remount() {
         use std::os::unix::fs::MetadataExt;
 
         fn file_id(path: &Path) -> String {
@@ -1515,8 +1515,9 @@ mod tests {
                 fs::write(mount.join("last.txt"), b"last").unwrap();
                 let mut first = actor(&profile, Box::new(|_| Ok(())));
                 first.try_stage(&original, true).unwrap();
-                let staged = &first.pending[0].entry.staged;
-                fs::write(profile.join("file-id"), file_id(staged)).unwrap();
+                let pending = &first.pending[0].entry;
+                assert!(pending.fingerprint.as_ref().unwrap().content.is_some());
+                fs::write(profile.join("file-id"), file_id(&pending.staged)).unwrap();
                 assert!(!original.exists());
             }
             "unmounted" => {
@@ -1542,7 +1543,12 @@ mod tests {
                     })
                     .unwrap();
                 let before = fs::read_to_string(profile.join("file-id")).unwrap();
+                // Linux fixtures deliberately force new file IDs. macOS may
+                // reuse the whole SMB session even after unmounting the share.
+                #[cfg(target_os = "linux")]
                 assert_ne!(before, file_id(&staged));
+                #[cfg(target_os = "macos")]
+                eprintln!("SMB file ID across mount: {before} -> {}", file_id(&staged));
                 let _ = actor(&profile, Box::new(|_| Ok(())));
                 assert_eq!(fs::read(&original).unwrap(), bytes);
                 assert!(!staged.exists());

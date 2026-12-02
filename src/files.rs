@@ -1686,6 +1686,14 @@ mod tests {
         );
         let network = tempfile::tempdir_in(&mount).unwrap();
         let local = tempfile::tempdir().unwrap();
+        if std::env::var_os("ATOMIMAGEVIEWER_TEST_NETWORK_VOLUME").is_some() {
+            let mount = mount.canonicalize().unwrap();
+            let alias = local.path().canonicalize().unwrap().join("network alias");
+            std::os::unix::fs::symlink(&mount, &alias).unwrap();
+            let mut mounts = crate::network_mounts::Mounts::read();
+            assert!(mounts.is_network(&mount));
+            assert!(mounts.is_network(&alias.join("unopened photo.jpg")));
+        }
         let folder = network.path().join("another album");
         fs::create_dir(&folder).unwrap();
         let policy = unrestricted();
@@ -1693,10 +1701,11 @@ mod tests {
         #[cfg(target_os = "macos")]
         {
             let from = network.path().join("source without replacement.jpg");
-            fs::write(&from, b"photo for the exFAT copy fallback").unwrap();
-            let renamed = rename_photo(&from, "renamed image.jpg").expect("rename on exFAT");
+            fs::write(&from, b"photo for the mounted volume").unwrap();
+            let renamed =
+                rename_photo(&from, "renamed image.jpg").expect("rename on the mounted volume");
             let (moved, identity) = move_photo_checked(&renamed, &folder, None, &policy, None)
-                .expect("move to a free name on exFAT");
+                .expect("move to a free name on the mounted volume");
             assert!(!from.exists() && !renamed.exists());
             let mut receipt = MoveReceipt {
                 original: renamed.clone(),
@@ -1704,23 +1713,19 @@ mod tests {
                 identity,
                 replacement: None,
             };
-            receipt.undo(&policy).expect("undo move on exFAT");
+            receipt
+                .undo(&policy)
+                .expect("undo move on the mounted volume");
             assert!(!moved.exists());
-            assert_eq!(
-                fs::read(&renamed).unwrap(),
-                b"photo for the exFAT copy fallback"
-            );
+            assert_eq!(fs::read(&renamed).unwrap(), b"photo for the mounted volume");
 
             let staged = tempfile::NamedTempFile::new_in(network.path()).unwrap();
             fs::write(staged.path(), b"should not overwrite").unwrap();
             let error = persist_staged_file(staged.into_temp_path(), &renamed).unwrap_err();
             assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
-            assert_eq!(
-                fs::read(&renamed).unwrap(),
-                b"photo for the exFAT copy fallback"
-            );
+            assert_eq!(fs::read(&renamed).unwrap(), b"photo for the mounted volume");
             eprintln!(
-                "Verified exFAT rename, move to a free name, Undo, and no-clobber publication"
+                "Verified mounted volume rename, move to a free name, Undo, and no-clobber publication"
             );
         }
 

@@ -5,12 +5,18 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      verify_macos_smb:
+        description: Run only the native macOS SMB acceptance check
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   build:
+    if: ${{ !inputs.verify_macos_smb }}
     strategy:
       fail-fast: false
       matrix:
@@ -223,3 +229,86 @@ jobs:
         with:
           name: ATomImageViewer-${{ matrix.target }}
           path: ${{ matrix.package }}
+
+
+  macos-smb:
+    if: ${{ inputs.verify_macos_smb }}
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install Samba on the disposable runner
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install --force-bottle samba
+      - name: Verify moves, Undo and recovery after unmounting SMB
+        run: |
+          scratch="$(mktemp -d "$RUNNER_TEMP/atomviewer-smb.XXXXXX")"
+          scratch="$(cd "$scratch" && pwd -P)"
+          samba="$(brew --prefix samba)"
+          smbd="$samba/sbin/samba-dot-org-smbd"
+          if [[ ! -x "$smbd" ]]; then smbd="$samba/sbin/smbd"; fi
+          config="$scratch/smb.conf"
+          mountpoint="$scratch/volume"
+          port=15445
+          account="$(id -un)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          mkdir "$scratch"/{state,lock,cache,private,share,profile,volume}
+          cat >"$config" <<EOF
+          [global]
+          server role = standalone server
+          server min protocol = SMB2_02
+          interfaces = 127.0.0.1/8
+          bind interfaces only = yes
+          smb ports = $port
+          disable netbios = yes
+          load printers = no
+          printcap name = /dev/null
+          state directory = $scratch/state
+          lock directory = $scratch/lock
+          cache directory = $scratch/cache
+          private dir = $scratch/private
+          pid directory = $scratch/state
+          log file = $scratch/server.log
+
+          [photos]
+          path = $scratch/share
+          read only = no
+          valid users = $account
+          EOF
+          printf '%s\n%s\n' "$password" "$password" | sudo "$samba/bin/smbpasswd" -s -c "$config" -a "$account"
+          sudo "$smbd" --foreground --no-process-group --configfile="$config" >"$scratch/daemon.log" 2>&1 &
+          server=$!
+          mounted=false
+          cleanup() {
+            if [[ "$mounted" = true ]]; then umount "$mountpoint" || true; fi
+            sudo "$samba/bin/smbcontrol" --configfile="$config" smbd shutdown 2>/dev/null \
+              || sudo kill -TERM "$server" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          for (( attempt=0; attempt<50; attempt++ )); do
+            if nc -z 127.0.0.1 "$port"; then break; fi
+            if ! kill -0 "$server" 2>/dev/null; then cat "$scratch/daemon.log"; exit 1; fi
+            sleep 0.1
+          done
+          nc -z 127.0.0.1 "$port"
+          mount_photo_share() {
+            mount_smbfs -N -o nobrowse,soft "//${account}:${password}@127.0.0.1:${port}/photos" "$mountpoint"
+            mounted=true
+            smbutil statshares -m "$mountpoint"
+          }
+          mount_photo_share
+          export TMPDIR="$scratch"
+          ATOMIMAGEVIEWER_TEST_MOVE_VOLUME="$mountpoint" ATOMIMAGEVIEWER_TEST_NETWORK_VOLUME=1 \
+            cargo test --locked --lib mounted_volume_move_and_undo_preserve_both_photos -- --ignored
+          export ATOMIMAGEVIEWER_TEST_REMOUNT_VOLUME="$mountpoint"
+          export ATOMIMAGEVIEWER_TEST_REMOUNT_PROFILE="$scratch/profile"
+          recover_photo() {
+            ATOMIMAGEVIEWER_TEST_REMOUNT_PHASE="$1" \
+              cargo test --locked --lib unix_recovers_pending_photo_after_volume_remount -- --ignored
+          }
+          recover_photo stage
+          umount "$mountpoint"
+          mounted=false
+          recover_photo unmounted
+          mount_photo_share
+          recover_photo remounted
