@@ -575,7 +575,13 @@ fn read_icon(reader: impl std::io::Read + std::io::Seek) -> Option<eframe::egui:
     limits.max_image_height = Some(1024);
     limits.max_alloc = Some(8 * 1024 * 1024);
     reader.limits(limits);
-    let image = reader.decode().ok()?.thumbnail(48, 48).to_rgba8();
+    let image = reader.decode().ok()?;
+    let image = if image.width() > 48 || image.height() > 48 {
+        image.thumbnail(48, 48)
+    } else {
+        image
+    };
+    let image = image.into_rgba8();
     Some(eframe::egui::ColorImage::from_rgba_unmultiplied(
         [image.width() as usize, image.height() as usize],
         image.as_raw(),

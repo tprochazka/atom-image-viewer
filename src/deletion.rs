@@ -247,45 +247,32 @@ pub(crate) const fn available() -> bool {
 
 #[cfg(target_os = "linux")]
 fn recycle(path: &Path) -> anyhow::Result<()> {
-    let output = std::process::Command::new("gio")
-        .args(["trash", "--"])
-        .arg(path)
-        .output()?;
-    anyhow::ensure!(
-        output.status.success(),
-        tr("a-safe-move-to-the-recycle-bin-is")
-    );
-    Ok(())
+    use gio::prelude::*;
+
+    gio::File::for_path(path)
+        .trash(None::<&gio::Cancellable>)
+        .map_err(|_| anyhow::anyhow!(tr("a-safe-move-to-the-recycle-bin-is")))
 }
 
 #[cfg(target_os = "linux")]
 fn validate_recycle_location(path: &Path) -> anyhow::Result<bool> {
-    let output = match std::process::Command::new("gio")
-        .env("LC_ALL", "C")
-        .args(["info", "--attributes=access::can-trash", "--"])
-        .arg(path)
-        .output()
-    {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-        result => result?,
-    };
-    anyhow::ensure!(
-        output.status.success(),
-        tr("a-safe-move-to-the-recycle-bin-is")
-    );
+    use gio::prelude::*;
+
+    const CAN_TRASH: &str = "access::can-trash";
+    let info = gio::File::for_path(path)
+        .query_info(
+            CAN_TRASH,
+            gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
+            None::<&gio::Cancellable>,
+        )
+        .map_err(|_| anyhow::anyhow!(tr("a-safe-move-to-the-recycle-bin-is")))?;
     // Only an explicit result permits a permanent fallback. An unknown
     // attribute or failed query defers deletion rather than losing data.
-    for line in String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(str::trim)
-    {
-        match line {
-            "access::can-trash: TRUE" => return Ok(true),
-            "access::can-trash: FALSE" => return Ok(false),
-            _ => {}
-        }
-    }
-    anyhow::bail!(tr("a-safe-move-to-the-recycle-bin-is"))
+    anyhow::ensure!(
+        info.has_attribute(CAN_TRASH),
+        tr("a-safe-move-to-the-recycle-bin-is")
+    );
+    Ok(info.boolean(CAN_TRASH))
 }
 
 #[cfg(target_os = "macos")]
@@ -973,7 +960,6 @@ mod tests {
     }
     #[cfg(target_os = "linux")]
     #[test]
-    #[ignore = "requires GIO; uses a temporary XDG trash directory"]
     fn linux_trash_preserves_the_name_and_bytes_after_undo_expires() {
         const CHILD: &str = "ATOMIMAGEVIEWER_TRASH_TEST_DIR";
         let Some(root) = std::env::var_os(CHILD).map(PathBuf::from) else {
@@ -981,12 +967,12 @@ mod tests {
             let root = temporary.path().canonicalize().unwrap();
             let output = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
-                    "--ignored",
                     "--exact",
                     "deletion::tests::linux_trash_preserves_the_name_and_bytes_after_undo_expires",
                 ])
                 .env(CHILD, &root)
                 .env("XDG_DATA_HOME", root.join("data"))
+                .env("GIO_USE_VFS", "local")
                 .output()
                 .unwrap();
             assert!(output.status.success(), "{output:?}");

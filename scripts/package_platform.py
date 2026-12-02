@@ -82,7 +82,7 @@ def package_linux(binary, output, stage):
         "Maintainer: ATomSoft <support@atomsoft.cz>\n"
         "Section: graphics\n"
         "Priority: optional\n"
-        "Depends: libc6 (>= 2.39), libglib2.0-bin, libgcc-s1, libegl1, libgl1, libx11-6, "
+        "Depends: libc6 (>= 2.39), libglib2.0-0t64 | libglib2.0-0, libgcc-s1, libegl1, libgl1, libx11-6, "
         "libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-cursor0\n"
         "Recommends: libvulkan1, libgl1-mesa-dri, zenity\n"
         "Description: GPU photo viewer and persistent slideshows\n",
