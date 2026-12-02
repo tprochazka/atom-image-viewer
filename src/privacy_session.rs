@@ -561,6 +561,26 @@ mod tests {
         assert!(load(&path, &profile, &config).is_err());
         assert!(!path.exists());
         credentials::remove(&account(&profile)).unwrap();
+
+        #[cfg(target_os = "linux")]
+        {
+            use secret_service::{EncryptionType, blocking::SecretService};
+
+            grant.issued = issued;
+            grant.expires = issued + 120;
+            store(&path, &grant).unwrap();
+            let marker = std::fs::read(&path).unwrap();
+            let service = SecretService::connect(EncryptionType::Dh).unwrap();
+            let collection = service.get_default_collection().unwrap();
+            collection.lock().unwrap();
+            assert!(collection.is_locked().unwrap());
+
+            assert!(load(&path, &profile, &config).is_err());
+            assert!(!path.exists());
+            std::fs::write(&path, marker).unwrap();
+            remove(&path).unwrap();
+            assert!(!path.exists());
+        }
     }
 
     fn config(minutes: u32) -> PrivacyConfig {

@@ -28,7 +28,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev libglib2.0-dev desktop-file-utils xvfb xauth xclip sway wl-clipboard x11-apps xdotool mesa-vulkan-drivers zenity wtype xdg-desktop-portal xdg-desktop-portal-gtk
+          sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev libglib2.0-dev desktop-file-utils xvfb xauth xclip sway wl-clipboard x11-apps xdotool mesa-vulkan-drivers zenity wtype xdg-desktop-portal xdg-desktop-portal-gtk gnome-keyring
       - name: Check host and formatting
         run: |
           rustc -vV | grep -Fx 'host: ${{ matrix.target }}'
@@ -41,6 +41,18 @@ jobs:
           # The file transaction tests intentionally reject symlink components.
           export TMPDIR="$(cd "$RUNNER_TEMP" && pwd -P)"
           cargo test --locked --all-targets
+      - name: Test Linux session grants in a disposable Secret Service
+        if: runner.os == 'Linux'
+        run: |
+          scratch="$(mktemp -d "$RUNNER_TEMP/atomviewer-secret-service.XXXXXX")"
+          export XDG_DATA_HOME="$scratch/data" XDG_RUNTIME_DIR="$scratch/runtime"
+          mkdir -m 700 "$XDG_DATA_HOME" "$XDG_RUNTIME_DIR"
+          unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS
+          dbus-run-session -- bash -euo pipefail -c '
+            printf "%s" "$(cat /proc/sys/kernel/random/uuid)" | gnome-keyring-daemon --unlock
+            ATOMIMAGEVIEWER_TEST_ISOLATED_SECRET_SERVICE=1 \
+              cargo test --locked --lib native_credential_store_round_trips_revokes_and_rejects_expired_grants -- --ignored
+          '
       - name: Test X11 clipboard interoperability
         if: runner.os == 'Linux'
         run: |
