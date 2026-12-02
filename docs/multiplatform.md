@@ -67,14 +67,17 @@ prošly na skutečném NFSv4.1 s dočasným serverem NFS-Ganesha a jiným
 identifikátorem zařízení po připojení. Nativní macOS, fyzické výměnné
 disky a skutečný NAS zůstávají otevřené.
 
-Přesun fotografie s nedestruktivním ořezem prošel na SMB 3 a NFSv4.1.
-Zkouška přesouvala soubor s diakritikou uvnitř sdílení i z místního
-svazku. Ověřila zachování obou fotografií při kolizi, přepsání po
-potvrzení, alternativní jméno a Zpět. Ořez zůstal u správných dat
-a po přesunu nezůstal původní soubor s úpravami na místě. Porovnávané
-časy měly přesnost podporovanou oběma svazky. SMB při zavření
-zapisovacího úchytu může změnit hlášený čas, proto kopie fotografie
-i souboru s ořezem nastaví a ověří čas po zavření tohoto úchytu.
+Přesun fotografie s nedestruktivním ořezem prošel na SMB 3, NFSv4.1,
+FAT a exFAT. Zkouška přesouvala soubor s diakritikou uvnitř připojeného
+svazku i z místního disku. Ověřila zachování obou fotografií při kolizi,
+přepsání po potvrzení, alternativní jméno a Zpět. Ořez zůstal u správných
+dat a po přesunu nezůstal původní soubor s úpravami na místě. SMB při
+zavření zapisovacího úchytu může změnit hlášený čas, proto kopie fotografie
+i souboru s ořezem nastaví a ověří čas až po zavření tohoto úchytu.
+Pokud cílový svazek uloží čas s jinou přesností, kopie souboru s ořezem
+použije identitu skutečně zapsané fotografie. Test potvrdil rozdílnou
+přesnost času na SMB, FAT i exFAT. Zpět po potvrzeném přepsání obnovilo
+oba původní soubory i oba původní záznamy o ořezu.
 
 Nabídka Otevřít v vyhledává podle typu obrázku přes GIO na Linuxu a Launch Services na macOS. Při spuštění znovu ověří registraci vybrané aplikace a použije stejnou ochranu fotografií jako na Windows.
 
