@@ -741,8 +741,16 @@ fn finish_staged_copy(
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(&path)?;
         let current = file.metadata()?;
+        let same_identity =
+            current.is_file() && (current.dev(), current.ino()) == (original.dev(), original.ino());
+        #[cfg(test)]
+        if !same_identity {
+            eprintln!(
+                "staged copy identity before handle close: {original:?}; reopened: {current:?}"
+            );
+        }
         ensure!(
-            current.is_file() && (current.dev(), current.ino()) == (original.dev(), original.ino()),
+            same_identity,
             tr("the-source-changed-the-original-file-was-kept")
         );
         file.set_times(fs::FileTimes::new().set_modified(modified))?;
@@ -942,8 +950,14 @@ fn move_photo_copy(
         Some(&staged),
         || {
             let current = fs::metadata(path)?;
+            let same_metadata =
+                current.len() == meta.len() && current.modified()? == meta.modified()?;
+            #[cfg(test)]
+            if !same_metadata {
+                eprintln!("move source before staging: {meta:?}; after staging: {current:?}");
+            }
             ensure!(
-                current.len() == meta.len() && current.modified()? == meta.modified()?,
+                same_metadata,
                 tr("the-source-changed-the-original-file-was-kept")
             );
             before_commit();

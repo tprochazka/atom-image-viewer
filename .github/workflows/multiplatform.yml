@@ -316,17 +316,22 @@ jobs:
           rm "$mountpoint/.native-write-check/fixture.txt"
           rmdir "$mountpoint/.native-write-check"
           export TMPDIR="$scratch"
+          failed=0
           ATOMIMAGEVIEWER_TEST_MOVE_VOLUME="$mountpoint" ATOMIMAGEVIEWER_TEST_NETWORK_VOLUME=1 \
-            cargo test --locked --lib mounted_volume_move_and_undo_preserve_both_photos -- --ignored
+            cargo test --locked --lib mounted_volume_move_and_undo_preserve_both_photos -- --ignored || failed=1
           export ATOMIMAGEVIEWER_TEST_REMOUNT_VOLUME="$mountpoint"
           export ATOMIMAGEVIEWER_TEST_REMOUNT_PROFILE="$scratch/profile"
           recover_photo() {
             ATOMIMAGEVIEWER_TEST_REMOUNT_PHASE="$1" \
               cargo test --locked --lib unix_recovers_pending_photo_after_volume_remount -- --ignored
           }
-          recover_photo stage
-          umount "$mountpoint"
-          mounted=false
-          recover_photo unmounted
-          mount_photo_share
-          recover_photo remounted
+          if recover_photo stage; then
+            umount "$mountpoint"
+            mounted=false
+            recover_photo unmounted || failed=1
+            mount_photo_share
+            recover_photo remounted || failed=1
+          else
+            failed=1
+          fi
+          exit "$failed"
