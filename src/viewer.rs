@@ -2208,7 +2208,7 @@ impl Viewer {
         Self::fit_area(
             canvas,
             self.fit_between_visible_panels && self.overlay && self.crop_session.is_none(),
-            self.config.fullscreen,
+            self.uses_floating_header(),
             dock_height,
         )
     }
@@ -3330,7 +3330,7 @@ impl Viewer {
             ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y;
         let panel_height =
             chrome::HEADER.max(control_height.max(ui.spacing().interact_size.y) + 12.0);
-        let title_slot = (!self.config.fullscreen)
+        let title_slot = (!self.uses_floating_header())
             .then(|| {
                 ui.ctx().data(|data| {
                     data.get_temp::<(u64, egui::Rect)>(egui::Id::unique("crop-title-slot"))
@@ -8147,7 +8147,7 @@ impl eframe::App for Viewer {
                 + 2.0 * ui.spacing().button_padding.y;
             let panel_height =
                 chrome::HEADER.max(control_height.max(ui.spacing().interact_size.y) + 12.0);
-            let top = (if self.config.fullscreen {
+            let top = (if self.uses_floating_header() {
                 12.0 + panel_height + 16.0
             } else {
                 16.0
@@ -8401,7 +8401,7 @@ impl eframe::App for Viewer {
         {
             let started = *self.loading_started.get_or_insert_with(Instant::now);
             let top = canvas_rect.top()
-                + if self.config.fullscreen {
+                + if self.uses_floating_header() {
                     68.0
                 } else {
                     chrome::HEADER
@@ -8451,7 +8451,10 @@ impl eframe::App for Viewer {
         {
             self.navigate(direction);
         }
-        if !self.config.fullscreen && self.crop_session.is_some() && self.dialog == Dialog::None {
+        if !self.uses_floating_header()
+            && self.crop_session.is_some()
+            && self.dialog == Dialog::None
+        {
             self.native_header(&ctx, canvas_rect, false);
         }
         self.draw_crop_ui(ui, rect, photo_viewport);
@@ -8486,7 +8489,7 @@ impl eframe::App for Viewer {
         } else if self.crop_session.is_none() && !self.association_onboarding_visible() {
             self.controls_restore_button(&ctx, below_snackbar);
         }
-        if !self.config.fullscreen
+        if !self.uses_floating_header()
             && !self.controls_painting()
             && self.crop_session.is_none()
             && !self.gallery.expanded
@@ -8550,7 +8553,7 @@ impl eframe::App for Viewer {
                         && self.library.reading_folder_exif.load(Ordering::Acquire),
                 );
             });
-            let gallery_top = if self.config.fullscreen {
+            let gallery_top = if self.uses_floating_header() {
                 68.0
             } else if was_expanded {
                 chrome::HEADER + ui.spacing().item_spacing.y
