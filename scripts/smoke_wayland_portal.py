@@ -254,21 +254,11 @@ def verify(binary, dependencies, scratch):
                 "compositor": "Sway headless",
             }
         }, sort_keys=True))
-        sway(f"[con_id={focus_window['id']}]", "kill")
-        eventually(lambda: focus_probe.poll() is not None, "Could not close the focus probe window")
 
-        # Schedule a second ordinary UI copy after the viewer has captured its
-        # real input serial but before it submits the Wayland selection.
+        # Pause one ordinary photo copy while an independent clipboard client
+        # publishes its own regular text selection on the same seat.
         competing_text = "ordinary competing Wayland copy"
-        sway("workspace", "number", "2")
-        competitor = start(
-            "zenity", "--entry", "--text=Select and copy this test text",
-            f"--entry-text={competing_text}",
-        )
-        competing_window = eventually(
-            lambda: window if (window := own_window(competitor.pid)) and window["visible"] else None,
-            "The competing Wayland text window did not appear",
-        )
+        competing_mime = "text/plain;charset=utf-8"
         retention_before_pause = retention()
         (pause_probe / "request").write_text("pause next ordinary viewer copy", encoding="utf-8")
         sway("workspace", "number", "1")
@@ -278,12 +268,12 @@ def verify(binary, dependencies, scratch):
         eventually(lambda: (pause_probe / "reached").is_file(), "The viewer copy did not reach the scheduled selection pause")
         try:
             sway("workspace", "number", "2")
-            sway(f"[con_id={competing_window['id']}]", "focus")
-            eventually(lambda: (own_window(competitor.pid) or {}).get("focused"), "The competing UI did not take focus")
-            run(wtype, "-M", "ctrl", "a", "c", "-m", "ctrl")
+            sway(f"[con_id={focus_window['id']}]", "focus")
+            eventually(lambda: (own_window(focus_probe.pid) or {}).get("focused"), "The competing workspace did not take focus")
+            competing_owner = start("wl-copy", "--foreground", "--type", competing_mime, competing_text)
             eventually(
-                lambda: clipboard_text("text/plain;charset=utf-8") == competing_text,
-                "The competing ordinary UI copy did not own the clipboard",
+                lambda: clipboard_text(competing_mime) == competing_text,
+                "The competing clipboard client did not own the clipboard",
             )
         finally:
             (pause_probe / "resume").write_text("resume", encoding="utf-8")
@@ -296,7 +286,7 @@ def verify(binary, dependencies, scratch):
         )
         time.sleep(1.0)
         settled_retention = retention()
-        active_competing_clipboard = clipboard_text("text/plain;charset=utf-8") == competing_text
+        active_competing_clipboard = clipboard_text(competing_mime) == competing_text
         sway("workspace", "number", "1")
         sway(f"[con_id={viewer_window['id']}]", "focus")
         run(wtype, "-M", "ctrl", "c", "-m", "ctrl")
@@ -304,6 +294,11 @@ def verify(binary, dependencies, scratch):
             lambda: (current := retention())
             and current["publications"] > settled_retention["publications"],
             "The fresh viewer copy was not recorded after the scheduled selection",
+        )
+        eventually(lambda: competing_owner.poll() is not None, "The fresh viewer copy did not replace the competing text")
+        eventually(
+            lambda: (clipboard_text("text/uri-list") or "").splitlines() == [selected_photo.as_uri()],
+            "The fresh viewer copy did not publish the photo URI",
         )
         fresh_png = subprocess.check_output(["wl-paste", "--type", "image/png"], env=env, timeout=5)
         if fresh_png[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack_from(">II", fresh_png, 16) != (640, 480):
@@ -329,8 +324,8 @@ def verify(binary, dependencies, scratch):
                 "compositor": "Sway headless",
             }
         }, sort_keys=True))
-        sway(f"[con_id={competing_window['id']}]", "kill")
-        eventually(lambda: competitor.poll() is not None, "Could not close the competing text window")
+        sway(f"[con_id={focus_window['id']}]", "kill")
+        eventually(lambda: focus_probe.poll() is not None, "Could not close the focus probe window")
 
         run(wtype, "-k", "F2")
         text_mime = "text/plain;charset=utf-8"

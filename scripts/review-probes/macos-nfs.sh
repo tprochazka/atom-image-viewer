@@ -77,4 +77,29 @@ PY
     ATOM_PROBE_VERIFY_FALLBACK=1 \
         cargo test --locked --lib review_probe_rename_and_deletion_on_macos -- --ignored --nocapture
     probe_move fallback
+    echo 'ATOM_PROBE variant=also_use_same_no_replace_path_for_publishing_move_copies'
+    python3 - <<'PY'
+from pathlib import Path
+path = Path('src/files.rs')
+source = path.read_text()
+old = '''    if portable {
+        persist_staged_file(staged, destination)
+    } else {
+        staged
+            .persist_noclobber(destination)
+            .map_err(|error| error.error)
+    }
+'''
+new = '''    #[cfg(target_os = "macos")]
+    if !portable {
+        let mut staged = staged;
+        rename_no_replace(&staged, destination)?;
+        staged.disable_cleanup(true);
+        return Ok(());
+    }
+''' + old
+assert source.count(old) == 1
+path.write_text(source.replace(old, new))
+PY
+    probe_move fallback_and_publication
 fi
