@@ -1175,7 +1175,7 @@ impl Viewer {
             if catalog {
                 self.open_catalog(path, false);
             } else {
-                self.open(path);
+                self.open_target(path, true);
             }
         } else if close {
             if self.dialog.is_unlock() {
