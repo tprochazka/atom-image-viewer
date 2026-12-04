@@ -1398,18 +1398,21 @@ pub fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
 
     // NFS on macOS reports ENOTSUP even when hard links work. An ordinary
     // rename could overwrite an existing destination.
-    if let Err(link_error) = fs::hard_link(from, to) {
-        #[cfg(target_os = "macos")]
+    let linked = fs::hard_link(from, to);
+    #[cfg(target_os = "macos")]
+    let linked = linked.map_err(|link_error| {
         if macos_volume_rejects_exclusive_rename(&error)
             && (macos_volume_rejects_exclusive_rename(&link_error)
                 || matches!(link_error.raw_os_error(), Some(libc::EPERM | libc::ENOSYS)))
         {
             // Preserve the capability error so callers on portable volumes
             // can use their existing checked copy fallback.
-            return Err(error);
+            error
+        } else {
+            link_error
         }
-        return Err(link_error);
-    }
+    });
+    linked?;
     fs::remove_file(from)
 }
 
