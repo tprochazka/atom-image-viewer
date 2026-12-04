@@ -260,6 +260,25 @@ fn choose_without_parent(kind: Kind, path: Option<PathBuf>) -> anyhow::Result<Op
     })
 }
 
+// Portal glob patterns are case-sensitive, even though supported image extensions are not.
+fn extension_glob(extension: &str) -> String {
+    let mut glob = String::from("*.");
+    for ch in extension.chars() {
+        if ch.is_ascii_alphabetic() {
+            glob.push('[');
+            glob.push(ch.to_ascii_lowercase());
+            glob.push(ch.to_ascii_uppercase());
+            glob.push(']');
+        } else {
+            if matches!(ch, '[' | ']' | '*' | '?' | '\\') {
+                glob.push('\\');
+            }
+            glob.push(ch);
+        }
+    }
+    glob
+}
+
 async fn choose_with_parent(
     kind: &Kind,
     path: Option<&Path>,
@@ -284,7 +303,7 @@ async fn choose_with_parent(
                 let filter = crate::files::EXTENSIONS
                     .iter()
                     .fold(FileFilter::new(tr("images")), |filter, extension| {
-                        filter.glob(&format!("*.{extension}"))
+                        filter.glob(&extension_glob(extension))
                     });
                 request = request.filter(filter);
             }
@@ -298,7 +317,7 @@ async fn choose_with_parent(
                 .connection(Some(connection))
                 .title(tr("save-cropped-copy"))
                 .modal(true)
-                .filter(FileFilter::new(tr("same-image-format")).glob(&format!("*.{extension}")))
+                .filter(FileFilter::new(tr("same-image-format")).glob(&extension_glob(extension)))
                 .current_folder::<&Path>(source.parent())?
                 .current_name(name.as_str())
                 .send()
@@ -312,5 +331,17 @@ async fn choose_with_parent(
             .and_then(|uri| gio::File::for_uri(uri.as_str()).path())),
         Err(ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled)) => Ok(None),
         Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(test)]
+mod extension_filter_tests {
+    use super::extension_glob;
+
+    #[test]
+    fn portal_globs_match_extension_case_variants() {
+        assert_eq!(extension_glob("JpG"), "*.[jJ][pP][gG]");
+        assert_eq!(extension_glob("av1"), "*.[aA][vV]1");
+        assert_eq!(extension_glob("p[g]"), r"*.[pP]\[[gG]\]");
     }
 }

@@ -58,7 +58,7 @@ def verify(binary, dependencies, scratch):
     photos.mkdir()
     photo = photos / "02-first.png"
     write_fixture(photo, (230, 15, 20))
-    selected_photo = photos / "01-chosen.png"
+    selected_photo = photos / "01-chosen.PNG"
     write_fixture(selected_photo, (20, 35, 229))
     profile = scratch / "viewer"
     profile.mkdir()
@@ -324,6 +324,10 @@ def verify(binary, dependencies, scratch):
                 "compositor": "Sway headless",
             }
         }, sort_keys=True))
+        if not (active_competing_clipboard and resume_reached):
+            raise RuntimeError("The delayed Wayland selection was not declined in the test")
+        if settled_after_fresh_copy["retained_sources"] != 1:
+            raise RuntimeError("The declined source survived the next accepted photo copy")
         sway(f"[con_id={focus_window['id']}]", "kill")
         eventually(lambda: focus_probe.poll() is not None, "Could not close the focus probe window")
 

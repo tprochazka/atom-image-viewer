@@ -2208,7 +2208,7 @@ impl Viewer {
         Self::fit_area(
             canvas,
             self.fit_between_visible_panels && self.overlay && self.crop_session.is_none(),
-            self.config.fullscreen,
+            self.uses_floating_header(),
             dock_height,
         )
     }
@@ -3330,7 +3330,7 @@ impl Viewer {
             ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y;
         let panel_height =
             chrome::HEADER.max(control_height.max(ui.spacing().interact_size.y) + 12.0);
-        let title_slot = (!self.config.fullscreen)
+        let title_slot = (!self.uses_floating_header())
             .then(|| {
                 ui.ctx().data(|data| {
                     data.get_temp::<(u64, egui::Rect)>(egui::Id::unique("crop-title-slot"))
@@ -3994,6 +3994,10 @@ impl Viewer {
         self.pan = Vec2::ZERO;
     }
     fn open(&mut self, p: PathBuf) {
+        self.open_target(p, false);
+    }
+    fn open_target(&mut self, p: PathBuf, folder_selected: bool) {
+        let image_path = !folder_selected && crate::files::is_image(&p);
         self.close_on_startup_unlock_cancel = false;
         self.private_canvas = PrivateCanvas::None;
         if self.dialog.is_unlock()
@@ -4002,10 +4006,9 @@ impl Viewer {
             self.cancel_unlock();
             self.finish_unlock_dialog();
         }
-        self.pending_private_open = (crate::files::is_image(&p)
-            && self.config.privacy.pin_hash.is_some()
-            && !self.unlocked)
-            .then(|| p.clone());
+        self.pending_private_open =
+            (image_path && self.config.privacy.pin_hash.is_some() && !self.unlocked)
+                .then(|| p.clone());
         self.smooth_zoom = None;
         self.content_requested = true;
         self.ui_collection = crate::gallery::Context::Folder;
@@ -4020,7 +4023,6 @@ impl Viewer {
         self.collection_active = false;
         self.playing = false;
         self.view = None;
-        let image_path = crate::files::is_image(&p);
         self.gallery.set_folder_options(
             if image_path {
                 p.parent().map(PathBuf::from)
@@ -4030,8 +4032,9 @@ impl Viewer {
             self.config.folder_recursive,
         );
         if image_path {
+            self.gallery.expanded = false;
             self.request(p.clone(), vec![]);
-        } else if crate::catalog::is_index_path(&p) {
+        } else if !folder_selected && crate::catalog::is_index_path(&p) {
             if let Some(root) = p.parent() {
                 self.open_catalog(root.to_owned(), false);
             }
@@ -4042,7 +4045,10 @@ impl Viewer {
                 self.open_active_folder(root, Some(p));
             }
         } else if !image_path {
+            self.clear();
             self.open_active_folder(p, None);
+            self.gallery.expanded = true;
+            self.gallery.request_first_grid_item();
         } else {
             self.command(Command::Open(p, self.sort, self.descending));
         }
@@ -5317,11 +5323,7 @@ impl Viewer {
                             if catalog {
                                 self.add_source(p);
                             } else {
-                                self.library.cancel.store(true, Ordering::Relaxed);
-                                self.collection_active = false;
-                                self.playing = false;
-                                self.view = None;
-                                self.command(Command::Open(p, self.sort, self.descending));
+                                self.open_target(p, true);
                             }
                         }
                         Ok(Some(_)) => {
@@ -8145,7 +8147,7 @@ impl eframe::App for Viewer {
                 + 2.0 * ui.spacing().button_padding.y;
             let panel_height =
                 chrome::HEADER.max(control_height.max(ui.spacing().interact_size.y) + 12.0);
-            let top = (if self.config.fullscreen {
+            let top = (if self.uses_floating_header() {
                 12.0 + panel_height + 16.0
             } else {
                 16.0
@@ -8399,7 +8401,7 @@ impl eframe::App for Viewer {
         {
             let started = *self.loading_started.get_or_insert_with(Instant::now);
             let top = canvas_rect.top()
-                + if self.config.fullscreen {
+                + if self.uses_floating_header() {
                     68.0
                 } else {
                     chrome::HEADER
@@ -8449,7 +8451,10 @@ impl eframe::App for Viewer {
         {
             self.navigate(direction);
         }
-        if !self.config.fullscreen && self.crop_session.is_some() && self.dialog == Dialog::None {
+        if !self.uses_floating_header()
+            && self.crop_session.is_some()
+            && self.dialog == Dialog::None
+        {
             self.native_header(&ctx, canvas_rect, false);
         }
         self.draw_crop_ui(ui, rect, photo_viewport);
@@ -8484,7 +8489,7 @@ impl eframe::App for Viewer {
         } else if self.crop_session.is_none() && !self.association_onboarding_visible() {
             self.controls_restore_button(&ctx, below_snackbar);
         }
-        if !self.config.fullscreen
+        if !self.uses_floating_header()
             && !self.controls_painting()
             && self.crop_session.is_none()
             && !self.gallery.expanded
@@ -8548,7 +8553,7 @@ impl eframe::App for Viewer {
                         && self.library.reading_folder_exif.load(Ordering::Acquire),
                 );
             });
-            let gallery_top = if self.config.fullscreen {
+            let gallery_top = if self.uses_floating_header() {
                 68.0
             } else if was_expanded {
                 chrome::HEADER + ui.spacing().item_spacing.y
@@ -12278,6 +12283,73 @@ mod tests {
     }
 
     #[test]
+    fn native_folder_choice_immediately_opens_gallery_and_loads_nested_photos() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("album.png");
+        let nested = root.join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        let root = root.canonicalize().unwrap();
+        let photo = root.join("nested/photo.png");
+        image::RgbImage::new(2, 2).save(&photo).unwrap();
+
+        let ctx = egui::Context::default();
+        let config = Settings {
+            folder_recursive: true,
+            ..Settings::default()
+        };
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
+        let media = media::Worker::new(ctx.clone(), policy.clone());
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            String::new(),
+            None,
+            false,
+            config,
+            policy,
+            media,
+            temp.path().join("profile/settings.json"),
+        );
+        app.send
+            .send(Event::FolderPicked(
+                app.browse_generation,
+                app.operation_generation,
+                false,
+                Ok(Some(root.clone())),
+            ))
+            .unwrap();
+        app.drain();
+        assert!(app.gallery.expanded);
+        assert_eq!(app.gallery.folder_root().as_ref(), Some(&root));
+
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut frame = eframe::Frame::_new_kittest();
+        while (app.busy || app.photo_in_flight || app.gallery.source.is_none())
+            && Instant::now() < deadline
+        {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1024.0, 768.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| eframe::App::ui(&mut app, ui, &mut frame),
+            );
+            output.textures_delta.clear();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(app.gallery.expanded && app.config.folder_recursive);
+        assert_eq!(app.view.as_ref().map(|view| view.total), Some(1));
+        assert!(app.gallery.source.is_some());
+        assert_eq!(app.path.as_deref(), Some(photo.as_path()));
+
+        app.open(photo);
+        assert!(!app.gallery.expanded, "explicit image opens in detail");
+    }
+
+    #[test]
     fn folder_choice_opens_first_photo_and_uses_the_requested_focus() {
         let temp = tempfile::tempdir().unwrap();
         let old = temp.path().join("old");
@@ -14292,7 +14364,7 @@ mod tests {
         app.config.reduce_motion = true;
         app.config.animate_opening = false;
         app.config.delete_permanently = true;
-        app.open(root);
+        app.open(root.join("a.png"));
         let wait = |app: &mut Viewer| {
             let deadline = Instant::now() + Duration::from_secs(8);
             while (app.busy || app.photo_in_flight || app.delete_pending)

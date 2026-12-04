@@ -1181,7 +1181,7 @@ impl Viewer {
             if catalog {
                 self.add_source(path);
             } else {
-                self.open(path);
+                self.open_target(path, true);
             }
         } else if close {
             if self.dialog == Dialog::Browse {

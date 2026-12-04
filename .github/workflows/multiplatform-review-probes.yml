@@ -12,6 +12,19 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Probe native rename and deletion on APFS and loopback NFS
         run: bash scripts/review-probes/macos-nfs.sh
+      - name: Confirm the fixed Rust theme worker resolves both accent variants
+        run: |
+          previous=$(defaults read -g AppleAccentColor 2>/dev/null || true)
+          restore() {
+            if [[ "$previous" =~ ^-?[0-9]+$ ]]; then
+              defaults write -g AppleAccentColor -int "$previous"
+            else
+              defaults delete -g AppleAccentColor 2>/dev/null || true
+            fi
+          }
+          trap restore EXIT
+          defaults write -g AppleAccentColor -int 0
+          cargo test --locked --lib macos_worker_reads_both_system_accent_variants -- --ignored --nocapture
   macos-accent:
     runs-on: macos-15
     timeout-minutes: 6

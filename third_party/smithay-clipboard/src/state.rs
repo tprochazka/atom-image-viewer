@@ -1,9 +1,10 @@
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io::{Error, ErrorKind, Read, Result, Write};
 use std::mem;
 use std::os::unix::io::{AsRawFd, RawFd};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 
 use sctk::data_device_manager::data_device::{DataDevice, DataDeviceData, DataDeviceHandler};
@@ -23,6 +24,7 @@ use sctk::{
 
 use sctk::reexports::calloop::{LoopHandle, PostAction};
 use sctk::reexports::client::globals::GlobalList;
+use sctk::reexports::client::protocol::wl_callback::WlCallback;
 use sctk::reexports::client::protocol::wl_data_device::WlDataDevice;
 use sctk::reexports::client::protocol::wl_data_device_manager::DndAction;
 use sctk::reexports::client::protocol::wl_data_source::WlDataSource;
@@ -41,9 +43,29 @@ use crate::mime::{ALLOWED_MIME_TYPES, MimeType, normalize_to_lf};
 
 type SelectionFormats = Vec<(&'static str, Rc<[u8]>)>;
 
+// Limit unresolved submissions on a seat that changes focus before every round trip.
+const MAX_PENDING_SOURCES: usize = 8;
+static NEXT_SELECTION: AtomicU64 = AtomicU64::new(1);
+
 struct DataSource {
     source: CopyPasteSource,
     formats: SelectionFormats,
+    seat: ObjectId,
+    serial: u64,
+    marker: String,
+}
+
+struct SelectionSync {
+    seat: ObjectId,
+    serial: u64,
+}
+
+#[derive(Debug, Default)]
+enum ObservedSelection {
+    #[default]
+    Unknown,
+    External,
+    Own(u64),
 }
 
 pub struct State {
@@ -143,23 +165,60 @@ impl State {
     }
 
     pub(crate) fn store_formats(&mut self, formats: SelectionFormats) -> Option<()> {
-        let seat = self.seats.get(self.latest_seat.as_ref()?)?;
-        if !seat.has_focus || formats.is_empty() {
+        let seat_id = self.latest_seat.as_ref()?;
+        let seat = self.seats.get(seat_id)?;
+        if !seat.has_focus
+            || formats.is_empty()
+            || self.data_sources.iter().filter(|source| &source.seat == seat_id).count()
+                >= MAX_PENDING_SOURCES
+        {
             return None;
         }
         let device = seat.data_device.as_ref()?;
-        let serial = seat.latest_serial;
+        let connection = Connection::from_backend(device.inner().backend().upgrade()?);
         let manager = self.data_device_manager_state.as_ref()?;
-        let source = manager
-            .create_copy_paste_source(&self.queue_handle, formats.iter().map(|(mime, _)| mime));
+        let serial = NEXT_SELECTION.fetch_add(1, Ordering::Relaxed);
+        // The core protocol has no acknowledgement for set_selection. An extra
+        // MIME type identifies our own offer in the compositor's selection event.
+        let marker =
+            format!("application/x-atomviewer-wayland-selection-{}-{serial}", std::process::id());
+        let mime_types =
+            formats.iter().map(|(mime, _)| *mime).chain(std::iter::once(marker.as_str()));
+        let source = manager.create_copy_paste_source(&self.queue_handle, mime_types);
         Self::pause_for_selection_probe(&mut self.pause_probe_used);
-        source.set_selection(device, serial);
-        // Keep payloads attached to their own source. A compositor can still
-        // ask the previous source for bytes while replacement is in flight.
-        self.data_sources.push(DataSource { source, formats });
+        source.set_selection(device, seat.latest_serial);
+        self.data_sources.push(DataSource {
+            source,
+            formats,
+            seat: seat_id.clone(),
+            serial,
+            marker,
+        });
+        // Keep earlier payloads available until the compositor has processed this request.
+        connection
+            .display()
+            .sync(&self.queue_handle, SelectionSync { seat: seat_id.clone(), serial });
         self.retention_probe_publications += 1;
         self.write_retention_probe();
         Some(())
+    }
+
+    fn retire_inactive_sources(&mut self, seat_id: &ObjectId) {
+        let Some(seat) = self.seats.get(seat_id) else {
+            return;
+        };
+        let current = match seat.selection {
+            ObservedSelection::Unknown => return,
+            ObservedSelection::External => None,
+            ObservedSelection::Own(serial) => Some(serial),
+        };
+        // Writes that have already started own an Rc independently of the source.
+        self.data_sources.retain(|source| {
+            &source.seat != seat_id
+                || source.serial > seat.synced_selection
+                || Some(source.serial) == current
+        });
+        self.write_retention_probe();
     }
 
     // Test-only scheduling hook. A normal UI copy requests one bounded pause
@@ -419,7 +478,9 @@ impl SeatHandler for State {
     }
 
     fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, seat: WlSeat) {
-        self.seats.remove(&seat.id());
+        let seat_id = seat.id();
+        self.seats.remove(&seat_id);
+        self.data_sources.retain(|source| source.seat != seat_id);
     }
 }
 
@@ -504,8 +565,41 @@ impl DataDeviceHandler for State {
         }
     }
 
-    // The selection is finished and ready to be used.
-    fn selection(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {}
+    fn selection(&mut self, _: &Connection, _: &QueueHandle<Self>, device: &WlDataDevice) {
+        let Some(data) = device.data::<DataDeviceData>() else {
+            return;
+        };
+        let seat_id = data.seat().id();
+        let Some(seat) = self.seats.get_mut(&seat_id) else {
+            return;
+        };
+        let source = data.selection_offer().and_then(|offer| {
+            offer.with_mime_types(|types| {
+                self.data_sources
+                    .iter()
+                    .find(|source| source.seat == seat_id && types.contains(&source.marker))
+                    .map(|source| source.serial)
+            })
+        });
+        seat.selection = source.map_or(ObservedSelection::External, ObservedSelection::Own);
+        self.retire_inactive_sources(&seat_id);
+    }
+}
+
+impl Dispatch<WlCallback, SelectionSync> for State {
+    fn event(
+        state: &mut State,
+        _: &WlCallback,
+        _: <WlCallback as Proxy>::Event,
+        sync: &SelectionSync,
+        _: &Connection,
+        _: &QueueHandle<State>,
+    ) {
+        if let Some(seat) = state.seats.get_mut(&sync.seat) {
+            seat.synced_selection = sync.serial;
+            state.retire_inactive_sources(&sync.seat);
+        }
+    }
 }
 
 impl DataSourceHandler for State {
@@ -639,6 +733,7 @@ impl Dispatch<WlKeyboard, ObjectId, State> for State {
             WlKeyboardEvent::Leave { .. } => {
                 seat_state.latest_serial = 0;
                 seat_state.has_focus = false;
+                seat_state.selection = ObservedSelection::Unknown;
             },
             _ => (),
         }
@@ -666,6 +761,8 @@ struct ClipboardSeatState {
     data_device: Option<DataDevice>,
     primary_device: Option<PrimarySelectionDevice>,
     has_focus: bool,
+    selection: ObservedSelection,
+    synced_selection: u64,
 
     /// The latest serial used to set the selection content.
     latest_serial: u32,
