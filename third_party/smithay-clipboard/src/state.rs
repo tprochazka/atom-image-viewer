@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Error, ErrorKind, Read, Result, Write};
 use std::mem;
 use std::os::unix::io::{AsRawFd, RawFd};
@@ -67,6 +67,8 @@ pub struct State {
     primary_selection_content: Rc<[u8]>,
 
     data_sources: Vec<DataSource>,
+    retention_probe_publications: u64,
+    retention_probe_cancellations: u64,
 }
 
 impl State {
@@ -103,6 +105,8 @@ impl State {
             primary_sources: Vec::new(),
             data_device_manager_state,
             data_sources: Vec::new(),
+            retention_probe_publications: 0,
+            retention_probe_cancellations: 0,
             latest_seat: None,
             loop_handle,
             exit: false,
@@ -149,7 +153,33 @@ impl State {
         // Keep payloads attached to their own source. A compositor can still
         // ask the previous source for bytes while replacement is in flight.
         self.data_sources.push(DataSource { source, formats });
+        self.retention_probe_publications += 1;
+        self.write_retention_probe();
         Some(())
+    }
+
+    // Test-only observation hook used by the isolated Wayland smoke test.
+    // The opt-in file contains sizes and counts only, never clipboard bytes.
+    fn write_retention_probe(&self) {
+        let Ok(path) = std::env::var("ATOMIMAGEVIEWER_SMITHAY_RETENTION_PROBE") else {
+            return;
+        };
+        let mut payloads = HashSet::new();
+        let payload_bytes: usize = self
+            .data_sources
+            .iter()
+            .flat_map(|source| source.formats.iter())
+            .filter(|(_, payload)| payloads.insert(Rc::as_ptr(payload)))
+            .map(|(_, payload)| payload.len())
+            .sum();
+        let snapshot = format!(
+            "{{\"retained_sources\":{retained_sources},\"retained_payload_bytes\":{retained_payload_bytes},\"publications\":{publications},\"cancellations\":{cancellations}}}\n",
+            retained_sources = self.data_sources.len(),
+            retained_payload_bytes = payload_bytes,
+            publications = self.retention_probe_publications,
+            cancellations = self.retention_probe_cancellations,
+        );
+        let _ = std::fs::write(path, snapshot);
     }
 
     fn accept_file_drop(&self, device: &WlDataDevice) {
@@ -468,7 +498,9 @@ impl DataSourceHandler for State {
     }
 
     fn cancelled(&mut self, _: &Connection, _: &QueueHandle<Self>, deleted: &WlDataSource) {
-        self.data_sources.retain(|data| data.source.inner() != deleted)
+        self.data_sources.retain(|data| data.source.inner() != deleted);
+        self.retention_probe_cancellations += 1;
+        self.write_retention_probe();
     }
 
     fn accept_mime(

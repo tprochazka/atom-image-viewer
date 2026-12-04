@@ -1139,6 +1139,100 @@ mod tests {
     }
     #[cfg(target_os = "macos")]
     #[test]
+    #[ignore = "requires a local Apple volume and optionally a disposable NFS mount"]
+    fn review_probe_rename_and_deletion_on_macos() {
+        use std::{ffi::CString, os::unix::ffi::OsStrExt};
+
+        let profile = tempfile::tempdir().unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let network = std::env::var_os("ATOM_PROBE_NFS_MOUNT").map(PathBuf::from);
+        let harnesses = [("local", Some(local.path())), ("nfs", network.as_deref())];
+        let bytes = b"synthetic photo";
+        let other = b"untouched existing photo";
+        for (label, root) in harnesses {
+            let Some(root) = root else {
+                println!("ATOM_PROBE volume=nfs status=not_mounted");
+                continue;
+            };
+            let photos = tempfile::tempdir_in(root).unwrap();
+            let photo = photos.path().join("photo.png");
+            let dest = photos.path().join("copy.png");
+            let path_arg = |path: &Path| CString::new(path.as_os_str().as_bytes()).unwrap();
+            let direct_rename = || {
+                let from = path_arg(&photo);
+                let to = path_arg(&dest);
+                // Both C strings remain valid for the duration of the system call.
+                if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } == 0 {
+                    0
+                } else {
+                    io::Error::last_os_error().raw_os_error().unwrap()
+                }
+            };
+            fs::write(&photo, bytes).unwrap();
+            let raw = direct_rename();
+            if raw == 0 {
+                fs::rename(&dest, &photo).unwrap();
+            }
+            let link = fs::hard_link(&photo, &dest);
+            let link_errno = link
+                .as_ref()
+                .err()
+                .and_then(io::Error::raw_os_error)
+                .unwrap_or(0);
+            if link.is_ok() {
+                fs::remove_file(&dest).unwrap();
+            }
+            let rename = rename_no_replace(&photo, &dest);
+            let wrapper = rename
+                .as_ref()
+                .err()
+                .and_then(io::Error::raw_os_error)
+                .unwrap_or(0);
+            if rename.is_ok() {
+                fs::rename(&dest, &photo).unwrap();
+            }
+            fs::write(&dest, other).unwrap();
+            let collision = rename_no_replace(&photo, &dest).unwrap_err();
+            assert_eq!(fs::read(&photo).unwrap(), bytes);
+            assert_eq!(fs::read(&dest).unwrap(), other);
+            let mut actor = actor(
+                profile.path(),
+                Box::new(|_| panic!("never recycle a probe")),
+            );
+            let deletion = actor.try_stage(&photo, true);
+            let stage_errno = deletion
+                .as_ref()
+                .err()
+                .and_then(|error| error.downcast_ref::<io::Error>())
+                .and_then(io::Error::raw_os_error);
+            let restored = if deletion.is_ok() {
+                assert!(!photo.exists());
+                assert_eq!(fs::read(&actor.pending[0].entry.staged).unwrap(), bytes);
+                actor.undo(actor.pending[0].entry.id);
+                actor.pending.is_empty() && fs::read(&photo).is_ok_and(|data| data == bytes)
+            } else {
+                assert_eq!(fs::read(&photo).unwrap(), bytes);
+                false
+            };
+            println!(
+                "ATOM_PROBE volume={label} copy_allowlist={:?} ENOTSUP={} EOPNOTSUPP={} raw_rename_errno={raw} hard_link_errno={link_errno} wrapper_errno={wrapper} collision_errno={:?} stage_ok={} stage_errno={stage_errno:?} undo_restored={restored} stage_error={:?}",
+                crate::files::macos_volume_needs_copy(root),
+                libc::ENOTSUP,
+                libc::EOPNOTSUPP,
+                collision.raw_os_error(),
+                deletion.is_ok(),
+                deletion.err().map(|error| format!("{error:#}")),
+            );
+            if label == "local" {
+                assert_eq!(wrapper, 0);
+                assert!(restored, "local APFS control must succeed");
+                assert_eq!(collision.kind(), io::ErrorKind::AlreadyExists);
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
     #[ignore = "requires a disposable mounted exFAT volume"]
     fn macos_exfat_deletion_preserves_undo_and_recycle_backup() {
         let mount = PathBuf::from(std::env::var_os("ATOMIMAGEVIEWER_TEST_MOVE_VOLUME").unwrap());

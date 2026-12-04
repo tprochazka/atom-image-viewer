@@ -66,6 +66,8 @@ def verify(binary, dependencies, scratch):
         '{"fullscreen": true, "slideshow_seconds": 2}', encoding="utf-8",
     )
     statistics = profile / "view-statistics.json"
+    retention_probe = profile / "clipboard-retention.json"
+    env["ATOMIMAGEVIEWER_SMITHAY_RETENTION_PROBE"] = str(retention_probe)
 
     with ExitStack() as processes:
         def start(executable, *args, stdout=None, cwd=scratch):
@@ -197,6 +199,48 @@ def verify(binary, dependencies, scratch):
         png = subprocess.check_output(["wl-paste", "--type", "image/png"], env=env, timeout=5)
         if png[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack_from(">II", png, 16) != (640, 480):
             raise RuntimeError("The viewer clipboard did not provide the expected PNG")
+
+        # Exercise ordinary repeated copies with real focus changes between
+        # two Wayland windows. The compositor owns selection replacement; the
+        # opt-in library probe reports only live source counts and payload sizes.
+        focus_probe = start("zenity", "--info", "--text=Clipboard retention focus probe")
+        focus_window = eventually(
+            lambda: window if (window := own_window(focus_probe.pid)) and window["visible"] else None,
+            "The Wayland focus probe window did not appear",
+        )
+
+        def retention():
+            try:
+                return json.loads(retention_probe.read_text(encoding="utf-8"))
+            except (FileNotFoundError, json.JSONDecodeError):
+                return None
+
+        before_retention = eventually(retention, "The clipboard retention probe did not publish")
+        for _ in range(32):
+            sway(f"[con_id={focus_window['id']}]", "focus")
+            sway(f"[con_id={viewer_window['id']}]", "focus")
+            run(wtype, "-M", "ctrl", "c", "-m", "ctrl")
+            eventually(
+                lambda: (current := retention())
+                and current["publications"] > before_retention["publications"],
+                "A focused ordinary copy did not publish a Wayland source",
+            )
+            before_retention = retention()
+        final_retention = before_retention
+        if final_retention["publications"] < 33:
+            raise RuntimeError("The clipboard retention probe missed repeated copies")
+        print(json.dumps({
+            "wayland_clipboard_retention": {
+                "focus_changes_and_copies": 32,
+                "retained_sources": final_retention["retained_sources"],
+                "retained_payload_bytes": final_retention["retained_payload_bytes"],
+                "publications": final_retention["publications"],
+                "cancellations": final_retention["cancellations"],
+                "compositor": "Sway headless",
+            }
+        }, sort_keys=True))
+        sway(f"[con_id={focus_window['id']}]", "kill")
+        eventually(lambda: focus_probe.poll() is not None, "Could not close the focus probe window")
 
         run(wtype, "-k", "F2")
         text_mime = "text/plain;charset=utf-8"

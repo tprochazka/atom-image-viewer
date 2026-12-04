@@ -1,0 +1,51 @@
+name: Targeted multiplatform review probes
+on:
+  push:
+    branches: [codex/multiplatform-review-probes]
+permissions:
+  contents: read
+jobs:
+  macos-nfs:
+    runs-on: macos-15
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Probe native rename and deletion on APFS and loopback NFS
+        run: bash scripts/review-probes/macos-nfs.sh
+  macos-accent:
+    runs-on: macos-15
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Compare AppKit window accent and worker accent settings
+        run: |
+          swiftc -parse-as-library scripts/probe_macos_accent.swift -o "$RUNNER_TEMP/accent-probe"
+          previous=$(defaults read -g AppleAccentColor 2>/dev/null || true)
+          restore() {
+            if [[ "$previous" =~ ^-?[0-9]+$ ]]; then
+              defaults write -g AppleAccentColor -int "$previous"
+            else
+              defaults delete -g AppleAccentColor 2>/dev/null || true
+            fi
+          }
+          trap restore EXIT
+          echo 'ACCENT_CASE=initial'
+          "$RUNNER_TEMP/accent-probe"
+          for option in 4 0 -1; do
+            echo "ACCENT_CASE=$option"
+            defaults write -g AppleAccentColor -int "$option"
+            "$RUNNER_TEMP/accent-probe"
+          done
+  linux-wayland:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install build and headless Sway dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev libglib2.0-dev desktop-file-utils xvfb xauth xclip sway wl-clipboard x11-apps xdotool mesa-vulkan-drivers zenity wtype xdg-desktop-portal xdg-desktop-portal-gtk gnome-keyring python3-gi gir1.2-gtk-3.0 wayvnc
+      - name: Build instrumented application
+        run: cargo build --locked --bin ATomImageViewer
+      - name: Count retained Wayland clipboard sources during normal copying
+        run: python3 scripts/smoke_wayland_portal.py target/debug/ATomImageViewer
