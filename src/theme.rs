@@ -6,6 +6,18 @@ use std::{sync::mpsc, time::Duration};
 struct SystemColors {
     dark: Option<bool>,
     accent: Option<[u8; 3]>,
+    #[cfg(target_os = "macos")]
+    dark_accent: Option<[u8; 3]>,
+}
+
+impl SystemColors {
+    fn accent_for(&self, _dark: bool) -> Option<[u8; 3]> {
+        #[cfg(target_os = "macos")]
+        if _dark {
+            return self.dark_accent.or(self.accent);
+        }
+        self.accent
+    }
 }
 const FALLBACK_ACCENT: [u8; 3] = [40, 170, 180];
 
@@ -189,7 +201,7 @@ impl ThemeState {
         };
         let base = match settings.palette_source {
             PaletteSource::Original => ORIGINAL_ACCENT,
-            PaletteSource::System => self.system.accent.unwrap_or(FALLBACK_ACCENT),
+            PaletteSource::System => self.system.accent_for(dark).unwrap_or(FALLBACK_ACCENT),
             PaletteSource::Custom => settings.base_color,
         };
         let size = if settings.font_size.is_finite() {
@@ -303,18 +315,41 @@ use linux::read_system;
 
 #[cfg(target_os = "macos")]
 fn read_system() -> Option<SystemColors> {
+    use block2::RcBlock;
     use objc2::rc::autoreleasepool;
-    use objc2_app_kit::{NSColor, NSColorSpace};
+    use objc2_app_kit::{
+        NSAppearance, NSAppearanceName, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSColor,
+        NSColorSpace,
+    };
+    use std::cell::Cell;
 
+    let resolve = |name: &NSAppearanceName| {
+        let appearance = NSAppearance::appearanceNamed(name)?;
+        let rgb = Cell::new(None);
+        appearance.performAsCurrentDrawingAppearance(&RcBlock::new(|| {
+            // AppKit resolves dynamic RGB components using this thread's appearance.
+            if let Some(color) =
+                NSColor::controlAccentColor().colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())
+            {
+                rgb.set(srgb_bytes([
+                    color.redComponent(),
+                    color.greenComponent(),
+                    color.blueComponent(),
+                ]));
+            }
+        }));
+        rgb.get()
+    };
     autoreleasepool(|_| {
-        let color =
-            NSColor::controlAccentColor().colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())?;
-        let accent = srgb_bytes([
-            color.redComponent(),
-            color.greenComponent(),
-            color.blueComponent(),
-        ]);
-        Some(SystemColors { dark: None, accent })
+        // Cache both variants so a theme change need not wait for another platform read.
+        // These AppKit constants are available on every supported version of macOS.
+        let accent = resolve(unsafe { NSAppearanceNameAqua });
+        let dark_accent = resolve(unsafe { NSAppearanceNameDarkAqua });
+        Some(SystemColors {
+            dark: None,
+            accent,
+            dark_accent,
+        })
     })
 }
 
@@ -326,6 +361,20 @@ fn read_system() -> Option<SystemColors> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires choosing a macOS accent with distinct light and dark colors"]
+    fn macos_worker_reads_both_system_accent_variants() {
+        let system = std::thread::spawn(read_system).join().unwrap().unwrap();
+        let light = system.accent.expect("Aqua system accent");
+        let dark = system.dark_accent.expect("Dark Aqua system accent");
+        assert_ne!(light, dark, "choose the red or graphite system accent");
+        assert_eq!(system.accent_for(false), Some(light));
+        assert_eq!(system.accent_for(true), Some(dark));
+        println!("macOS worker accent Aqua={light:?} DarkAqua={dark:?}");
+    }
+
     #[cfg(not(windows))]
     #[test]
     fn native_appearance_is_the_fallback_only_for_system_mode() {
@@ -351,6 +400,8 @@ mod tests {
         state.system = SystemColors {
             dark: Some(true),
             accent: Some([10, 70, 180]),
+            #[cfg(target_os = "macos")]
+            dark_accent: None,
         };
         ctx.run_ui(input(), |_| {
             state.update(&ctx, &settings, false);

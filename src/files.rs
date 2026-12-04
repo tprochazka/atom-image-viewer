@@ -799,6 +799,14 @@ fn publish_move_copy(
     destination: &Path,
     portable: bool,
 ) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    if !portable {
+        // This path must preserve the staged file identity used by the move receipt.
+        let mut staged = staged;
+        rename_no_replace(&staged, destination)?;
+        staged.disable_cleanup(true);
+        return Ok(());
+    }
     if portable {
         persist_staged_file(staged, destination)
     } else {
@@ -1378,25 +1386,35 @@ pub fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 
     let error = io::Error::last_os_error();
-    if !matches!(
+    let unsupported = matches!(
         error.raw_os_error(),
         Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)
-    ) {
+    );
+    #[cfg(target_os = "macos")]
+    let unsupported = unsupported || macos_volume_rejects_exclusive_rename(&error);
+    if !unsupported {
         return Err(error);
     }
 
-    // Some volumes, including SSHFS, support hard links but lack exclusive rename.
-    // An ordinary rename would risk silently overwriting an existing file.
-    link_then_unlink(from, to)
+    // NFS on macOS reports ENOTSUP even when hard links work. An ordinary
+    // rename could overwrite an existing destination.
+    if let Err(link_error) = fs::hard_link(from, to) {
+        #[cfg(target_os = "macos")]
+        if macos_volume_rejects_exclusive_rename(&error)
+            && (macos_volume_rejects_exclusive_rename(&link_error)
+                || matches!(link_error.raw_os_error(), Some(libc::EPERM | libc::ENOSYS)))
+        {
+            // Preserve the capability error so callers on portable volumes
+            // can use their existing checked copy fallback.
+            return Err(error);
+        }
+        return Err(link_error);
+    }
+    fs::remove_file(from)
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
-    link_then_unlink(from, to)
-}
-
-#[cfg(not(windows))]
-fn link_then_unlink(from: &Path, to: &Path) -> std::io::Result<()> {
     fs::hard_link(from, to)?;
     fs::remove_file(from)
 }

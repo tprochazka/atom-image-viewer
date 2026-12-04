@@ -23,7 +23,7 @@ UPSTREAM_REVISIONS = {
 }
 VENDORED = {
     name: ROOT / "third_party" / name / "Cargo.toml"
-    for name in ("arboard", "egui-winit")
+    for name in ("arboard", "egui-winit", "smithay-clipboard", "winit")
 }
 EGUI = {"ecolor", "eframe", "egui", "egui-wgpu", "egui-winit", "emath", "epaint", "epaint_default_fonts"}
 NOTICE_FILE = re.compile(r"^(licen[sc]e|notice|copying|unlicense|copyright)([._-]|$)", re.I)
