@@ -13,6 +13,7 @@ exports_created=false
 server_touched=false
 mounted=false
 cleanup() {
+    if [[ -f "$scratch/original-files.rs" ]]; then cp "$scratch/original-files.rs" src/files.rs; fi
     if $mounted; then sudo /sbin/umount "$mount_dir" || true; fi
     if $server_touched; then sudo /sbin/nfsd stop || true; fi
     if $exports_created; then sudo rm -f /etc/exports; fi
@@ -53,4 +54,27 @@ else
     echo 'ATOM_PROBE nfs_setup=existing_exports; running local control only'
 fi
 
-cargo test --locked --lib review_probe_rename_and_deletion_on_macos -- --ignored --nocapture
+cargo test --locked --lib review_probe_rename_and_deletion_on_macos -- --ignored --nocapture | tee "$scratch/original-results"
+probe_move() {
+    local variant=$1 status=0
+    ATOMIMAGEVIEWER_TEST_MOVE_VOLUME="$mount_dir" ATOMIMAGEVIEWER_TEST_NETWORK_VOLUME=1 \
+        cargo test --locked --lib mounted_volume_move_and_undo_preserve_both_photos -- --ignored --nocapture || status=$?
+    echo "ATOM_PROBE move_and_undo_variant=$variant exit=$status"
+}
+if $mounted; then probe_move original; fi
+
+if grep -Eq 'volume=nfs .*raw_rename_errno=45 hard_link_errno=0 wrapper_errno=45' "$scratch/original-results"; then
+    echo 'ATOM_PROBE variant=include_darwin_enotsup_in_hard_link_fallback'
+    cp src/files.rs "$scratch/original-files.rs"
+    python3 - <<'PY'
+from pathlib import Path
+path = Path('src/files.rs')
+source = path.read_text()
+old = 'Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)'
+assert source.count(old) == 1
+path.write_text(source.replace(old, 'Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP | libc::ENOTSUP)'))
+PY
+    ATOM_PROBE_VERIFY_FALLBACK=1 \
+        cargo test --locked --lib review_probe_rename_and_deletion_on_macos -- --ignored --nocapture
+    probe_move fallback
+fi

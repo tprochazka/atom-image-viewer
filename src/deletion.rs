@@ -1223,9 +1223,13 @@ mod tests {
                 deletion.is_ok(),
                 deletion.err().map(|error| format!("{error:#}")),
             );
-            if label == "local" {
-                assert_eq!(wrapper, 0);
-                assert!(restored, "local APFS control must succeed");
+            let verify_fallback = std::env::var_os("ATOM_PROBE_VERIFY_FALLBACK").is_some();
+            if label == "local" || verify_fallback {
+                assert_eq!(wrapper, 0, "no-replace rename on {label}");
+                assert!(
+                    restored,
+                    "staging and Undo must preserve the photo on {label}"
+                );
                 assert_eq!(collision.kind(), io::ErrorKind::AlreadyExists);
             }
         }

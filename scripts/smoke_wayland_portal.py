@@ -68,6 +68,9 @@ def verify(binary, dependencies, scratch):
     statistics = profile / "view-statistics.json"
     retention_probe = profile / "clipboard-retention.json"
     env["ATOMIMAGEVIEWER_SMITHAY_RETENTION_PROBE"] = str(retention_probe)
+    pause_probe = profile / "clipboard-pause"
+    pause_probe.mkdir()
+    env["ATOMIMAGEVIEWER_SMITHAY_PAUSE_SELECTION"] = str(pause_probe)
 
     with ExitStack() as processes:
         def start(executable, *args, stdout=None, cwd=scratch):
@@ -203,6 +206,7 @@ def verify(binary, dependencies, scratch):
         # Exercise ordinary repeated copies with real focus changes between
         # two Wayland windows. The compositor owns selection replacement; the
         # opt-in library probe reports only live source counts and payload sizes.
+        sway("workspace", "number", "2")
         focus_probe = start("zenity", "--info", "--text=Clipboard retention focus probe")
         focus_window = eventually(
             lambda: window if (window := own_window(focus_probe.pid)) and window["visible"] else None,
@@ -217,8 +221,14 @@ def verify(binary, dependencies, scratch):
 
         before_retention = eventually(retention, "The clipboard retention probe did not publish")
         for _ in range(32):
+            sway("workspace", "number", "2")
             sway(f"[con_id={focus_window['id']}]", "focus")
+            eventually(lambda: (own_window(focus_probe.pid) or {}).get("focused"), "The synthetic Wayland window did not take focus")
+            sway("workspace", "number", "1")
             sway(f"[con_id={viewer_window['id']}]", "focus")
+            eventually(lambda: (own_window(viewer.pid) or {}).get("focused"), "The viewer did not regain Wayland focus")
+            if not (own_window(viewer.pid) or {}).get("fullscreen_mode"):
+                raise RuntimeError("The viewer left fullscreen during clipboard focus changes")
             run(wtype, "-M", "ctrl", "c", "-m", "ctrl")
             eventually(
                 lambda: (current := retention())
@@ -226,7 +236,12 @@ def verify(binary, dependencies, scratch):
                 "A focused ordinary copy did not publish a Wayland source",
             )
             before_retention = retention()
-        final_retention = before_retention
+        eventually(
+            lambda: (clipboard_text("text/uri-list") or "").splitlines() == [selected_photo.as_uri()],
+            "The final ordinary photo copy never became active",
+        )
+        time.sleep(0.5)
+        final_retention = retention()
         if final_retention["publications"] < 33:
             raise RuntimeError("The clipboard retention probe missed repeated copies")
         print(json.dumps({
@@ -241,6 +256,81 @@ def verify(binary, dependencies, scratch):
         }, sort_keys=True))
         sway(f"[con_id={focus_window['id']}]", "kill")
         eventually(lambda: focus_probe.poll() is not None, "Could not close the focus probe window")
+
+        # Schedule a second ordinary UI copy after the viewer has captured its
+        # real input serial but before it submits the Wayland selection.
+        competing_text = "ordinary competing Wayland copy"
+        sway("workspace", "number", "2")
+        competitor = start(
+            "zenity", "--entry", "--text=Select and copy this test text",
+            f"--entry-text={competing_text}",
+        )
+        competing_window = eventually(
+            lambda: window if (window := own_window(competitor.pid)) and window["visible"] else None,
+            "The competing Wayland text window did not appear",
+        )
+        retention_before_pause = retention()
+        (pause_probe / "request").write_text("pause next ordinary viewer copy", encoding="utf-8")
+        sway("workspace", "number", "1")
+        sway(f"[con_id={viewer_window['id']}]", "focus")
+        eventually(lambda: (own_window(viewer.pid) or {}).get("focused"), "The viewer did not take focus for the scheduled copy")
+        run(wtype, "-M", "ctrl", "c", "-m", "ctrl")
+        eventually(lambda: (pause_probe / "reached").is_file(), "The viewer copy did not reach the scheduled selection pause")
+        try:
+            sway("workspace", "number", "2")
+            sway(f"[con_id={competing_window['id']}]", "focus")
+            eventually(lambda: (own_window(competitor.pid) or {}).get("focused"), "The competing UI did not take focus")
+            run(wtype, "-M", "ctrl", "a", "c", "-m", "ctrl")
+            eventually(
+                lambda: clipboard_text("text/plain;charset=utf-8") == competing_text,
+                "The competing ordinary UI copy did not own the clipboard",
+            )
+        finally:
+            (pause_probe / "resume").write_text("resume", encoding="utf-8")
+        eventually(lambda: (pause_probe / "resumed").is_file(), "The viewer selection worker did not resume")
+        resume_reached = (pause_probe / "resumed").read_text(encoding="utf-8") == "true"
+        eventually(
+            lambda: (current := retention())
+            and current["publications"] > retention_before_pause["publications"],
+            "The resumed viewer selection was not recorded",
+        )
+        time.sleep(1.0)
+        settled_retention = retention()
+        active_competing_clipboard = clipboard_text("text/plain;charset=utf-8") == competing_text
+        sway("workspace", "number", "1")
+        sway(f"[con_id={viewer_window['id']}]", "focus")
+        run(wtype, "-M", "ctrl", "c", "-m", "ctrl")
+        eventually(
+            lambda: (current := retention())
+            and current["publications"] > settled_retention["publications"],
+            "The fresh viewer copy was not recorded after the scheduled selection",
+        )
+        fresh_png = subprocess.check_output(["wl-paste", "--type", "image/png"], env=env, timeout=5)
+        if fresh_png[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack_from(">II", fresh_png, 16) != (640, 480):
+            raise RuntimeError("The fresh viewer selection did not restore the expected PNG")
+        time.sleep(1.0)
+        settled_after_fresh_copy = retention()
+        stale_selection_declined = (
+            active_competing_clipboard
+            and resume_reached
+            and settled_after_fresh_copy["retained_sources"] > retention_before_pause["retained_sources"]
+        )
+        print(json.dumps({
+            "wayland_stale_selection_schedule": {
+                "delayed_selection_declined": bool(active_competing_clipboard and resume_reached),
+                "additional_source_retained": bool(stale_selection_declined),
+                "selection_pause_resumed": resume_reached,
+                "active_clipboard_remained_competing_text": active_competing_clipboard,
+                "retained_sources_before": retention_before_pause["retained_sources"],
+                "retained_sources_after_fresh_viewer_copy": settled_after_fresh_copy["retained_sources"],
+                "retained_payload_bytes_after_fresh_viewer_copy": settled_after_fresh_copy["retained_payload_bytes"],
+                "publications": settled_after_fresh_copy["publications"],
+                "cancellations": settled_after_fresh_copy["cancellations"],
+                "compositor": "Sway headless",
+            }
+        }, sort_keys=True))
+        sway(f"[con_id={competing_window['id']}]", "kill")
+        eventually(lambda: competitor.poll() is not None, "Could not close the competing text window")
 
         run(wtype, "-k", "F2")
         text_mime = "text/plain;charset=utf-8"

@@ -69,6 +69,7 @@ pub struct State {
     data_sources: Vec<DataSource>,
     retention_probe_publications: u64,
     retention_probe_cancellations: u64,
+    pause_probe_used: bool,
 }
 
 impl State {
@@ -107,6 +108,7 @@ impl State {
             data_sources: Vec::new(),
             retention_probe_publications: 0,
             retention_probe_cancellations: 0,
+            pause_probe_used: false,
             latest_seat: None,
             loop_handle,
             exit: false,
@@ -145,17 +147,46 @@ impl State {
         if !seat.has_focus || formats.is_empty() {
             return None;
         }
-        let device = seat.data_device.as_ref()?;
+        let device = seat.data_device.as_ref()?.clone();
+        let serial = seat.latest_serial;
         let manager = self.data_device_manager_state.as_ref()?;
         let source = manager
             .create_copy_paste_source(&self.queue_handle, formats.iter().map(|(mime, _)| mime));
-        source.set_selection(device, seat.latest_serial);
+        self.pause_for_selection_probe();
+        source.set_selection(&device, serial);
         // Keep payloads attached to their own source. A compositor can still
         // ask the previous source for bytes while replacement is in flight.
         self.data_sources.push(DataSource { source, formats });
         self.retention_probe_publications += 1;
         self.write_retention_probe();
         Some(())
+    }
+
+    // Test-only scheduling hook. A normal UI copy requests one bounded pause
+    // before set_selection; no serials or clipboard contents are synthesized.
+    fn pause_for_selection_probe(&mut self) {
+        if self.pause_probe_used {
+            return;
+        }
+        let Ok(directory) = std::env::var("ATOMIMAGEVIEWER_SMITHAY_PAUSE_SELECTION") else {
+            return;
+        };
+        let directory = std::path::Path::new(&directory);
+        let request = directory.join("request");
+        if !request.is_file() {
+            return;
+        }
+        self.pause_probe_used = true;
+        let reached = directory.join("reached");
+        let resume = directory.join("resume");
+        if std::fs::write(&reached, b"ready").is_err() {
+            return;
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(12);
+        while !resume.is_file() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let _ = std::fs::write(directory.join("resumed"), resume.is_file().to_string());
     }
 
     // Test-only observation hook used by the isolated Wayland smoke test.
