@@ -16,7 +16,7 @@ spec.loader.exec_module(product)
 class ProductWebTests(unittest.TestCase):
     def test_paths_reject_escape_and_absolute(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             self.assertEqual(product.inside(root, 'folder/photo.jpg'), root / 'folder/photo.jpg')
             for invalid in ('../photo.jpg', '/photo.jpg', 'C:/photo.jpg', 'folder\\photo.jpg'):
                 with self.subTest(invalid=invalid), self.assertRaises(ValueError):
