@@ -147,13 +147,13 @@ impl State {
         if !seat.has_focus || formats.is_empty() {
             return None;
         }
-        let device = seat.data_device.as_ref()?.clone();
+        let device = seat.data_device.as_ref()?;
         let serial = seat.latest_serial;
         let manager = self.data_device_manager_state.as_ref()?;
         let source = manager
             .create_copy_paste_source(&self.queue_handle, formats.iter().map(|(mime, _)| mime));
-        self.pause_for_selection_probe();
-        source.set_selection(&device, serial);
+        Self::pause_for_selection_probe(&mut self.pause_probe_used);
+        source.set_selection(device, serial);
         // Keep payloads attached to their own source. A compositor can still
         // ask the previous source for bytes while replacement is in flight.
         self.data_sources.push(DataSource { source, formats });
@@ -164,8 +164,8 @@ impl State {
 
     // Test-only scheduling hook. A normal UI copy requests one bounded pause
     // before set_selection; no serials or clipboard contents are synthesized.
-    fn pause_for_selection_probe(&mut self) {
-        if self.pause_probe_used {
+    fn pause_for_selection_probe(pause_used: &mut bool) {
+        if *pause_used {
             return;
         }
         let Ok(directory) = std::env::var("ATOMIMAGEVIEWER_SMITHAY_PAUSE_SELECTION") else {
@@ -176,7 +176,7 @@ impl State {
         if !request.is_file() {
             return;
         }
-        self.pause_probe_used = true;
+        *pause_used = true;
         let reached = directory.join("reached");
         let resume = directory.join("resume");
         if std::fs::write(&reached, b"ready").is_err() {
