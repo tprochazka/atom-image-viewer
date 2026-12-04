@@ -3994,6 +3994,10 @@ impl Viewer {
         self.pan = Vec2::ZERO;
     }
     fn open(&mut self, p: PathBuf) {
+        self.open_target(p, false);
+    }
+    fn open_target(&mut self, p: PathBuf, folder_selected: bool) {
+        let image_path = !folder_selected && crate::files::is_image(&p);
         self.close_on_startup_unlock_cancel = false;
         self.private_canvas = PrivateCanvas::None;
         if self.dialog.is_unlock()
@@ -4002,10 +4006,9 @@ impl Viewer {
             self.cancel_unlock();
             self.finish_unlock_dialog();
         }
-        self.pending_private_open = (crate::files::is_image(&p)
-            && self.config.privacy.pin_hash.is_some()
-            && !self.unlocked)
-            .then(|| p.clone());
+        self.pending_private_open =
+            (image_path && self.config.privacy.pin_hash.is_some() && !self.unlocked)
+                .then(|| p.clone());
         self.smooth_zoom = None;
         self.content_requested = true;
         self.ui_collection = crate::gallery::Context::Folder;
@@ -4020,7 +4023,6 @@ impl Viewer {
         self.collection_active = false;
         self.playing = false;
         self.view = None;
-        let image_path = crate::files::is_image(&p);
         self.gallery.set_folder_options(
             if image_path {
                 p.parent().map(PathBuf::from)
@@ -4030,8 +4032,9 @@ impl Viewer {
             self.config.folder_recursive,
         );
         if image_path {
+            self.gallery.expanded = false;
             self.request(p.clone(), vec![]);
-        } else if crate::catalog::is_index_path(&p) {
+        } else if !folder_selected && crate::catalog::is_index_path(&p) {
             if let Some(root) = p.parent() {
                 self.open_catalog(root.to_owned(), false);
             }
@@ -4042,7 +4045,10 @@ impl Viewer {
                 self.open_active_folder(root, Some(p));
             }
         } else if !image_path {
+            self.clear();
             self.open_active_folder(p, None);
+            self.gallery.expanded = true;
+            self.gallery.request_first_grid_item();
         } else {
             self.command(Command::Open(p, self.sort, self.descending));
         }
@@ -5317,11 +5323,7 @@ impl Viewer {
                             if catalog {
                                 self.add_source(p);
                             } else {
-                                self.library.cancel.store(true, Ordering::Relaxed);
-                                self.collection_active = false;
-                                self.playing = false;
-                                self.view = None;
-                                self.command(Command::Open(p, self.sort, self.descending));
+                                self.open_target(p, true);
                             }
                         }
                         Ok(Some(_)) => {
@@ -12275,6 +12277,73 @@ mod tests {
             );
             released.textures_delta.clear();
         }
+    }
+
+    #[test]
+    fn native_folder_choice_immediately_opens_gallery_and_loads_nested_photos() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("album.png");
+        let nested = root.join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        let root = root.canonicalize().unwrap();
+        let photo = root.join("nested/photo.png");
+        image::RgbImage::new(2, 2).save(&photo).unwrap();
+
+        let ctx = egui::Context::default();
+        let config = Settings {
+            folder_recursive: true,
+            ..Settings::default()
+        };
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
+        let media = media::Worker::new(ctx.clone(), policy.clone());
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            String::new(),
+            None,
+            false,
+            config,
+            policy,
+            media,
+            temp.path().join("profile/settings.json"),
+        );
+        app.send
+            .send(Event::FolderPicked(
+                app.browse_generation,
+                app.operation_generation,
+                false,
+                Ok(Some(root.clone())),
+            ))
+            .unwrap();
+        app.drain();
+        assert!(app.gallery.expanded);
+        assert_eq!(app.gallery.folder_root().as_ref(), Some(&root));
+
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut frame = eframe::Frame::_new_kittest();
+        while (app.busy || app.photo_in_flight || app.gallery.source.is_none())
+            && Instant::now() < deadline
+        {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1024.0, 768.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| eframe::App::ui(&mut app, ui, &mut frame),
+            );
+            output.textures_delta.clear();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(app.gallery.expanded && app.config.folder_recursive);
+        assert_eq!(app.view.as_ref().map(|view| view.total), Some(1));
+        assert!(app.gallery.source.is_some());
+        assert_eq!(app.path.as_deref(), Some(photo.as_path()));
+
+        app.open(photo);
+        assert!(!app.gallery.expanded, "explicit image opens in detail");
     }
 
     #[test]
