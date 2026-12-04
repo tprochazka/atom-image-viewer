@@ -14208,7 +14208,7 @@ mod tests {
         );
         app.config.reduce_motion = true;
         app.config.animate_opening = false;
-        app.open(root);
+        app.open(root.join("a.png"));
         let wait = |app: &mut Viewer| {
             let deadline = Instant::now() + Duration::from_secs(8);
             while (app.busy || app.photo_in_flight || app.delete_pending)
