@@ -1,8 +1,0 @@
-{
-  "date": "2026-11-10",
-  "method": "Single warm runs of initial SQLite prototype; no photo decoding or EXIF reads. Different runs/cache states, not an apples-to-apples cold comparison. Final application adds format markers and consistency checks.",
-  "local_photos_local_db": {"files":131431,"scan_build_ms":1482,"modified_sort_ms":96,"shuffle_ms":102,"reopen_ms":1,"seek_1000_ms":44},
-  "nas_photos_local_db": {"files":261732,"scan_build_ms":97107,"modified_sort_ms":271,"shuffle_ms":262,"reopen_ms":3,"seek_1000_ms":53},
-  "nas_photos_nas_db": {"files":261732,"scan_build_ms":65135,"modified_sort_ms":5960,"shuffle_ms":500,"reopen_ms":11,"seek_1000_ms":96,"database_bytes":86581248,"copy_to_local_ms":417},
-  "cleanup": "On-share hidden benchmark DB and temporary local copy retained; automatic review rejected forced removal. No source photos changed. Details in tasks.html."
-}

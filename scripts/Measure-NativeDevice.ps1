@@ -34,7 +34,8 @@ $summary=@(foreach($api in @('d3d12','d3d11')){
     $selected=@($trials | Where-Object {!$_.warmup -and $_.result.api -eq $api})
     @{api=$api;n=$selected.Count;library_median_ms=(Median @($selected | ForEach-Object {$_.result.load_library_ms}));first_device_median_ms=(Median @($selected | ForEach-Object {$_.result.first_device_ms}));held_device_second_call_median_ms=(Median @($selected | ForEach-Object {$_.result.second_device_while_first_alive_ms}));all_second_calls_same_pointer=(@($selected | Where-Object {!$_.result.same_interface_pointer}).Count -eq 0)}
 })
-$output=Join-Path $root 'benchmarks/native-d3d-device-2026-11-11.json'
+$output=Join-Path $root '.benchmarks/native-d3d-device-2026-11-11.json'
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $output) | Out-Null
 [ordered]@{
     timestamp=(Get-Date).ToString('o');cpu_preflight_average=$cpu
     probe_sha256=$before;probe_source_sha256=(Get-FileHash (Join-Path $root 'scripts/startup-bench/d3d_device_probe.rs')).Hash

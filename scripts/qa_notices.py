@@ -10,7 +10,7 @@ import sys
 
 TARGET = "x86_64-pc-windows-msvc"
 ROOT = Path(__file__).resolve().parents[1]
-UPSTREAM = ROOT / "docs/licenses/qa-upstream"
+NOTICES = ROOT / "THIRD_PARTY_NOTICES.md"
 UPSTREAM_REVISIONS = {
     "accesskit": ("0.25.2", "f3026222559c7f5f46d8f25cb7404de68eb149f0"),
     "accesskit_consumer": ("0.39.2", "f3026222559c7f5f46d8f25cb7404de68eb149f0"),
@@ -27,6 +27,7 @@ VENDORED = {
 }
 EGUI = {"ecolor", "eframe", "egui", "egui-wgpu", "egui-winit", "emath", "epaint", "epaint_default_fonts"}
 NOTICE_FILE = re.compile(r"^(licen[sc]e|notice|copying|unlicense|copyright)([._-]|$)", re.I)
+LICENSE_BLOCK = re.compile(r"^### `([^/`\n]+/[^/`\n]+)`\n\n~~~~text\n(.*?)\n~~~~$", re.M | re.S)
 
 
 def cargo(*args):
@@ -45,29 +46,44 @@ def rust_library_notices():
     ]
 
 
-def files_for(package, location):
+def upstream_notices():
+    sections = {}
+    for key, text in LICENSE_BLOCK.findall(NOTICES.read_text(encoding="utf-8")):
+        family, filename = key.split("/")
+        files = sections.setdefault(family, {})
+        if filename in files:
+            raise ValueError(f"Duplicate license section: {key}")
+        files[filename] = text
+    return sections
+
+
+def files_for(package, location, supplements):
     name, version = package["name"], package["version"]
     paths = sorted(p for p in location.iterdir() if p.is_file() and NOTICE_FILE.match(p.name))
     if package["license_file"]:
         paths.append(location / package["license_file"])
     if name == "epaint_default_fonts":
         paths += sorted((location / "fonts").glob("*.txt"))
+    family = None
     if not paths or name == "epaint_default_fonts":
         if name in EGUI and version == "0.37.0":
-            paths += sorted((UPSTREAM / "egui").glob("LICENSE-*"))
+            family = "egui"
         elif name in UPSTREAM_REVISIONS:
             expected_version, expected_revision = UPSTREAM_REVISIONS[name]
             revision = json.loads((location / ".cargo_vcs_info.json").read_text())["git"]["sha1"]
             if (version, revision) != (expected_version, expected_revision):
                 raise ValueError(f"Review upstream notices for {name} {version}")
             family = "accesskit" if name.startswith("accesskit") else name
-            paths += sorted((UPSTREAM / family).glob("LICENSE*"))
-    if not paths:
+    if not paths and family is None:
         raise ValueError(f"No verified license files for {name} {version}")
-    return dict.fromkeys(paths)
+    for path in dict.fromkeys(paths):
+        yield path.name, path.read_text(encoding="utf-8-sig")
+    if family is not None:
+        yield from sorted(supplements[family].items())
 
 
 def main(destination):
+    supplements = upstream_notices()
     package_ids = {
         line.split(" (", 1)[0]
         for line in cargo(
@@ -91,7 +107,7 @@ def main(destination):
         "SQLite is in the public domain. https://sqlite.org/copyright.html",
         "Google Material Symbols Outlined, first_page and last_page, adapted to egui vectors. "
         "Copyright Google LLC. Apache-2.0. https://github.com/google/material-design-icons",
-        (ROOT / "docs/licenses/material-symbols/LICENSE").read_text(encoding="utf-8").strip(),
+        supplements["material-symbols"]["LICENSE"].strip(),
     ]
     chunks.extend(rust_library_notices())
     for package in sorted(selected, key=lambda p: (p["name"], p["version"])):
@@ -111,8 +127,8 @@ def main(destination):
                 f"https://static.crates.io/crates/{name}/{name}-{version}.crate"
             )
         chunks.append(section)
-        for path in files_for(package, location):
-            chunks.append(f"{path.name}\n{path.read_text(encoding='utf-8-sig').strip()}")
+        for filename, license_text in files_for(package, location, supplements):
+            chunks.append(f"{filename}\n{license_text.strip()}")
     destination.write_text("\n\n".join(chunks) + "\n", encoding="utf-8")
     print(f"Included notices for {len(selected)} Cargo packages and bundled icons.")
 

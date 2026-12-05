@@ -69,7 +69,7 @@ impl Viewer {
                             #[cfg(feature = "qa-distribution")]
                             {
                                 ui.collapsing(tr("test-license"), |ui| {
-                                    ui.label(include_str!("../../docs/licenses/qa-evaluation.txt"));
+                                    ui.label(include_str!("../../assets/qa-evaluation.txt"));
                                 });
                                 ui.collapsing(tr("third-party-licenses"), |ui| {
                                     ui.label(tr("the-full-notices-are-included-in-this-exe"));

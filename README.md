@@ -1,6 +1,6 @@
 # ATomImageViewer
 
-[Product website](https://www.atomsoft.cz/imageviewer/) · [GitHub builds](https://github.com/tprochazka/atom-image-viewer/actions/workflows/multiplatform.yml?query=branch%3Amain)
+[Čeština](README.cs.md) · [Product website](https://www.atomsoft.cz/imageviewer/) · [GitHub builds](https://github.com/tprochazka/atom-image-viewer/actions/workflows/multiplatform.yml?query=branch%3Amain)
 
 A small, fast, and versatile image viewer for Windows, macOS, and Linux, built in Rust by ATomSoft. Browse a folder in the gallery, open a photo full screen, or play a slideshow across several folders.
 
@@ -52,7 +52,7 @@ cargo test --locked --all-targets
 
 On Windows, `./scripts/Test.ps1` also runs rustfmt, strict Clippy, and offline PowerShell and Python tests. To build the Windows distribution ZIP from a clean Git checkout, run `./scripts/New-ReleasePackage.ps1 -Build` in PowerShell.
 
-The `examples/` directory contains two macOS UI integration probes used by CI and a tool for preparing a synthetic privacy and slideshow fixture for manual checks.
+The [test tools](tests/tools/) include two macOS integration probes used by CI and a generator for a synthetic privacy and slideshow fixture. Cargo exposes these runnable tools as example targets.
 
 ## License
 

@@ -65,7 +65,8 @@ def publish(session):
                             'cold-20261111-211756 and cold-20261111-212549 each contain one never_foreground trial and are excluded entirely.',
                             'CPU preflight10.67% aborted before measured trials; final series passed refreshed three-sample checks.'])
     # Trace filenames are synthetic local basenames, not user photograph paths.
-    output=ROOT/'benchmarks/cold-start-comparison-2026-11-11.json'
+    output=ROOT/'.benchmarks/cold-start-comparison-2026-11-11.json'
+    output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')
     print(output,output.stat().st_size,'bytes')
     print(json.dumps([dict(scope=r['cache_scope'],summary=r['summary']) for r in published],indent=2))

@@ -96,11 +96,17 @@ name = "catalog-bench"
 path = "src/bin/catalog_bench.rs"
 
 [[example]]
+name = "prepare_demo"
+path = "tests/tools/prepare_demo.rs"
+
+[[example]]
 name = "probe_macos_file_panels"
+path = "tests/tools/probe_macos_file_panels.rs"
 required-features = ["native-dialog-probe"]
 
 [[example]]
 name = "probe_macos_input"
+path = "tests/tools/probe_macos_input.rs"
 required-features = ["native-macos-input-probe"]
 
 [profile.release]

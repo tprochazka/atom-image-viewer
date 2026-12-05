@@ -2121,7 +2121,7 @@ impl Viewer {
             );
         } else {
             // Adapted from Google Material Symbols first_page / last_page (Apache-2.0);
-            // see docs/licenses/material-symbols. Mirroring selects the other boundary.
+            // see assets/icons/material-symbols. Mirroring selects the other boundary.
             let first = (effect.direction > 0) != effect.boundary;
             let mirror = if first { 1.0 } else { -1.0 };
             let unit = 6.0 * scale;

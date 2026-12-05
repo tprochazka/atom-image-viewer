@@ -108,7 +108,8 @@ def publish(directory, pilot_directory):
             'https://github.com/GameTechDev/PresentMon/blob/v2.6.0/README-ConsoleApplication.md',
             'https://github.com/gfx-rs/wgpu/blob/v30.0.1/wgpu-hal/src/gles/mod.rs',
         ])
-    dest = ROOT / 'benchmarks/renderer-comparison-2026-11-11.json'
+    dest = ROOT / '.benchmarks/renderer-comparison-2026-11-11.json'
+    dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(json.dumps(out, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     print(dest)
     print(json.dumps({'startups': len(startup), 'motion_runs': len(motions)}, indent=2))

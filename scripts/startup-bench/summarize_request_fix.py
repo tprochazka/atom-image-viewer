@@ -67,7 +67,8 @@ def summarize(directory):
     result=dict(metadata=metadata,visibility=summary,phases=phase_summary,profiled_trials=traces,
                 trials=[dict(app=t['app'],file=t['file'],round=t['round'],warmup=t['warmup'],result=t['result']) for t in raw['trials']],
                 note='Warm repeated fresh processes; animation disabled. CPU inclusive wall scopes, not GPU execution or photon timestamps. Diagnostic old/new heap comparison uses the same executable with feature-gated benchmark override.')
-    output=ROOT/'benchmarks/startup-request-fix-2026-11-11.json'
+    output=ROOT/'.benchmarks/startup-request-fix-2026-11-11.json'
+    output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')
     print(json.dumps(dict(visibility=summary,phases=phase_summary),indent=2))
     print(output)
