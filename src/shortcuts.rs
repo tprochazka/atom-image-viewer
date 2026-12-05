@@ -503,13 +503,21 @@ impl Binding {
         };
         let mut parts = Vec::new();
         if self.ctrl {
-            parts.push("Ctrl");
+            parts.push(if cfg!(target_os = "macos") {
+                "Cmd"
+            } else {
+                "Ctrl"
+            });
         }
         if self.shift {
             parts.push("Shift");
         }
         if self.alt {
-            parts.push("Alt");
+            parts.push(if cfg!(target_os = "macos") {
+                "Option"
+            } else {
+                "Alt"
+            });
         }
         parts.push(key);
         parts.join("+")
@@ -639,7 +647,7 @@ pub fn validate_assignment(
 #[cfg(feature = "gui")]
 pub fn from_event(event: &eframe::egui::Event) -> Option<Binding> {
     use eframe::egui::{Event, Key};
-    // egui-winit sends a semantic event in place of the Ctrl+C key press.
+    // egui-winit sends a semantic event for the platform copy shortcut.
     if matches!(event, Event::Copy) {
         return Some(Binding {
             key: Key::C.name().to_owned(),
@@ -656,7 +664,8 @@ pub fn from_event(event: &eframe::egui::Event) -> Option<Binding> {
     else {
         return None;
     };
-    if modifiers.mac_cmd
+    // The stored Ctrl field represents the primary shortcut modifier on each platform.
+    if (modifiers.mac_cmd && (!cfg!(target_os = "macos") || modifiers.ctrl))
         || matches!(
             key,
             Key::ShiftLeft
@@ -1200,13 +1209,22 @@ mod tests {
             Action::OpenImage.default_bindings()[0]
         );
         assert!(from_event(&event(Key::SuperLeft, Modifiers::NONE, false)).is_none());
+        let mac_command = Modifiers {
+            mac_cmd: true,
+            command: true,
+            ..Modifiers::NONE
+        };
+        let open = Action::OpenImage.default_bindings().remove(0);
+        assert_eq!(
+            from_event(&event(Key::O, mac_command, false)),
+            cfg!(target_os = "macos").then_some(open)
+        );
         assert!(
             from_event(&event(
-                Key::A,
+                Key::O,
                 Modifiers {
-                    mac_cmd: true,
-                    command: true,
-                    ..Modifiers::NONE
+                    ctrl: true,
+                    ..mac_command
                 },
                 false
             ))

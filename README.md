@@ -29,7 +29,7 @@ Download the [Windows x64 beta](https://www.atomsoft.cz/imageviewer/#download). 
 | `F11` or `Alt+Enter` | Toggle full screen |
 | `F1` | Open keyboard help |
 
-Windows is the supported platform on `main`. Linux and macOS support is being developed on a separate branch.
+This branch also builds and tests packages for Ubuntu 24.04 x64 and macOS 15 on Apple Silicon and Intel. The [port status and platform checks](docs/multiplatform.md) link to the verified builds and list the remaining checks on physical hardware.
 
 ## Build and test
 

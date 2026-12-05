@@ -899,7 +899,7 @@ fn caption_button(ui: &mut egui::Ui, icon: CaptionIcon, help: &str) -> egui::Res
     response.on_hover_text(help)
 }
 
-fn fullscreen_header_natural_width(ctx: &egui::Context) -> f32 {
+fn floating_header_natural_width(ctx: &egui::Context) -> f32 {
     let font = egui::FontId::proportional(crate::theme::font_size(ctx, 13.0));
     let natural: f32 = [
         tr("active-folder"),
@@ -921,16 +921,16 @@ fn fullscreen_header_natural_width(ctx: &egui::Context) -> f32 {
     .sum();
     natural + 34.0 + 2.0 + 12.0 + 12.0 + 7.0 * ctx.global_style().spacing.item_spacing.x
 }
-fn fullscreen_header_width(ctx: &egui::Context, rect: egui::Rect) -> f32 {
+fn floating_header_width(ctx: &egui::Context, rect: egui::Rect) -> f32 {
     let measured = ctx
         .data(|data| {
             let previous_width =
-                data.get_temp::<f32>(egui::Id::unique("fullscreen-header-viewport-width"));
+                data.get_temp::<f32>(egui::Id::unique("floating-header-viewport-width"));
             (previous_width == Some(rect.width()))
-                .then(|| data.get_temp::<f32>(egui::Id::unique("fullscreen-header-content-width")))
+                .then(|| data.get_temp::<f32>(egui::Id::unique("floating-header-content-width")))
                 .flatten()
         })
-        .unwrap_or_else(|| fullscreen_header_natural_width(ctx));
+        .unwrap_or_else(|| floating_header_natural_width(ctx));
     measured.min((rect.width() - 24.0).max(0.0))
 }
 
@@ -1035,8 +1035,15 @@ impl Viewer {
         });
         ctx.request_repaint();
     }
+    pub(super) fn uses_floating_header(&self) -> bool {
+        self.config.fullscreen || !cfg!(windows)
+    }
+
     pub(super) fn window_header_height(&self, ctx: &egui::Context) -> f32 {
-        if self.crop_session.is_none() || self.config.fullscreen {
+        if self.uses_floating_header() {
+            return 0.0;
+        }
+        if self.crop_session.is_none() {
             return HEADER;
         }
         let style = ctx.global_style();
@@ -1073,7 +1080,7 @@ impl Viewer {
                 egui::Align2::LEFT_TOP,
                 [
                     16.0,
-                    (if self.config.fullscreen {
+                    (if self.uses_floating_header() {
                         16.0_f32
                     } else {
                         64.0_f32
@@ -1342,27 +1349,37 @@ impl Viewer {
             || self.strip_controls_alpha() > 0.0
     }
     pub(super) fn native_header(&mut self, ctx: &egui::Context, rect: egui::Rect, controls: bool) {
-        if self.config.fullscreen && !controls {
+        let floating = self.uses_floating_header();
+        if floating && !controls {
             return;
         }
         let full = self.config.fullscreen;
+        let custom_caption = !floating;
         let header = egui::Rect::from_min_size(
             rect.min
-                + if full {
+                + if floating {
                     egui::vec2(12.0, 12.0)
                 } else {
                     Vec2::ZERO
                 },
             egui::vec2(
-                if full {
-                    fullscreen_header_width(ctx, rect)
+                if floating {
+                    floating_header_width(ctx, rect)
                 } else {
                     rect.width()
                 },
-                self.window_header_height(ctx),
+                if floating {
+                    HEADER
+                } else {
+                    self.window_header_height(ctx)
+                },
             ),
         );
-        let alpha = if full { self.top_controls_alpha() } else { 1.0 };
+        let alpha = if floating {
+            self.top_controls_alpha()
+        } else {
+            1.0
+        };
         egui::Area::new(egui::Id::unique("native-header"))
             .fade_in(false)
             .order(egui::Order::Foreground)
@@ -1374,36 +1391,36 @@ impl Viewer {
                 ui.multiply_opacity(alpha);
                 ui.set_min_size(header.size());
                 ui.set_max_size(header.size());
-                if full {
+                if floating {
                     self.glass_background(ui, header);
                 } else {
                     self.glass_background_with_radius(ui, header, 0);
                 }
-                let drag = ui.interact(
-                    header,
-                    egui::Id::unique("window-drag"),
-                    egui::Sense::click_and_drag(),
-                );
-                if !full {
+                if custom_caption {
+                    let drag = ui.interact(
+                        header,
+                        egui::Id::unique("window-drag"),
+                        egui::Sense::click_and_drag(),
+                    );
                     drag_window(&drag);
                 }
                 egui::Frame::new().inner_margin(6).show(ui, |ui| {
                     ui.set_min_width(header.width() - 12.0);
                     ui.horizontal_centered(|ui| {
                         let mut header_buttons = Vec::new();
-                        let controls_width = if full {
+                        let controls_width = if floating {
                             (rect.width() - 24.0 - 12.0).max(0.0)
                         } else {
                             (header.width() - 12.0 - 150.0).max(0.0)
                         };
-                        let title_text_width = if full { 0.0 } else {
+                        let title_text_width = if !custom_caption { 0.0 } else {
                             let font = egui::FontId::proportional(crate::theme::font_size(ctx, 12.0));
                             let natural = ui.painter().layout_no_wrap("ATomImageViewer".into(), font.clone(), ui.visuals().text_color()).size().x;
                             let limit = if controls { (controls_width - 20.0 - 34.0 - 3.0 * ui.spacing().item_spacing.x - 8.0).max(0.0) } else { natural };
                             let ellipsis = ui.painter().layout_no_wrap("…".into(), font, ui.visuals().text_color()).size().x;
                             if limit < ellipsis { 0.0 } else { natural.min(limit) }
                         };
-                        let title_width = if full { 0.0 } else { 20.0 + title_text_width + 2.0 * ui.spacing().item_spacing.x + 8.0 };
+                        let title_width = if !custom_caption { 0.0 } else { 20.0 + title_text_width + 2.0 * ui.spacing().item_spacing.x + 8.0 };
                         let (visible, show_labels) = if controls { header_visibility(ui, controls_width, title_width) } else { ([false; 6], [false; 6]) };
                         #[cfg(test)]
                         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("test-header-visibility"), (visible, show_labels)));
@@ -1416,10 +1433,10 @@ impl Viewer {
                             .horizontal_scroll_offset(0.0)
                             .max_width(controls_width)
                             .max_height(36.0)
-                            .auto_shrink([full, true])
+                            .auto_shrink([floating, true])
                             .show(ui, |ui| {
                                 let content = ui.horizontal_centered(|ui| {
-                                    if !full {
+                                    if custom_caption {
                                         app_icon(ui);
                                         if title_text_width > 0.0 {
                                             let title = ui.add_sized(egui::vec2(title_text_width, ui.spacing().interact_size.y), egui::Label::new(
@@ -1456,7 +1473,7 @@ impl Viewer {
                                             ui.opacity(),
                                         )
                                     });
-                                    if !full {
+                                    if custom_caption {
                                         ui.multiply_opacity(self.top_controls_alpha());
                                     }
                                     #[cfg(test)]
@@ -1682,15 +1699,15 @@ impl Viewer {
                                     self.gallery.focus_below_header(ctx, button.rect.center());
                                     ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
                                 }
-                                if full {
+                                if floating {
                                     let width = content.response.rect.width() + 12.0;
-                                    let id = egui::Id::unique("fullscreen-header-content-width");
+                                    let id = egui::Id::unique("floating-header-content-width");
                                     let old = ctx.data_mut(|data| data.get_temp::<f32>(id));
                                     if old.is_none_or(|old| (old - width).abs() > 0.5) {
                                         ctx.data_mut(|data| data.insert_temp(id, width));
                                         ctx.request_repaint();
                                     }
-                                    ctx.data_mut(|data| data.insert_temp(egui::Id::unique("fullscreen-header-viewport-width"), rect.width()));
+                                    ctx.data_mut(|data| data.insert_temp(egui::Id::unique("floating-header-viewport-width"), rect.width()));
                                 }
                             });
                         #[cfg(test)]
@@ -1704,7 +1721,7 @@ impl Viewer {
                         #[cfg(not(test))]
                         let _ = scroll;
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if !full {
+                            if custom_caption {
                                 if caption_button(ui, CaptionIcon::Close, tr("close-esc")).clicked()
                                 {
                                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1761,7 +1778,7 @@ impl Viewer {
         let corner = egui::Rect::from_min_size(photo.right_top() + egui::vec2(-32.0, 4.0), size);
         let mut star = corner;
         let ctx = ui.ctx();
-        let header = (self.config.fullscreen && self.top_controls_alpha() > 0.0)
+        let header = (self.uses_floating_header() && self.top_controls_alpha() > 0.0)
             .then(|| ctx.memory(|m| m.area_rect(egui::Id::unique("native-header"))))
             .flatten();
         for panel in [
@@ -1865,9 +1882,11 @@ impl Viewer {
                     .max(1.0);
                 let metadata_width = content_width + 20.0;
                 let metadata_clear =
-                    fullscreen_header_width(ctx, rect) + metadata_width + 30.0 <= rect.width();
+                    floating_header_width(ctx, rect) + metadata_width + 30.0 <= rect.width();
                 let base_y = rect.top()
-                    + if self.config.fullscreen && metadata_clear {
+                    + if self.uses_floating_header()
+                        && (self.top_controls_alpha() == 0.0 || metadata_clear)
+                    {
                         12.0
                     } else {
                         76.0
@@ -2153,7 +2172,9 @@ impl Viewer {
                                         self.move_dialog();
                                     }
                                     ui.add_enabled_ui(
-                                        self.path.is_some() && !self.delete_pending,
+                                        crate::deletion::available()
+                                            && self.path.is_some()
+                                            && !self.delete_pending,
                                         |ui| {
                                             if icon_button(
                                                 ui,
@@ -2242,7 +2263,9 @@ impl Viewer {
                                     ui.separator();
                                     ui.add_space(4.0);
                                     ui.add_enabled_ui(
-                                        self.path.is_some() && !self.copy_pending,
+                                        crate::clipboard::available()
+                                            && self.path.is_some()
+                                            && !self.copy_pending,
                                         |ui| {
                                             if icon_button(
                                                 ui,
@@ -2366,7 +2389,7 @@ impl Viewer {
             .path
             .clone()
             .filter(|p| !self.busy && self.displayed_path.as_ref() == Some(p) && self.allowed(p));
-        ui.add_enabled_ui(self.path.is_some(), |ui| {
+        ui.add_enabled_ui(crate::open_with::available() && self.path.is_some(), |ui| {
             let open_with_label = if self
                 .photo
                 .as_ref()
@@ -2391,9 +2414,8 @@ impl Viewer {
             ui.ctx().data_mut(|data| {
                 data.insert_temp(egui::Id::unique("test-open-with-anchor"), response.id)
             });
-            crate::menu_navigation::popup(&response, None, |ui, menu| {
+            crate::menu_navigation::popup_above(&response, |ui, menu| {
                 ui.set_min_width(260.0);
-                ui.set_min_height(320.0);
                 let Some(path) = open_path.clone() else {
                     ui.label(tr("wait-for-the-photo-to-load"));
                     return;
@@ -2437,8 +2459,13 @@ impl Viewer {
             ui.label(tr("no-registered-applications"));
         } else {
             let mut selected = None;
+            let list_height = (ctx.content_rect().height() - 2.0 * ui.spacing().interact_size.y)
+                .clamp(0.0, 320.0);
             egui::ScrollArea::vertical()
-                .max_height(320.0)
+                // Allow the list to grow after asynchronous enumeration.
+                // Auto-shrink still fits short lists to their content.
+                .min_scrolled_height(list_height)
+                .max_height(list_height)
                 .show(ui, |ui| {
                     let mut row = |ui: &mut egui::Ui, entry: &OpenWithEntry| {
                         let (rect, response) = ui.allocate_exact_size(
@@ -2472,13 +2499,13 @@ impl Viewer {
                                 egui::Color32::WHITE,
                             );
                         } else {
-                            ui.painter().text(
-                                icon_rect.center(),
-                                egui::Align2::CENTER_CENTER,
-                                "▣",
-                                egui::FontId::proportional(crate::theme::font_size(ui.ctx(), 18.0)),
-                                ui.visuals().text_color(),
-                            );
+                            // Draw a window instead of relying on symbol coverage in the UI font.
+                            let window = icon_rect.shrink(2.0);
+                            let stroke = egui::Stroke::new(1.5, ui.visuals().text_color());
+                            ui.painter()
+                                .rect_stroke(window, 2.0, stroke, egui::StrokeKind::Inside);
+                            ui.painter()
+                                .hline(window.x_range(), window.top() + 5.0, stroke);
                         }
                         ui.painter().with_clip_rect(rect).text(
                             egui::pos2(rect.left() + 32.0, rect.center().y),
@@ -2563,6 +2590,11 @@ impl Viewer {
 
 #[cfg(test)]
 mod shortcut_hint_tests {
+    const PRIMARY_MODIFIER: &str = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    };
     use super::*;
 
     #[test]
@@ -2767,8 +2799,8 @@ mod shortcut_hint_tests {
         let action = icon_action(&Icon::Star, false);
         assert_eq!(action, Some(crate::shortcuts::Action::Favorite));
         let (accessible, tooltip) = icon_help(&ctx, action, "Oblíbená", "Oblíbená · F");
-        assert_eq!(accessible, "Oblíbená · Ctrl+F8");
-        assert_eq!(tooltip, "Ctrl+F8");
+        assert_eq!(accessible, format!("Oblíbená · {PRIMARY_MODIFIER}+F8"));
+        assert_eq!(tooltip, format!("{PRIMARY_MODIFIER}+F8"));
         assert_eq!(
             icon_action(&Icon::Fit, false),
             Some(crate::shortcuts::Action::CycleImageScale)
@@ -3067,7 +3099,11 @@ mod shortcut_hint_tests {
     }
     #[test]
     fn open_with_menu_focus_waits_for_handlers_and_returns_to_anchor() {
-        fn frame(app: &mut Viewer, ctx: &egui::Context, key: Option<egui::Key>) {
+        fn frame(
+            app: &mut Viewer,
+            ctx: &egui::Context,
+            key: Option<egui::Key>,
+        ) -> egui::FullOutput {
             let events = key
                 .into_iter()
                 .flat_map(|key| {
@@ -3099,6 +3135,7 @@ mod shortcut_hint_tests {
                 },
             );
             output.textures_delta.clear();
+            output
         }
         let temp = tempfile::tempdir().unwrap();
         let (ctx, mut app) = hint_viewer(Settings::default(), temp.path().join("settings.json"));
@@ -3130,7 +3167,15 @@ mod shortcut_hint_tests {
             .collect();
         app.open_with_loading = false;
         frame(&mut app, &ctx, None);
-        frame(&mut app, &ctx, None);
+        let output = frame(&mut app, &ctx, None);
+        for index in 0..3 {
+            let label = format!("Application {index}");
+            assert!(output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Text(text)
+                    if text.galley.text() == label
+                        && shape.clip_rect.contains_rect(text.galley.rect.translate(text.pos.to_vec2())))
+            }), "Short menu should show the whole row for {label}");
+        }
         let first = ctx.memory(|m| m.focused()).unwrap();
         assert_ne!(first, anchor);
         frame(&mut app, &ctx, Some(egui::Key::ArrowDown));
@@ -3219,7 +3264,11 @@ mod shortcut_hint_tests {
                 render(&mut app, 1400.0);
             }
             ctx.memory_mut(|m| m.request_focus(settings));
-            let narrow_width = if fullscreen { 240.0 } else { 420.0 };
+            let narrow_width = if fullscreen || !cfg!(windows) {
+                240.0
+            } else {
+                420.0
+            };
             render(&mut app, narrow_width);
             render(&mut app, narrow_width);
             let narrow: Vec<egui::Id> = ctx.data(|d| {
@@ -3270,8 +3319,14 @@ mod shortcut_hint_tests {
                 ..Default::default()
             }],
         );
-        assert!(controls_restore_text(&config, true).ends_with("nebo stiskněte Ctrl+F8"));
-        assert_eq!(controls_restore_text(&config, false), "Ovládání · Ctrl+F8");
+        assert!(
+            controls_restore_text(&config, true)
+                .ends_with(&format!("nebo stiskněte {PRIMARY_MODIFIER}+F8"))
+        );
+        assert_eq!(
+            controls_restore_text(&config, false),
+            format!("Ovládání · {PRIMARY_MODIFIER}+F8")
+        );
         config
             .shortcuts
             .insert(crate::shortcuts::Action::Overlay, vec![]);
@@ -3713,20 +3768,25 @@ mod shortcut_hint_tests {
                     assert_eq!(ui.ctx().input(|i| i.viewport().maximized), Some(maximized));
                     app.native_header(ui.ctx(), bounds, true);
                 });
+                let floating = app.uses_floating_header();
                 let header = egui::Rect::from_min_size(
                     bounds.min
-                        + if fullscreen {
+                        + if floating {
                             egui::vec2(12.0, 12.0)
                         } else {
                             Vec2::ZERO
                         },
                     egui::vec2(
-                        if fullscreen {
-                            fullscreen_header_width(&ctx, bounds)
+                        if floating {
+                            floating_header_width(&ctx, bounds)
                         } else {
                             bounds.width()
                         },
-                        app.window_header_height(&ctx),
+                        if floating {
+                            HEADER
+                        } else {
+                            app.window_header_height(&ctx)
+                        },
                     ),
                 );
                 let fill = crate::theme::glass_tint(&ctx);
@@ -3740,11 +3800,15 @@ mod shortcut_hint_tests {
         let restored = background(false, false);
         let maximized = background(true, false);
         assert_eq!(restored, maximized);
-        assert_eq!(restored.0.corner_radius, egui::CornerRadius::ZERO);
+        assert_eq!(
+            restored.0.corner_radius,
+            egui::CornerRadius::same(if cfg!(windows) { 0 } else { 14 })
+        );
         let floating = background(false, true);
         assert_eq!(floating.0.corner_radius, egui::CornerRadius::same(14));
     }
 
+    #[cfg(windows)]
     #[test]
     fn window_header_drag_from_title_requests_native_move() {
         let directory = tempfile::tempdir().unwrap();
@@ -3835,7 +3899,10 @@ mod shortcut_hint_tests {
                 )
             });
             assert!(title > 0.0);
-            assert_eq!(controls, title * if full { 1.0 } else { 0.5 });
+            assert_eq!(
+                controls,
+                title * if app.uses_floating_header() { 1.0 } else { 0.5 }
+            );
         }
     }
 
@@ -4009,7 +4076,7 @@ mod shortcut_hint_tests {
                         app.native_header(ui.ctx(), rect, frame > 0);
                     },
                 );
-                if fullscreen && frame == 0 {
+                if app.uses_floating_header() && frame == 0 {
                     assert!(
                         ctx.data_mut(|data| data.get_temp::<(Vec2, egui::Rect)>(egui::Id::unique(
                             "test-header-scroll"
@@ -4072,7 +4139,7 @@ mod shortcut_hint_tests {
         crate::shortcuts::publish(&ctx, &map);
         assert_eq!(
             shortcut_hint(&ctx, "Galerie · G", crate::shortcuts::Action::Gallery),
-            "Galerie · Ctrl+F6"
+            format!("Galerie · {PRIMARY_MODIFIER}+F6")
         );
         map.insert(crate::shortcuts::Action::Gallery, vec![]);
         crate::shortcuts::publish(&ctx, &map);

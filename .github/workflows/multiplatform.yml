@@ -1,0 +1,362 @@
+name: Windows, Linux and macOS builds
+on:
+  push:
+    branches: [main, feature/multiplatform]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      verify_macos_smb:
+        description: Run only the native macOS SMB acceptance check
+        type: boolean
+        default: false
+      macos_smb_runner:
+        description: Architecture for the native macOS SMB check
+        type: choice
+        default: macos-15
+        options:
+          - macos-15
+          - macos-15-intel
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: ${{ !inputs.verify_macos_smb }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            package: ATomImageViewer-linux-amd64.deb
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            package: ATomImageViewer-macos-arm64.app.tar.gz
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            package: ATomImageViewer-macos-x64.app.tar.gz
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev libglib2.0-dev desktop-file-utils xvfb xauth xclip sway wl-clipboard x11-apps xdotool mesa-vulkan-drivers zenity wtype xdg-desktop-portal xdg-desktop-portal-gtk gnome-keyring python3-gi gir1.2-gtk-3.0 wayvnc
+      - name: Check host and formatting
+        run: |
+          rustc -vV | grep -Fx 'host: ${{ matrix.target }}'
+          cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Test
+        run: |
+          # macOS can spell the temporary directory through /var, a symlink.
+          # The file transaction tests intentionally reject symlink components.
+          export TMPDIR="$(cd "$RUNNER_TEMP" && pwd -P)"
+          cargo test --locked --all-targets
+      - name: Test Linux session grants in a disposable Secret Service
+        if: runner.os == 'Linux'
+        run: |
+          scratch="$(mktemp -d "$RUNNER_TEMP/atomviewer-secret-service.XXXXXX")"
+          export XDG_DATA_HOME="$scratch/data" XDG_RUNTIME_DIR="$scratch/runtime"
+          mkdir -m 700 "$XDG_DATA_HOME" "$XDG_RUNTIME_DIR"
+          unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS
+          dbus-run-session -- bash -euo pipefail -c '
+            printf "%s" "$(cat /proc/sys/kernel/random/uuid)" | gnome-keyring-daemon --unlock
+            ATOMIMAGEVIEWER_TEST_ISOLATED_SECRET_SERVICE=1 \
+              cargo test --locked --lib native_credential_store_round_trips_revokes_and_rejects_expired_grants -- --ignored
+          '
+      - name: Test opening the Linux diagnostic folder
+        if: runner.os == 'Linux'
+        run: |
+          scratch="$(mktemp -d "$RUNNER_TEMP/atomviewer-log-folder.XXXXXX")"
+          export XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/share"
+          mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME/applications"
+          export ATOMIMAGEVIEWER_CONFIG_DIR="$scratch/profile with space"
+          export ATOMIMAGEVIEWER_TEST_DIRECTORY_RECEIPT="$scratch/opened"
+          cat > "$scratch/handler" <<'SH'
+          #!/bin/sh
+          printf '%s\n' "$1" > "$ATOMIMAGEVIEWER_TEST_DIRECTORY_RECEIPT.tmp"
+          mv "$ATOMIMAGEVIEWER_TEST_DIRECTORY_RECEIPT.tmp" "$ATOMIMAGEVIEWER_TEST_DIRECTORY_RECEIPT"
+          SH
+          chmod +x "$scratch/handler"
+          printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Directory probe' \
+            "Exec=$scratch/handler %f" 'MimeType=inode/directory;' \
+            > "$XDG_DATA_HOME/applications/directory-probe.desktop"
+          gio mime inode/directory directory-probe.desktop
+          cargo test --locked --lib native_linux_log_folder_reaches_default_handler -- --ignored
+      - name: Test X11 clipboard interoperability
+        if: runner.os == 'Linux'
+        run: |
+          env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u DBUS_SESSION_BUS_ADDRESS \
+            ATOMIMAGEVIEWER_CLIPBOARD_TEST_CLIENT=xclip xvfb-run -a \
+            cargo test --locked --lib clipboard_image_survives_the_copy_worker_and_is_readable_externally -- --ignored
+      - name: Test Wayland clipboard interoperability
+        if: runner.os == 'Linux'
+        run: |
+          unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS SWAYSOCK
+          export XDG_RUNTIME_DIR="$(mktemp -d "$RUNNER_TEMP/atomviewer-wayland.XXXXXX")"
+          export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
+          printf 'xwayland disable\n' > "$XDG_RUNTIME_DIR/sway.conf"
+          sway -c "$XDG_RUNTIME_DIR/sway.conf" > "$XDG_RUNTIME_DIR/sway.log" 2>&1 &
+          compositor=$!
+          trap 'kill "$compositor" 2>/dev/null || true; wait "$compositor" 2>/dev/null || true' EXIT
+          for _ in {1..50}; do
+            for socket in "$XDG_RUNTIME_DIR"/wayland-*; do
+              if [ -S "$socket" ]; then export WAYLAND_DISPLAY="${socket##*/}"; break 2; fi
+            done
+            sleep 0.1
+          done
+          if [ -z "${WAYLAND_DISPLAY:-}" ]; then cat "$XDG_RUNTIME_DIR/sway.log"; exit 1; fi
+          ATOMIMAGEVIEWER_CLIPBOARD_TEST_CLIENT=wl-paste \
+            cargo test --locked --lib clipboard_image_survives_the_copy_worker_and_is_readable_externally -- --ignored
+      - name: Test macOS pasteboard interoperability
+        if: runner.os == 'macOS'
+        run: |
+          swiftc scripts/probe_macos_clipboard.swift -o "$RUNNER_TEMP/clipboard-probe"
+          ATOMIMAGEVIEWER_CLIPBOARD_TEST_READER="$RUNNER_TEMP/clipboard-probe" \
+            cargo test --locked --lib native_macos_clipboard_is_readable_from_appkit -- --ignored
+      - name: Test macOS native Trash and pending Undo
+        if: runner.os == 'macOS'
+        run: cargo test --locked --lib native_macos_trash_preserves_undo_and_commits_on_close -- --ignored
+      - name: Test macOS session grants in a disposable Keychain
+        if: runner.os == 'macOS'
+        timeout-minutes: 3
+        run: |
+          scratch="$(mktemp -d "$RUNNER_TEMP/atomviewer-keychain.XXXXXX")"
+          keychain="$scratch/session.keychain-db"
+          original_default="$(security default-keychain -d user | sed -E 's/^[[:space:]]*"([^"]*)"$/\1/')"
+          original_search=()
+          while IFS= read -r entry; do
+            original_search+=("$entry")
+          done < <(security list-keychains -d user | sed -E 's/^[[:space:]]*"([^"]*)"$/\1/')
+          test -n "$original_default"
+          test "${#original_search[@]}" -gt 0
+          password="$(uuidgen)"
+          security create-keychain -p "$password" "$keychain"
+          restore_keychains() {
+            security list-keychains -d user -s "${original_search[@]}"
+            security default-keychain -d user -s "$original_default"
+            security delete-keychain "$keychain"
+          }
+          trap restore_keychains EXIT
+          security unlock-keychain -p "$password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          security default-keychain -d user -s "$keychain"
+          ATOMIMAGEVIEWER_TEST_ISOLATED_KEYCHAIN=1 ATOMIMAGEVIEWER_TEST_KEYCHAIN="$keychain" \
+            cargo test --locked --lib native_credential_store_round_trips_revokes_and_rejects_expired_grants -- --ignored --nocapture
+      - name: Verify keypad, media and scroll input through AppKit
+        if: runner.os == 'macOS'
+        timeout-minutes: 3
+        run: |
+          cargo clippy --locked --example probe_macos_input --features native-macos-input-probe -- -D warnings
+          cargo run --locked --example probe_macos_input --features native-macos-input-probe
+      - name: Test release packaging policy
+        run: python3 -m unittest discover -s scripts/startup-bench -p test_macos_notarization.py
+      - name: Build native executable
+        run: cargo build --locked --release --bin ATomImageViewer
+      - name: Package desktop application
+        run: python3 scripts/package_platform.py '${{ runner.os }}' target/release/ATomImageViewer '${{ matrix.package }}'
+      - name: Install, start and remove the packaged Linux viewer
+        if: runner.os == 'Linux'
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          scratch="$(mktemp -d "$RUNNER_TEMP/atomviewer-package.XXXXXX")"
+          export XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/share"
+          mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME/applications"
+          printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Probe default viewer' \
+            'Exec=/bin/true %f' 'MimeType=image/png;' > "$XDG_DATA_HOME/applications/probe-default.desktop"
+          printf '%s\n' '[Default Applications]' 'image/png=probe-default.desktop;' > "$XDG_CONFIG_HOME/mimeapps.list"
+          cp "$XDG_CONFIG_HOME/mimeapps.list" "$scratch/mimeapps-before.list"
+          gio mime image/png | head -n 1 > "$scratch/default-before.txt"
+          grep -F 'probe-default.desktop' "$scratch/default-before.txt"
+          sudo apt-get install -y --no-install-recommends "./$PACKAGE"
+          trap 'sudo dpkg --remove atom-image-viewer >/dev/null' EXIT
+          cmp target/release/ATomImageViewer /usr/bin/ATomImageViewer
+          gio mime image/png | head -n 1 > "$scratch/default-after.txt"
+          cmp "$scratch/default-before.txt" "$scratch/default-after.txt"
+          cmp "$scratch/mimeapps-before.list" "$XDG_CONFIG_HOME/mimeapps.list"
+          # Renderer fallback restarts the process and may briefly leave no X clients.
+          env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u DBUS_SESSION_BUS_ADDRESS \
+            xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp -noreset' \
+            python3 scripts/smoke_linux_package.py "$scratch"
+          python3 scripts/smoke_wayland_portal.py /usr/bin/ATomImageViewer
+          # Explicit association changes only use a second disposable profile.
+          mkdir "$scratch/association-config"
+          env XDG_CONFIG_HOME="$scratch/association-config" \
+            cargo test --locked --lib packaged_launcher_becomes_default_for_every_image_type -- --ignored
+          find "$scratch/profile" -type f -print0 | sort -z | xargs -0 -r sha256sum > "$scratch/profile.sha256"
+          test -s "$scratch/profile.sha256"
+          sudo dpkg --install "./$PACKAGE"
+          cmp target/release/ATomImageViewer /usr/bin/ATomImageViewer
+          sudo dpkg --remove atom-image-viewer
+          trap - EXIT
+          test ! -e /usr/bin/ATomImageViewer
+          sha256sum --check "$scratch/profile.sha256"
+          cmp "$scratch/mimeapps-before.list" "$XDG_CONFIG_HOME/mimeapps.list"
+      - name: Open files through the packaged macOS application
+        if: runner.os == 'macOS'
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          scratch="$(mktemp -d "$RUNNER_TEMP/atomviewer-bundle.XXXXXX")"
+          tar -xzf "$PACKAGE" -C "$scratch"
+          bundle="$scratch/ATomImageViewer.app"
+          codesign --verify --strict "$bundle"
+          test "$(lipo -archs "$bundle/Contents/MacOS/ATomImageViewer")" = "$(uname -m)"
+          swiftc -parse-as-library scripts/smoke_macos_bundle.swift -o "$scratch/smoke"
+          "$scratch/smoke" "$bundle" "$scratch"
+      - name: Verify native macOS file panels attach and cancel
+        if: runner.os == 'macOS'
+        run: cargo run --locked --example probe_macos_file_panels --features native-dialog-probe
+      - name: Test macOS moves, deletion and Undo on a mounted exFAT volume
+        if: runner.os == 'macOS'
+        timeout-minutes: 5
+        run: |
+          scratch="$(mktemp -d "$RUNNER_TEMP/atomviewer-exfat.XXXXXX")"
+          scratch="$(cd "$scratch" && pwd -P)"
+          mount="$scratch/volume"
+          image="$scratch/fixture.dmg"
+          mkdir "$mount"
+          hdiutil create -size 128m -fs ExFAT -volname ATOMTEST "$image"
+          hdiutil attach -nobrowse -mountpoint "$mount" "$image"
+          trap 'hdiutil detach -quiet "$mount"' EXIT
+          failed=0
+          ATOMIMAGEVIEWER_TEST_MOVE_VOLUME="$mount" \
+            ATOMIMAGEVIEWER_TEST_EXPECT_MTIME_ROUNDING=1 \
+            cargo test --locked --lib mounted_volume_move_and_undo_preserve_both_photos -- --ignored || failed=1
+          ATOMIMAGEVIEWER_TEST_MOVE_VOLUME="$mount" \
+            cargo test --locked --lib macos_exfat_deletion_preserves_undo_and_recycle_backup -- --ignored || failed=1
+          exit "$failed"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ATomImageViewer-${{ matrix.target }}
+          path: ${{ matrix.package }}
+
+
+  windows:
+    if: ${{ !inputs.verify_macos_smb }}
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install Python test dependencies
+        run: |
+          python -m pip install --only-binary=:all: -r scripts/visual-requirements.txt
+      - name: Test and package Windows x64
+        shell: pwsh
+        run: ./scripts/New-ReleasePackage.ps1 -Build -Jobs 3
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ATomImageViewer-x86_64-pc-windows-msvc
+          path: dist/ATomImageViewer-win-x64.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  macos-smb:
+    if: ${{ inputs.verify_macos_smb }}
+    runs-on: ${{ inputs.macos_smb_runner || 'macos-15' }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install Samba on the disposable runner
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install --force-bottle samba
+      - name: Verify moves, Undo and recovery after unmounting SMB
+        run: |
+          scratch="$(mktemp -d "$RUNNER_TEMP/atomviewer-smb.XXXXXX")"
+          scratch="$(cd "$scratch" && pwd -P)"
+          samba="$(brew --prefix samba)"
+          smbd="$samba/sbin/samba-dot-org-smbd"
+          if [[ ! -x "$smbd" ]]; then smbd="$samba/sbin/smbd"; fi
+          config="$scratch/smb.conf"
+          mountpoint="$scratch/volume"
+          port=15445
+          account="$(id -un)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          mkdir "$scratch"/{state,lock,cache,private,share,profile,volume}
+          cat >"$config" <<EOF
+          [global]
+          server role = standalone server
+          server min protocol = SMB2_02
+          interfaces = 127.0.0.1/8
+          bind interfaces only = yes
+          smb ports = $port
+          disable netbios = yes
+          load printers = no
+          printcap name = /dev/null
+          state directory = $scratch/state
+          lock directory = $scratch/lock
+          cache directory = $scratch/cache
+          private dir = $scratch/private
+          pid directory = $scratch/state
+          log file = $scratch/server.log
+          log level = 1 auth_audit:3
+
+          [photos]
+          path = $scratch/share
+          read only = no
+          valid users = $account
+          force user = $account
+          # Samba's temporary-directory publication requires a non-replacing
+          # rename. Use direct creation for this isolated server on macOS.
+          vfs mkdir use tmp name = no
+          EOF
+          printf '%s\n%s\n' "$password" "$password" | sudo "$samba/bin/smbpasswd" -s -c "$config" -a "$account"
+          chmod 0770 "$scratch/share"
+          mounted=false
+          cleanup() {
+            local status=$?
+            if [[ "$mounted" = true ]]; then umount "$mountpoint" || true; fi
+            sudo "$samba/bin/smbcontrol" --configfile="$config" smbd shutdown 2>/dev/null || true
+            if [[ "$status" != 0 ]]; then
+              sudo tail -n 80 "$scratch/server.log" "$scratch/daemon.log" 2>/dev/null || true
+            fi
+          }
+          trap cleanup EXIT
+          sudo "$smbd" --daemon --configfile="$config" >"$scratch/daemon.log" 2>&1
+          for (( attempt=0; attempt<50; attempt++ )); do
+            if nc -z 127.0.0.1 "$port"; then break; fi
+            sleep 0.1
+          done
+          nc -z 127.0.0.1 "$port"
+          PASSWD="$password" "$samba/bin/smbclient" --configfile="$config" --port="$port" \
+            -U "$account" //127.0.0.1/photos -c 'mkdir server-write-check'
+          test -d "$scratch/share/server-write-check"
+          rmdir "$scratch/share/server-write-check"
+          mount_photo_share() {
+            mount_smbfs -N -o nobrowse,soft -d 0700 -f 0600 \
+              "//${account}:${password}@127.0.0.1:${port}/photos" "$mountpoint"
+            mounted=true
+            smbutil statshares -m "$mountpoint"
+          }
+          mount_photo_share
+          stat -f '%Su %Sg %Sp %N' "$scratch/share" "$mountpoint"
+          mkdir -m 0700 "$mountpoint/.native-write-check"
+          printf '%s\n' 'synthetic SMB data' >"$mountpoint/.native-write-check/fixture.txt"
+          cmp "$mountpoint/.native-write-check/fixture.txt" "$scratch/share/.native-write-check/fixture.txt"
+          rm "$mountpoint/.native-write-check/fixture.txt"
+          rmdir "$mountpoint/.native-write-check"
+          export TMPDIR="$scratch"
+          failed=0
+          ATOMIMAGEVIEWER_TEST_MOVE_VOLUME="$mountpoint" ATOMIMAGEVIEWER_TEST_NETWORK_VOLUME=1 \
+            cargo test --locked --lib mounted_volume_move_and_undo_preserve_both_photos -- --ignored || failed=1
+          export ATOMIMAGEVIEWER_TEST_REMOUNT_VOLUME="$mountpoint"
+          export ATOMIMAGEVIEWER_TEST_REMOUNT_PROFILE="$scratch/profile"
+          recover_photo() {
+            ATOMIMAGEVIEWER_TEST_REMOUNT_PHASE="$1" \
+              cargo test --locked --lib unix_recovers_pending_photo_after_volume_remount -- --ignored
+          }
+          if recover_photo stage; then
+            umount "$mountpoint"
+            mounted=false
+            recover_photo unmounted || failed=1
+            mount_photo_share
+            recover_photo remounted || failed=1
+          else
+            failed=1
+          fi
+          exit "$failed"

@@ -7811,6 +7811,8 @@ mod tests {
             result.is_err(),
             "Windows should reject replacing an open index"
         );
+        #[cfg(not(windows))]
+        assert!(result.is_ok(), "{result:?}");
         let (tx, rx) = mpsc::channel();
         worker.tx.send(Work::Release(tx)).unwrap();
         rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();

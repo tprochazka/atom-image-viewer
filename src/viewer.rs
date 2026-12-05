@@ -79,7 +79,7 @@ fn crop_help_rows(state: &crate::crop_ui::CropInteraction) -> Vec<(&'static str,
         rows.push(("", tr("hold-at-the-edge-to-fine-tune")));
     }
     if state.focused {
-        rows.push((tr("arrow-keys"), "posun o 1 px"));
+        rows.push((tr("arrow-keys"), tr("move-by-one-pixel")));
         rows.push(("Shift", tr("with-an-arrow-key-10-px")));
     }
     if state.fine {
@@ -259,7 +259,7 @@ struct MoveUndo {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum HelloUnlock {
+enum SystemUnlock {
     #[default]
     Ready,
     Pending(u64),
@@ -538,6 +538,8 @@ enum CropCompletion {
     Cancelled,
 }
 enum Event {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    DefaultAppUpdated(Result<crate::default_app::Report, &'static str>),
     DroppedPaths(u64, u64, u64, u64, u64, Option<(PathBuf, bool)>),
     PrivateFolderValidated(u64, u64, usize, String, Result<PathBuf, String>),
     PrivateFolderPicked(u64, u64, Result<Option<PathBuf>, String>),
@@ -546,9 +548,13 @@ enum Event {
     OpenWithListed(PathBuf, Result<Vec<crate::open_with::Handler>, String>),
     OpenWithInvoked(String, Result<(), String>),
     Copied(Result<(), String>),
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    LogFolderOpenFailed(String),
     SourceOrders(Vec<(PathBuf, SlideshowOrder, bool)>),
     Listing(u64, BrowseResult),
     FolderPicked(u64, u64, bool, Result<Option<PathBuf>, String>),
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    ImagePicked(u64, u64, Result<Option<PathBuf>, String>),
     MoveCollisionPrepared(u64, Result<move_panel::CollisionData, String>),
     MoveCollisionByteMatch(u64, bool),
     MoveCollisionOriginals(u64, Result<move_panel::CollisionOriginals, String>),
@@ -594,7 +600,7 @@ enum Event {
     MoveUndone(Box<MoveUndo>, Result<(), String>),
     Rotated(PathBuf, Result<(), String>),
     Unlocked(u64, bool),
-    HelloFinished(u64, bool),
+    SystemUnlockFinished(u64, bool),
     LockedPhotoChecked {
         request: u64,
         private: bool,
@@ -625,7 +631,7 @@ pub fn run() -> eframe::Result {
         Some(arg) if arg == "--preview-setup-error" => Some(true),
         _ => None,
     };
-    if setup_preview.is_some() || crate::install_ui::should_show() {
+    if cfg!(windows) && (setup_preview.is_some() || crate::install_ui::should_show()) {
         return run_setup(args, started, setup_preview);
     }
     let slide = args.first().is_some_and(|s| s == "--slideshow");
@@ -676,7 +682,7 @@ pub fn run() -> eframe::Result {
     let _options_span = crate::startup_profile::span("native_options");
     let mut viewport = egui::ViewportBuilder::default()
         .with_icon(crate::icons::app_icon())
-        .with_decorations(false)
+        .with_decorations(!cfg!(windows))
         .with_fullscreen(config.fullscreen)
         .with_title(&crate::identity::app().display_name)
         .with_min_inner_size([760.0, 520.0]);
@@ -695,6 +701,8 @@ pub fn run() -> eframe::Result {
     record(Level::Info, "Renderer", || {
         "Initializing native window and renderer".into()
     });
+    #[cfg(target_os = "macos")]
+    let _finder = crate::macos_open_files::Observer::register();
     run_with_renderer_fallback(
         renderer_preference,
         &args,
@@ -711,6 +719,15 @@ pub fn run() -> eframe::Result {
                 )
             });
             crate::startup_profile::mark("creation_context_ready");
+            #[cfg(target_os = "macos")]
+            let path = {
+                crate::macos_open_files::attach(&cc.egui_ctx);
+                if slide {
+                    path
+                } else {
+                    crate::macos_open_files::take().or(path)
+                }
+            };
             let mut app = Viewer::new(cc, path, slide, config, policy, media);
             app.settings_warning = settings_warning;
             crate::startup_profile::mark("viewer_construct_end_closure");
@@ -1067,6 +1084,7 @@ struct Viewer {
     media: media::Worker,
     library: library::Worker,
     deletion: crate::deletion::Worker,
+    shutdown_started: bool,
     delete_pending: bool,
     delete_timing: Option<(crate::support_log::DeleteTiming, DeletePhase)>,
     delete_capture: Option<PreviousFrame>,
@@ -1094,6 +1112,8 @@ struct Viewer {
     send: mpsc::Sender<Event>,
     ctx: egui::Context,
     hwnd: isize,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    native_dialog_window: Option<std::sync::Arc<dyn crate::native_dialog::PlatformWindow>>,
     media_keys: MediaKeys,
     _window_chrome: crate::window_chrome::WindowChrome,
     generation: u64,
@@ -1145,6 +1165,10 @@ struct Viewer {
     navigation_direction: i32,
     photo: Option<Arc<media::Photo>>,
     status: String,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    default_app_pending: bool,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    default_app_result: Option<Result<crate::default_app::Report, &'static str>>,
     busy: bool,
     overlay: bool,
     dialog: Dialog,
@@ -1172,7 +1196,7 @@ struct Viewer {
     grid_rotation_serial: u64,
     grid_crop_pending: Option<(PathBuf, u64, crate::crop::SourceIdentity)>,
     pin: String,
-    hello_unlock: HelloUnlock,
+    system_unlock: SystemUnlock,
     pin_confirm: String,
     change_pin: bool,
     pin_error: Option<String>,
@@ -1183,6 +1207,7 @@ struct Viewer {
     new_private: String,
     private_validation_lanes: std::collections::HashSet<usize>,
     browse_generation: u64,
+    native_browse_pending: bool,
     operation_generation: u64,
     browse_path: Option<PathBuf>,
     browse_input: String,
@@ -1265,6 +1290,12 @@ impl Viewer {
             media,
             Settings::path(),
         );
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            viewer.native_dialog_window = cc.winit_window().map(|window| {
+                window.clone() as std::sync::Arc<dyn crate::native_dialog::PlatformWindow>
+            });
+        }
         viewer.start_profile_services();
         viewer.backdrop.set_state(cc.wgpu_render_state.clone());
         if let Some(state) = &cc.wgpu_render_state {
@@ -1336,7 +1367,7 @@ impl Viewer {
         let privacy_session =
             crate::privacy_session::Manager::new(&settings_path, &config.privacy, &ctx);
         let initial_scale = config.initial_scale_mode();
-        let association_prompt_active = !config.association_prompt_seen;
+        let association_prompt_active = cfg!(windows) && !config.association_prompt_seen;
         let (favorite_store, favorites, initial_status) = match config
             .open_photo_favorites(&settings_path)
         {
@@ -1383,6 +1414,7 @@ impl Viewer {
             dock_rect: None,
             settings_warning: false,
             settings_writer: crate::settings_writer::Writer::for_viewer(config.clone()),
+            shutdown_started: false,
             config,
             theme,
             settings_path,
@@ -1425,6 +1457,8 @@ impl Viewer {
             send,
             ctx: ctx.clone(),
             hwnd,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            native_dialog_window: None,
             media_keys: {
                 let _s = crate::startup_profile::span("media_keys_install");
                 MediaKeys::install(hwnd, ctx.clone())
@@ -1479,6 +1513,10 @@ impl Viewer {
             navigation_direction: 1,
             photo: None,
             status: initial_status.into(),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            default_app_pending: false,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            default_app_result: None,
             busy: false,
             overlay: false,
             dialog: Dialog::None,
@@ -1506,7 +1544,7 @@ impl Viewer {
             grid_rotation_serial: 0,
             grid_crop_pending: None,
             pin: String::new(),
-            hello_unlock: HelloUnlock::Ready,
+            system_unlock: SystemUnlock::Ready,
             pin_confirm: String::new(),
             change_pin: false,
             pin_error: None,
@@ -1517,6 +1555,7 @@ impl Viewer {
             new_private: String::new(),
             private_validation_lanes: std::collections::HashSet::new(),
             browse_generation: 0,
+            native_browse_pending: false,
             operation_generation: 0,
             browse_path: None,
             browse_input: String::new(),
@@ -1660,6 +1699,15 @@ impl Viewer {
             Err(error) => self.pin_error = Some(error.to_string()),
         }
     }
+    fn dialog_owner(&self) -> crate::native_dialog::Owner {
+        crate::native_dialog::Owner {
+            #[cfg(windows)]
+            hwnd: self.hwnd,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            window: self.native_dialog_window.clone(),
+        }
+    }
+
     fn pick_private_folder(&mut self) {
         if self.private_picker_busy || !self.unlocked {
             return;
@@ -1667,10 +1715,10 @@ impl Viewer {
         self.private_picker_generation = self.private_picker_generation.wrapping_add(1);
         let token = self.private_picker_generation;
         let epoch = self.policy.read().map_or(0, |p| p.epoch);
-        let (send, ctx, hwnd) = (self.send.clone(), self.ctx.clone(), self.hwnd);
+        let (send, ctx, owner) = (self.send.clone(), self.ctx.clone(), self.dialog_owner());
         self.private_picker_busy = true;
         std::thread::spawn(move || {
-            let result = crate::native_dialog::pick_folder(hwnd, None).map_err(|e| e.to_string());
+            let result = crate::native_dialog::pick_folder(owner, None).map_err(|e| e.to_string());
             let _ = send.send(Event::PrivateFolderPicked(token, epoch, result));
             ctx.request_repaint();
         });
@@ -2160,7 +2208,7 @@ impl Viewer {
         Self::fit_area(
             canvas,
             self.fit_between_visible_panels && self.overlay && self.crop_session.is_none(),
-            self.config.fullscreen,
+            self.uses_floating_header(),
             dock_height,
         )
     }
@@ -3282,7 +3330,7 @@ impl Viewer {
             ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y;
         let panel_height =
             chrome::HEADER.max(control_height.max(ui.spacing().interact_size.y) + 12.0);
-        let title_slot = (!self.config.fullscreen)
+        let title_slot = (!self.uses_floating_header())
             .then(|| {
                 ui.ctx().data(|data| {
                     data.get_temp::<(u64, egui::Rect)>(egui::Id::unique("crop-title-slot"))
@@ -3703,6 +3751,7 @@ impl Viewer {
             session.cancel.clone(),
         );
         let (policy, send, ctx) = (self.policy.clone(), self.send.clone(), self.ctx.clone());
+        let owner = self.dialog_owner();
         std::thread::spawn(move || {
             let result = (|| -> anyhow::Result<CropCompletion> {
                 match action {
@@ -3754,7 +3803,7 @@ impl Viewer {
                         Ok(CropCompletion::Overwritten(saved.warnings))
                     }
                     Action::Export(bounds) => {
-                        let destination = crate::native_dialog::save_copy_path(&path)
+                        let destination = crate::native_dialog::save_copy_path(owner, &path)
                             .map_err(anyhow::Error::msg)?;
                         let Some(destination) = destination else {
                             return Ok(CropCompletion::Cancelled);
@@ -3945,6 +3994,10 @@ impl Viewer {
         self.pan = Vec2::ZERO;
     }
     fn open(&mut self, p: PathBuf) {
+        self.open_target(p, false);
+    }
+    fn open_target(&mut self, p: PathBuf, folder_selected: bool) {
+        let image_path = !folder_selected && crate::files::is_image(&p);
         self.close_on_startup_unlock_cancel = false;
         self.private_canvas = PrivateCanvas::None;
         if self.dialog.is_unlock()
@@ -3953,10 +4006,9 @@ impl Viewer {
             self.cancel_unlock();
             self.finish_unlock_dialog();
         }
-        self.pending_private_open = (crate::files::is_image(&p)
-            && self.config.privacy.pin_hash.is_some()
-            && !self.unlocked)
-            .then(|| p.clone());
+        self.pending_private_open =
+            (image_path && self.config.privacy.pin_hash.is_some() && !self.unlocked)
+                .then(|| p.clone());
         self.smooth_zoom = None;
         self.content_requested = true;
         self.ui_collection = crate::gallery::Context::Folder;
@@ -3971,7 +4023,6 @@ impl Viewer {
         self.collection_active = false;
         self.playing = false;
         self.view = None;
-        let image_path = crate::files::is_image(&p);
         self.gallery.set_folder_options(
             if image_path {
                 p.parent().map(PathBuf::from)
@@ -3981,8 +4032,9 @@ impl Viewer {
             self.config.folder_recursive,
         );
         if image_path {
+            self.gallery.expanded = false;
             self.request(p.clone(), vec![]);
-        } else if crate::catalog::is_index_path(&p) {
+        } else if !folder_selected && crate::catalog::is_index_path(&p) {
             if let Some(root) = p.parent() {
                 self.open_catalog(root.to_owned(), false);
             }
@@ -3993,7 +4045,10 @@ impl Viewer {
                 self.open_active_folder(root, Some(p));
             }
         } else if !image_path {
+            self.clear();
             self.open_active_folder(p, None);
+            self.gallery.expanded = true;
+            self.gallery.request_first_grid_item();
         } else {
             self.command(Command::Open(p, self.sort, self.descending));
         }
@@ -4513,6 +4568,14 @@ impl Viewer {
         self.browse_entries.clear();
         self.browse_loading = false;
     }
+    fn close_browse(&mut self) {
+        self.browse_clear();
+        self.dialog = if self.browse_catalog {
+            Dialog::Slideshow
+        } else {
+            Dialog::None
+        };
+    }
     fn browse_to(&mut self, path: PathBuf) {
         self.browse_candidates(vec![path]);
     }
@@ -4569,8 +4632,33 @@ impl Viewer {
         });
     }
     fn pick(&mut self, folder: bool, catalog: bool) {
+        if self.native_browse_pending {
+            return;
+        }
         self.browse_clear();
-        if folder {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if !folder && crate::native_dialog::available() {
+            self.native_browse_pending = true;
+            let token = self.browse_generation;
+            let operation = self.operation_generation;
+            let initial = self
+                .path
+                .as_deref()
+                .and_then(Path::parent)
+                .map(PathBuf::from);
+            let send = self.send.clone();
+            let owner = self.dialog_owner();
+            let ctx = self.ctx.clone();
+            std::thread::spawn(move || {
+                let result = crate::native_dialog::pick_image(owner, initial)
+                    .map_err(|error| error.to_string());
+                let _ = send.send(Event::ImagePicked(token, operation, result));
+                ctx.request_repaint();
+            });
+            return;
+        }
+        if folder && crate::native_dialog::available() {
+            self.native_browse_pending = true;
             let token = self.browse_generation;
             let operation = self.operation_generation;
             let initial = self
@@ -4579,11 +4667,12 @@ impl Viewer {
                 .and_then(|p| p.parent())
                 .map(|p| p.to_owned());
             let send = self.send.clone();
+            let owner = self.dialog_owner();
             let ctx = self.ctx.clone();
-            let hwnd = self.hwnd;
+
             let policy = self.policy.clone();
             std::thread::spawn(move || {
-                let result = crate::native_dialog::pick_folder(hwnd, initial)
+                let result = crate::native_dialog::pick_folder(owner, initial)
                     .map_err(|e| e.to_string())
                     .and_then(|picked| {
                         picked
@@ -4687,7 +4776,7 @@ impl Viewer {
         self.view = None;
         self.command(Command::Clear);
         self.dialog = Dialog::None;
-        self.hello_unlock = HelloUnlock::Ready;
+        self.system_unlock = SystemUnlock::Ready;
         self.pin.clear();
         self.pin_confirm.clear();
         self.rename.clear();
@@ -5008,6 +5097,15 @@ impl Viewer {
                 });
             }
             match e {
+                #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+                Event::LogFolderOpenFailed(error) => {
+                    self.status = trf("could-not-open-the-log-folder", &[("error", error)]);
+                }
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                Event::DefaultAppUpdated(result) => {
+                    self.default_app_pending = false;
+                    self.default_app_result = Some(result);
+                }
                 Event::DroppedPaths(id, generation, operation, collection, crop_serial, path) => {
                     let current_id = self.ctx.data(|data| {
                         data.get_temp::<u64>(egui::Id::unique("drop-generation"))
@@ -5202,20 +5300,30 @@ impl Viewer {
                         }
                     }
                 }
-                Event::FolderPicked(token, operation, catalog, result)
-                    if token == self.browse_generation
-                        && operation == self.operation_generation =>
-                {
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                Event::ImagePicked(token, operation, result) => {
+                    self.native_browse_pending = false;
+                    if token != self.browse_generation || operation != self.operation_generation {
+                        continue;
+                    }
+                    match result {
+                        Ok(Some(path)) if crate::files::is_image(&path) => self.open(path),
+                        Ok(Some(_)) => self.status = tr("the-folder-or-file-is-unavailable").into(),
+                        Ok(None) => {}
+                        Err(error) => self.status = error,
+                    }
+                }
+                Event::FolderPicked(token, operation, catalog, result) => {
+                    self.native_browse_pending = false;
+                    if token != self.browse_generation || operation != self.operation_generation {
+                        continue;
+                    }
                     match result {
                         Ok(Some(p)) if self.allowed(&p) => {
                             if catalog {
                                 self.add_source(p);
                             } else {
-                                self.library.cancel.store(true, Ordering::Relaxed);
-                                self.collection_active = false;
-                                self.playing = false;
-                                self.view = None;
-                                self.command(Command::Open(p, self.sort, self.descending));
+                                self.open_target(p, true);
                             }
                         }
                         Ok(Some(_)) => {
@@ -5653,7 +5761,9 @@ impl Viewer {
                         self.pin.clear();
                     }
                 }
-                Event::HelloFinished(token, verified) => self.finish_hello_unlock(token, verified),
+                Event::SystemUnlockFinished(token, verified) => {
+                    self.finish_system_unlock(token, verified)
+                }
                 Event::LockedPhotoChecked { request, private }
                     if self.private_canvas == PrivateCanvas::Checking(request)
                         && !self.unlocked =>
@@ -6216,7 +6326,8 @@ impl Viewer {
             .collect()
     }
     fn delete_photo(&mut self) {
-        if self.busy
+        if !crate::deletion::available()
+            || self.busy
             || self.delete_pending
             || self.move_undo_worker.is_some()
             || self.transition.is_some()
@@ -6988,12 +7099,11 @@ impl Viewer {
             }
             if self.dialog == Dialog::PhotoInfo {
                 self.close_photo_info();
+            } else if self.dialog == Dialog::Browse {
+                self.close_browse();
             } else {
                 if self.dialog == Dialog::Settings {
                     self.reset_privacy_form();
-                }
-                if self.dialog == Dialog::Browse {
-                    self.browse_clear();
                 }
                 self.dialog = Dialog::None;
                 self.move_session = None;
@@ -7466,7 +7576,7 @@ impl Viewer {
         } else {
             Dialog::None
         };
-        self.hello_unlock = HelloUnlock::Ready;
+        self.system_unlock = SystemUnlock::Ready;
         self.pin.clear();
         self.ctx
             .data_mut(|data| data.remove::<String>(egui::Id::unique("unlock-dialog-error")));
@@ -7496,34 +7606,35 @@ impl Viewer {
         }
     }
 
-    fn can_use_hello(&self) -> bool {
-        cfg!(windows)
-            && self.hwnd != 0
-            && !self.unlocked
-            && self.config.privacy.pin_hash.is_some()
-            && self.config.privacy.use_windows_hello
+    fn can_use_system_unlock(&self) -> bool {
+        let enabled = (cfg!(windows) && self.hwnd != 0 && self.config.privacy.use_windows_hello)
+            || (cfg!(target_os = "macos") && self.config.privacy.use_touch_id);
+        enabled && !self.unlocked && self.config.privacy.pin_hash.is_some()
     }
 
-    fn prepare_hello_unlock(&mut self) -> Option<u64> {
+    fn prepare_system_unlock(&mut self) -> Option<u64> {
         if !self.dialog.is_unlock()
-            || !self.can_use_hello()
+            || !self.can_use_system_unlock()
             || self.privacy_session.restoring()
-            || matches!(self.hello_unlock, HelloUnlock::Pending(_))
+            || matches!(self.system_unlock, SystemUnlock::Pending(_))
         {
             return None;
         }
         let token = self.operation_generation;
-        self.hello_unlock = HelloUnlock::Pending(token);
+        self.system_unlock = SystemUnlock::Pending(token);
         Some(token)
     }
 
-    fn start_hello_unlock(&mut self) {
-        let Some(token) = self.prepare_hello_unlock() else {
+    fn start_system_unlock(&mut self) {
+        let Some(token) = self.prepare_system_unlock() else {
             return;
         };
         let send = self.send.clone();
         let ctx = self.ctx.clone();
+        #[cfg(windows)]
         let hwnd = self.hwnd;
+        #[cfg(target_os = "macos")]
+        let reason = tr("touch-id-unlock-reason");
         std::thread::spawn(move || {
             #[cfg(windows)]
             let verified = match privacy::hello_verify(hwnd) {
@@ -7535,49 +7646,53 @@ impl Viewer {
                     false
                 }
             };
-            #[cfg(not(windows))]
-            let verified = {
-                let _ = hwnd;
-                false
-            };
-            let _ = send.send(Event::HelloFinished(token, verified));
+            #[cfg(target_os = "macos")]
+            let verified = privacy::touch_id_verify(reason);
+            #[cfg(not(any(windows, target_os = "macos")))]
+            let verified = false;
+            let _ = send.send(Event::SystemUnlockFinished(token, verified));
             ctx.request_repaint();
         });
     }
 
     #[cfg(windows)]
-    fn hello_owner_visible(&self) -> bool {
+    fn system_unlock_owner_visible(&self) -> bool {
         use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::IsWindowVisible};
         // Eframe shows the owner only after presenting its first frame.
         unsafe { IsWindowVisible(HWND(self.hwnd as *mut _)) }.as_bool()
     }
 
-    #[cfg(not(windows))]
-    fn hello_owner_visible(&self) -> bool {
+    #[cfg(target_os = "macos")]
+    fn system_unlock_owner_visible(&self) -> bool {
+        self.ui_frames > 1
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    fn system_unlock_owner_visible(&self) -> bool {
         false
     }
 
-    fn finish_hello_unlock(&mut self, token: u64, verified: bool) {
+    fn finish_system_unlock(&mut self, token: u64, verified: bool) {
         // An old system prompt cannot unlock a newer request after cancellation
         // or after another window changed the rules for this profile.
-        if self.hello_unlock != HelloUnlock::Pending(token)
+        if self.system_unlock != SystemUnlock::Pending(token)
             || token != self.operation_generation
             || !self.dialog.is_unlock()
         {
             return;
         }
-        if verified && self.can_use_hello() {
+        if verified && self.can_use_system_unlock() {
             self.complete_unlock();
         } else {
             // The system verifier manages its own retries. Cancel or failure
             // leaves the pending photo and the separate app PIN limit intact.
-            self.hello_unlock = HelloUnlock::PinFallback;
+            self.system_unlock = SystemUnlock::PinFallback;
         }
     }
 
     fn unlock(&mut self) {
         if self.busy
-            || matches!(self.hello_unlock, HelloUnlock::Pending(_))
+            || matches!(self.system_unlock, SystemUnlock::Pending(_))
             || Instant::now() < self.retry_at
         {
             return;
@@ -7597,6 +7712,16 @@ impl Viewer {
     }
 }
 impl eframe::App for Viewer {
+    #[cfg(target_os = "macos")]
+    fn on_exit(&mut self) {
+        // AppKit Quit can terminate the process without returning from run_native.
+        self.shutdown();
+        self.privacy_session.finish();
+        self.view_stats.finish();
+        crate::startup_profile::finish();
+        crate::support_log::finish();
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         #[cfg(feature = "motion-benchmark")]
         let probe_clock = self
@@ -7613,6 +7738,14 @@ impl eframe::App for Viewer {
         self.update_cursor_visibility(&ctx);
         self.tick_private_session();
         self.drain();
+        #[cfg(target_os = "macos")]
+        if !self.busy
+            && self.dialog == Dialog::None
+            && self.crop_session.is_none()
+            && let Some(path) = crate::macos_open_files::take()
+        {
+            self.open(path);
+        }
         if let Some((_, phase)) = &self.delete_timing {
             let departed = match phase {
                 DeletePhase::Staging(_) => None,
@@ -7924,9 +8057,10 @@ impl eframe::App for Viewer {
         }
         self.resolve_source_orders();
         let media_foreground = self.media_keys.update_activation();
-        let native_shortcuts = std::iter::from_fn(|| self.media_keys.poll_native_shortcut())
-            .filter(|_| media_foreground)
-            .collect();
+        let mut native_shortcuts = self.media_keys.take_native_shortcuts();
+        if !media_foreground {
+            native_shortcuts.clear();
+        }
         crate::shortcuts::publish_native(&ctx, native_shortcuts);
         self.keyboard(&ctx);
         while let Some(command) = self.media_keys.poll() {
@@ -8013,7 +8147,7 @@ impl eframe::App for Viewer {
                 + 2.0 * ui.spacing().button_padding.y;
             let panel_height =
                 chrome::HEADER.max(control_height.max(ui.spacing().interact_size.y) + 12.0);
-            let top = (if self.config.fullscreen {
+            let top = (if self.uses_floating_header() {
                 12.0 + panel_height + 16.0
             } else {
                 16.0
@@ -8267,7 +8401,7 @@ impl eframe::App for Viewer {
         {
             let started = *self.loading_started.get_or_insert_with(Instant::now);
             let top = canvas_rect.top()
-                + if self.config.fullscreen {
+                + if self.uses_floating_header() {
                     68.0
                 } else {
                     chrome::HEADER
@@ -8317,7 +8451,10 @@ impl eframe::App for Viewer {
         {
             self.navigate(direction);
         }
-        if !self.config.fullscreen && self.crop_session.is_some() && self.dialog == Dialog::None {
+        if !self.uses_floating_header()
+            && self.crop_session.is_some()
+            && self.dialog == Dialog::None
+        {
             self.native_header(&ctx, canvas_rect, false);
         }
         self.draw_crop_ui(ui, rect, photo_viewport);
@@ -8352,7 +8489,7 @@ impl eframe::App for Viewer {
         } else if self.crop_session.is_none() && !self.association_onboarding_visible() {
             self.controls_restore_button(&ctx, below_snackbar);
         }
-        if !self.config.fullscreen
+        if !self.uses_floating_header()
             && !self.controls_painting()
             && self.crop_session.is_none()
             && !self.gallery.expanded
@@ -8416,7 +8553,7 @@ impl eframe::App for Viewer {
                         && self.library.reading_folder_exif.load(Ordering::Acquire),
                 );
             });
-            let gallery_top = if self.config.fullscreen {
+            let gallery_top = if self.uses_floating_header() {
                 68.0
             } else if was_expanded {
                 chrome::HEADER + ui.spacing().item_spacing.y
@@ -8679,6 +8816,17 @@ fn raise_open_popups(ctx: &egui::Context) {
 }
 impl Drop for Viewer {
     fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+impl Viewer {
+    fn shutdown(&mut self) {
+        if std::mem::replace(&mut self.shutdown_started, true) {
+            return;
+        }
+        #[cfg(all(target_os = "linux", not(test)))]
+        crate::native_dialog::shutdown_linux_picker();
         self.end_delete_timing("viewer_closed");
         #[cfg(windows)]
         if self.hwnd != 0 {
@@ -9319,6 +9467,7 @@ mod tests {
         assert_eq!(frame(&mut viewer, vec![far], None), None);
     }
 
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn replaced_delete_target_keeps_photo_and_reports_error() {
         let (temp, mut viewer, _, _) = quality_fixture();
@@ -11854,8 +12003,13 @@ mod tests {
             assert!(!viewer.strip_controls_visible() && !viewer.bottom_controls_visible());
 
             viewer.overlay = true;
-            let pinned = render(&mut viewer, 1.3, inside);
-            assert!(viewer.strip_controls_visible() && pinned.bottom() < initial.bottom());
+            render(&mut viewer, 1.3, inside);
+            let pinned = render(&mut viewer, 1.4, inside);
+            assert!(viewer.strip_controls_visible());
+            assert!(
+                pinned.bottom() < initial.bottom(),
+                "{pinned:?} vs {initial:?}"
+            );
         }
     }
 
@@ -12126,6 +12280,73 @@ mod tests {
             );
             released.textures_delta.clear();
         }
+    }
+
+    #[test]
+    fn native_folder_choice_immediately_opens_gallery_and_loads_nested_photos() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("album.png");
+        let nested = root.join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        let root = root.canonicalize().unwrap();
+        let photo = root.join("nested/photo.png");
+        image::RgbImage::new(2, 2).save(&photo).unwrap();
+
+        let ctx = egui::Context::default();
+        let config = Settings {
+            folder_recursive: true,
+            ..Settings::default()
+        };
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
+        let media = media::Worker::new(ctx.clone(), policy.clone());
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            String::new(),
+            None,
+            false,
+            config,
+            policy,
+            media,
+            temp.path().join("profile/settings.json"),
+        );
+        app.send
+            .send(Event::FolderPicked(
+                app.browse_generation,
+                app.operation_generation,
+                false,
+                Ok(Some(root.clone())),
+            ))
+            .unwrap();
+        app.drain();
+        assert!(app.gallery.expanded);
+        assert_eq!(app.gallery.folder_root().as_ref(), Some(&root));
+
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut frame = eframe::Frame::_new_kittest();
+        while (app.busy || app.photo_in_flight || app.gallery.source.is_none())
+            && Instant::now() < deadline
+        {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1024.0, 768.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| eframe::App::ui(&mut app, ui, &mut frame),
+            );
+            output.textures_delta.clear();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(app.gallery.expanded && app.config.folder_recursive);
+        assert_eq!(app.view.as_ref().map(|view| view.total), Some(1));
+        assert!(app.gallery.source.is_some());
+        assert_eq!(app.path.as_deref(), Some(photo.as_path()));
+
+        app.open(photo);
+        assert!(!app.gallery.expanded, "explicit image opens in detail");
     }
 
     #[test]
@@ -14046,11 +14267,13 @@ mod tests {
         }
     }
 
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn consecutive_delete_requests_advance_and_last_photo_completes() {
         consecutive_deletes(false);
     }
 
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn delete_timing_follows_replacement_until_paint() {
         const CHILD: &str = "ATOMIMAGEVIEWER_TEST_DELETE_TIMING";
@@ -14109,6 +14332,7 @@ mod tests {
         assert!(!log.contains(".png"));
     }
 
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     fn consecutive_deletes(record_paint: bool) {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("photos");
@@ -14139,7 +14363,8 @@ mod tests {
         );
         app.config.reduce_motion = true;
         app.config.animate_opening = false;
-        app.open(root);
+        app.config.delete_permanently = true;
+        app.open(root.join("a.png"));
         let wait = |app: &mut Viewer| {
             let deadline = Instant::now() + Duration::from_secs(8);
             while (app.busy || app.photo_in_flight || app.delete_pending)
@@ -14179,6 +14404,7 @@ mod tests {
         }
     }
 
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn hidden_controls_keep_undo_visible_and_navigation_available() {
         let dir = tempfile::tempdir().unwrap();
@@ -14208,6 +14434,7 @@ mod tests {
             media,
             dir.path().join("profile").join("settings.json"),
         );
+        app.config.delete_permanently = true;
         app.open(root.clone());
         let deadline = Instant::now() + Duration::from_secs(5);
         while (app.busy || app.view.is_none() || app.photo_in_flight) && Instant::now() < deadline {
@@ -16030,19 +16257,23 @@ mod tests {
         assert!(viewer.unlocked && viewer.gallery.expanded);
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
-    fn hello_cancel_shows_pin_once_without_counting_a_failed_pin() {
+    fn system_unlock_cancel_shows_pin_once_without_counting_a_failed_pin() {
         let (temp, mut viewer, _, _) = quality_fixture();
         privacy::set_pin(&mut viewer.config.privacy, "1234").unwrap();
-        viewer.config.privacy.use_windows_hello = true;
-        viewer.hwnd = 1;
+        if cfg!(target_os = "macos") {
+            viewer.config.privacy.use_touch_id = true;
+        } else {
+            viewer.config.privacy.use_windows_hello = true;
+            viewer.hwnd = 1;
+        }
         viewer.dialog = Dialog::Unlock;
         let path = temp.path().join("protected.png");
         viewer.pending_private_open = Some(path.clone());
-        // Supply the native result ourselves so the test never invokes Windows Hello.
-        let token = viewer.prepare_hello_unlock().unwrap();
-        assert!(viewer.prepare_hello_unlock().is_none());
+        // Supply the native result ourselves so the test never invokes the native prompt.
+        let token = viewer.prepare_system_unlock().unwrap();
+        assert!(viewer.prepare_system_unlock().is_none());
         let ctx = viewer.ctx.clone();
         let pin = egui::Id::unique("viewer-auxiliary-dialog").with("pin");
         ctx.run_ui(Default::default(), |_| viewer.dialogs(&ctx))
@@ -16052,10 +16283,10 @@ mod tests {
 
         viewer
             .send
-            .send(Event::HelloFinished(token, false))
+            .send(Event::SystemUnlockFinished(token, false))
             .unwrap();
         viewer.drain();
-        assert_eq!(viewer.hello_unlock, HelloUnlock::PinFallback);
+        assert_eq!(viewer.system_unlock, SystemUnlock::PinFallback);
         assert_eq!(viewer.attempts, 0);
         assert!(Instant::now() >= viewer.retry_at);
         assert_eq!(viewer.pending_private_open.as_ref(), Some(&path));
@@ -16066,18 +16297,22 @@ mod tests {
                 .clear();
         }
         assert!(ctx.read_response(pin).is_some());
-        assert_eq!(viewer.hello_unlock, HelloUnlock::PinFallback);
+        assert_eq!(viewer.system_unlock, SystemUnlock::PinFallback);
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
-    fn hello_ignores_stale_success_and_verified_result_reopens_photo() {
+    fn system_unlock_ignores_stale_success_and_verified_result_reopens_photo() {
         let (temp, mut viewer, media, _) = quality_fixture();
         privacy::set_pin(&mut viewer.config.privacy, "1234").unwrap();
-        viewer.config.privacy.use_windows_hello = true;
-        viewer.hwnd = 1;
+        if cfg!(target_os = "macos") {
+            viewer.config.privacy.use_touch_id = true;
+        } else {
+            viewer.config.privacy.use_windows_hello = true;
+            viewer.hwnd = 1;
+        }
         viewer.dialog = Dialog::UnlockSettings;
-        let stale = viewer.prepare_hello_unlock().unwrap();
+        let stale = viewer.prepare_system_unlock().unwrap();
         viewer.cancel_unlock();
         viewer.finish_unlock_dialog();
         assert!(viewer.dialog == Dialog::Settings);
@@ -16085,14 +16320,20 @@ mod tests {
         viewer.dialog = Dialog::Unlock;
         let path = temp.path().join("protected.png");
         viewer.pending_private_open = Some(path.clone());
-        let token = viewer.prepare_hello_unlock().unwrap();
+        let token = viewer.prepare_system_unlock().unwrap();
         assert_ne!(token, stale);
-        viewer.send.send(Event::HelloFinished(stale, true)).unwrap();
+        viewer
+            .send
+            .send(Event::SystemUnlockFinished(stale, true))
+            .unwrap();
         viewer.drain();
         assert!(!viewer.unlocked);
-        assert_eq!(viewer.hello_unlock, HelloUnlock::Pending(token));
+        assert_eq!(viewer.system_unlock, SystemUnlock::Pending(token));
 
-        viewer.send.send(Event::HelloFinished(token, true)).unwrap();
+        viewer
+            .send
+            .send(Event::SystemUnlockFinished(token, true))
+            .unwrap();
         viewer.drain();
         assert!(viewer.unlocked);
         assert!(viewer.dialog == Dialog::None);

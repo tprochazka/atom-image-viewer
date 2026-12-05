@@ -72,10 +72,35 @@ struct Fingerprint {
     nanos: u32,
     #[serde(default)]
     file_id: Option<(u64, u64)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    content: Option<[u8; 32]>,
 }
-fn fingerprint(path: &Path) -> anyhow::Result<Fingerprint> {
-    let file = fs::File::open(path)?;
-    fingerprint_of_file(&file)
+fn fingerprint(path: &Path, with_content: bool) -> anyhow::Result<Fingerprint> {
+    use blake2::{Blake2s256, Digest};
+    use std::io::Read;
+
+    let mut file = fs::File::open(path)?;
+    let mut identity = fingerprint_of_file(&file)?;
+    if with_content {
+        let mut digest = Blake2s256::new();
+        let mut buffer = [0; 64 * 1024];
+        let mut total = 0;
+        loop {
+            let count = file.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            total += count as u64;
+            anyhow::ensure!(total <= identity.len, tr("the-staged-photo-has-changed"));
+            digest.update(&buffer[..count]);
+        }
+        anyhow::ensure!(
+            total == identity.len && fingerprint_of_file(&file)? == identity,
+            tr("the-staged-photo-has-changed")
+        );
+        identity.content = Some(digest.finalize().into());
+    }
+    Ok(identity)
 }
 
 fn fingerprint_of_file(file: &fs::File) -> anyhow::Result<Fingerprint> {
@@ -86,6 +111,7 @@ fn fingerprint_of_file(file: &fs::File) -> anyhow::Result<Fingerprint> {
         seconds: modified.as_secs(),
         nanos: modified.subsec_nanos(),
         file_id: stable_file_id(file, &meta),
+        content: None,
     })
 }
 
@@ -116,14 +142,20 @@ fn stable_file_id(_: &fs::File, _: &fs::Metadata) -> Option<(u64, u64)> {
 
 impl Fingerprint {
     fn matches(&self, path: &Path) -> bool {
-        fingerprint(path).is_ok_and(|current| self.matches_file(&current))
+        fingerprint(path, self.content.is_some()).is_ok_and(|current| self.matches_file(&current))
     }
 
     fn matches_file(&self, current: &Self) -> bool {
         self.len == current.len
-            && self.seconds == current.seconds
-            && self.nanos == current.nanos
-            && self.file_id.is_none_or(|id| current.file_id == Some(id))
+            && if let Some(content) = self.content {
+                // A server can report a different mtime after remounting.
+                // The digest still identifies the actual bytes.
+                current.content == Some(content)
+            } else {
+                self.seconds == current.seconds
+                    && self.nanos == current.nanos
+                    && self.file_id.is_none_or(|id| current.file_id == Some(id))
+            }
     }
 }
 
@@ -153,6 +185,23 @@ fn verified_staged_file(entry: &Entry) -> anyhow::Result<fs::File> {
     Ok(file)
 }
 
+fn rename_for_deletion(entry: &Entry, from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(target_os = "macos")]
+    if entry
+        .fingerprint
+        .as_ref()
+        .is_some_and(|fingerprint| fingerprint.content.is_some())
+        && crate::files::macos_volume_needs_copy(from)?
+    {
+        // The content fingerprint still identifies the staged copy after the
+        // volume assigns it a new file ID.
+        return crate::files::relocate_for_move(from, to, true);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = entry;
+    rename_no_replace(from, to)
+}
+
 fn restore_staged(entry: &Entry) -> anyhow::Result<()> {
     #[cfg(windows)]
     {
@@ -166,7 +215,7 @@ fn restore_staged(entry: &Entry) -> anyhow::Result<()> {
     #[cfg(not(windows))]
     {
         verify_staged(entry)?;
-        rename_no_replace(&entry.staged, &entry.original)?;
+        rename_for_deletion(entry, &entry.staged, &entry.original)?;
         Ok(())
     }
 }
@@ -228,7 +277,7 @@ impl Drop for Worker {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn recycle(_path: &Path) -> anyhow::Result<()> {
     anyhow::bail!(tr("a-safe-move-to-the-recycle-bin-is"))
 }
@@ -241,7 +290,63 @@ fn recycle(path: &Path) -> anyhow::Result<()> {
 fn validate_recycle_location(path: &Path) -> anyhow::Result<bool> {
     crate::deletion_windows::validate_location(path)
 }
-#[cfg(not(windows))]
+#[derive(Debug)]
+struct RecycleUnavailable;
+
+impl std::fmt::Display for RecycleUnavailable {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(tr("a-safe-move-to-the-recycle-bin-is"))
+    }
+}
+impl std::error::Error for RecycleUnavailable {}
+
+pub(crate) const fn available() -> bool {
+    cfg!(any(windows, target_os = "linux", target_os = "macos"))
+}
+
+#[cfg(target_os = "linux")]
+fn recycle(path: &Path) -> anyhow::Result<()> {
+    use gio::prelude::*;
+
+    gio::File::for_path(path)
+        .trash(None::<&gio::Cancellable>)
+        .map_err(|error| {
+            if error.matches(gio::IOErrorEnum::NotSupported) {
+                RecycleUnavailable.into()
+            } else {
+                anyhow::anyhow!(tr("a-safe-move-to-the-recycle-bin-is"))
+            }
+        })
+}
+
+#[cfg(target_os = "linux")]
+fn validate_recycle_location(path: &Path) -> anyhow::Result<bool> {
+    use gio::prelude::*;
+
+    const CAN_TRASH: &str = "access::can-trash";
+    let info = gio::File::for_path(path)
+        .query_info(
+            CAN_TRASH,
+            gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
+            None::<&gio::Cancellable>,
+        )
+        .map_err(|_| anyhow::anyhow!(tr("a-safe-move-to-the-recycle-bin-is")))?;
+    // Only an explicit result permits a permanent fallback. An unknown
+    // attribute or failed query defers deletion rather than losing data.
+    anyhow::ensure!(
+        info.has_attribute(CAN_TRASH),
+        tr("a-safe-move-to-the-recycle-bin-is")
+    );
+    Ok(info.boolean(CAN_TRASH))
+}
+
+#[cfg(target_os = "macos")]
+mod macos;
+
+#[cfg(target_os = "macos")]
+use macos::{recycle, validate_recycle_location};
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn validate_recycle_location(_path: &Path) -> anyhow::Result<bool> {
     Ok(false)
 }
@@ -378,6 +483,7 @@ impl Actor {
                     false
                 }
             };
+            let _ = lock.unlock();
             drop(lock);
             if clear {
                 let _ = fs::remove_file(lock_path);
@@ -405,7 +511,25 @@ impl Actor {
                 self.error(Some(entry.id), entry.original, e, false);
                 continue;
             }
-            if entry.staged.exists() {
+            let staged_exists = match entry.staged.try_exists() {
+                Ok(exists) => exists,
+                Err(error) => {
+                    self.error(Some(entry.id), entry.original, error, false);
+                    continue;
+                }
+            };
+            let original_exists = if staged_exists {
+                false
+            } else {
+                match entry.original.try_exists() {
+                    Ok(exists) => exists,
+                    Err(error) => {
+                        self.error(Some(entry.id), entry.original, error, false);
+                        continue;
+                    }
+                }
+            };
+            if staged_exists {
                 if let Err(error) = verify_staged(&entry) {
                     self.error(Some(entry.id), entry.original, error, false);
                     continue;
@@ -422,7 +546,7 @@ impl Actor {
                     }
                     Err(e) => self.error(Some(entry.id), entry.original, e, false),
                 }
-            } else if entry.original.exists() {
+            } else if original_exists {
                 let matches = entry
                     .fingerprint
                     .as_ref()
@@ -443,7 +567,13 @@ impl Actor {
                         false,
                     );
                 }
-            } else {
+            } else if entry
+                .fingerprint
+                .as_ref()
+                .is_none_or(|fingerprint| fingerprint.content.is_none())
+            {
+                // Both paths being absent on an unplugged or offline volume
+                // is not proof of deletion. Keep its journal for the next start.
                 if let Err(e) = self.forget(entry.id) {
                     self.error(Some(entry.id), entry.original.clone(), e, false);
                 }
@@ -556,7 +686,13 @@ impl Actor {
         let recycle_unavailable = !permanent
             && (expected_fingerprint.is_some() || !(self.location_validator)(&original)?);
         let permanent = permanent || recycle_unavailable;
-        let fingerprint = Some(fingerprint(&original)?);
+        // SSHFS can change an inode when staging a path. Remounting can
+        // also change a file ID, so use contents where IDs are not durable.
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let with_content = crate::network_mounts::Mounts::read().needs_content_identity(&original);
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let with_content = false;
+        let fingerprint = Some(fingerprint(&original, with_content)?);
         if let Some(expected) = expected_fingerprint {
             anyhow::ensure!(
                 expected.matches(&original),
@@ -618,7 +754,18 @@ impl Actor {
                 anyhow::bail!(tr("the-source-photo-has-changed-deletion-was-cancelled"));
             }
         }
-        if let Err(e) = rename_no_replace(&original, &staged) {
+        if let Err(e) = rename_for_deletion(&entry, &original, &staged) {
+            // If a non-atomic relocation left a copy, retain the receipt so
+            // recovery can inspect it without deleting either path.
+            #[cfg(target_os = "macos")]
+            if entry
+                .fingerprint
+                .as_ref()
+                .is_some_and(|f| f.content.is_some())
+                && !matches!(staged.try_exists(), Ok(false))
+            {
+                return Err(e.into());
+            }
             self.forget(id)?;
             return Err(e.into());
         }
@@ -683,11 +830,77 @@ impl Actor {
             Err(e) => self.error(Some(id), entry.original, e, false),
         }
     }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn prepare_recycle_backup(&mut self, entry: &mut Entry) -> anyhow::Result<()> {
+        match fs::hard_link(&entry.original, &entry.staged) {
+            Ok(()) => return Ok(()),
+            Err(error)
+                if !error.raw_os_error().is_some_and(|code| {
+                    [libc::EPERM, libc::ENOSYS, libc::ENOTSUP, libc::EOPNOTSUPP].contains(&code)
+                }) =>
+            {
+                return Err(error.into());
+            }
+            Err(_) => {}
+        }
+
+        // The recycler must receive the original name. Preserve a checked copy
+        // on filesystems such as FAT, where a second hard link cannot be made.
+        let identity = fingerprint(&entry.original, true)?;
+        anyhow::ensure!(
+            entry
+                .fingerprint
+                .as_ref()
+                .is_some_and(|expected| expected.matches_file(&identity)),
+            tr("the-photo-changed-before-it-could-be-moved")
+        );
+        let mut original = fs::File::open(&entry.original)?;
+        let metadata = original.metadata()?;
+        let parent = entry
+            .original
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!(tr("the-file-s-parent-folder-is-missing")))?;
+        let mut copy = tempfile::NamedTempFile::new_in(parent)?;
+        io::copy(&mut original, &mut copy)?;
+        copy.as_file()
+            .set_times(fs::FileTimes::new().set_modified(metadata.modified()?))?;
+        copy.as_file().set_permissions(metadata.permissions())?;
+        #[cfg(target_os = "macos")]
+        crate::files::sync_photo_copy(copy.as_file())?;
+        #[cfg(target_os = "linux")]
+        copy.as_file().sync_all()?;
+        anyhow::ensure!(
+            identity.matches(copy.path()),
+            tr("the-photo-changed-before-it-could-be-moved")
+        );
+
+        // Save the content identity before publishing the copy, so reopening
+        // the journal can validate it independently of the original inode.
+        let index = self
+            .entries
+            .iter()
+            .position(|saved| saved.id == entry.id)
+            .ok_or_else(|| anyhow::anyhow!(tr("could-not-read-the-deletion-record")))?;
+        let previous = self.entries[index].fingerprint.replace(identity.clone());
+        if let Err(error) = self.save() {
+            self.entries[index].fingerprint = previous;
+            return Err(error);
+        }
+        entry.fingerprint = Some(identity);
+        #[cfg(target_os = "macos")]
+        crate::files::persist_staged_file(copy.into_temp_path(), &entry.staged)?;
+        #[cfg(target_os = "linux")]
+        rename_no_replace(copy.path(), &entry.staged)?;
+        Ok(())
+    }
+
     fn commit(&mut self, id: u64) {
         let Some(index) = self.pending.iter().position(|p| p.entry.id == id) else {
             return;
         };
         let entry = self.pending.remove(index).entry;
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let mut entry = entry;
         if let Err(e) = validate_entry(&entry).and_then(|()| verify_staged(&entry)) {
             self.error(Some(id), entry.original, e, false);
             return;
@@ -726,7 +939,11 @@ impl Actor {
                 self.error(Some(id), entry.original, e, false);
                 return;
             }
-            if let Err(e) = fs::hard_link(&entry.original, &entry.staged) {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            let backup = self.prepare_recycle_backup(&mut entry);
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            let backup = fs::hard_link(&entry.original, &entry.staged).map_err(anyhow::Error::from);
+            if let Err(e) = backup {
                 if let Err(save) = self.forget(id) {
                     self.error(Some(id), entry.original.clone(), save, true);
                 }
@@ -747,7 +964,12 @@ impl Actor {
                 );
                 return;
             }
-            match (self.recycler)(&entry.original) {
+            let result = if self.allowed(&entry.original) && self.allowed(&entry.staged) {
+                (self.recycler)(&entry.original)
+            } else {
+                Err(anyhow::anyhow!(tr("the-file-is-protected")))
+            };
+            match result {
                 Ok(()) => {
                     if let Err(e) = remove_staged(&entry) {
                         self.error(Some(id), entry.original, e, false);
@@ -771,7 +993,12 @@ impl Actor {
                             .is_some_and(|expected| expected.matches(&entry.original));
                         matches && remove_staged(&entry).is_ok()
                     };
-                    if restored && matches!((self.location_validator)(&entry.original), Ok(false)) {
+                    // Some filesystems only report missing Trash support when trying
+                    // the operation. Only an explicit result earns a fresh Undo window.
+                    if restored
+                        && (e.is::<RecycleUnavailable>()
+                            || matches!((self.location_validator)(&entry.original), Ok(false)))
+                    {
                         if let Err(save) = self.forget(id) {
                             self.error(Some(id), entry.original, save, true);
                             return;
@@ -808,15 +1035,20 @@ impl Actor {
 }
 impl Drop for Actor {
     fn drop(&mut self) {
-        if self.entries.is_empty() && self.session_lock.is_some() {
-            let remove_lock = match fs::remove_file(&self.journal) {
+        let Some(lock) = self.session_lock.take() else {
+            return;
+        };
+        let remove_lock = self.entries.is_empty()
+            && match fs::remove_file(&self.journal) {
                 Ok(()) => true,
                 Err(error) => error.kind() == io::ErrorKind::NotFound,
             };
-            self.session_lock.take();
-            if remove_lock {
-                let _ = fs::remove_file(self.journal.with_extension("lock"));
-            }
+        // On Unix, fork can keep the same locked file description alive until exec.
+        // Release ownership now so the next viewer can recover a pending journal.
+        let _ = lock.unlock();
+        drop(lock);
+        if remove_lock {
+            let _ = fs::remove_file(self.journal.with_extension("lock"));
         }
     }
 }
@@ -905,6 +1137,440 @@ mod tests {
         actor.ready = true;
         actor
     }
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires a disposable mounted exFAT volume"]
+    fn macos_exfat_deletion_preserves_undo_and_recycle_backup() {
+        let mount = PathBuf::from(std::env::var_os("ATOMIMAGEVIEWER_TEST_MOVE_VOLUME").unwrap());
+        let fixture = tempfile::tempdir_in(mount).unwrap();
+        let profile = tempfile::tempdir().unwrap();
+        let photo = fixture.path().join("photo with spaces.png");
+        let bytes = b"synthetic photo bytes";
+        fs::write(&photo, bytes).unwrap();
+
+        // Simulate the shell discovering that Trash is unsupported only
+        // after removing the original name. The backup must preserve Undo.
+        let mut actor = actor(
+            profile.path(),
+            Box::new(|original| {
+                fs::remove_file(original)?;
+                Err(RecycleUnavailable.into())
+            }),
+        );
+        let (events, received) = mpsc::channel();
+        actor.events = events;
+        actor.try_stage(&photo, false).unwrap();
+        let staged = &actor.pending[0].entry;
+        assert!(staged.fingerprint.as_ref().unwrap().content.is_some());
+        assert_eq!(fs::read(&staged.staged).unwrap(), bytes);
+        assert!(!photo.exists());
+        assert!(matches!(received.try_recv().unwrap(), Event::Staged { .. }));
+
+        actor.commit(staged.id);
+        let event = received.try_recv().unwrap();
+        assert!(
+            matches!(
+                event,
+                Event::Staged {
+                    permanent: true,
+                    recycle_unavailable: true,
+                    ..
+                }
+            ),
+            "{event:?}"
+        );
+        actor.undo(actor.pending[0].entry.id);
+        assert!(matches!(
+            received.try_recv().unwrap(),
+            Event::Restored { .. }
+        ));
+        assert_eq!(fs::read(&photo).unwrap(), bytes);
+        assert!(actor.entries.is_empty() && actor.pending.is_empty());
+
+        actor.try_stage(&photo, true).unwrap();
+        assert!(matches!(received.try_recv().unwrap(), Event::Staged { .. }));
+        actor.commit(actor.pending[0].entry.id);
+        assert!(matches!(
+            received.try_recv().unwrap(),
+            Event::Committed { .. }
+        ));
+        assert!(!photo.exists());
+        assert!(actor.entries.is_empty() && actor.pending.is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_trash_preserves_the_name_and_bytes_after_undo_expires() {
+        const CHILD: &str = "ATOMIMAGEVIEWER_TRASH_TEST_DIR";
+        let Some(root) = std::env::var_os(CHILD).map(PathBuf::from) else {
+            let temporary = tempfile::tempdir().unwrap();
+            let root = temporary.path().canonicalize().unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "deletion::tests::linux_trash_preserves_the_name_and_bytes_after_undo_expires",
+                ])
+                .env(CHILD, &root)
+                .env("XDG_DATA_HOME", root.join("data"))
+                .env("GIO_USE_VFS", "local")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            return;
+        };
+        fs::create_dir(root.join("data")).unwrap();
+        let path = root.join("photo with spaces.png");
+        fs::write(&path, b"photo bytes").unwrap();
+        let mut actor = actor(&root, Box::new(recycle));
+        actor.location_validator = Box::new(validate_recycle_location);
+        actor.try_stage(&path, false).unwrap();
+        let id = actor.pending[0].entry.id;
+        assert!(!actor.pending[0].entry.permanent);
+        assert!(!path.exists());
+        actor.undo(id);
+        assert_eq!(fs::read(&path).unwrap(), b"photo bytes");
+        actor.try_stage(&path, false).unwrap();
+        let id = actor.pending[0].entry.id;
+        actor.commit(id);
+        assert!(!path.exists());
+        assert!(actor.entries.is_empty());
+        assert_eq!(
+            fs::read(root.join("data/Trash/files/photo with spaces.png")).unwrap(),
+            b"photo bytes",
+        );
+        let info = fs::read_to_string(root.join("data/Trash/info/photo with spaces.png.trashinfo"))
+            .unwrap();
+        assert!(info.contains("photo%20with%20spaces.png"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires a disposable mounted volume with no GIO Trash"]
+    fn linux_trashless_volume_stages_thirty_seconds_and_restores_bytes() {
+        use std::os::unix::fs::MetadataExt;
+
+        assert_eq!(std::env::var("GIO_USE_VFS").as_deref(), Ok("local"));
+        let mount =
+            PathBuf::from(std::env::var_os("ATOMIMAGEVIEWER_TEST_TRASHLESS_MOUNT").unwrap())
+                .canonicalize()
+                .unwrap();
+        assert_ne!(
+            mount.metadata().unwrap().dev(),
+            mount.parent().unwrap().metadata().unwrap().dev(),
+            "Use a separate disposable mount",
+        );
+        let temporary = tempfile::tempdir_in(&mount).unwrap();
+        let root = temporary.path();
+        let path = root.join("photo with spaces.png");
+        let bytes = b"synthetic photo bytes";
+        fs::write(&path, bytes).unwrap();
+        assert!(!validate_recycle_location(&path).unwrap());
+
+        let mut actor = actor(root, Box::new(recycle));
+        let (tx, rx) = mpsc::channel();
+        actor.events = tx;
+        actor.location_validator = Box::new(validate_recycle_location);
+        let before = Instant::now();
+        actor.try_stage(&path, false).unwrap();
+        let Event::Staged {
+            id,
+            permanent: true,
+            recycle_unavailable: true,
+            expires,
+            ..
+        } = rx.try_recv().unwrap()
+        else {
+            panic!("GIO should have selected permanent staging with Undo");
+        };
+        assert!(expires.duration_since(before) >= Duration::from_secs(30));
+        assert!(!path.exists());
+        actor.undo(id);
+        assert!(matches!(rx.try_recv().unwrap(), Event::Restored { .. }));
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+
+        // Recreate a positive preflight result followed by a real GIO refusal.
+        actor.location_validator = Box::new(|_| Ok(true));
+        actor.try_stage(&path, false).unwrap();
+        let original_id = actor.pending[0].entry.id;
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            Event::Staged {
+                permanent: false,
+                ..
+            }
+        ));
+        actor.location_validator = Box::new(validate_recycle_location);
+        let before = Instant::now();
+        actor.commit(original_id);
+        let Event::Staged {
+            id,
+            permanent: true,
+            recycle_unavailable: true,
+            expires,
+            ..
+        } = rx.try_recv().unwrap()
+        else {
+            panic!("A late GIO refusal should start a fresh Undo period");
+        };
+        assert_ne!(id, original_id);
+        assert!(expires.duration_since(before) >= Duration::from_secs(30));
+        actor.undo(id);
+        assert!(matches!(rx.try_recv().unwrap(), Event::Restored { .. }));
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+
+        actor.try_stage(&path, false).unwrap();
+        let id = actor.pending[0].entry.id;
+        let staged = actor.pending[0].entry.staged.clone();
+        assert!(staged.exists());
+        actor.commit(id);
+        assert!(matches!(rx.try_recv().unwrap(), Event::Staged { .. }));
+        assert!(matches!(rx.try_recv().unwrap(), Event::Committed { .. }));
+        assert!(!path.exists() && !staged.exists());
+        assert!(actor.pending.is_empty() && actor.entries.is_empty());
+    }
+
+    #[test]
+    fn content_fingerprint_rejects_modified_bytes_with_original_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        fs::write(&path, b"before").unwrap();
+        let modified = path.metadata().unwrap().modified().unwrap();
+        let local = fingerprint(&path, false).unwrap();
+        let network = fingerprint(&path, true).unwrap();
+
+        fs::write(&path, b"after!").unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(modified))
+            .unwrap();
+
+        assert!(local.matches(&path));
+        assert!(!network.matches(&path));
+
+        fs::write(&path, b"before").unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(modified + Duration::from_secs(10)))
+            .unwrap();
+        assert!(!local.matches(&path));
+        assert!(network.matches(&path));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires a disposable SSHFS mount over SFTP"]
+    fn linux_sshfs_volume_preserves_undo_across_inode_changes() {
+        use std::os::unix::fs::MetadataExt;
+
+        assert_eq!(std::env::var("GIO_USE_VFS").as_deref(), Ok("local"));
+        let mount = PathBuf::from(std::env::var_os("ATOMIMAGEVIEWER_TEST_SSHFS_MOUNT").unwrap())
+            .canonicalize()
+            .unwrap();
+        assert_ne!(
+            mount.metadata().unwrap().dev(),
+            mount.parent().unwrap().metadata().unwrap().dev()
+        );
+        assert!(crate::network_mounts::Mounts::read().is_network(&mount));
+        let fixture = tempfile::tempdir_in(&mount).unwrap();
+        let path = fixture.path().join("photo with spaces.png");
+        let bytes = b"synthetic photo bytes";
+        fs::write(&path, bytes).unwrap();
+        let mut actor = actor(fixture.path(), Box::new(recycle));
+        actor.location_validator = Box::new(validate_recycle_location);
+
+        let original_inode = path.metadata().unwrap().ino();
+        actor.try_stage(&path, false).unwrap();
+        let pending = &actor.pending[0].entry;
+        assert_ne!(original_inode, pending.staged.metadata().unwrap().ino());
+        let id = pending.id;
+        actor.undo(id);
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+
+        actor.try_stage(&path, false).unwrap();
+        actor.commit(actor.pending[0].entry.id);
+        if let Some(second) = actor.pending.first() {
+            assert!(second.entry.permanent);
+            actor.commit(second.entry.id);
+        }
+        assert!(!path.exists());
+        assert!(actor.entries.is_empty() && actor.pending.is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires a disposable mounted volume without hard links"]
+    fn linux_volume_without_hard_links_preserves_photos_and_undo() {
+        let mount =
+            PathBuf::from(std::env::var_os("ATOMIMAGEVIEWER_TEST_NO_HARD_LINK_MOUNT").unwrap());
+        let fixture = tempfile::tempdir_in(&mount).unwrap();
+        let path = fixture.path().join("photo with spaces.png");
+        let target = fixture.path().join("target.png");
+        let bytes = b"synthetic photo bytes";
+        fs::write(&path, bytes).unwrap();
+        let error = fs::hard_link(&path, &target).unwrap_err();
+        assert!(matches!(
+            error.raw_os_error(),
+            Some(libc::EPERM | libc::EOPNOTSUPP)
+        ));
+
+        fs::write(&target, b"existing target").unwrap();
+        let error = rename_no_replace(&path, &target).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(fs::read(&target).unwrap(), b"existing target");
+        fs::remove_file(&target).unwrap();
+        rename_no_replace(&path, &target).unwrap();
+        assert!(!path.exists());
+        assert_eq!(fs::read(&target).unwrap(), bytes);
+        rename_no_replace(&target, &path).unwrap();
+
+        let profile = tempfile::tempdir().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let mut actor = actor(profile.path(), Box::new(recycle));
+        actor.events = tx;
+        actor.location_validator = Box::new(validate_recycle_location);
+
+        actor.try_stage(&path, true).unwrap();
+        assert!(matches!(rx.try_recv().unwrap(), Event::Staged { .. }));
+        actor.undo(actor.pending[0].entry.id);
+        let event = rx.try_recv().unwrap();
+        assert!(matches!(event, Event::Restored { .. }), "{event:?}");
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+
+        actor.try_stage(&path, true).unwrap();
+        assert!(matches!(rx.try_recv().unwrap(), Event::Staged { .. }));
+        actor.commit(actor.pending[0].entry.id);
+        let event = rx.try_recv().unwrap();
+        assert!(matches!(event, Event::Committed { .. }), "{event:?}");
+        assert!(!path.exists());
+        assert!(actor.entries.is_empty() && actor.pending.is_empty());
+
+        fs::write(&path, bytes).unwrap();
+        assert!(validate_recycle_location(&path).unwrap());
+        actor.try_stage(&path, false).unwrap();
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            Event::Staged {
+                permanent: false,
+                ..
+            }
+        ));
+        actor.commit(actor.pending[0].entry.id);
+        let event = rx.try_recv().unwrap();
+        assert!(matches!(event, Event::Committed { .. }), "{event:?}");
+        assert!(!path.exists());
+        assert!(actor.entries.is_empty() && actor.pending.is_empty());
+
+        let trash = mount.join(format!(".Trash-{}/files", unsafe { libc::geteuid() }));
+        let trashed: Vec<_> = fs::read_dir(trash).unwrap().collect();
+        assert_eq!(trashed.len(), 1);
+        let trashed = trashed.into_iter().next().unwrap().unwrap().path();
+        assert_eq!(trashed.file_name(), path.file_name());
+        assert_eq!(fs::read(trashed).unwrap(), bytes);
+
+        // A failure after the recycler removed the original name must still
+        // restore the checked copy rather than losing the photo.
+        actor.recycler = Box::new(|path| {
+            fs::remove_file(path)?;
+            anyhow::bail!("synthetic recycler failure after removing the path")
+        });
+        fs::write(&path, bytes).unwrap();
+        actor.try_stage(&path, false).unwrap();
+        assert!(matches!(rx.try_recv().unwrap(), Event::Staged { .. }));
+        actor.commit(actor.pending[0].entry.id);
+        let event = rx.try_recv().unwrap();
+        assert!(
+            matches!(event, Event::Error { restored: true, .. }),
+            "{event:?}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert!(actor.entries.is_empty() && actor.pending.is_empty());
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    #[ignore = "requires a disposable mounted volume and a separate local profile"]
+    fn unix_recovers_pending_photo_after_volume_remount() {
+        use std::os::unix::fs::MetadataExt;
+
+        fn file_id(path: &Path) -> String {
+            let metadata = path.metadata().unwrap();
+            format!("{}:{}", metadata.dev(), metadata.ino())
+        }
+
+        let mount = PathBuf::from(std::env::var_os("ATOMIMAGEVIEWER_TEST_REMOUNT_VOLUME").unwrap());
+        let profile =
+            PathBuf::from(std::env::var_os("ATOMIMAGEVIEWER_TEST_REMOUNT_PROFILE").unwrap());
+        let phase = std::env::var("ATOMIMAGEVIEWER_TEST_REMOUNT_PHASE").unwrap();
+        let original = mount.join("photo.png");
+        let bytes = b"synthetic photo preserved after unplugging a disk";
+        match phase.as_str() {
+            "stage" => {
+                fs::write(mount.join("first.txt"), b"first").unwrap();
+                fs::write(&original, bytes).unwrap();
+                fs::write(mount.join("last.txt"), b"last").unwrap();
+                // Model an existing photo whose server-side write time has settled.
+                let time = std::time::UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+                fs::OpenOptions::new()
+                    .write(true)
+                    .open(&original)
+                    .unwrap()
+                    .set_times(fs::FileTimes::new().set_modified(time))
+                    .unwrap();
+                let mut first = actor(&profile, Box::new(|_| Ok(())));
+                first.try_stage(&original, true).unwrap();
+                let pending = &first.pending[0].entry;
+                assert!(pending.fingerprint.as_ref().unwrap().content.is_some());
+                fs::write(profile.join("file-id"), file_id(&pending.staged)).unwrap();
+                assert!(!original.exists());
+            }
+            "unmounted" => {
+                let _ = actor(&profile, Box::new(|_| Ok(())));
+                assert!(!original.exists());
+                let records = profile.join("state/deletions");
+                assert!(fs::read_dir(records).unwrap().any(|entry| {
+                    entry
+                        .unwrap()
+                        .path()
+                        .extension()
+                        .is_some_and(|ext| ext == "json")
+                }));
+            }
+            "remounted" => {
+                fs::metadata(mount.join("last.txt")).unwrap();
+                fs::metadata(mount.join("first.txt")).unwrap();
+                let staged = fs::read_dir(&mount)
+                    .unwrap()
+                    .find_map(|file| {
+                        let path = file.unwrap().path();
+                        (path.extension().is_some_and(|ext| ext == "pending")).then_some(path)
+                    })
+                    .unwrap();
+                let before = fs::read_to_string(profile.join("file-id")).unwrap();
+                // Linux fixtures deliberately force new file IDs. macOS may
+                // reuse the whole SMB session even after unmounting the share.
+                #[cfg(target_os = "linux")]
+                assert_ne!(before, file_id(&staged));
+                #[cfg(target_os = "macos")]
+                eprintln!("SMB file ID across mount: {before} -> {}", file_id(&staged));
+                let _ = actor(&profile, Box::new(|_| Ok(())));
+                assert_eq!(fs::read(&original).unwrap(), bytes);
+                assert!(!staged.exists());
+                assert_eq!(
+                    fs::read_dir(profile.join("state/deletions"))
+                        .unwrap()
+                        .count(),
+                    0
+                );
+            }
+            _ => panic!("Unknown test phase: {phase}"),
+        }
+    }
+
     #[test]
     fn expected_delete_rejects_replaced_source_without_staging() {
         let dir = tempfile::tempdir().unwrap();
@@ -950,8 +1616,9 @@ mod tests {
         let id = a.pending[0].entry.id;
         a.pending[0].expires = Instant::now();
         a.commit(id);
-        assert!(!path.exists());
-        assert!(a.entries.is_empty());
+        let events: Vec<_> = rx.try_iter().collect();
+        assert!(!path.exists(), "{events:?}");
+        assert!(a.entries.is_empty(), "{events:?}");
     }
     #[test]
     fn normal_and_explicit_permanent_use_ten_seconds_and_errors_do_not_fallback() {
@@ -1010,6 +1677,37 @@ mod tests {
         a.undo(fallback_id);
         assert_eq!(fs::read(path).unwrap(), b"pixels");
     }
+    #[test]
+    fn native_trash_unsupported_starts_fresh_undo_with_an_inconclusive_probe() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        fs::write(&path, b"pixels").unwrap();
+        let mut a = actor(dir.path(), Box::new(|_| Err(RecycleUnavailable.into())));
+        let (tx, rx) = mpsc::channel();
+        a.events = tx;
+        a.try_stage(&path, false).unwrap();
+        let id = a.pending[0].entry.id;
+        rx.try_recv().unwrap();
+        let before = Instant::now();
+        a.commit(id);
+        let event = rx.try_recv().unwrap();
+        let Event::Staged {
+            id: fallback,
+            permanent: true,
+            recycle_unavailable: true,
+            expires,
+            ..
+        } = event
+        else {
+            panic!("expected permanent staging with Undo, got {event:?}");
+        };
+        assert_ne!(id, fallback);
+        assert!(expires.duration_since(before) >= Duration::from_secs(30));
+        a.undo(fallback);
+        assert_eq!(fs::read(path).unwrap(), b"pixels");
+        assert!(a.pending.is_empty() && a.entries.is_empty());
+    }
+
     #[test]
     fn late_fallback_failure_reports_restored_file() {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1206,11 +1904,16 @@ mod tests {
         let second = actor(dir.path(), Box::new(|_| Ok(())));
         assert!(!path.exists());
         assert_eq!(fs::read(&backup).unwrap(), b"pixels");
+        // A child before exec can still own a duplicate of the actor's descriptor.
+        #[cfg(unix)]
+        let inherited_lock = first.session_lock.as_ref().unwrap().try_clone().unwrap();
         drop(second);
         drop(first);
         let third = actor(dir.path(), Box::new(|_| Ok(())));
         assert_eq!(fs::read(&path).unwrap(), b"pixels");
         assert!(third.entries.is_empty());
+        #[cfg(unix)]
+        drop(inherited_lock);
     }
     #[test]
     fn worker_drop_commits_pending_even_with_sender_clone() {

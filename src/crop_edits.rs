@@ -283,6 +283,9 @@ pub fn save(
         None => {
             let _guard = crate::privacy::commit_guard(policy, &[source, &path])?;
             ensure!(!cancel.load(Ordering::Acquire), tr("saving-was-cancelled"));
+            #[cfg(target_os = "macos")]
+            crate::files::persist_staged_file(tmp.into_temp_path(), &path)?;
+            #[cfg(not(target_os = "macos"))]
             tmp.persist_noclobber(&path).map_err(|e| e.error)?;
         }
         Some((_, old, stamp)) => {

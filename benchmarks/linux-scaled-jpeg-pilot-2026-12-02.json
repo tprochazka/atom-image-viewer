@@ -1,0 +1,93 @@
+{
+  "date": "2026-12-02",
+  "scope": "Isolated optimized CPU decode/resize pilot. Input already in memory. Viewer, file I/O, GPU and first paint excluded. No release comparison.",
+  "environment": "x86_64 Ubuntu under WSL2 6.18.58.1 on Intel Core i9-13900K, rustc 1.99.1; fixture use and invocation order matched, host load was not controlled.",
+  "baseline_revision": "e525da5478a8dc47e0855d85b3b103fb93f24123",
+  "reference": "image 0.25.10, zune-jpeg 0.5.15, zune-core 0.5.3, full decode and Triangle resize to matching dimensions, then RGBA.",
+  "candidate": "libjpeg-turbo-rs 0.10.0, std/SIMD, 1/4 IDCT scaling, RGBA, estimated decode memory limited to 384 MiB.",
+  "method": "One warm-up pair and seven timed pairs per baseline JPEG, alternating candidate-first and reference-first within each fixture. Times sorted.",
+  "fixtures": [
+    {
+      "kind": "synthetic baseline JPEG",
+      "dimensions": [
+        9000,
+        6000
+      ],
+      "preview_dimensions": [
+        2250,
+        1500
+      ],
+      "bytes": 50334584,
+      "sha256": "4b82cea35f2cd1aa66bbad1824c23b7210a0ca0f2fd959b44bc992452a6952f6",
+      "reference_ms": [
+        665.475,
+        669.536,
+        671.672,
+        672.002,
+        674.641,
+        676.379,
+        690.557
+      ],
+      "candidate_ms": [
+        286.708,
+        289.045,
+        291.45,
+        291.914,
+        295.386,
+        299.943,
+        305.161
+      ]
+    },
+    {
+      "kind": "synthetic baseline JPEG",
+      "dimensions": [
+        8000,
+        4000
+      ],
+      "preview_dimensions": [
+        2000,
+        1000
+      ],
+      "bytes": 27905793,
+      "sha256": "0d261ae847bc0113c432e4c62f0845061f65ed5ce3def22b59ebaac6f6056325",
+      "reference_ms": [
+        363.489,
+        365.458,
+        365.651,
+        367.658,
+        368.181,
+        368.64,
+        371.637
+      ],
+      "candidate_ms": [
+        161.805,
+        161.884,
+        162.631,
+        164.684,
+        165.184,
+        165.324,
+        165.535
+      ]
+    },
+    {
+      "kind": "synthetic progressive JPEG",
+      "dimensions": [
+        9000,
+        6000
+      ],
+      "bytes": 45744902,
+      "sha256": "083c22b7ca7aee85a691c80d64e14ab3db4ffe9747160e0236bb97cfffdc2cb1",
+      "candidate_rejection": "Estimated decode memory 704531250 bytes exceeded the 402653184-byte budget. Reference timing not collected for this fixture."
+    },
+    {
+      "kind": "synthetic progressive JPEG",
+      "dimensions": [
+        8000,
+        4000
+      ],
+      "bytes": 25354842,
+      "sha256": "85d833cf723c5c5854bab7701501d8cb0eeb4cfac008ad4d2da122f7ab2020b4",
+      "candidate_rejection": "Estimated decode memory 417500000 bytes exceeded the 402653184-byte budget. Reference timing not collected for this fixture."
+    }
+  ]
+}

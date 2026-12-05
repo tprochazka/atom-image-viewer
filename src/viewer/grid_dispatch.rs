@@ -158,6 +158,9 @@ impl Viewer {
             && (!self.photo_in_flight || foreign_decode)
     }
     fn delete_grid_target(&mut self, path: PathBuf, expected: crate::crop::SourceIdentity) {
+        if !crate::deletion::available() {
+            return;
+        }
         if !self.foreign_grid_operation_allowed(&path) {
             return;
         }

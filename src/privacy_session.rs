@@ -1,6 +1,5 @@
-//! Remembered unlock is a bounded, authenticated DPAPI envelope, never a PIN cache.
-//! This is an application privacy feature, not a boundary against code running as
-//! the same Windows user (which can also edit the application's configuration).
+//! Remembered unlock uses the operating system's per-user credential protection.
+//! Grants expire between launches and are bound to one profile and privacy policy.
 use crate::localization::text as tr;
 use crate::privacy::PrivacyConfig;
 use blake2::{Blake2s256, Digest};
@@ -13,6 +12,21 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 const GRANT_VERSION: u32 = 2;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const SERVICE: &str = "cz.atomsoft.atomimageviewer.remembered-access";
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as credentials;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as credentials;
+
+pub(crate) const fn available() -> bool {
+    cfg!(any(windows, target_os = "linux", target_os = "macos"))
+}
 pub(crate) const DURATIONS: [(u32, &str); 9] = [
     (2, "2 min"),
     (5, "5 min"),
@@ -25,7 +39,9 @@ pub(crate) const DURATIONS: [(u32, &str); 9] = [
     (1440, "24 hod"),
 ];
 fn enabled(config: &PrivacyConfig) -> bool {
-    config.pin_hash.is_some() && DURATIONS.iter().any(|(m, _)| *m == config.session_minutes)
+    available()
+        && config.pin_hash.is_some()
+        && DURATIONS.iter().any(|(m, _)| *m == config.session_minutes)
 }
 fn binding(config: &PrivacyConfig) -> [u8; 32] {
     Blake2s256::digest(serde_json::to_vec(config).expect("privacy serialization")).into()
@@ -214,6 +230,7 @@ impl Manager {
         self.config.pin_hash != config.pin_hash
             || self.config.protected_folders != config.protected_folders
             || self.config.use_windows_hello != config.use_windows_hello
+            || self.config.use_touch_id != config.use_touch_id
     }
     pub(crate) fn external_config(&mut self, config: &PrivacyConfig) -> bool {
         let access_rules_changed = self.access_rules_changed(config);
@@ -249,15 +266,19 @@ impl Manager {
         }
         restored
     }
+
+    pub(crate) fn finish(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            // Close the channel after queued revocation and write operations.
+            let (replacement, _) = mpsc::channel();
+            drop(std::mem::replace(&mut self.tx, replacement));
+            let _ = worker.join();
+        }
+    }
 }
 impl Drop for Manager {
     fn drop(&mut self) {
-        // Drain queued revocation/write even if the window has already closed.
-        let (replacement, _) = mpsc::channel();
-        drop(std::mem::replace(&mut self.tx, replacement));
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
+        self.finish();
     }
 }
 fn load(path: &Path, profile: &Path, config: &PrivacyConfig) -> anyhow::Result<Option<Grant>> {
@@ -265,12 +286,12 @@ fn load(path: &Path, profile: &Path, config: &PrivacyConfig) -> anyhow::Result<O
         return Ok(None);
     }
     let result = (|| {
-        let mut blob = Vec::new();
+        let mut marker = Vec::new();
         std::fs::File::open(path)?
             .take(8193)
-            .read_to_end(&mut blob)?;
-        anyhow::ensure!(blob.len() <= 8192, "Invalid session");
-        let mut plain = platform::unprotect(&blob)?;
+            .read_to_end(&mut marker)?;
+        anyhow::ensure!(marker.len() <= 8192, "Invalid session");
+        let mut plain = read_secret(profile, &marker)?;
         let grant = serde_json::from_slice::<Grant>(&plain);
         plain.fill(0);
         let grant = grant?;
@@ -287,13 +308,88 @@ fn load(path: &Path, profile: &Path, config: &PrivacyConfig) -> anyhow::Result<O
 }
 fn remove(path: &Path) -> std::io::Result<()> {
     match std::fs::remove_file(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        result => result,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        result => result?,
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if let Some(profile) = path.parent().and_then(|path| path.canonicalize().ok()) {
+        // Revocation is complete once the local marker is gone. A locked store
+        // cannot revive its grant, and doesn't need to be unlocked to remove it.
+        let _ = credentials::remove(&account(&profile));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn read_secret(_: &Path, marker: &[u8]) -> anyhow::Result<Vec<u8>> {
+    platform::unprotect(marker)
+}
+
+#[cfg(windows)]
+fn protect_secret(_: &Path, plain: &[u8]) -> anyhow::Result<Vec<u8>> {
+    platform::protect(plain)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn account(profile: &Path) -> String {
+    use std::fmt::Write as _;
+    let digest = Blake2s256::digest(profile.as_os_str().as_encoded_bytes());
+    let mut id = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        write!(id, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    id
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn match_ticket(mut stored: Vec<u8>, marker: &[u8]) -> anyhow::Result<Vec<u8>> {
+    if marker.len() == 32 && stored.len() <= 8192 && stored.starts_with(marker) {
+        let length = stored.len() - marker.len();
+        stored.copy_within(marker.len().., 0);
+        stored[length..].fill(0);
+        stored.truncate(length);
+        Ok(stored)
+    } else {
+        stored.fill(0);
+        anyhow::bail!("Invalid session marker")
     }
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn read_secret(profile: &Path, marker: &[u8]) -> anyhow::Result<Vec<u8>> {
+    anyhow::ensure!(marker.len() == 32, "Invalid session marker");
+    let stored = credentials::read(&account(profile))?
+        .ok_or_else(|| anyhow::anyhow!("Missing remembered access"))?;
+    match_ticket(stored, marker)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn protect_secret(profile: &Path, plain: &[u8]) -> anyhow::Result<Vec<u8>> {
+    let marker: [u8; 32] = rand::random();
+    anyhow::ensure!(
+        plain.len() <= 8192 - marker.len(),
+        "Session envelope too large"
+    );
+    let mut secret = [marker.as_slice(), plain].concat();
+    let result = credentials::write(&account(profile), &secret);
+    secret.fill(0);
+    result?;
+    Ok(marker.to_vec())
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+fn read_secret(_: &Path, _: &[u8]) -> anyhow::Result<Vec<u8>> {
+    anyhow::bail!("Remembered access is unavailable")
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+fn protect_secret(_: &Path, _: &[u8]) -> anyhow::Result<Vec<u8>> {
+    anyhow::bail!("Remembered access is unavailable")
+}
+
 fn store(path: &Path, grant: &Grant) -> anyhow::Result<()> {
     let mut plain = serde_json::to_vec(grant)?;
-    let protected = platform::protect(&plain);
+    let protected = protect_secret(&grant.profile, &plain);
     plain.fill(0);
     let protected = protected?;
     anyhow::ensure!(protected.len() <= 8192, "Session envelope too large");
@@ -397,15 +493,6 @@ mod platform {
         result
     }
 }
-#[cfg(not(windows))]
-mod platform {
-    pub(super) fn protect(_: &[u8]) -> anyhow::Result<Vec<u8>> {
-        anyhow::bail!("Remembered unlock requires Windows DPAPI")
-    }
-    pub(super) fn unprotect(_: &[u8]) -> anyhow::Result<Vec<u8>> {
-        anyhow::bail!("Remembered unlock requires Windows DPAPI")
-    }
-}
 #[cfg(all(test, windows))]
 pub(crate) fn save_test_grant(settings: &Path, config: &PrivacyConfig, age_seconds: u64) {
     let profile = settings.parent().unwrap();
@@ -426,7 +513,105 @@ pub(crate) fn save_test_grant(settings: &Path, config: &PrivacyConfig, age_secon
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
     use std::time::{Duration, Instant};
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn credential_envelope_requires_the_exact_local_marker() {
+        let marker = [17; 32];
+        let stored = [marker.as_slice(), b"private grant"].concat();
+        assert_eq!(
+            match_ticket(stored.clone(), &marker).unwrap(),
+            b"private grant"
+        );
+        assert!(match_ticket(stored.clone(), &[18; 32]).is_err());
+        assert!(match_ticket(stored, &marker[..31]).is_err());
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    #[ignore = "requires an isolated, unlocked system credential store"]
+    fn native_credential_store_round_trips_revokes_and_rejects_expired_grants() {
+        #[cfg(target_os = "linux")]
+        let isolation_flag = "ATOMIMAGEVIEWER_TEST_ISOLATED_SECRET_SERVICE";
+        #[cfg(target_os = "macos")]
+        let isolation_flag = "ATOMIMAGEVIEWER_TEST_ISOLATED_KEYCHAIN";
+        assert_eq!(std::env::var(isolation_flag).as_deref(), Ok("1"));
+        let temporary = tempfile::tempdir().unwrap();
+        let profile = temporary.path().canonicalize().unwrap();
+        let config = config(2);
+        let path = profile.join("session");
+        let issued = now();
+        let mut grant = grant(&config, &profile, issued);
+        store(&path, &grant).unwrap();
+        let marker = std::fs::read(&path).unwrap();
+        assert_eq!(marker.len(), 32);
+        assert!(load(&path, &profile, &config).unwrap().is_some());
+        remove(&path).unwrap();
+        assert!(!path.exists());
+        assert!(credentials::read(&account(&profile)).unwrap().is_none());
+
+        std::fs::write(&path, &marker).unwrap();
+        assert!(load(&path, &profile, &config).is_err());
+        assert!(!path.exists());
+
+        grant.issued = issued - 121;
+        grant.expires = issued - 1;
+        store(&path, &grant).unwrap();
+        assert!(load(&path, &profile, &config).is_err());
+        assert!(!path.exists());
+        credentials::remove(&account(&profile)).unwrap();
+
+        grant.issued = issued;
+        grant.expires = issued + 120;
+        store(&path, &grant).unwrap();
+        let marker = std::fs::read(&path).unwrap();
+
+        #[cfg(target_os = "linux")]
+        {
+            use secret_service::{EncryptionType, blocking::SecretService};
+
+            let service = SecretService::connect(EncryptionType::Dh).unwrap();
+            let collection = service.get_default_collection().unwrap();
+            collection.lock().unwrap();
+            assert!(collection.is_locked().unwrap());
+        }
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+            let root = PathBuf::from(std::env::var_os("RUNNER_TEMP").unwrap())
+                .canonicalize()
+                .unwrap();
+            let keychain =
+                PathBuf::from(std::env::var_os("ATOMIMAGEVIEWER_TEST_KEYCHAIN").unwrap())
+                    .canonicalize()
+                    .unwrap();
+            assert!(keychain.starts_with(root));
+            assert_eq!(keychain.file_name().unwrap(), "session.keychain-db");
+            eprintln!("Locking the disposable Keychain");
+            assert!(
+                std::process::Command::new("/usr/bin/security")
+                    .arg("lock-keychain")
+                    .arg(keychain)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+
+        eprintln!("Reading session grant with the credential store locked");
+        assert!(!matches!(
+            credentials::read(&account(&profile)),
+            Ok(Some(_))
+        ));
+        assert!(load(&path, &profile, &config).is_err());
+        assert!(!path.exists());
+        std::fs::write(&path, marker).unwrap();
+        eprintln!("Revoking session grant with the credential store locked");
+        remove(&path).unwrap();
+        assert!(!path.exists());
+    }
+
     fn config(minutes: u32) -> PrivacyConfig {
         PrivacyConfig {
             pin_hash: Some("synthetic-binding-only".into()),
@@ -444,6 +629,7 @@ mod tests {
             minutes: config.session_minutes,
         }
     }
+    #[cfg(windows)]
     fn restored(manager: &mut Manager) -> bool {
         let limit = Instant::now() + Duration::from_secs(5);
         loop {

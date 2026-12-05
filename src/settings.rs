@@ -43,13 +43,26 @@ pub enum RendererPreference {
     Auto,
     OpenGL,
     DirectX12,
+    Vulkan,
 }
 impl RendererPreference {
+    pub fn selectable_options() -> &'static [Self] {
+        if cfg!(windows) {
+            &[Self::Auto, Self::OpenGL, Self::DirectX12]
+        } else if cfg!(target_os = "linux") {
+            &[Self::Auto, Self::Vulkan, Self::OpenGL]
+        } else {
+            &[]
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
-            Self::Auto => tr("automatic-opengl"),
+            Self::Auto if cfg!(windows) => tr("automatic-opengl"),
+            Self::Auto => tr("automatic"),
             Self::OpenGL => "OpenGL",
             Self::DirectX12 => "DirectX 12",
+            Self::Vulkan => "Vulkan",
         }
     }
 }
@@ -378,7 +391,7 @@ impl Settings {
     }
     pub fn remember_open_with(&mut self, id: String) {
         self.open_with_recent
-            .retain(|existing| !existing.eq_ignore_ascii_case(&id));
+            .retain(|existing| !same_open_with_id(existing, &id));
         self.open_with_recent.insert(0, id);
         self.open_with_recent.truncate(8);
     }
@@ -386,6 +399,14 @@ impl Settings {
         list.retain(|p| *p != path);
         list.insert(0, path);
         list.truncate(12);
+    }
+}
+
+pub(crate) fn same_open_with_id(left: &str, right: &str) -> bool {
+    if cfg!(windows) {
+        left.eq_ignore_ascii_case(right)
+    } else {
+        left == right
     }
 }
 
@@ -798,7 +819,7 @@ mod tests {
                 .iter()
                 .filter(|id| id.eq_ignore_ascii_case("app5"))
                 .count(),
-            1
+            if cfg!(windows) { 1 } else { 2 }
         );
         let restored: super::Settings =
             serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();

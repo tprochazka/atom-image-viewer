@@ -1,4 +1,4 @@
-use eframe::egui::{self, Event, Id, MouseWheelUnit};
+use eframe::egui::{self, Event, Id, MouseWheelSource, MouseWheelUnit};
 
 const POINT_THRESHOLD: f32 = 48.0;
 const COOLDOWN_SECONDS: f64 = 0.15;
@@ -50,7 +50,7 @@ pub(crate) fn add_native_fallback(
 /// Converts raw, predominantly horizontal wheel input into at most one image step.
 /// Positive X moves content right, revealing the previous image; negative X reveals
 /// the next. Point deltas accumulate, while line/page events count as one tick.
-/// Events during the cooldown are discarded so momentum cannot queue later steps.
+/// Discard inertial scrolling even after the cooldown. The gesture already ended.
 /// The caller must establish canvas eligibility before calling this, and call it
 /// with `false` when eligibility is lost to discard an unfinished gesture.
 /// Eligible horizontal event components are consumed without changing their Y
@@ -70,6 +70,7 @@ pub(crate) fn step(ctx: &egui::Context, eligible: bool) -> Option<i32> {
                 unit,
                 delta,
                 modifiers,
+                source,
                 ..
             } = event
             {
@@ -82,7 +83,8 @@ pub(crate) fn step(ctx: &egui::Context, eligible: bool) -> Option<i32> {
                     continue;
                 }
                 delta.x = 0.0;
-                if result.is_some()
+                if *source == MouseWheelSource::Momentum
+                    || result.is_some()
                     || state
                         .last_step
                         .is_some_and(|last| now - last < COOLDOWN_SECONDS)
@@ -116,7 +118,7 @@ pub(crate) fn step(ctx: &egui::Context, eligible: bool) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::{Modifiers, MouseWheelSource, RawInput, TouchPhase, Vec2};
+    use egui::{Modifiers, RawInput, TouchPhase, Vec2};
 
     fn wheel(unit: MouseWheelUnit, x: f32, y: f32, modifiers: Modifiers) -> Event {
         Event::MouseWheel {
@@ -173,6 +175,28 @@ mod tests {
         assert_eq!(frame(&ctx, 1.1, vec![ev(-30.0)], true).0, None);
         assert_eq!(frame(&ctx, 1.2, vec![ev(-20.0)], true).0, Some(1));
     }
+    #[test]
+    fn inertial_swipe_cannot_step_after_the_cooldown_or_finish_an_uncommitted_swipe() {
+        let ctx = egui::Context::default();
+        let swipe = |x, y, source| Event::MouseWheel {
+            unit: MouseWheelUnit::Point,
+            delta: Vec2::new(x, y),
+            phase: TouchPhase::Move,
+            source,
+            modifiers: Modifiers::NONE,
+        };
+        let direct = |x| swipe(x, 0.0, MouseWheelSource::Trackpad);
+        let inertial = |x, y| swipe(x, y, MouseWheelSource::Momentum);
+        assert_eq!(frame(&ctx, 1.0, vec![direct(-55.0)], true).0, Some(1));
+        let (step, events) = frame(&ctx, 1.5, vec![inertial(-70.0, 3.0)], true);
+        assert_eq!(step, None);
+        assert_eq!(events, vec![inertial(0.0, 3.0)]);
+        assert_eq!(frame(&ctx, 1.7, vec![direct(25.0)], true).0, None);
+        assert_eq!(frame(&ctx, 1.9, vec![inertial(30.0, 0.0)], true).0, None);
+        assert_eq!(frame(&ctx, 2.1, vec![direct(25.0)], true).0, None);
+        assert_eq!(frame(&ctx, 2.2, vec![direct(25.0)], true).0, Some(-1));
+    }
+
     #[test]
     fn vertical_diagonal_modifiers_and_ineligible_are_untouched() {
         let ctx = egui::Context::default();

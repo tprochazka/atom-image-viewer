@@ -1,0 +1,73 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import package_platform as packaging
+
+
+class MacNotarizationTest(unittest.TestCase):
+    def notary(self, status, reject_gatekeeper=False):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            stage = root / "stage"
+            stage.mkdir()
+            bundle = stage / "ATomImageViewer.app"
+            bundle.mkdir()
+            output = root / "final.zip"
+            output.write_bytes(b"previous")
+            calls = []
+
+            def run(args, **kwargs):
+                args = tuple(args)
+                calls.append(args)
+                if args[:4] == ("ditto", "-c", "-k", "--keepParent"):
+                    args[-1].write_bytes(b"stapled" if args[-1].name == "notarized.zip" else b"upload")
+                if args[:3] == ("xcrun", "notarytool", "submit"):
+                    self.assertEqual(args[4:6], ("--keychain-profile", "probe-profile"))
+                    self.assertTrue(kwargs["capture_output"])
+                    return subprocess.CompletedProcess(args, 0, stdout=json.dumps({
+                        "id": "test-submission", "status": status,
+                    }))
+                if args[0] == "spctl":
+                    self.assertEqual(output.read_bytes(), b"previous")
+                    if reject_gatekeeper:
+                        raise subprocess.CalledProcessError(1, args)
+                return subprocess.CompletedProcess(args, 0)
+
+            with patch.object(packaging.subprocess, "run", side_effect=run):
+                if status != "Accepted":
+                    with self.assertRaisesRegex(RuntimeError, "test-submission"):
+                        packaging.notarize(bundle, output, stage, "Developer ID", "probe-profile")
+                elif reject_gatekeeper:
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        packaging.notarize(bundle, output, stage, "Developer ID", "probe-profile")
+                else:
+                    packaging.notarize(bundle, output, stage, "Developer ID", "probe-profile")
+            return calls, output.read_bytes()
+
+    def test_only_verified_archive_replaces_previous_output(self):
+        calls, result = self.notary("Accepted")
+        self.assertEqual(result, b"stapled")
+        self.assertEqual(calls[-1][:4], ("spctl", "--assess", "--type", "execute"))
+        self.assertEqual(calls[-2][:3], ("xcrun", "stapler", "validate"))
+        self.assertEqual(calls[-2][-1], calls[-1][-1])
+        self.assertEqual(calls[-1][-1].parent.name, "verified")
+
+    def test_notary_rejection_does_not_replace_previous_output(self):
+        calls, result = self.notary("Invalid")
+        self.assertEqual(result, b"previous")
+        self.assertFalse(any(args[:2] == ("xcrun", "stapler") for args in calls))
+
+    def test_gatekeeper_rejection_does_not_replace_previous_output(self):
+        calls, result = self.notary("Accepted", reject_gatekeeper=True)
+        self.assertEqual(result, b"previous")
+        self.assertEqual(calls[-1][0], "spctl")
+
+
+if __name__ == "__main__":
+    unittest.main()

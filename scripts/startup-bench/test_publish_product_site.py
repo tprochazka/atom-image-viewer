@@ -34,7 +34,7 @@ class ProductPublicationTests(unittest.TestCase):
 
     def test_old_media_remains_after_canonical_entry_switch(self):
         with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
+            base = Path(tmp).resolve()
             source, output = base / 'web', base / 'output'
             self.fixture(source)
             old = product.publish(source, output)
@@ -59,7 +59,7 @@ class ProductPublicationTests(unittest.TestCase):
 
     def test_failed_validation_or_entry_switch_keeps_previous_site(self):
         with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
+            base = Path(tmp).resolve()
             source, output = base / 'web', base / 'output'
             self.fixture(source)
             old = product.publish(source, output)

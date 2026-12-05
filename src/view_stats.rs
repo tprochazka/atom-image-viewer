@@ -92,14 +92,18 @@ impl ViewStats {
     pub fn take_error(&mut self) -> Option<String> {
         self.state.lock().unwrap().error.take()
     }
-}
 
-impl Drop for ViewStats {
-    fn drop(&mut self) {
+    pub(crate) fn finish(&mut self) {
         if let Some((sender, handle)) = self.worker.take() {
             let _ = sender.send(Command::Stop);
             let _ = handle.join();
         }
+    }
+}
+
+impl Drop for ViewStats {
+    fn drop(&mut self) {
+        self.finish();
     }
 }
 

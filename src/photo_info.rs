@@ -373,10 +373,20 @@ mod tests {
                 .any(|(name, _)| name == "Orientace")
         );
     }
+    fn pending_loader() -> (Loader, mpsc::Sender<()>) {
+        let (release, wait) = mpsc::channel::<()>();
+        let wait = std::sync::Mutex::new(wait);
+        let loader = Loader::with_reader(std::sync::Arc::new(move |_| {
+            let _ = wait.lock().unwrap().recv();
+            Err("finished".into())
+        }));
+        (loader, release)
+    }
+
     #[test]
     fn loading_indicator_waits_for_current_request_and_stops_after_result() {
         let ctx = egui::Context::default();
-        let mut loader = Loader::with_reader(std::sync::Arc::new(|_| Err("done".into())));
+        let (mut loader, _release) = pending_loader();
         loader.select(Some(PathBuf::from("first")), &ctx);
         let start = loader.loading_started.unwrap();
         assert!(!loader.loading_visible_at(start + std::time::Duration::from_millis(199)));
@@ -468,7 +478,7 @@ mod tests {
     #[test]
     fn selection_change_clears_result_immediately() {
         let ctx = egui::Context::default();
-        let mut loader = Loader::default();
+        let (mut loader, _release) = pending_loader();
         loader.select(Some(PathBuf::from("first")), &ctx);
         loader.result = Some(Err("old".into()));
         loader.select(Some(PathBuf::from("second")), &ctx);
@@ -521,7 +531,7 @@ mod tests {
     #[test]
     fn stale_same_path_and_lock_replies_are_rejected() {
         let ctx = egui::Context::default();
-        let mut loader = Loader::with_reader(std::sync::Arc::new(|_| Err("read".into())));
+        let (mut loader, _release) = pending_loader();
         let path = PathBuf::from("same.jpg");
         loader.select(Some(path.clone()), &ctx);
         let old = loader.generation;
@@ -556,28 +566,34 @@ mod tests {
         let reader_calls = calls.clone();
         let mut loader = Loader::with_reader(Arc::new(move |_| {
             reader_calls.fetch_add(1, Ordering::SeqCst);
-            Err("read".into())
+            Ok(Info {
+                basic: vec![("Name".into(), "protected.jpg".into())],
+                exif: Ok(Vec::new()),
+            })
         }));
         let ctx = egui::Context::default();
         loader.select_authorized(Some(path.clone()), &ctx, policy.clone());
         let reply = loader.rx.recv_timeout(Duration::from_secs(2)).unwrap();
         loader.accept(reply);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
-        assert!(loader.result.is_some());
+        assert!(matches!(loader.result, Some(Ok(_))));
         policy.write().unwrap().unlocked = false;
         loader.select_authorized(Some(path), &ctx, policy);
         assert!(
-            loader.result.is_none(),
+            !matches!(loader.result, Some(Ok(_))),
             "changed policy clears old data immediately"
         );
-        let denied = loader.rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        loader.accept(denied);
+        // The worker can report denial before select_authorized drains its replies.
+        if loader.result.is_none() {
+            let denied = loader.rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            loader.accept(denied);
+        }
         assert_eq!(
             calls.load(Ordering::SeqCst),
             1,
             "denied file must not be read"
         );
-        assert!(matches!(&loader.result, Some(Err(text)) if text == "Informace nejsou dostupné."));
+        assert!(matches!(loader.result, Some(Err(_))));
     }
     #[test]
     fn policy_change_during_read_discards_sensitive_result() {

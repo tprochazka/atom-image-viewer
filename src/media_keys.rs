@@ -1,6 +1,7 @@
-//! Foreground-only handling of Windows media keys for the viewer window.
+//! Foreground-only media input for the viewer window.
 
 use eframe::egui;
+#[cfg(windows)]
 use std::sync::mpsc::{self, Receiver};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -12,6 +13,26 @@ pub enum MediaCommand {
     Pause,
 }
 
+#[cfg(target_os = "macos")]
+mod macos;
+
+#[cfg(any(target_os = "macos", test))]
+fn macos_media_press(subtype: i16, data: u32) -> Option<MediaCommand> {
+    // IOKit auxiliary keys encode their kind in the high word. The low
+    // word holds the key-down/up event type and a repeat bit.
+    const AUXILIARY_CONTROL_BUTTONS: i16 = 8;
+    const KEY_DOWN: u32 = 0x0a;
+    if subtype != AUXILIARY_CONTROL_BUTTONS || (data >> 8) & 0xff != KEY_DOWN || data & 1 != 0 {
+        return None;
+    }
+    match data >> 16 {
+        16 => Some(MediaCommand::TogglePlayback),
+        17 | 19 => Some(MediaCommand::Next),
+        18 | 20 => Some(MediaCommand::Previous),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct NativeHorizontalWheel {
     pub delta: i16,
@@ -19,6 +40,7 @@ pub(crate) struct NativeHorizontalWheel {
     pub shift: bool,
 }
 
+#[cfg(any(windows, test))]
 fn parse_native_shortcut(
     key: usize,
     lparam: isize,
@@ -38,6 +60,7 @@ fn parse_native_shortcut(
 }
 
 // GET_APPCOMMAND_LPARAM masks out the device and key state bits.
+#[cfg(any(windows, test))]
 fn parse_command(lparam: isize) -> Option<MediaCommand> {
     match ((lparam as usize >> 16) & 0x0fff) as u16 {
         1 => Some(MediaCommand::Previous),
@@ -53,6 +76,7 @@ fn parse_command(lparam: isize) -> Option<MediaCommand> {
 
 // winit handles WM_KEYDOWN without forwarding it to DefWindowProc, which is
 // normally responsible for translating these keys into WM_APPCOMMAND.
+#[cfg(any(windows, test))]
 fn parse_media_key(key: usize, lparam: isize) -> Option<MediaCommand> {
     // Bit 30 marks a repeated press while held; one media press is one action.
     if lparam as usize & (1 << 30) != 0 {
@@ -211,8 +235,8 @@ mod platform {
             self.wheel_receiver.try_recv().ok()
         }
 
-        pub(crate) fn poll_native_shortcut(&self) -> Option<crate::shortcuts::NativeShortcut> {
-            self.shortcut_receiver.try_recv().ok()
+        pub(crate) fn take_native_shortcuts(&self) -> Vec<crate::shortcuts::NativeShortcut> {
+            self.shortcut_receiver.try_iter().collect()
         }
     }
 
@@ -475,28 +499,99 @@ mod platform {
 mod platform {
     use super::*;
 
+    fn media_press(event: &egui::Event) -> Option<MediaCommand> {
+        use egui::{Event, Key, Modifiers};
+        match event {
+            Event::Key {
+                key,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+                ..
+            } => match key {
+                Key::MediaTrackNext => Some(MediaCommand::Next),
+                Key::MediaTrackPrevious => Some(MediaCommand::Previous),
+                Key::MediaPlayPause => Some(MediaCommand::TogglePlayback),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     pub struct MediaKeys {
-        receiver: Receiver<MediaCommand>,
+        context: egui::Context,
+        #[cfg(target_os = "macos")]
+        monitor: Option<macos::Monitor>,
     }
     impl MediaKeys {
-        pub fn install(_hwnd: isize, _context: egui::Context) -> Self {
-            let (_, receiver) = mpsc::channel();
-            Self { receiver }
+        pub fn install(_hwnd: isize, context: egui::Context) -> Self {
+            #[cfg(target_os = "macos")]
+            let monitor = {
+                let context = context.clone();
+                macos::Monitor::install(move || context.request_repaint())
+            };
+            Self {
+                context,
+                #[cfg(target_os = "macos")]
+                monitor,
+            }
         }
         pub fn is_attached(&self) -> bool {
             false
         }
         pub fn update_activation(&self) -> bool {
-            false
+            self.context.input(|input| input.focused)
         }
         pub fn poll(&self) -> Option<MediaCommand> {
-            self.receiver.try_recv().ok()
+            let menu_open = egui::Popup::is_any_open(&self.context);
+            #[cfg(target_os = "linux")]
+            if let Some(key) = egui_winit::poll_linux_playback_key(
+                &self.context,
+                egui::ViewportId::ROOT,
+                !menu_open && self.update_activation(),
+            ) {
+                return Some(match key {
+                    egui_winit::LinuxPlaybackKey::Play => MediaCommand::Play,
+                    egui_winit::LinuxPlaybackKey::Pause => MediaCommand::Pause,
+                    egui_winit::LinuxPlaybackKey::Toggle => MediaCommand::TogglePlayback,
+                });
+            }
+            #[cfg(target_os = "macos")]
+            if let Some(monitor) = &self.monitor {
+                if menu_open || !self.update_activation() {
+                    monitor.clear();
+                } else if let Some(command) = monitor.poll() {
+                    return Some(command);
+                }
+            }
+            if menu_open {
+                return None;
+            }
+            self.context.input_mut(|input| {
+                let (index, command) =
+                    input.events.iter().enumerate().find_map(|(index, event)| {
+                        media_press(event).map(|command| (index, command))
+                    })?;
+                input.events.remove(index);
+                Some(command)
+            })
         }
         pub(crate) fn poll_wheel(&self) -> Option<NativeHorizontalWheel> {
             None
         }
-        pub(crate) fn poll_native_shortcut(&self) -> Option<crate::shortcuts::NativeShortcut> {
-            None
+        pub(crate) fn take_native_shortcuts(&self) -> Vec<crate::shortcuts::NativeShortcut> {
+            egui_winit::take_numpad_multiply_presses(&self.context, egui::ViewportId::ROOT)
+                .into_iter()
+                .map(|(modifiers, repeat)| crate::shortcuts::NativeShortcut {
+                    binding: crate::shortcuts::Binding {
+                        key: "NumMultiply".into(),
+                        ctrl: modifiers.ctrl || modifiers.command,
+                        shift: modifiers.shift,
+                        alt: modifiers.alt,
+                    },
+                    repeat,
+                })
+                .collect()
         }
     }
 }
@@ -506,6 +601,91 @@ pub use platform::MediaKeys;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn macos_auxiliary_keys_require_a_supported_nonrepeated_press() {
+        for (kind, command) in [
+            (16, MediaCommand::TogglePlayback),
+            (17, MediaCommand::Next),
+            (18, MediaCommand::Previous),
+            (19, MediaCommand::Next),
+            (20, MediaCommand::Previous),
+        ] {
+            let down = (kind << 16) | 0x0a00;
+            assert_eq!(macos_media_press(8, down), Some(command));
+            assert_eq!(macos_media_press(8, down | 1), None);
+            assert_eq!(macos_media_press(8, down | 0x0100), None);
+            assert_eq!(macos_media_press(0, down), None);
+        }
+        assert_eq!(macos_media_press(8, 0x0a00), None); // Volume up.
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn polls_foreground_media_presses_once_and_in_order() {
+        use egui::{Event, Key, Modifiers, RawInput};
+
+        let ctx = egui::Context::default();
+        let keys = MediaKeys::install(0, ctx.clone());
+        let press = |key, repeat, modifiers| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat,
+            modifiers,
+        };
+        ctx.run_ui(
+            RawInput {
+                focused: true,
+                events: vec![
+                    press(Key::MediaTrackNext, false, Modifiers::NONE),
+                    press(Key::MediaPlayPause, false, Modifiers::NONE),
+                ],
+                ..Default::default()
+            },
+            |_| {
+                assert_eq!(keys.poll(), Some(MediaCommand::Next));
+                assert_eq!(keys.poll(), Some(MediaCommand::TogglePlayback));
+            },
+        )
+        .textures_delta
+        .clear();
+        let release = Event::Key {
+            key: Key::MediaTrackNext,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        ctx.run_ui(
+            RawInput {
+                focused: true,
+                events: vec![
+                    press(Key::MediaTrackNext, true, Modifiers::NONE),
+                    release,
+                    press(Key::MediaTrackPrevious, false, Modifiers::SHIFT),
+                    Event::Key {
+                        key: Key::MediaTrackPrevious,
+                        physical_key: None,
+                        pressed: false,
+                        repeat: false,
+                        modifiers: Modifiers::SHIFT,
+                    },
+                    press(Key::MediaTrackPrevious, false, Modifiers::NONE),
+                    press(Key::MediaTrackNext, false, Modifiers::NONE),
+                ],
+                ..Default::default()
+            },
+            |_| {
+                assert!(keys.update_activation());
+                assert_eq!(keys.poll(), Some(MediaCommand::Previous));
+                assert_eq!(keys.poll(), Some(MediaCommand::Next));
+                assert_eq!(keys.poll(), None);
+            },
+        )
+        .textures_delta
+        .clear();
+    }
 
     #[test]
     fn parses_native_multiply_with_modifiers_and_repeat() {

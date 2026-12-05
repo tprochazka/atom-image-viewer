@@ -1,9 +1,10 @@
-//! Windows shell association discovery. All Shell calls run in a worker STA.
+//! Native application associations. Call from a worker, never the UI thread.
 use crate::localization::text as tr;
 use std::path::Path;
 
 type SharedPolicy = std::sync::Arc<std::sync::RwLock<crate::privacy::PrivacySnapshot>>;
 
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 fn authorized_commit<T>(
     policy: &SharedPolicy,
     path: &Path,
@@ -66,16 +67,17 @@ pub struct Handler {
     pub icon: Option<eframe::egui::ColorImage>,
 }
 
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 fn sort_handlers(handlers: &mut [Handler]) {
     // Stable ordering preserves the Shell's order within each group.
     handlers.sort_by_key(|handler| !handler.recommended);
 }
 
-/// Position in the stored MRU list, ignoring Windows handler ID casing.
+/// Position in the stored MRU list, using the platform's handler ID comparison.
 pub(crate) fn recent_rank(id: &str, recent: &[String]) -> Option<usize> {
     recent
         .iter()
-        .position(|candidate| candidate.eq_ignore_ascii_case(id))
+        .position(|candidate| crate::settings::same_open_with_id(candidate, id))
 }
 
 /// Move available recent handlers first in MRU order; keep all others in their
@@ -84,6 +86,7 @@ pub(crate) fn sort_recent_handlers(handlers: &mut [Handler], recent: &[String]) 
     handlers.sort_by_key(|handler| recent_rank(&handler.id, recent).unwrap_or(usize::MAX));
 }
 
+#[cfg(any(windows, test))]
 fn is_own_handler(id: &str) -> bool {
     let identity = crate::identity::app();
     let candidate = id.trim().trim_matches('"');
@@ -101,6 +104,7 @@ fn is_own_handler(id: &str) -> bool {
 
 // A legacy icon can have no alpha channel at all. Its AND mask distinguishes
 // transparent pixels from opaque black pixels, which RGB alone cannot do.
+#[cfg(any(windows, test))]
 fn apply_icon_mask(rgba: &mut [u8], mask: &[u8]) -> bool {
     if rgba.len() != mask.len() || !rgba.len().is_multiple_of(4) {
         return false;
@@ -557,13 +561,48 @@ mod platform {
         }
     }
 }
+pub(crate) const fn available() -> bool {
+    cfg!(any(windows, target_os = "linux", target_os = "macos"))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn read_icon(reader: impl std::io::Read + std::io::Seek) -> Option<eframe::egui::ColorImage> {
+    let mut reader = image::ImageReader::new(std::io::BufReader::new(reader))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(1024);
+    limits.max_image_height = Some(1024);
+    limits.max_alloc = Some(8 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader.decode().ok()?;
+    let image = if image.width() > 48 || image.height() > 48 {
+        image.thumbnail(48, 48)
+    } else {
+        image
+    };
+    let image = image.into_rgba8();
+    Some(eframe::egui::ColorImage::from_rgba_unmultiplied(
+        [image.width() as usize, image.height() as usize],
+        image.as_raw(),
+    ))
+}
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "linux")]
+pub use linux::{enumerate, invoke};
+#[cfg(target_os = "macos")]
+pub use macos::{enumerate, invoke};
 #[cfg(windows)]
 pub use platform::{enumerate, invoke};
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn enumerate(_: &Path) -> Result<Vec<Handler>, String> {
     Err(tr("windows-only").into())
 }
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn invoke(_: &Path, _: &str, _: &SharedPolicy) -> Result<(), String> {
     Err(tr("windows-only").into())
 }
@@ -652,7 +691,7 @@ mod tests {
             make("recent1", false),
             make("other", false),
         ];
-        let recent = vec!["missing".into(), "RECENT1".into(), "recent2".into()];
+        let recent = vec!["missing".into(), "recent1".into(), "recent2".into()];
         sort_recent_handlers(&mut handlers, &recent);
         assert_eq!(
             handlers.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(),
@@ -664,7 +703,7 @@ mod tests {
                 "other"
             ]
         );
-        assert_eq!(recent_rank("RECENT2", &recent), Some(2));
+        assert_eq!(recent_rank("RECENT2", &recent), cfg!(windows).then_some(2));
         assert_eq!(recent_rank("other", &recent), None);
     }
     #[test]

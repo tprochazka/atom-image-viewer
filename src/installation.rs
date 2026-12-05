@@ -1,4 +1,5 @@
 //! First-run installation. Elevated mode accepts no paths from the command line.
+#[cfg(windows)]
 use crate::localization::{format as trf, text as tr};
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -156,6 +157,7 @@ mod native {
     use windows::{
         Win32::{
             Foundation::{CloseHandle, ERROR_CANCELLED, WAIT_OBJECT_0, WAIT_TIMEOUT},
+            Storage::FileSystem::GetLongPathNameW,
             System::{
                 Com::{
                     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance,
@@ -417,7 +419,27 @@ mod native {
             )))
         })();
         unsafe { CoUninitialize() };
-        loaded.is_ok_and(|p| same_path(&p, target))
+        loaded.is_ok_and(|path| shortcut_targets_match(&path, target))
+    }
+
+    fn shortcut_targets_match(left: &Path, right: &Path) -> bool {
+        fn expand_short_name(path: &Path) -> PathBuf {
+            if !path.is_absolute() || !path.as_os_str().as_encoded_bytes().contains(&b'~') {
+                return path.to_owned();
+            }
+            let input = wide(path);
+            let mut buffer = vec![0u16; 32768];
+            // The input is NUL-terminated and the output buffer remains writable.
+            let length = unsafe { GetLongPathNameW(PCWSTR(input.as_ptr()), Some(&mut buffer)) };
+            if length == 0 || length as usize >= buffer.len() {
+                return path.to_owned();
+            }
+            PathBuf::from(std::ffi::OsString::from_wide(&buffer[..length as usize]))
+        }
+
+        // Shell links can return the long spelling of the 8.3 path they were
+        // given. Expand names only, without resolving junctions as aliases.
+        same_path(left, right) || same_path(&expand_short_name(left), &expand_short_name(right))
     }
 
     fn publish_shortcut(staged: StagedFile, target: &Path) -> Result<(), String> {

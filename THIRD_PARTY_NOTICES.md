@@ -17,6 +17,25 @@ Autorské a licenční hlavičky převzatého kódu se zachovají.
 
 ## Závislosti
 
+arboard 3.7.0 (MIT OR Apache-2.0) pochází z vydání projektu
+[1Password/arboard](https://github.com/1Password/arboard/tree/5f5c8637911ba219edee619105a19b4f74e66a9f).
+Úprava přidává společný zápis obrázku a odkazu na původní soubor na Linuxu.
+Licenční texty a kontrolní součet jsou ve `third_party/arboard/`.
+
+winit 0.30.13 (Apache-2.0) pochází z [oficiálního vydání](https://github.com/rust-windowing/winit/releases/tag/v0.30.13).
+Původní licence a původ zdrojů jsou ve `third_party/winit/`.
+Smithay Clipboard 0.7.3 (MIT) sdílí na Waylandu schránku s příjmem přetažených
+souborů a umožňuje publikovat PNG společně s odkazem na původní soubor.
+Původ, změny a původní licence jsou ve `third_party/smithay-clipboard/`.
+
+
+Systémový výběr souborů na Linuxu používá ashpd 0.13.13 (MIT).
+Původní oznámení je v `docs/licenses/ashpd/LICENSE`.
+
+Zmenšené dekódování JPEG na Linuxu a macOS používá
+[libjpeg-turbo-rs 0.10.0](https://github.com/developer0hye/libjpeg-turbo-rs/releases/tag/v0.10.0)
+(MIT OR Apache-2.0). Původní licenční texty jsou v `docs/licenses/libjpeg-turbo-rs/`.
+
 Export výřezu JPEG používá jpeg-encoder 0.7.1, autor Volker Ströbel:
 https://github.com/vstroebel/jpeg-encoder. Deklarovaná licence crate je
 `(MIT OR Apache-2.0) AND IJG`; původní licenční texty jsou zachovány v

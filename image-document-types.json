@@ -1,0 +1,30 @@
+[
+  [
+    "public.jpeg",
+    "image/jpeg"
+  ],
+  [
+    "public.png",
+    "image/png"
+  ],
+  [
+    "com.compuserve.gif",
+    "image/gif"
+  ],
+  [
+    "org.webmproject.webp",
+    "image/webp"
+  ],
+  [
+    "com.microsoft.bmp",
+    "image/bmp"
+  ],
+  [
+    "public.tiff",
+    "image/tiff"
+  ],
+  [
+    "com.microsoft.ico",
+    "image/vnd.microsoft.icon"
+  ]
+]

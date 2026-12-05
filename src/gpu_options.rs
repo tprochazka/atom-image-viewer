@@ -17,6 +17,7 @@ fn configure_limits(
     }
 }
 
+#[cfg(windows)]
 pub fn selected_backend(
     preference: crate::settings::RendererPreference,
     env: Option<&str>,
@@ -32,6 +33,30 @@ pub fn selected_backend(
     }
 }
 
+#[cfg(not(windows))]
+pub fn selected_backend(
+    preference: crate::settings::RendererPreference,
+    env: Option<&str>,
+) -> wgpu::Backends {
+    if cfg!(target_os = "macos") {
+        wgpu::Backends::METAL
+    } else {
+        use crate::settings::RendererPreference;
+        // Automatic still includes GLES for environments such as WSLg.
+        let auto = wgpu::Backends::VULKAN | wgpu::Backends::GL;
+        match env {
+            Some("vulkan") => wgpu::Backends::VULKAN,
+            Some("gl") => wgpu::Backends::GL,
+            Some("auto") => auto,
+            _ => match preference {
+                RendererPreference::Vulkan => wgpu::Backends::VULKAN,
+                RendererPreference::OpenGL => wgpu::Backends::GL,
+                _ => auto,
+            },
+        }
+    }
+}
+
 pub fn should_fallback(
     preference: crate::settings::RendererPreference,
     renderer_override: bool,
@@ -40,12 +65,14 @@ pub fn should_fallback(
     created: bool,
     failed: bool,
 ) -> bool {
-    preference == crate::settings::RendererPreference::Auto
-        && !renderer_override
-        && !benchmark_override
-        && !fallback_marker
-        && !created
-        && failed
+    use crate::settings::RendererPreference;
+    let can_retry = (cfg!(windows) && preference == RendererPreference::Auto)
+        || (cfg!(target_os = "linux")
+            && matches!(
+                preference,
+                RendererPreference::Vulkan | RendererPreference::OpenGL
+            ));
+    can_retry && !renderer_override && !benchmark_override && !fallback_marker && !created && failed
 }
 
 pub fn fallback_command(
@@ -55,7 +82,10 @@ pub fn fallback_command(
     let mut command = std::process::Command::new(executable);
     command
         .args(args)
-        .env("ATOMIMAGEVIEWER_RENDERER", "dx12")
+        .env(
+            "ATOMIMAGEVIEWER_RENDERER",
+            if cfg!(windows) { "dx12" } else { "auto" },
+        )
         .env("ATOMIMAGEVIEWER_RENDERER_FALLBACK", "1");
     command
 }
@@ -160,6 +190,7 @@ mod tests {
         assert_eq!(parse_backend("cpu"), None);
     }
 
+    #[cfg(windows)]
     #[test]
     fn selection_and_restart_guards() {
         use crate::settings::RendererPreference as P;
@@ -224,6 +255,44 @@ mod tests {
         );
     }
 
+    #[cfg(not(windows))]
+    #[test]
+    fn native_renderer_ignores_saved_windows_backend() {
+        use crate::settings::RendererPreference as P;
+        let expected = if cfg!(target_os = "macos") {
+            wgpu::Backends::METAL
+        } else {
+            wgpu::Backends::VULKAN | wgpu::Backends::GL
+        };
+        assert_eq!(selected_backend(P::DirectX12, Some("dx12")), expected);
+        assert!(!should_fallback(P::Auto, false, false, false, false, true));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_renderer_selection_retries_once_with_automatic_backends() {
+        use crate::settings::RendererPreference as P;
+        let auto = wgpu::Backends::VULKAN | wgpu::Backends::GL;
+        assert_eq!(P::selectable_options(), &[P::Auto, P::Vulkan, P::OpenGL]);
+        assert_eq!(selected_backend(P::Auto, None), auto);
+        assert_eq!(selected_backend(P::OpenGL, None), wgpu::Backends::GL);
+        assert_eq!(selected_backend(P::Vulkan, None), wgpu::Backends::VULKAN);
+        assert_eq!(selected_backend(P::Vulkan, Some("auto")), auto);
+        assert_eq!(
+            selected_backend(P::OpenGL, Some("vulkan")),
+            wgpu::Backends::VULKAN
+        );
+        for preference in [P::Vulkan, P::OpenGL] {
+            assert!(should_fallback(
+                preference, false, false, false, false, true
+            ));
+            assert!(!should_fallback(preference, true, false, true, false, true));
+            assert!(!should_fallback(
+                preference, false, false, false, true, true
+            ));
+        }
+    }
+
     #[test]
     fn old_settings_default_to_auto() {
         let settings: crate::settings::Settings =
@@ -233,6 +302,7 @@ mod tests {
             crate::settings::RendererPreference::Auto,
             crate::settings::RendererPreference::OpenGL,
             crate::settings::RendererPreference::DirectX12,
+            crate::settings::RendererPreference::Vulkan,
         ] {
             let json = serde_json::to_string(&value).unwrap();
             assert_eq!(

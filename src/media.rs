@@ -3,11 +3,73 @@ use crate::localization::{format as trf, text as tr};
 use eframe::egui;
 use image::{ImageDecoder, ImageReader};
 use std::{
-    io::{BufReader, Seek, SeekFrom},
+    io::{BufRead, BufReader, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, RwLock, mpsc},
     time::Instant,
 };
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod jpeg_preview;
+
+const MAX_IMAGE_DIMENSION: u32 = 32768;
+const MAX_DECODE_BYTES: u64 = 384 * 1024 * 1024;
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn large_jpeg((width, height): (u32, u32)) -> bool {
+    width <= MAX_IMAGE_DIMENSION
+        && height <= MAX_IMAGE_DIMENSION
+        && (u64::from(width) * u64::from(height) >= 32_000_000 || width > 8192 || height > 8192)
+}
+
+struct DecodedFrame {
+    pixels: image::DynamicImage,
+    dimensions: (u32, u32),
+    orientation: image::metadata::Orientation,
+    reduced: bool,
+}
+
+fn decode_standard(
+    mut reader: ImageReader<impl BufRead + Seek>,
+    _path: &Path,
+    _preview_allowed: bool,
+    id: u64,
+) -> anyhow::Result<DecodedFrame> {
+    use crate::startup_profile::span_request;
+
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(MAX_DECODE_BYTES);
+    limits.max_image_width = Some(MAX_IMAGE_DIMENSION);
+    limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
+    reader.limits(limits);
+    let (decoder, orientation) = {
+        let _s = span_request("decoder_create_orientation", id);
+        let mut decoder = reader.into_decoder()?;
+        let orientation = decoder.orientation()?;
+        (decoder, orientation)
+    };
+    let dimensions = decoder.dimensions();
+    #[cfg(windows)]
+    if _preview_allowed && large_jpeg(dimensions) {
+        let _s = span_request("jpeg_native_preview", id);
+        if let Ok(pixels) = crate::jpeg_native::decode(_path, dimensions) {
+            return Ok(DecodedFrame {
+                pixels,
+                dimensions,
+                orientation,
+                reduced: true,
+            });
+        }
+    }
+
+    let _s = span_request("pixel_decode", id);
+    Ok(DecodedFrame {
+        pixels: image::DynamicImage::from_decoder(decoder)?,
+        dimensions,
+        orientation,
+        reduced: false,
+    })
+}
 
 pub struct Photo {
     pub pixels: Arc<egui::ColorImage>,
@@ -260,47 +322,29 @@ fn load_with_comparison(
     };
     let (crop_supported, rotate_supported) = source_capabilities(path, format, static_png);
     let has_sidecar = crate::crop_edits::has_sidecar(path)?;
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(384 * 1024 * 1024);
-    limits.max_image_width = Some(32768);
-    limits.max_image_height = Some(32768);
-    reader.limits(limits);
-    let (decoder, orientation) = {
-        let _s = span_request("decoder_create_orientation", id);
-        let mut decoder = reader.into_decoder()?;
-        let orientation = decoder.orientation()?;
-        (decoder, orientation)
+    let preview_allowed = is_jpeg && !original_mode && !high_quality && !has_sidecar;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let frame = match preview_allowed
+        .then(|| jpeg_preview::try_decode(&opened_file, source_identity.len, id))
+        .flatten()
+    {
+        Some(Ok(frame)) => frame,
+        Some(Err(bytes)) => decode_standard(
+            ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Jpeg),
+            path,
+            false,
+            id,
+        )?,
+        None => decode_standard(reader, path, false, id)?,
     };
-    let dimensions = decoder.dimensions();
-    let eligible = is_jpeg
-        && !original_mode
-        && !high_quality
-        && !has_sidecar
-        && dimensions.0 <= 32768
-        && dimensions.1 <= 32768
-        && (u64::from(dimensions.0) * u64::from(dimensions.1) >= 32_000_000
-            || dimensions.0 > 8192
-            || dimensions.1 > 8192);
-    #[cfg(windows)]
-    let preview = if eligible {
-        let _s = span_request("jpeg_native_preview", id);
-        crate::jpeg_native::decode(path, dimensions).ok()
-    } else {
-        None
-    };
-    #[cfg(not(windows))]
-    let preview: Option<image::DynamicImage> = {
-        let _ = eligible;
-        None
-    };
-    let reduced_preview = preview.is_some();
-    let mut decoded = {
-        let _s = span_request("pixel_decode", id);
-        match preview {
-            Some(image) => image,
-            None => image::DynamicImage::from_decoder(decoder)?,
-        }
-    };
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let frame = decode_standard(reader, path, preview_allowed, id)?;
+    let DecodedFrame {
+        pixels: mut decoded,
+        dimensions,
+        orientation,
+        reduced: reduced_preview,
+    } = frame;
     {
         let _s = span_request("orientation_apply", id);
         decoded.apply_orientation(orientation);
@@ -1259,7 +1303,7 @@ mod tests {
             std::fs::write(destination, serialized).expect("unable to write timing report");
         }
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn native_preview_orientations_sidecar_and_high_quality_cache() {
         let dir = tempfile::tempdir().unwrap();

@@ -46,14 +46,43 @@ fn system_uses_czech() -> bool {
         // The primary LANGID is independent of the keyboard and regional formats.
         is_czech_ui_language(unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() })
     }
-    #[cfg(not(all(windows, feature = "gui")))]
+    #[cfg(all(target_os = "macos", feature = "gui"))]
+    {
+        // Finder-launched applications may have no LANG or LC_MESSAGES.
+        if let Some(primary) = objc2::rc::autoreleasepool(|_| {
+            objc2_foundation::NSLocale::preferredLanguages()
+                .firstObject()
+                .map(|language| language.to_string())
+        }) {
+            return is_czech_locale(&primary);
+        }
+    }
+    #[cfg(all(target_os = "linux", feature = "gui"))]
+    {
+        // Desktop language can differ from regional formats. GLib orders the
+        // preferences used by native dialogs, including a LANGUAGE list.
+        gio::glib::language_names()
+            .first()
+            .is_some_and(|locale| is_czech_locale(locale.as_str()))
+    }
+    #[cfg(not(all(any(windows, target_os = "linux"), feature = "gui")))]
     {
         ["LC_ALL", "LC_MESSAGES", "LANG"]
             .iter()
             .filter_map(|key| std::env::var(key).ok())
             .find(|value| !value.is_empty())
-            .is_some_and(|locale| matches!(locale.split(['-', '_', '.']).next(), Some("cs" | "sk")))
+            .is_some_and(|locale| is_czech_locale(&locale))
     }
+}
+
+#[cfg(any(not(all(windows, feature = "gui")), test))]
+fn is_czech_locale(locale: &str) -> bool {
+    locale
+        .split(['-', '_', '.', '@'])
+        .next()
+        .is_some_and(|language| {
+            language.eq_ignore_ascii_case("cs") || language.eq_ignore_ascii_case("sk")
+        })
 }
 
 #[cfg(all(windows, feature = "gui"))]
@@ -164,6 +193,78 @@ pub(crate) fn count(id: &'static str, count: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn locale_tags_select_czech_only_for_czech_or_slovak() {
+        for tag in ["cs-CZ", "cs_CZ.UTF-8", "sk-SK", "SK", "cs@euro"] {
+            assert!(super::is_czech_locale(tag), "{tag}");
+        }
+        for tag in ["", "C", "en-CZ", "fr-FR", "skipped"] {
+            assert!(!super::is_czech_locale(tag), "{tag}");
+        }
+    }
+
+    #[cfg(all(target_os = "linux", feature = "gui"))]
+    #[test]
+    fn linux_uses_the_primary_desktop_language_before_regional_locale() {
+        const EXPECT_CZECH: &str = "ATOMIMAGEVIEWER_TEST_EXPECT_CZECH";
+        if let Some(expected) = std::env::var_os(EXPECT_CZECH) {
+            assert_eq!(system_uses_czech(), expected == "yes");
+            return;
+        }
+        // The GLib lookup uses the process locale. Give each case its own
+        // environment so tests running in parallel cannot change the result.
+        for (locale, preference, czech) in [
+            ("de_DE.UTF-8", "sk:de", "yes"),
+            ("cs_CZ.UTF-8", "de:cs", "no"),
+            ("cs_CZ.UTF-8", "", "yes"),
+        ] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "localization::tests::linux_uses_the_primary_desktop_language_before_regional_locale",
+                ])
+                .env("LC_ALL", locale)
+                .env("LANGUAGE", preference)
+                .env(EXPECT_CZECH, czech)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{locale}/{preference}: {output:?}");
+        }
+    }
+
+    #[cfg(all(target_os = "macos", feature = "gui"))]
+    #[test]
+    fn macos_uses_the_primary_foundation_language_before_regional_locale() {
+        const EXPECT_CZECH: &str = "ATOMIMAGEVIEWER_TEST_EXPECT_CZECH";
+        if let Some(expected) = std::env::var_os(EXPECT_CZECH) {
+            assert_eq!(system_uses_czech(), expected == "yes");
+            return;
+        }
+        // Foundation reads these per-process overrides from the command line.
+        // Leave the host's language preferences and other tests untouched.
+        for (languages, region, locale, expected) in [
+            ("(sk,de)", "de_DE", "de_DE.UTF-8", "yes"),
+            ("(cs,en)", "en_US", "en_US.UTF-8", "yes"),
+            ("(de,cs)", "cs_CZ", "cs_CZ.UTF-8", "no"),
+        ] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "localization::tests::macos_uses_the_primary_foundation_language_before_regional_locale",
+                    "--",
+                    "-AppleLanguages",
+                    languages,
+                    "-AppleLocale",
+                    region,
+                ])
+                .env("LC_ALL", locale)
+                .env(EXPECT_CZECH, expected)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{languages}/{region}: {output:?}");
+        }
+    }
 
     #[test]
     fn both_catalogs_have_the_same_message_ids() {

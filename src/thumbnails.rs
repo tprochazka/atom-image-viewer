@@ -38,6 +38,20 @@ impl Batch {
                 .collect(),
         }
     }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn split(self, mut is_network: impl FnMut(&Path) -> bool) -> [Option<Self>; 2] {
+        let (local, network): (VecDeque<_>, VecDeque<_>) = self
+            .items
+            .into_iter()
+            .partition(|(path, _)| !is_network(path));
+        [local, network].map(|items| {
+            (!items.is_empty()).then_some(Self {
+                generation: self.generation,
+                epoch: self.epoch,
+                items,
+            })
+        })
+    }
 }
 #[derive(Default)]
 struct State {
@@ -55,6 +69,7 @@ pub struct Worker {
     ctx: egui::Context,
     started: bool,
     dispatchers: std::collections::HashMap<usize, DispatchLane>,
+    #[cfg(windows)]
     classify: Arc<dyn Fn(&Path) -> bool + Send + Sync>,
 }
 impl Worker {
@@ -65,6 +80,7 @@ impl Worker {
             ctx,
             started: false,
             dispatchers: std::collections::HashMap::new(),
+            #[cfg(windows)]
             classify: Arc::new(is_network_path),
         }
     }
@@ -88,7 +104,7 @@ impl Worker {
                         }
                         .into(),
                     )
-                    .spawn(move || run_lane(shared, policy, ctx, lane, is_network_path, load))
+                    .spawn(move || run_lane(shared, policy, ctx, lane, load))
                     .expect("thumbnail worker creation failed");
             }
         }
@@ -113,6 +129,7 @@ impl Worker {
         };
         for (key, items) in groups {
             let shared = self.shared.clone();
+            #[cfg(windows)]
             let classify = self.classify.clone();
             let dispatcher = self.dispatchers.entry(key).or_insert_with(|| {
                 let lane: DispatchLane = Arc::new((Mutex::new(None), Condvar::new()));
@@ -136,22 +153,40 @@ impl Worker {
                             if batch.generation == u64::MAX {
                                 return;
                             }
-                            let lane = usize::from(
-                                batch.items.front().is_some_and(|(path, _)| classify(path)),
-                            );
+                            let (generation, epoch) = (batch.generation, batch.epoch);
+                            #[cfg(windows)]
+                            let routed = {
+                                let lane = usize::from(
+                                    batch.items.front().is_some_and(|(path, _)| classify(path)),
+                                );
+                                let mut routed = [None, None];
+                                routed[lane] = Some(batch);
+                                routed
+                            };
+                            #[cfg(any(target_os = "linux", target_os = "macos"))]
+                            let routed = {
+                                let mut mounts = crate::network_mounts::Mounts::read();
+                                batch.split(|path| mounts.is_network(path))
+                            };
+                            #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+                            let routed = [Some(batch), None];
                             let Ok(mut state) = shared.0.lock() else {
                                 return;
                             };
                             if state.stopped {
                                 return;
                             }
-                            if state.generation != batch.generation || state.epoch != batch.epoch {
+                            if state.generation != generation || state.epoch != epoch {
                                 continue;
                             }
-                            if let Some(existing) = state.batches[lane].as_mut() {
-                                existing.items.extend(batch.items);
-                            } else {
-                                state.batches[lane] = Some(batch);
+                            for (lane, batch) in routed.into_iter().enumerate() {
+                                if let Some(batch) = batch {
+                                    if let Some(existing) = state.batches[lane].as_mut() {
+                                        existing.items.extend(batch.items);
+                                    } else {
+                                        state.batches[lane] = Some(batch);
+                                    }
+                                }
                             }
                             shared.1.notify_all();
                         }
@@ -197,15 +232,13 @@ impl Drop for Worker {
         }
     }
 }
-fn run_lane<C, L>(
+fn run_lane<L>(
     shared: Arc<(Mutex<State>, Condvar)>,
     policy: Arc<RwLock<PrivacySnapshot>>,
     ctx: egui::Context,
     lane: usize,
-    classify: C,
     loader: L,
 ) where
-    C: Fn(&Path) -> bool + Send + Sync + 'static,
     L: Fn(&Path, u32, bool, &RwLock<PrivacySnapshot>) -> anyhow::Result<ColorImage>
         + Send
         + Sync
@@ -241,7 +274,6 @@ fn run_lane<C, L>(
         let mut locked = snapshot.clone();
         locked.unlocked = false;
         let private_or_unknown = !locked.allows(&path);
-        let _ = &classify;
         let image = loader(&path, size, private_or_unknown, &policy)
             .map(Arc::new)
             .map_err(|e| e.to_string());
@@ -299,6 +331,7 @@ pub(crate) fn path_lane(path: &Path) -> usize {
 
 /// Classifies network locations without opening or probing the target filesystem.
 /// Unknown Windows drive types are treated as network so they cannot stall local work.
+#[cfg(windows)]
 pub(crate) fn is_network_path(path: &Path) -> bool {
     let text = path.as_os_str().to_string_lossy();
     // Canonicalized local Windows paths commonly use the verbatim prefix;
@@ -314,24 +347,17 @@ pub(crate) fn is_network_path(path: &Path) -> bool {
     if drive_path == text && (text.starts_with("\\\\") || text.starts_with("//")) {
         return true;
     }
-    #[cfg(windows)]
+    use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+    if drive_path.len() >= 2
+        && drive_path.as_bytes()[1] == b':'
+        && drive_path.as_bytes()[0].is_ascii_alphabetic()
     {
-        use windows::Win32::Storage::FileSystem::GetDriveTypeW;
-        if drive_path.len() >= 2
-            && drive_path.as_bytes()[1] == b':'
-            && drive_path.as_bytes()[0].is_ascii_alphabetic()
-        {
-            let root = format!("{}:\\", &drive_path[..1]);
-            let wide: Vec<u16> = root.encode_utf16().chain(Some(0)).collect();
-            let kind = unsafe { GetDriveTypeW(windows::core::PCWSTR(wide.as_ptr())) };
-            return !matches!(kind, 2 | 3 | 5 | 6); // removable, fixed, CD-ROM, RAM disk
-        }
-        true
+        let root = format!("{}:\\", &drive_path[..1]);
+        let wide: Vec<u16> = root.encode_utf16().chain(Some(0)).collect();
+        let kind = unsafe { GetDriveTypeW(windows::core::PCWSTR(wide.as_ptr())) };
+        return !matches!(kind, 2 | 3 | 5 | 6); // removable, fixed, CD-ROM, RAM disk
     }
-    #[cfg(not(windows))]
-    {
-        false
-    }
+    true
 }
 #[cfg(test)]
 pub(crate) static PROBE_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -773,7 +799,6 @@ mod tests {
                     policy,
                     egui::Context::default(),
                     0,
-                    |_| false,
                     move |path, _, _, _| {
                         entered_tx.send(path.to_path_buf()).unwrap();
                         release_rx.lock().unwrap().recv().unwrap();
@@ -801,6 +826,53 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires an isolated FUSE mount that blocks a file lookup"]
+    fn native_stalled_mount_does_not_delay_local_thumbnail() {
+        use std::time::{Duration, Instant};
+
+        let mount = PathBuf::from(std::env::var_os("ATOMVIEWER_FUSE_MOUNT").unwrap());
+        let entered = PathBuf::from(std::env::var_os("ATOMVIEWER_FUSE_ENTERED").unwrap());
+        let alias = mount.with_file_name("alias");
+        std::os::unix::fs::symlink(&mount, &alias).unwrap();
+        let remote = alias.join("slow.jpg");
+        assert!(!entered.exists());
+        assert!(crate::network_mounts::Mounts::read().is_network(&remote));
+        assert!(
+            !entered.exists(),
+            "classifying a volume accessed a remote file"
+        );
+
+        let temp = tempfile::tempdir().unwrap();
+        let local = temp.path().canonicalize().unwrap().join("local.png");
+        image::RgbImage::new(4, 4).save(&local).unwrap();
+        let mut worker = Worker::new(
+            egui::Context::default(),
+            Arc::new(RwLock::new(PrivacySnapshot {
+                epoch: 0,
+                folders: vec![],
+                unlocked: true,
+            })),
+        );
+        worker.request(1, vec![(remote, 16), (local.clone(), 16)]);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut local_ready = false;
+        while Instant::now() < deadline {
+            if let Some(ready) = worker.poll() {
+                assert_eq!(ready.path, local);
+                assert!(ready.image.is_ok());
+                local_ready = true;
+            }
+            if local_ready && entered.exists() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        panic!("local result or blocked remote request missing");
+    }
+
     #[test]
     fn blocked_network_lane_does_not_delay_local_thumbnail() {
         use std::{
@@ -817,17 +889,31 @@ mod tests {
         {
             let mut state = shared.0.lock().unwrap();
             state.generation = 1;
-            state.batches = [
-                Some(Batch::new(1, 0, vec![("local-fake.png".into(), 8)])),
-                Some(Batch::new(
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            {
+                state.batches = Batch::new(
                     1,
                     0,
-                    vec![("nas://fake/share/image.png".into(), 8)],
-                )),
-            ];
+                    vec![
+                        ("nas://fake/share/image.png".into(), 8),
+                        ("local-fake.png".into(), 8),
+                    ],
+                )
+                .split(|path| path.to_string_lossy().starts_with("nas://"));
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            {
+                state.batches = [
+                    Some(Batch::new(1, 0, vec![("local-fake.png".into(), 8)])),
+                    Some(Batch::new(
+                        1,
+                        0,
+                        vec![("nas://fake/share/image.png".into(), 8)],
+                    )),
+                ];
+            }
         }
 
-        let classify = |path: &Path| path.to_string_lossy().starts_with("nas://");
         let (network_entered_tx, network_entered_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
         let release_rx = Arc::new(Mutex::new(release_rx));
@@ -857,9 +943,7 @@ mod tests {
             let ctx = egui::Context::default();
             let loader = loader.clone();
             thread::spawn(move || {
-                run_lane(shared, policy, ctx, 0, classify, move |p, s, v, l| {
-                    loader(p, s, v, l)
-                })
+                run_lane(shared, policy, ctx, 0, move |p, s, v, l| loader(p, s, v, l))
             })
         };
         let network = {
@@ -867,9 +951,7 @@ mod tests {
             let policy = policy.clone();
             let ctx = egui::Context::default();
             thread::spawn(move || {
-                run_lane(shared, policy, ctx, 1, classify, move |p, s, v, l| {
-                    loader(p, s, v, l)
-                })
+                run_lane(shared, policy, ctx, 1, move |p, s, v, l| loader(p, s, v, l))
             })
         };
 
@@ -934,7 +1016,6 @@ mod tests {
                 )),
             ];
         }
-        let classify = |path: &Path| path.to_string_lossy().starts_with("network");
         let (entered_tx, entered_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
         let (loaded_tx, loaded_rx) = mpsc::channel();
@@ -952,7 +1033,6 @@ mod tests {
                     policy,
                     egui::Context::default(),
                     lane,
-                    classify,
                     move |path, _, _, _| {
                         loaded_tx.send(path.to_path_buf()).unwrap();
                         if path == Path::new("network-first") {

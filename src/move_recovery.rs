@@ -21,6 +21,8 @@ use std::{
 pub(crate) struct Signature {
     stamp: SourceIdentity,
     id: Option<(u64, u64)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    content: Option<[u8; 32]>,
 }
 
 impl Signature {
@@ -41,11 +43,52 @@ impl Signature {
         };
         #[cfg(not(any(unix, all(windows, feature = "gui"))))]
         let id = None;
-        Ok(Self { stamp, id })
+        Ok(Self {
+            stamp,
+            id,
+            content: None,
+        })
     }
 
     pub(crate) fn read(path: &Path) -> Result<Self> {
         Self::from_file(&fs::File::open(path)?)
+    }
+
+    pub(crate) fn for_move(path: &Path, portable: bool) -> Result<Self> {
+        if !portable {
+            return Self::read(path);
+        }
+        use blake2::{Blake2s256, Digest};
+        use std::io::Read;
+        // A copy to a newly created name gets a new inode on these volumes.
+        // Match the exact bytes and timestamp when recovering a copy-based move.
+        let mut file = fs::File::open(path)?;
+        let before = Self::from_file(&file)?;
+        let mut digest = Blake2s256::new();
+        let mut buffer = [0; 64 * 1024];
+        let mut read = 0;
+        loop {
+            let count = file.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            read += count as u64;
+            ensure!(read <= before.stamp.len, tr("the-backup-has-changed"));
+            digest.update(&buffer[..count]);
+        }
+        ensure!(
+            read == before.stamp.len && Self::from_file(&file)? == before,
+            tr("the-backup-has-changed")
+        );
+        Ok(Self {
+            stamp: before.stamp,
+            id: None,
+            content: Some(digest.finalize().into()),
+        })
+    }
+
+    fn is_portable(&self) -> bool {
+        self.content.is_some()
     }
 }
 
@@ -125,6 +168,9 @@ impl Journal {
 
     pub(crate) fn keep(self) {
         let _ = self.path.keep();
+        // On Unix a cloned or briefly inherited descriptor can keep a flock
+        // alive after this handle closes. Release the completed journal explicitly.
+        let _ = self.file.unlock();
     }
 }
 
@@ -187,14 +233,28 @@ pub(crate) fn recover(directory: &Path, policy: &RwLock<PrivacySnapshot>) -> io:
 #[cfg(feature = "gui")]
 fn recover_one(path: &Path, policy: &RwLock<PrivacySnapshot>) -> Result<Recovered> {
     reject_reparse(path)?;
-    let mut file = fs::OpenOptions::new().read(true).write(true).open(path)?;
+    let file = fs::OpenOptions::new().read(true).write(true).open(path)?;
+    recover_open_file(file, policy)
+}
+
+#[cfg(feature = "gui")]
+fn recover_open_file(mut file: fs::File, policy: &RwLock<PrivacySnapshot>) -> Result<Recovered> {
     match file.try_lock() {
         Ok(()) => {}
         Err(fs::TryLockError::WouldBlock) => return Ok(Recovered::Ignored),
         Err(error) => return Err(error.into()),
     }
+    let result = recover_locked_file(&mut file, policy);
+    // A briefly inherited Unix descriptor can outlive this handle. Release
+    // the lock on every exit so the next viewer can retry retained journals.
+    let _ = file.unlock();
+    result
+}
+
+#[cfg(feature = "gui")]
+fn recover_locked_file(file: &mut fs::File, policy: &RwLock<PrivacySnapshot>) -> Result<Recovered> {
     let mut bytes = Vec::new();
-    (&mut file).take(64 * 1024 + 1).read_to_end(&mut bytes)?;
+    (&mut *file).take(64 * 1024 + 1).read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= 64 * 1024, tr("the-move-record-is-too-long"));
     let mut lines = bytes.split(|b| *b == b'\n');
     let entry: Entry = serde_json::from_slice(lines.next().unwrap_or_default())?;
@@ -283,11 +343,11 @@ fn restore_file(
     #[cfg(not(all(windows, feature = "gui")))]
     {
         ensure!(
-            read_signature(from)?.as_ref() == Some(expected),
+            read_signature(from, expected.is_portable())?.as_ref() == Some(expected),
             tr("the-backup-has-changed")
         );
         let _guard = restore_guard(policy, snapshot)?;
-        crate::files::rename_no_replace(from, to)?;
+        crate::files::relocate_for_move(from, to, expected.is_portable())?;
         Ok(())
     }
 }
@@ -389,11 +449,16 @@ impl Entry {
             let source_backup = self.source_backup.join(name);
             let target_backup = self.target_backup.join(name);
             let displaced = self.target_backup.join(format!("moved-{name}"));
-            let source = read_signature(original)?;
-            let source_old = read_signature(&source_backup)?;
-            let target = read_signature(destination)?;
-            let target_old = read_signature(&target_backup)?;
-            let already_displaced = read_signature(&displaced)?;
+            let portable = self
+                .image
+                .original
+                .as_ref()
+                .is_some_and(Signature::is_portable);
+            let source = read_signature(original, portable)?;
+            let source_old = read_signature(&source_backup, portable)?;
+            let target = read_signature(destination, portable)?;
+            let target_old = read_signature(&target_backup, portable)?;
+            let already_displaced = read_signature(&displaced, portable)?;
             for version in [
                 &versions.original,
                 &versions.destination,
@@ -403,7 +468,7 @@ impl Entry {
             .flatten()
             {
                 ensure!(
-                    version.id.is_some(),
+                    version.id.is_some() || version.is_portable(),
                     tr("the-volume-does-not-support-verifiable-backup-identity")
                 );
             }
@@ -451,12 +516,18 @@ fn owned_location(
 }
 
 #[cfg(feature = "gui")]
-fn read_signature(path: &Path) -> Result<Option<Signature>> {
+fn read_signature(path: &Path, portable: bool) -> Result<Option<Signature>> {
     reject_reparse(path)?;
-    match fs::File::open(path) {
-        Ok(file) => Signature::from_file(&file).map(Some),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.into()),
+    match Signature::for_move(path, portable) {
+        Ok(signature) => Ok(Some(signature)),
+        Err(error)
+            if error
+                .downcast_ref::<io::Error>()
+                .is_some_and(|error| error.kind() == io::ErrorKind::NotFound) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -493,6 +564,35 @@ fn reject_reparse(path: &Path) -> Result<()> {
 
 #[cfg(all(test, feature = "gui", any(unix, windows)))]
 mod tests {
+    #[test]
+    fn portable_signature_matches_verified_copies_and_rejects_changed_bytes() {
+        let temp = tempfile::tempdir().unwrap();
+        let original = temp.path().join("original.jpg");
+        let copy = temp.path().join("copy.jpg");
+        let modified = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        let write = |path: &std::path::Path, bytes: &[u8]| {
+            std::fs::write(path, bytes).unwrap();
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_times(std::fs::FileTimes::new().set_modified(modified))
+                .unwrap();
+        };
+        write(&original, b"photo");
+        write(&copy, b"photo");
+        let expected = super::Signature::for_move(&original, true).unwrap();
+        assert_eq!(
+            serde_json::to_value(&expected).unwrap(),
+            serde_json::to_value(super::Signature::for_move(&copy, true).unwrap()).unwrap()
+        );
+        write(&copy, b"other");
+        assert!(
+            expected != super::Signature::for_move(&copy, true).unwrap(),
+            "equal-sized replacements with the same timestamp do not match"
+        );
+    }
+
     use super::*;
 
     struct Fixture {
@@ -591,6 +691,54 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires a disposable SSHFS mount over a controlled SFTP relay"]
+    fn native_move_journal_via_network_alias_waits_for_manual_inspection() {
+        let run = PathBuf::from(std::env::var_os("ATOMVIEWER_PROGRESS_SFTP_FIXTURE").unwrap());
+        let local = Fixture::new();
+        let backing = run.join("remote/blocked-one");
+        fs::create_dir(&backing).unwrap();
+        let alias = run.join("network-alias");
+        std::os::unix::fs::symlink(run.join("mount/blocked-one"), &alias).unwrap();
+        let signature = |path: &Path| Some(Signature::read(path).unwrap());
+        let record = Journal::create(
+            &local.journal_dir,
+            [&local.original, &alias.join("photo.jpg")],
+            [
+                &local.original_side,
+                &alias.join("photo.jpg.atomviewer.json"),
+            ],
+            [
+                &local.source_backup,
+                &alias.join(".atomviewer-move-backup-AbCd34"),
+            ],
+            Versions {
+                original: signature(&local.original),
+                destination: signature(&local.target),
+                published: signature(&local.copy),
+            },
+            Versions {
+                original: signature(&local.original_side),
+                destination: None,
+                published: signature(&local.copy_side),
+            },
+        )
+        .unwrap();
+        let path = record.path.to_path_buf();
+        record.keep();
+
+        assert!(matches!(
+            recover_one(&path, &public()).unwrap(),
+            Recovered::Retained
+        ));
+        assert!(path.exists());
+        assert!(
+            !run.join("entered").exists(),
+            "journal recovery contacted the network share"
+        );
+    }
+
     fn public() -> RwLock<PrivacySnapshot> {
         RwLock::new(crate::privacy::snapshot(&Default::default(), false))
     }
@@ -620,6 +768,48 @@ mod tests {
                 0
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keeping_a_journal_releases_the_lock_even_with_a_shared_descriptor() {
+        let fixture = Fixture::new();
+        let mut journal = fixture.journal();
+        let duplicate = journal.file.try_clone().unwrap();
+        fixture.forward(6);
+        journal.commit().unwrap();
+        let result = recover(&fixture.journal_dir, &public()).unwrap();
+        assert_eq!((result.restored, result.retained), (0, 0));
+        journal.keep();
+
+        let result = recover(&fixture.journal_dir, &public()).unwrap();
+        assert_eq!((result.restored, result.retained), (0, 1));
+        assert_eq!(fs::read_to_string(&fixture.target).unwrap(), "source image");
+        drop(duplicate);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn retaining_a_journal_releases_the_recovery_lock_with_a_shared_descriptor() {
+        let fixture = Fixture::new();
+        let mut journal = fixture.journal();
+        fixture.forward(6);
+        journal.commit().unwrap();
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&journal.path)
+            .unwrap();
+        let duplicate = file.try_clone().unwrap();
+        journal.keep();
+
+        assert!(matches!(
+            recover_open_file(file, &public()).unwrap(),
+            Recovered::Retained
+        ));
+        let outcome = recover(&fixture.journal_dir, &public()).unwrap();
+        assert_eq!((outcome.restored, outcome.retained), (0, 1));
+        drop(duplicate);
     }
 
     #[test]

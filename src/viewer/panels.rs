@@ -890,20 +890,20 @@ impl Viewer {
             Dialog::Browse => tr("open"),
             _ => return,
         };
-        if let HelloUnlock::Pending(token) = self.hello_unlock
+        if let SystemUnlock::Pending(token) = self.system_unlock
             && token != self.operation_generation
         {
-            self.hello_unlock = HelloUnlock::PinFallback;
+            self.system_unlock = SystemUnlock::PinFallback;
         }
-        if self.dialog.is_unlock() && self.can_use_hello() {
-            if self.hello_unlock == HelloUnlock::Ready && !self.privacy_session.restoring() {
-                if self.hello_owner_visible() {
-                    self.start_hello_unlock();
+        if self.dialog.is_unlock() && self.can_use_system_unlock() {
+            if self.system_unlock == SystemUnlock::Ready && !self.privacy_session.restoring() {
+                if self.system_unlock_owner_visible() {
+                    self.start_system_unlock();
                 } else {
                     ctx.request_repaint_after(std::time::Duration::from_millis(16));
                 }
             }
-            if self.hello_unlock != HelloUnlock::PinFallback || self.privacy_session.restoring() {
+            if self.system_unlock != SystemUnlock::PinFallback || self.privacy_session.restoring() {
                 // Keep parent-window input modal without drawing a PIN form
                 // underneath the system prompt or while restoring a token.
                 egui::Modal::new(id)
@@ -916,7 +916,7 @@ impl Viewer {
         let width = 510.0_f32.min((ctx.content_rect().width() - 32.0).max(1.0));
         let mut close = false;
         let mut unlock = false;
-        let mut hello = false;
+        let mut system_unlock = false;
         let mut open_settings = false;
         let mut open_folder = None;
         let unlock_frame_key = egui::Id::unique("unlock-dialog-last-frame");
@@ -998,12 +998,19 @@ impl Viewer {
                                 {
                                     unlock = true;
                                 }
-                                if self.can_use_hello()
+                                if self.can_use_system_unlock()
                                     && ui
-                                        .add_enabled(!self.busy, egui::Button::new("Windows Hello"))
+                                        .add_enabled(
+                                            !self.busy,
+                                            egui::Button::new(if cfg!(target_os = "macos") {
+                                                "Touch ID"
+                                            } else {
+                                                "Windows Hello"
+                                            }),
+                                        )
                                         .clicked()
                                 {
-                                    hello = true;
+                                    system_unlock = true;
                                 }
                                 ui.with_layout(
                                     egui::Layout::left_to_right(egui::Align::Center),
@@ -1162,22 +1169,25 @@ impl Viewer {
         if unlock {
             self.unlock();
         }
-        if hello {
+        if system_unlock {
             ctx.data_mut(|d| d.remove::<String>(egui::Id::unique("unlock-dialog-error")));
-            self.start_hello_unlock();
+            self.start_system_unlock();
         }
         if open_settings {
             self.dialog = Dialog::Settings;
         } else if let Some(path) = open_folder {
             let catalog = self.browse_catalog;
-            self.browse_clear();
-            self.dialog = Dialog::None;
+            self.close_browse();
             if catalog {
-                self.open_catalog(path, false);
+                self.add_source(path);
             } else {
-                self.open(path);
+                self.open_target(path, true);
             }
         } else if close {
+            if self.dialog == Dialog::Browse {
+                self.close_browse();
+                return;
+            }
             if self.dialog.is_unlock() {
                 self.dismiss_unlock_dialog();
                 return;
@@ -1914,32 +1924,36 @@ impl Viewer {
             Self::settings_card(ui, |ui| {
                 Self::settings_card_heading(ui, tr("graphics-rendering"));
                 let old_renderer = self.config.renderer;
-                ui.label(tr("graphics-api"));
-                let renderer = crate::menu_navigation::combo(
-                    ui,
-                    "renderer-preference",
-                    egui::ComboBox::from_id_salt("renderer-preference")
-                        .width(ui.available_width())
-                        .selected_text(old_renderer.label()),
-                    |ui, menu| {
-                        for value in [
-                            crate::settings::RendererPreference::Auto,
-                            crate::settings::RendererPreference::OpenGL,
-                            crate::settings::RendererPreference::DirectX12,
-                        ] {
-                            menu.item(ui.selectable_value(
-                                &mut self.config.renderer,
-                                value,
-                                value.label(),
-                            ));
-                        }
-                    },
-                );
-                panel_focus_item(ui, &renderer.response, false);
-                if self.config.renderer != old_renderer {
-                    self.save();
+                let choices = crate::settings::RendererPreference::selectable_options();
+                if !choices.is_empty() {
+                    let displayed_renderer = if choices.contains(&old_renderer) {
+                        old_renderer
+                    } else {
+                        crate::settings::RendererPreference::Auto
+                    };
+                    ui.label(tr("graphics-api"));
+                    let renderer = crate::menu_navigation::combo(
+                        ui,
+                        "renderer-preference",
+                        egui::ComboBox::from_id_salt("renderer-preference")
+                            .width(ui.available_width())
+                            .selected_text(displayed_renderer.label()),
+                        |ui, menu| {
+                            for &value in choices {
+                                menu.item(ui.selectable_value(
+                                    &mut self.config.renderer,
+                                    value,
+                                    value.label(),
+                                ));
+                            }
+                        },
+                    );
+                    panel_focus_item(ui, &renderer.response, false);
+                    if self.config.renderer != old_renderer {
+                        self.save();
+                    }
+                    ui.label(tr("takes-effect-after-restarting-the-app"));
                 }
-                ui.label(tr("takes-effect-after-restarting-the-app"));
                 ui.label(trf(
                     "active-renderer",
                     &[("a", (self.renderer_info).to_string())],
@@ -2062,6 +2076,7 @@ impl Viewer {
             });
         }
         if category == 2 {
+            #[cfg(windows)]
             Self::settings_card(ui, |ui| {
                 Self::settings_card_heading(ui, tr("default-windows-app"));
                 ui.label(tr("register-the-supported-formats-then-choose-the-default"));
@@ -2074,6 +2089,58 @@ impl Viewer {
                     {
                         Ok(()) => tr("choose-the-default-app-in-windows-settings").into(),
                         Err(e) => e.to_string(),
+                    };
+                }
+            });
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            Self::settings_card(ui, |ui| {
+                Self::settings_card_heading(ui, tr("default-image-app"));
+                ui.label(tr("set-default-image-app-description"));
+                let button = ui.add_enabled(
+                    !self.default_app_pending,
+                    egui::Button::new(tr("set-as-the-default-image-viewer")),
+                );
+                panel_focus_item(ui, &button, false);
+                if button.clicked() {
+                    let events = self.send.clone();
+                    let ctx = ui.ctx().clone();
+                    self.default_app_pending = true;
+                    self.default_app_result = None;
+                    if std::thread::Builder::new()
+                        .name("default-image-app".into())
+                        .spawn(move || {
+                            let _ =
+                                events.send(Event::DefaultAppUpdated(crate::default_app::set()));
+                            ctx.request_repaint();
+                        })
+                        .is_err()
+                    {
+                        self.default_app_pending = false;
+                        self.default_app_result = Some(Err("default-image-app-failed"));
+                    }
+                }
+                if self.default_app_pending {
+                    ui.label(tr("default-image-app-updating"));
+                } else if let Some(result) = self.default_app_result {
+                    match result {
+                        Ok(report) if report.changed == report.total => {
+                            ui.label(tr("default-image-app-updated"));
+                        }
+                        Ok(report) if report.changed > 0 => {
+                            ui.label(crate::localization::format(
+                                "default-image-app-partial",
+                                &[
+                                    ("changed", report.changed.to_string()),
+                                    ("total", report.total.to_string()),
+                                ],
+                            ));
+                        }
+                        Ok(_) => {
+                            ui.label(tr("default-image-app-failed"));
+                        }
+                        Err(key) => {
+                            ui.label(tr(key));
+                        }
                     };
                 }
             });
@@ -2136,7 +2203,7 @@ impl Viewer {
                         tr("the-log-folder-is-not-writable"),
                     );
                 }
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
                 {
                     ui.add_space(
                         (crate::ui_design::group_gap(ui) - ui.spacing().item_spacing.y).max(0.0),
@@ -2144,19 +2211,23 @@ impl Viewer {
                     let open = ui.button(tr("open-log-folder"));
                     panel_focus_item(ui, &open, false);
                     if open.clicked() {
-                        let path = crate::support_log::directory();
-                        self.status = std::fs::create_dir_all(&path)
-                            .and_then(|()| {
-                                std::process::Command::new("explorer.exe").arg(path).spawn()
+                        let events = self.send.clone();
+                        let ctx = ui.ctx().clone();
+                        if let Err(error) = std::thread::Builder::new()
+                            .name("open-log-folder".into())
+                            .spawn(move || {
+                                if let Err(error) = crate::support_log::open_directory() {
+                                    let _ =
+                                        events.send(Event::LogFolderOpenFailed(error.to_string()));
+                                    ctx.request_repaint();
+                                }
                             })
-                            .err()
-                            .map(|error| {
-                                trf(
-                                    "could-not-open-the-log-folder",
-                                    &[("error", (error).to_string())],
-                                )
-                            })
-                            .unwrap_or_default();
+                        {
+                            let _ = self
+                                .send
+                                .send(Event::LogFolderOpenFailed(error.to_string()));
+                            ui.ctx().request_repaint();
+                        }
                     }
                 }
             });
@@ -2240,12 +2311,23 @@ impl Viewer {
                         self.pin.clear();
                         self.pin_confirm.clear();
                     }
-                    if settings_checkbox(
-                        ui,
-                        &mut self.config.privacy.use_windows_hello,
-                        tr("try-windows-hello-before-entering-the-pin"),
-                    )
-                    .changed()
+                    if cfg!(windows)
+                        && settings_checkbox(
+                            ui,
+                            &mut self.config.privacy.use_windows_hello,
+                            tr("try-windows-hello-before-entering-the-pin"),
+                        )
+                        .changed()
+                    {
+                        self.save();
+                    }
+                    if cfg!(target_os = "macos")
+                        && settings_checkbox(
+                            ui,
+                            &mut self.config.privacy.use_touch_id,
+                            tr("try-touch-id-before-entering-the-pin"),
+                        )
+                        .changed()
                     {
                         self.save();
                     }
@@ -2274,7 +2356,9 @@ impl Viewer {
             Self::settings_card(ui, |ui| {
                 Self::settings_card_heading(ui, tr("remember-access"));
                 ui.add_enabled_ui(
-                    self.unlocked && self.config.privacy.pin_hash.is_some() && cfg!(windows),
+                    self.unlocked
+                        && self.config.privacy.pin_hash.is_some()
+                        && crate::privacy_session::available(),
                     |ui| {
                         let mut remember = self.config.privacy.session_minutes > 0;
                         if settings_checkbox(
@@ -3563,22 +3647,21 @@ fn panel_footer(ui: &mut egui::Ui, status: &str, settings: bool, playing: bool) 
 }
 
 fn slideshow_play_button(ui: &mut egui::Ui, playing: bool) -> egui::Response {
-    let label = if playing {
-        "     Pozastavit"
-    } else {
-        "     Spustit prezentaci"
-    };
-    let response = ui
-        .add_sized(
-            [128.0, 36.0],
-            egui::Button::new(
-                RichText::new(label)
-                    .strong()
-                    .color(crate::theme::on_accent(ui.ctx())),
-            )
-            .fill(crate::theme::accent(ui.ctx())),
+    let label = tr(if playing { "pause" } else { "start-slideshow" });
+    let response = ui.add_sized(
+        [128.0, 36.0],
+        egui::Button::new(
+            RichText::new(format!("     {label}"))
+                .strong()
+                .color(crate::theme::on_accent(ui.ctx())),
         )
-        .on_hover_text(tr("play-selected-sources"));
+        .fill(crate::theme::accent(ui.ctx())),
+    );
+    let response = if playing {
+        response
+    } else {
+        response.on_hover_text(tr("play-selected-sources"))
+    };
     let center = egui::pos2(response.rect.left() + 19.0, response.rect.center().y);
     let color = crate::theme::on_accent(ui.ctx());
     if playing {

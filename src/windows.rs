@@ -1,6 +1,12 @@
-use crate::localization::{format as trf, text as tr};
-use anyhow::{Context, Result, ensure};
-use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use crate::localization::format as trf;
+use crate::localization::text as tr;
+#[cfg(windows)]
+use anyhow::ensure;
+use anyhow::{Context, Result};
+#[cfg(any(windows, test))]
+use std::path::Path;
+use std::path::PathBuf;
 
 pub fn install_directory() -> Result<PathBuf> {
     let id = crate::identity::app();
@@ -15,11 +21,13 @@ pub fn installed_executable() -> Result<PathBuf> {
     Ok(install_directory()?.join(&crate::identity::app().executable_name))
 }
 
+#[cfg(any(windows, test))]
 struct Value {
     key: String,
     name: String,
     data: String,
 }
+#[cfg(any(windows, test))]
 fn registration(exe: &Path, display: &str) -> Vec<Value> {
     let id = crate::identity::app();
     let mut values = vec![];

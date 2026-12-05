@@ -174,9 +174,32 @@ fn query_memory(adapter: AdapterKeyOption) -> Option<Snapshot> {
     })
 }
 
+#[cfg(target_os = "linux")]
+mod linux;
+
+#[cfg(target_os = "macos")]
+mod macos;
+
 #[cfg(not(windows))]
 fn query_memory(_adapter: AdapterKeyOption) -> Option<Snapshot> {
-    None
+    #[cfg(target_os = "linux")]
+    let sample = linux::physical_memory();
+    #[cfg(target_os = "macos")]
+    let sample = macos::physical_memory().ok();
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let sample: Option<(u64, u64)> = None;
+    let (total_ram, available_ram) = sample?;
+    if total_ram == 0 || available_ram > total_ram {
+        return None;
+    }
+    let used = u128::from(total_ram - available_ram);
+    Some(Snapshot {
+        total_ram,
+        available_ram,
+        memory_load: (used * 100 / u128::from(total_ram)) as u32,
+        gpu: None,
+        sampled_at: Instant::now(),
+    })
 }
 
 #[cfg(windows)]
@@ -276,6 +299,17 @@ mod tests {
             BASE_BUDGET
         );
     }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn native_ram_sample_reports_coherent_physical_figures() {
+        #[cfg(target_os = "macos")]
+        macos::physical_memory().expect("native macOS memory query");
+        let sample = query_memory(None).expect("native RAM counters");
+        assert!(sample.total_ram > 0);
+        assert!(sample.available_ram <= sample.total_ram);
+        assert!(sample.memory_load <= 100);
+    }
+
     #[test]
     #[ignore = "read-only host memory observation"]
     fn actual_memory_query() {

@@ -12,6 +12,8 @@ pub mod crop_edits;
 pub mod crop_ui;
 #[cfg(feature = "gui")]
 mod date_format;
+#[cfg(all(feature = "gui", any(target_os = "linux", target_os = "macos")))]
+mod default_app;
 #[cfg(feature = "gui")]
 pub mod deletion;
 #[cfg(all(feature = "gui", windows))]
@@ -43,6 +45,8 @@ pub mod library;
 #[cfg(feature = "gui")]
 pub mod loading_indicator;
 pub mod localization;
+#[cfg(all(feature = "gui", target_os = "macos"))]
+mod macos_open_files;
 #[cfg(feature = "gui")]
 pub mod media;
 #[cfg(feature = "gui")]
@@ -58,6 +62,8 @@ pub mod motion_probe;
 mod move_recovery;
 #[cfg(feature = "gui")]
 pub mod native_dialog;
+#[cfg(all(feature = "gui", any(target_os = "linux", target_os = "macos")))]
+mod network_mounts;
 pub mod number_format;
 #[cfg(feature = "gui")]
 pub mod open_with;

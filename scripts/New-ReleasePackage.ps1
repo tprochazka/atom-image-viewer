@@ -1,11 +1,14 @@
-param([switch]$Build)
+param(
+    [switch]$Build,
+    [ValidateRange(1, 64)][int]$Jobs = 1
+)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $identity = Get-Content -LiteralPath (Join-Path $projectRoot 'app-identity.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 Push-Location $projectRoot
 try {
-    & (Join-Path $PSScriptRoot 'Test.ps1')
-    if ($Build) { & (Join-Path $PSScriptRoot 'Build-ReleaseBinary.ps1') }
+    & (Join-Path $PSScriptRoot 'Test.ps1') -Jobs $Jobs
+    if ($Build) { & (Join-Path $PSScriptRoot 'Build-ReleaseBinary.ps1') -Jobs $Jobs }
     $candidate = Join-Path $projectRoot (Join-Path 'target\release' $identity.executable_name)
     $proofFile = "$candidate.build.json"
     if (!(Test-Path -LiteralPath $proofFile -PathType Leaf)) { throw 'Candidate provenance is missing. Run a release build.' }

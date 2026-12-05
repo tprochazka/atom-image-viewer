@@ -29,7 +29,7 @@ Stáhněte si [beta verzi pro Windows x64](https://www.atomsoft.cz/imageviewer/#
 | `F11` nebo `Alt+Enter` | Přepnout celou obrazovku |
 | `F1` | Otevřít nápovědu ke klávesám |
 
-Větev `main` podporuje Windows. Podpora Linuxu a macOS se vyvíjí v samostatné větvi.
+Tato větev sestavuje a testuje balíčky také pro Ubuntu 24.04 x64 a macOS 15 na Apple Silicon i Intelu. [Přehled portování](docs/multiplatform.md) odkazuje na ověřená sestavení a uvádí zbývající zkoušky na fyzickém hardwaru.
 
 ## Sestavení a testy
 
