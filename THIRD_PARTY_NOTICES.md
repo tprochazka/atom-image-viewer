@@ -1,69 +1,24 @@
-# Původ kódu a licence
+# Source and third-party notices
 
-ATomImageViewer je poskytován pod GPL-3.0-or-later; úplný text je v LICENSE.
-Copyright (c) 2026 ATomSoft. Program je poskytován bez záruky v rozsahu licence.
-Volbu licence schválil vlastník projektu 11. listopadu 2026.
+Copyright (c) 2026 ATomSoft. ATomImageViewer is distributed under GPL-3.0-or-later without warranty to the extent provided by that license. See [LICENSE](LICENSE).
 
-## Převzaté soubory
+[SimpleImageViewer](https://github.com/z16166/SimpleImageViewer) (GPL-3.0-or-later) served as a feature and design reference. The viewer and its original transitions were implemented independently.
 
-V této verzi nebyl přímo převzat zdrojový kód SimpleImageVieweru. Dosavadní
-prohlížeč a základní přechody jsou samostatná implementace. SimpleImageViewer
-(https://github.com/z16166/SimpleImageViewer, GPL-3.0-or-later) slouží jako
-funkční a vizuální reference; jeho původní autorská oznámení mu zůstávají.
+## Dependencies
 
-Při budoucím převzetí souboru nebo části kódu se zde uvede projekt, původní
-soubor a commit, licence, původní autorské oznámení a datum/provedené úpravy.
-Autorské a licenční hlavičky převzatého kódu se zachovají.
+- **arboard 3.7.0 (MIT OR Apache-2.0).** The [upstream revision](https://github.com/1Password/arboard/tree/5f5c8637911ba219edee619105a19b4f74e66a9f) was patched to copy an image and a reference to its original file together on Linux. See `third_party/arboard/` for the license texts and checksum.
+- **winit 0.30.13 (Apache-2.0).** Based on the [upstream release](https://github.com/rust-windowing/winit/releases/tag/v0.30.13). See `third_party/winit/` for its license and source provenance.
+- **egui-winit.** See `third_party/egui-winit/` for its license texts, source provenance and local changes.
+- **Smithay Clipboard 0.7.3 (MIT).** The local changes share the Wayland clipboard connection with file drag-and-drop and allow publishing PNG data alongside a reference to the original file. See `third_party/smithay-clipboard/` for the upstream source, local changes and license.
+- **ashpd 0.13.13 (MIT).** Used by the Linux file chooser. The upstream notice is in `docs/licenses/ashpd/LICENSE`.
+- **[libjpeg-turbo-rs 0.10.0](https://github.com/developer0hye/libjpeg-turbo-rs/releases/tag/v0.10.0) (MIT OR Apache-2.0).** Used for scaled JPEG decoding on Linux and macOS. The license texts are in `docs/licenses/libjpeg-turbo-rs/`.
+- **[jpeg-encoder 0.7.1](https://github.com/vstroebel/jpeg-encoder) by Volker Ströbel ((MIT OR Apache-2.0) AND IJG).** Used when encoding JPEG crops. The license texts are in `docs/licenses/jpeg-encoder/`. This software is based in part on the work of the Independent JPEG Group.
 
-## Závislosti
+[Cargo.lock](Cargo.lock) records exact dependency versions and checksums. Dependencies retain their original licenses. The distribution tooling can generate a package-specific inventory and include required license texts and notices; `docs/licenses/qa-upstream/` supplies texts missing from published crate archives. Any separately distributed Microsoft Visual C++ runtime has its own license terms.
 
-arboard 3.7.0 (MIT OR Apache-2.0) pochází z vydání projektu
-[1Password/arboard](https://github.com/1Password/arboard/tree/5f5c8637911ba219edee619105a19b4f74e66a9f).
-Úprava přidává společný zápis obrázku a odkazu na původní soubor na Linuxu.
-Licenční texty a kontrolní součet jsou ve `third_party/arboard/`.
+## Demo and website photography
 
-winit 0.30.13 (Apache-2.0) pochází z [oficiálního vydání](https://github.com/rust-windowing/winit/releases/tag/v0.30.13).
-Původní licence a původ zdrojů jsou ve `third_party/winit/`.
-Smithay Clipboard 0.7.3 (MIT) sdílí na Waylandu schránku s příjmem přetažených
-souborů a umožňuje publikovat PNG společně s odkazem na původní soubor.
-Původ, změny a původní licence jsou ve `third_party/smithay-clipboard/`.
-
-
-Systémový výběr souborů na Linuxu používá ashpd 0.13.13 (MIT).
-Původní oznámení je v `docs/licenses/ashpd/LICENSE`.
-
-Zmenšené dekódování JPEG na Linuxu a macOS používá
-[libjpeg-turbo-rs 0.10.0](https://github.com/developer0hye/libjpeg-turbo-rs/releases/tag/v0.10.0)
-(MIT OR Apache-2.0). Původní licenční texty jsou v `docs/licenses/libjpeg-turbo-rs/`.
-
-Export výřezu JPEG používá jpeg-encoder 0.7.1, autor Volker Ströbel:
-https://github.com/vstroebel/jpeg-encoder. Deklarovaná licence crate je
-`(MIT OR Apache-2.0) AND IJG`; původní licenční texty jsou zachovány v
-`docs/licenses/jpeg-encoder/`. Komprese je nové kódování s převzatými
-kvantizačními tabulkami a vzorkováním, nikoli převzetí kódu jiného prohlížeče.
-This software is based in part on the work of the Independent JPEG Group.
-
-Knihovny určené Cargo.lock si zachovávají vlastní licence; licence projektu
-jejich původní oznámení nenahrazuje. Microsoft Visual C++ runtime dodávaný
-v balíčku je samostatná komponenta Microsoftu s vlastními podmínkami.
-
-SOURCE.zip obsahuje verzované zdroje tohoto projektu a sestavovací skripty.
-Závislosti a jejich přesné verze a kontrolní součty určuje Cargo.lock.
-Tento lokální balíček nepředstavuje dokončený audit všech podmínek závislostí
-pro externí distribuci.
-
-## Fotografie pro produktový web a demo
-
-Fotografie připravené pro web v místní složce `web/assets/photos/` nejsou přelicencovány pod GPL aplikace.
-Zachovávají si jednotlivé licence a autory uvedené v
-`web/data/photo-credits.html`, `.md`, `.csv` a `demo-photos.json`.
-Sada obsahuje veřejná díla, CC0, CC BY a CC BY-SA fotografie z Wikimedia
-Commons; konkrétní verze licence i původní stránky jsou uvedeny u každého
-souboru. Webové náhledy mohou měnit rozměry nebo zobrazený výřez.
-Tyto fotografie jsou také součástmi offscreen snímků rozhraní v
-`web/assets/screenshots/`; příslušné kredity a licence zůstávají v platnosti.
-Použití snímků ani zdrojového archivu neznamená podporu aplikace ze strany
-autorů, zobrazených osob nebo Wikimedia Commons.
+Demo photographs and the photographs visible in screenshots retain the licenses and attributions listed in the [photo credits](web/data/photo-credits.md). The collection includes public-domain, CC0, CC BY and CC BY-SA works. Website thumbnails may resize or crop photographs. Their use does not imply endorsement by the photographers, people depicted, or Wikimedia Commons.
 
 ## Google Material Symbols — first_page / last_page
 

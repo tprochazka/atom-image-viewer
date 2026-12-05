@@ -1,7 +1,9 @@
-# Soukromé složky
+# Private folders
 
-Chráněné složky aplikace při zamčení nezobrazuje ani neotevírá. Odemčení platí jen pro aktuální běh aplikace; po novém spuštění jsou opět zamčené. Nastavení obsahuje cesty a hash PINu Argon2id s náhodnou solí, nikoli PIN v otevřeném textu. PIN musí mít 6 až 128 číslic. Při zamčení se nezobrazují ani názvy chráněných složek v historii a dalších nabídkách.
+While locked, the viewer hides images inside protected folders. In the folder tree, a protected root can still appear with a lock icon. The viewer can unlock it with a PIN of 4 to 128 digits. The configuration stores protected paths and a salted Argon2id PIN hash.
 
-Jde o ochranu zobrazení v této aplikaci, nikoli o šifrování či omezení přístupu jiných aplikací a uživatelů systému. Nastavení a katalog mohou obsahovat cesty k souborům; pro ochranu před přístupem k datům použijte oprávnění systému a šifrování disku.
+By default, unlock lasts for the current app session. You can optionally remember it after the viewer closes. The app protects that grant using Windows DPAPI, macOS Keychain, or a Linux Secret Service when available. Choose **Lock now** to revoke remembered access.
 
-Windows Hello používá systémové ověření s vlastnícím oknem. Desktopové rozhraní vyžaduje Windows 11 (sestavení 22000) nebo novější; dostupnost závisí na konfiguraci zařízení. Zrušení nebo nedostupnost ověření složky neodemkne. PIN zůstává alternativou.
+System authentication is optional. Windows Hello requires Windows 11 (build 22000 or newer) and a configured device. On macOS, availability depends on the system authentication configuration. You can use the PIN on all platforms.
+
+The viewer's privacy controls apply inside this app. Use filesystem permissions and disk encryption to protect the files from other programs or accounts.

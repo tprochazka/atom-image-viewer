@@ -1,8 +1,8 @@
 # ATomImageViewer
 
-[Čeština](README.cs.md) · [Product website and Windows beta](https://www.atomsoft.cz/imageviewer/)
+[Product website](https://www.atomsoft.cz/imageviewer/) · [GitHub builds](https://github.com/tprochazka/atom-image-viewer/actions/workflows/multiplatform.yml?query=branch%3Amain)
 
-A small, fast, and versatile image viewer for Windows, built in Rust by ATomSoft. Browse a folder in the gallery, open a photo full screen, or play a slideshow across several folders.
+A small, fast, and versatile image viewer for Windows, macOS, and Linux, built in Rust by ATomSoft. Browse a folder in the gallery, open a photo full screen, or play a slideshow across several folders.
 
 ![ATomImageViewer gallery with the folder tree open](web/assets/screenshots/en/folder-grid.webp)
 
@@ -12,13 +12,19 @@ A small, fast, and versatile image viewer for Windows, built in Rust by ATomSoft
 - **Play slideshows.** Combine folders with adjustable weights and resume from saved positions. Choose manual or timed playback.
 - **Inspect and edit.** View EXIF and file details, crop or rotate supported images, and rename, move, or delete files. When a move encounters an existing file, compare the two images side by side with synchronized zoom.
 - **Make it yours.** Switch between light and dark themes, choose an accent color, adjust text size and UI scale, and customize keyboard shortcuts. The interface is available in English and Czech.
-- **Keep private folders out of view.** The app can hide protected folders behind a PIN and offer Windows Hello when available. This controls access inside the viewer. It does not encrypt files or change filesystem permissions.
+- **Keep private folders out of view.** The app can hide protected folders behind a PIN and offer Windows Hello or Touch ID when available. This controls access inside the viewer. It does not encrypt files or change filesystem permissions. See [private folders](docs/privacy.md) for platform differences.
 
 Supported formats include JPEG, PNG/APNG, GIF, WebP, BMP, TIFF, and ICO. Editing availability depends on the format.
 
 ## Get started
 
-Download the [Windows x64 beta](https://www.atomsoft.cz/imageviewer/#download). On first run you can install the app for your account or for all users, or use it in portable mode. Open a file from Explorer or drag a photo or folder into the window.
+| Platform | Requirements and builds |
+| --- | --- |
+| Windows x64 | Windows 10 or 11. The executable requires APIs introduced in Windows 10 version 1607. The oldest Windows 10 release that runs the entire app has yet to be verified. [Download the Windows beta](https://www.atomsoft.cz/imageviewer/#download). |
+| macOS | macOS 15 is tested on Apple Silicon and Intel. Older releases have yet to be validated. The unsigned test packages contain an app bundle. |
+| Linux x64 | The Debian package targets Ubuntu 24.04 LTS and requires glibc 2.39 or newer. Install it with `sudo apt install ./ATomImageViewer-linux-amd64.deb` after extracting the artifact. |
+
+For macOS and Linux, open a successful [GitHub Actions build](https://github.com/tprochazka/atom-image-viewer/actions/workflows/multiplatform.yml?query=branch%3Amain) and download the artifact for your platform. GitHub requires a signed-in account for artifact downloads. On Windows, the first-run wizard offers per-user, all-users, and portable setup. On all platforms you can open a file from the app or drag a photo or folder into the window.
 
 | Default shortcut | Action |
 | --- | --- |
@@ -29,21 +35,24 @@ Download the [Windows x64 beta](https://www.atomsoft.cz/imageviewer/#download). 
 | `F11` or `Alt+Enter` | Toggle full screen |
 | `F1` | Open keyboard help |
 
-This branch also builds and tests packages for Ubuntu 24.04 x64 and macOS 15 on Apple Silicon and Intel. The [port status and platform checks](docs/multiplatform.md) link to the verified builds and list the remaining checks on physical hardware.
-
 ## Build and test
 
-On Windows x64, install Rust through rustup and install the Visual Studio Build Tools with the **Desktop development with C++** workload. The repository pins the Rust toolchain in [rust-toolchain.toml](rust-toolchain.toml) and the dependencies in [Cargo.lock](Cargo.lock). The shared test script also needs PowerShell and Python 3.
+Install Rust through rustup. The repository pins the toolchain in [rust-toolchain.toml](rust-toolchain.toml) and the dependencies in [Cargo.lock](Cargo.lock).
 
-From the repository root:
+- **Windows x64:** install Visual Studio Build Tools with **Desktop development with C++**. The project test script also needs PowerShell and Python 3.
+- **macOS:** install the Xcode Command Line Tools.
+- **Ubuntu 24.04 x64:** install a C toolchain, `pkg-config`, `libwayland-dev`, `libxkbcommon-dev`, and `libglib2.0-dev`. The [multiplatform workflow](.github/workflows/multiplatform.yml) lists the additional packages used for system integration tests.
 
-```powershell
+From the repository root, build and test with:
+
+```sh
 cargo build --locked --release --bin ATomImageViewer
-cargo run --locked --release --bin ATomImageViewer -- "C:\Photos\example.jpg"
-.\scripts\Test.ps1
+cargo test --locked --all-targets
 ```
 
-The test script runs rustfmt, strict Clippy, Rust tests, and offline tests for the PowerShell and Python tools. To build the Windows distribution ZIP from a clean Git checkout, run `.\scripts\New-ReleasePackage.ps1 -Build`.
+On Windows, `./scripts/Test.ps1` also runs rustfmt, strict Clippy, and offline PowerShell and Python tests. To build the Windows distribution ZIP from a clean Git checkout, run `./scripts/New-ReleasePackage.ps1 -Build` in PowerShell.
+
+The `examples/` directory contains two macOS UI integration probes used by CI and a tool for preparing a synthetic privacy and slideshow fixture for manual checks.
 
 ## License
 

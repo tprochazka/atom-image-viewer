@@ -71,3 +71,11 @@ body.dark .theme-moon { opacity: 1; transform: rotate(0) scale(1); }
 .header-cta .release-label{margin-left:0}
 .brand .brand-version{color:var(--muted);font-size:.78em;letter-spacing:normal;white-space:nowrap}
 .release-build{display:block;color:#bfd0c4;font-size:.85rem;line-height:1.5}
+
+.download-platforms {
+  list-style: none;
+  padding: 0;
+  margin: 1.25rem 0 0.75rem;
+  display: grid;
+  gap: 0.35rem;
+}
