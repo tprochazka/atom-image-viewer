@@ -332,3 +332,19 @@ check-cfg = ["cfg(web_sys_unstable_apis)"]
 
 [lints.rustdoc]
 all = "warn"
+
+[target.'cfg(target_os = "macos")'.dependencies.block2]
+version = "0.6.2"
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2]
+version = "0.6.4"
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2-app-kit]
+version = "0.3.2"
+features = [
+    "std",
+    "block2",
+    "NSEvent",
+    "NSResponder",
+]
+default-features = false

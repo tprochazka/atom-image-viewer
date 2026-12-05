@@ -23,6 +23,8 @@ pub use winit;
 pub mod clipboard;
 #[cfg(not(target_arch = "wasm32"))]
 mod dropped_file;
+#[cfg(target_os = "macos")]
+mod macos_scroll_momentum;
 mod safe_area;
 mod window_settings;
 
@@ -201,6 +203,14 @@ pub struct State {
 
     ime_cursor_rect_px: Option<egui::Rect>,
     old_ime_purpose: egui::IMEPurpose,
+    // TODO(emilk): remove once we are on a winit with https://github.com/rust-windowing/winit/pull/4732
+    #[cfg(target_os = "macos")]
+    scroll_momentum_monitor: Option<macos_scroll_momentum::ScrollMomentumMonitor>,
+
+    /// Used by [`State::try_on_ime_processed_keyboard_input`] to track key
+    /// release events that should be filtered out. See comments in that method
+    /// for details.
+
 
     /// Used by [`State::try_on_ime_processed_keyboard_input`] to track key
     /// release events that should be filtered out. See comments in that method
@@ -262,6 +272,9 @@ impl State {
             clipboard_shortcuts: true,
             ime_cursor_rect_px: None,
             old_ime_purpose: egui::IMEPurpose::Normal,
+            #[cfg(target_os = "macos")]
+            scroll_momentum_monitor: macos_scroll_momentum::ScrollMomentumMonitor::install(),
+
             #[cfg(target_os = "windows")]
             pressed_processed_physical_keys: HashSet::new(),
         };
@@ -465,16 +478,8 @@ impl State {
                     consumed: self.egui_ctx.egui_wants_pointer_input(),
                 }
             }
-            WindowEvent::MouseWheel {
-                delta,
-                phase,
-                #[cfg(target_os = "macos")]
-                momentum,
-                ..
-            } => {
-                #[cfg(not(target_os = "macos"))]
-                let momentum = &false;
-                self.on_mouse_wheel(window, *delta, *phase, *momentum);
+            WindowEvent::MouseWheel { delta, phase, .. } => {
+                self.on_mouse_wheel(window, *delta, *phase);
                 EventResponse {
                     repaint: true,
                     consumed: self.egui_ctx.egui_wants_pointer_input(),
@@ -1097,7 +1102,6 @@ impl State {
         window: &Window,
         delta: winit::event::MouseScrollDelta,
         phase: winit::event::TouchPhase,
-        momentum: bool,
     ) {
         let pixels_per_point = pixels_per_point(&self.egui_ctx, window);
 
@@ -1117,18 +1121,29 @@ impl State {
             let phase = to_egui_touch_phase(phase);
             let modifiers = self.modifiers;
 
-            let source = if momentum {
-                egui::MouseWheelSource::Momentum
-            } else if cfg!(target_os = "macos") {
-                // AppKit reports precise deltas for a trackpad or Magic Mouse.
-                match unit {
-                    egui::MouseWheelUnit::Point => egui::MouseWheelSource::Trackpad,
-                    egui::MouseWheelUnit::Line | egui::MouseWheelUnit::Page => {
-                        egui::MouseWheelSource::Wheel
+            // winit doesn't tell us what is driving the scroll, and collapses the macOS
+            // momentum phase into the regular `TouchPhase`, so we detect that ourselves.
+            // TODO(emilk): use `WindowEvent::MouseWheel::source` once we are on a winit
+            // with https://github.com/rust-windowing/winit/pull/4732
+            let source = cfg_select! {
+                target_os = "macos" => {
+                    if self
+                        .scroll_momentum_monitor
+                        .as_ref()
+                        .is_some_and(|monitor| monitor.latest_scroll_event_is_momentum())
+                    {
+                        egui::MouseWheelSource::Momentum
+                    } else {
+                        // On macOS, only trackpads (and the Magic Mouse) report precise deltas:
+                        match unit {
+                            egui::MouseWheelUnit::Point => egui::MouseWheelSource::Trackpad,
+                            egui::MouseWheelUnit::Line | egui::MouseWheelUnit::Page => {
+                                egui::MouseWheelSource::Wheel
+                            }
+                        }
                     }
                 }
-            } else {
-                egui::MouseWheelSource::Unknown
+                _ => egui::MouseWheelSource::Unknown,
             };
 
             self.egui_input.events.push(egui::Event::MouseWheel {

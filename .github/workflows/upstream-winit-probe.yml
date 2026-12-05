@@ -1,0 +1,20 @@
+name: Upstream winit macOS input probe
+on:
+  push:
+    branches: [codex/upstream-winit-probe]
+permissions:
+  contents: read
+jobs:
+  macos-input:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Record the selected winit source
+        run: cargo tree --locked -i winit
+      - name: Check the native AppKit input probe
+        timeout-minutes: 12
+        run: cargo run --locked --example probe_macos_input --features native-macos-input-probe
