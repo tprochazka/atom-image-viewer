@@ -1,5 +1,7 @@
 import json
+import os
 from pathlib import Path
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -11,6 +13,29 @@ import package_platform as packaging
 
 
 class MacNotarizationTest(unittest.TestCase):
+    def test_test_build_zip_contains_versioned_bundle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            stage = root / "stage"
+            stage.mkdir()
+            binary = root / packaging.BINARY
+            binary.write_bytes(b"fixture")
+            output = root / "ATomImageViewer-macos-arm64.zip"
+
+            def run(*args):
+                if args[:4] == ("ditto", "-c", "-k", "--keepParent"):
+                    bundle, archive = args[-2:]
+                    self.assertEqual(bundle.name, "ATomImageViewer.app")
+                    info = plistlib.loads((bundle / "Contents" / "Info.plist").read_bytes())
+                    self.assertEqual(info["CFBundleShortVersionString"], "0.1.46")
+                    self.assertEqual(info["CFBundleVersion"], "0.1.46")
+                    archive.write_bytes(b"fixture zip")
+
+            with patch.dict(os.environ, {"ATOM_BUILD_VERSION": "0.1.46-beta.1"}):
+                with patch.object(packaging, "run", side_effect=run):
+                    packaging.package_macos(binary, output, stage)
+            self.assertEqual(output.read_bytes(), b"fixture zip")
+
     def notary(self, status, reject_gatekeeper=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

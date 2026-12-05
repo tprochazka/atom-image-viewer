@@ -60,11 +60,6 @@ def stage_site(source: Path, snapshot: Path):
 
     # The static hero uses the filmstrip capture before app.js is loaded.
     inside(snapshot, 'assets/screenshots/photo-strip.webp').stat()
-    preview = source / 'preview-install-move'
-    if preview.is_dir():
-        for path in preview.iterdir():
-            if path.is_file() and path.suffix in {'.html', '.png'}:
-                copy_file(source, snapshot, path.relative_to(source).as_posix())
 
 
 def entry_document(snapshot: Path, prefix: str) -> str:

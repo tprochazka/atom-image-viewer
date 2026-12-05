@@ -1,6 +1,7 @@
 param(
     [switch]$Build,
-    [ValidateRange(1, 64)][int]$Jobs = 1
+    [ValidateRange(1, 64)][int]$Jobs = 1,
+    [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[1-9][0-9]*)?$')][string]$ReleaseVersion
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
@@ -8,7 +9,11 @@ $identity = Get-Content -LiteralPath (Join-Path $projectRoot 'app-identity.json'
 Push-Location $projectRoot
 try {
     & (Join-Path $PSScriptRoot 'Test.ps1') -Jobs $Jobs
-    if ($Build) { & (Join-Path $PSScriptRoot 'Build-ReleaseBinary.ps1') -Jobs $Jobs }
+    if ($Build) {
+        $buildOptions = @{ Jobs = $Jobs }
+        if ($ReleaseVersion) { $buildOptions.ReleaseVersion = $ReleaseVersion }
+        & (Join-Path $PSScriptRoot 'Build-ReleaseBinary.ps1') @buildOptions
+    }
     $candidate = Join-Path $projectRoot (Join-Path 'target\release' $identity.executable_name)
     $proofFile = "$candidate.build.json"
     if (!(Test-Path -LiteralPath $proofFile -PathType Leaf)) { throw 'Candidate provenance is missing. Run a release build.' }
@@ -20,9 +25,10 @@ try {
     & git -C $projectRoot diff --quiet HEAD --
     if ($LASTEXITCODE -ne 0) { throw 'Tracked working tree changes differ from the packaged source.' }
     if ($proof.exe_sha256 -ne (Get-FileHash -LiteralPath $candidate).Hash) { throw 'Candidate does not match its build provenance.' }
-    if ($proof.version -notmatch '^\d+\.\d+\.\d+$' -or (Get-Item -LiteralPath $candidate).VersionInfo.ProductVersion -ne $proof.version) {
+    if ($proof.version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-dev|-beta\.[1-9][0-9]*)?$' -or (Get-Item -LiteralPath $candidate).VersionInfo.ProductVersion -ne $proof.version) {
         throw 'Candidate production version does not match its build provenance.'
     }
+    if ($ReleaseVersion -and $proof.version -ne $ReleaseVersion) { throw 'Candidate version does not match the release tag.' }
     if ($proof.source_archive_sha256 -notmatch '^[0-9a-fA-F]{64}$') { throw 'Candidate lacks source archive provenance. Run a release build.' }
     & python (Join-Path $PSScriptRoot 'verify_static_crt.py') $candidate
     if ($LASTEXITCODE -ne 0) { throw 'Release executable failed static CRT import validation.' }

@@ -1,7 +1,36 @@
+mod build_version;
+
 fn main() {
     println!("cargo:rerun-if-env-changed=ATOM_BUILD_VERSION");
+    println!("cargo:rerun-if-changed=Cargo.toml");
     let version = std::env::var("ATOM_BUILD_VERSION")
-        .unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_owned());
+        .ok()
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| {
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+            if let Some(paths) = build_version::git(
+                root,
+                &[
+                    "rev-parse",
+                    "--path-format=absolute",
+                    "--git-path",
+                    "HEAD",
+                    "--git-path",
+                    "refs",
+                    "--git-path",
+                    "packed-refs",
+                ],
+            ) {
+                for path in paths
+                    .lines()
+                    .filter(|path| std::path::Path::new(path).exists())
+                {
+                    println!("cargo:rerun-if-changed={path}");
+                }
+            }
+            build_version::resolve(root, env!("CARGO_PKG_VERSION"))
+                .expect("Could not resolve the application version")
+        });
     println!("cargo:rustc-env=ATOM_BUILD_VERSION={version}");
     if cfg!(feature = "qa-distribution") {
         println!("cargo:rerun-if-env-changed=ATOM_QA_NOTICES_PATH");
@@ -30,7 +59,8 @@ fn main() {
         serde_json::from_str(include_str!("app-identity.json")).expect("app-identity.json");
     let text = |key| identity[key].as_str().expect("identity string");
     let mut resource = winresource::WindowsResource::new();
-    let components = version
+    let numeric_version = version.split('-').next().expect("application version");
+    let components = numeric_version
         .split('.')
         .map(str::parse::<u16>)
         .collect::<Result<Vec<_>, _>>()
@@ -42,7 +72,7 @@ fn main() {
         (u64::from(*major) << 48) | (u64::from(*minor) << 32) | (u64::from(*patch) << 16);
     resource.set_version_info(winresource::VersionInfo::FILEVERSION, packed_version);
     resource.set_version_info(winresource::VersionInfo::PRODUCTVERSION, packed_version);
-    resource.set("FileVersion", &version);
+    resource.set("FileVersion", numeric_version);
     resource.set("ProductVersion", &version);
     // Opening user photographs must never implicitly elevate the viewer.
     // The narrowly scoped installation helper requests UAC explicitly.

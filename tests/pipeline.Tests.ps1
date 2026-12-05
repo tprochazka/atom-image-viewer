@@ -13,10 +13,11 @@ try {
         if ($args[0] -eq $global:atomPipelineFailCommand) { $global:LASTEXITCODE = 17 }
     }
     function python {
-        $global:atomPipelineTestCalls.Add('python')
+        $global:atomPipelineTestCalls.Add(('python ' + ($args -join ' ')))
         $global:LASTEXITCODE = 0
+        if ($args[0] -eq $global:atomPipelineFailCommand) { $global:LASTEXITCODE = 17 }
     }
-    foreach ($failure in @('', 'fmt', 'clippy', 'test')) {
+    foreach ($failure in @('', 'scripts/check_markdown_links.py', 'fmt', 'clippy', 'test')) {
         $global:atomPipelineFailCommand = $failure
         $global:atomPipelineTestCalls = New-Object 'System.Collections.Generic.List[string]'
         $failed = $false
@@ -25,10 +26,17 @@ try {
             $failed = $true
         }
         if ($failed -ne ($failure -ne '')) { throw "Incorrect pipeline outcome for $failure" }
-        $expectedCount = switch ($failure) { 'fmt' { 1 } 'clippy' { 2 } 'test' { 3 } default { 7 } }
+        $expectedCount = switch ($failure) {
+            'scripts/check_markdown_links.py' { 1 }
+            'fmt' { 2 }
+            'clippy' { 3 }
+            'test' { 4 }
+            default { 8 }
+        }
         if ($global:atomPipelineTestCalls.Count -ne $expectedCount) { throw "Pipeline continued after failure: $failure" }
-        if ($global:atomPipelineTestCalls[0] -ne 'cargo fmt --all -- --check') { throw 'Formatter arguments missing' }
-        if ($global:atomPipelineTestCalls.Count -ge 2 -and $global:atomPipelineTestCalls[1] -ne 'cargo clippy --locked --all-targets -j 2 -- -D warnings') { throw 'Strict Clippy arguments missing' }
+        if ($global:atomPipelineTestCalls[0] -ne 'python scripts/check_markdown_links.py') { throw 'Documentation check missing' }
+        if ($expectedCount -ge 2 -and $global:atomPipelineTestCalls[1] -ne 'cargo fmt --all -- --check') { throw 'Formatter arguments missing' }
+        if ($expectedCount -ge 3 -and $global:atomPipelineTestCalls[2] -ne 'cargo clippy --locked --all-targets -j 2 -- -D warnings') { throw 'Strict Clippy arguments missing' }
     }
     Write-Host 'Quality pipeline success and fail-fast checks passed.'
 } finally {

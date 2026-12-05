@@ -7,9 +7,10 @@ PowerShell scripts use `Verb-Noun.ps1`. Python modules and command-line scripts 
 | Script | Purpose |
 | --- | --- |
 | `Test.ps1` | Runs rustfmt, strict Clippy, Rust tests, and offline tool tests. |
+| `check_markdown_links.py` | Checks relative file links in first-party Markdown. Run by the test pipeline. |
 | `New-ReleasePackage.ps1` | Creates the Windows ZIP and its matching source archive. Use `-Build` to build first. |
 | `Build-ReleaseBinary.ps1` | Builds the release executable from a Git source archive and records its provenance. Called by the packaging and installation scripts. |
-| `Get-NextProductionVersion.ps1` | Allocates the next production build version. Called by the release build. |
+| `resolve_build_version.rs` | Command-line entry point for the shared Git-tag version resolver used by Cargo and platform packaging. |
 | `Install-Shortcut.ps1` | Creates the Windows Start menu shortcut during installation. |
 | `verify_static_crt.py` | Checks Windows executable imports for a dynamic Visual C++ runtime. |
 | `Build-QA.ps1`, `qa_notices.py` | Build the Windows evaluation executable and generate its dependency notices. |

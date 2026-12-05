@@ -24,7 +24,7 @@ Podporované formáty zahrnují JPEG, PNG/APNG, GIF, WebP, BMP, TIFF a ICO. Mož
 | macOS | macOS 15 je ověřený na Apple Silicon a Intelu. Starší verze zatím nebyly ověřeny. Nepodepsaný testovací balíček obsahuje aplikaci ve formátu `.app`. |
 | Linux x64 | Balíček DEB je určený pro Ubuntu 24.04 LTS a vyžaduje glibc 2.39 nebo novější. Po rozbalení staženého artefaktu jej nainstalujte příkazem `sudo apt install ./ATomImageViewer-linux-amd64.deb`. |
 
-Pro macOS a Linux otevřete úspěšný běh v [GitHub Actions](https://github.com/tprochazka/atom-image-viewer/actions/workflows/multiplatform.yml?query=branch%3Amain) a stáhněte artefakt pro svou platformu. GitHub vyžaduje pro stažení přihlášení. Ve Windows průvodce prvním spuštěním nabízí instalaci pro vlastní účet, pro všechny uživatele nebo přenosný režim. Na všech platformách můžete soubor otevřít z aplikace nebo do okna přetáhnout fotografii či složku.
+Veřejné balíčky vycházejí na [GitHub Releases](https://github.com/tprochazka/atom-image-viewer/releases). Po přihlášení na GitHub můžete stáhnout i testovací sestavení z úspěšného běhu v [GitHub Actions](https://github.com/tprochazka/atom-image-viewer/actions/workflows/multiplatform.yml?query=branch%3Amain). Ve Windows průvodce prvním spuštěním nabízí instalaci pro vlastní účet, pro všechny uživatele nebo přenosný režim. Na všech platformách můžete soubor otevřít z aplikace nebo do okna přetáhnout fotografii či složku.
 
 | Výchozí zkratka | Akce |
 | --- | --- |
@@ -53,6 +53,13 @@ cargo test --locked --all-targets
 Ve Windows skript `./scripts/Test.ps1` navíc spouští rustfmt, přísnou kontrolu Clippy a offline testy PowerShellu a Pythonu. Distribuční ZIP pro Windows vytvoříte z čistého pracovního stromu příkazem `./scripts/New-ReleasePackage.ps1 -Build` v PowerShellu.
 
 [Testovací nástroje](tests/tools/) zahrnují dvě integrační sondy pro macOS, které používá CI, a generátor syntetických dat pro test soukromých složek a prezentace. Cargo je spouští jako cíle typu example.
+
+Odesláním tagu jako `0.1.46` spustíte řádné vydání, tag jako `0.1.46-beta.1` spustí předběžné vydání. [Release workflow](.github/workflows/release.yml) sestaví a ověří všechny platformy a zveřejní jejich balíčky společně. „O aplikaci“ zobrazuje celou verzi z tagu včetně přípony beta. Sestavení bez tagu použije vyšší z verze v Cargo.toml a další patch verze po nejvyšším tagu dosažitelném z daného commitu. Připojí příponu `-dev`.
+
+## Technická dokumentace
+
+- [Architektura aplikace](docs/architecture.md)
+- [Konfigurace, soubory aplikace a obnova](docs/configuration.md)
 
 ## Licence
 

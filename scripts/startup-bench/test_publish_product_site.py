@@ -37,6 +37,9 @@ class ProductPublicationTests(unittest.TestCase):
             base = Path(tmp).resolve()
             source, output = base / 'web', base / 'output'
             self.fixture(source)
+            archived_preview = source / 'preview-install-move'
+            archived_preview.mkdir()
+            (archived_preview / 'index.html').write_text('Old preview', encoding='utf-8')
             old = product.publish(source, output)
             path = 'assets/screenshots/photo-strip.webp'
             (source / path).write_bytes(b'new image')
@@ -45,6 +48,7 @@ class ProductPublicationTests(unittest.TestCase):
             emit('screenshots', manifest, 'ATOM_SCREENSHOTS', source / 'data')
             new = product.publish(source, output)
             self.assertNotEqual(new, old)
+            self.assertFalse((new / archived_preview.name).exists())
             self.assertEqual((old / path).read_bytes(), b'first src')
             self.assertEqual((new / path).read_bytes(), b'new image')
             index = (output / 'index.html').read_text(encoding='utf-8')

@@ -24,7 +24,7 @@ Supported formats include JPEG, PNG/APNG, GIF, WebP, BMP, TIFF, and ICO. Editing
 | macOS | macOS 15 is tested on Apple Silicon and Intel. Older releases have yet to be validated. The unsigned test packages contain an app bundle. |
 | Linux x64 | The Debian package targets Ubuntu 24.04 LTS and requires glibc 2.39 or newer. Install it with `sudo apt install ./ATomImageViewer-linux-amd64.deb` after extracting the artifact. |
 
-For macOS and Linux, open a successful [GitHub Actions build](https://github.com/tprochazka/atom-image-viewer/actions/workflows/multiplatform.yml?query=branch%3Amain) and download the artifact for your platform. GitHub requires a signed-in account for artifact downloads. On Windows, the first-run wizard offers per-user, all-users, and portable setup. On all platforms you can open a file from the app or drag a photo or folder into the window.
+Public packages are published on [GitHub Releases](https://github.com/tprochazka/atom-image-viewer/releases). You can also download test builds from a successful [GitHub Actions run](https://github.com/tprochazka/atom-image-viewer/actions/workflows/multiplatform.yml?query=branch%3Amain) with a signed-in GitHub account. On Windows, the first-run wizard offers per-user, all-users, and portable setup. On all platforms you can open a file from the app or drag a photo or folder into the window.
 
 | Default shortcut | Action |
 | --- | --- |
@@ -53,6 +53,13 @@ cargo test --locked --all-targets
 On Windows, `./scripts/Test.ps1` also runs rustfmt, strict Clippy, and offline PowerShell and Python tests. To build the Windows distribution ZIP from a clean Git checkout, run `./scripts/New-ReleasePackage.ps1 -Build` in PowerShell.
 
 The [test tools](tests/tools/) include two macOS integration probes used by CI and a generator for a synthetic privacy and slideshow fixture. Cargo exposes these runnable tools as example targets.
+
+Push a version tag such as `0.1.46` for a full release or `0.1.46-beta.1` for a prerelease. The [release workflow](.github/workflows/release.yml) builds and verifies all platforms before publishing their packages together. About shows the full tag version, including any beta suffix. Untagged builds use the higher of the Cargo baseline and the next patch after the highest release tag reachable from the commit, with a `-dev` suffix.
+
+## Technical documentation
+
+- [Application architecture](docs/architecture.md)
+- [Configuration, application files, and recovery](docs/configuration.md)
 
 ## License
 

@@ -1,5 +1,8 @@
 [CmdletBinding()]
-param([ValidateRange(1,64)][int]$Jobs = 1)
+param(
+    [ValidateRange(1,64)][int]$Jobs = 1,
+    [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[1-9][0-9]*)?$')][string]$ReleaseVersion
+)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $revision = (& git -C $root rev-parse HEAD | Out-String).Trim()
@@ -35,8 +38,17 @@ try {
     # Target-specific flags leave build scripts and proc macros on the host CRT.
     $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = '-C target-feature=+crt-static'
     $env:CARGO_TARGET_DIR = $targetRoot
-    $env:ATOM_BUILD_VERSION = & (Join-Path $source 'scripts\Get-NextProductionVersion.ps1') -ProjectRoot $root
-    Write-Host "Production version $env:ATOM_BUILD_VERSION"
+    $env:ATOM_BUILD_VERSION = if ($ReleaseVersion) {
+        $ReleaseVersion
+    } else {
+        $resolver = Join-Path $stage 'resolve-build-version.exe'
+        & rustc --edition 2024 (Join-Path $source 'scripts\resolve_build_version.rs') -o $resolver
+        if ($LASTEXITCODE -ne 0) { throw 'Could not compile the build version resolver.' }
+        $resolvedVersion = (& $resolver $root | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0 -or !$resolvedVersion) { throw 'Could not resolve the build version.' }
+        $resolvedVersion
+    }
+    Write-Host "Build version $env:ATOM_BUILD_VERSION"
     Push-Location $source
     try {
         & cargo build --release --locked --target $target --bin $identity.cargo_binary -j $Jobs

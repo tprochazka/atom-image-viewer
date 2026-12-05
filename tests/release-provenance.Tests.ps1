@@ -7,8 +7,9 @@ New-Item -ItemType Directory -Path $sources -Force | Out-Null
 $oldTarget = $env:CARGO_TARGET_DIR
 try {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\scripts\Build-ReleaseBinary.ps1') -Destination $sources
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\scripts\Get-NextProductionVersion.ps1') -Destination $sources
-    'version = "1.2.3"' | Set-Content (Join-Path $fixture 'Cargo.toml')
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\scripts\resolve_build_version.rs') -Destination $sources
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\build_version.rs') -Destination $fixture
+    'version = "1.2.3-dev"' | Set-Content (Join-Path $fixture 'Cargo.toml')
     '' | Set-Content (Join-Path $sources 'verify_static_crt.py')
     '{"executable_name":"ATomImageViewer.exe", "cargo_binary":"ATomImageViewer"}' | Set-Content (Join-Path $fixture 'app-identity.json')
     'committed fixture' | Set-Content (Join-Path $fixture 'tracked.txt')
@@ -46,16 +47,16 @@ try {
     if ($proof.commit -ne $revision -or $proof.exe_sha256 -ne (Get-FileHash -LiteralPath $candidate).Hash) {
         throw 'Executable proof does not match the recorded build.'
     }
-    if ($proof.version -ne '1.2.4') { throw 'Production build did not reserve the next patch version.' }
-    if ((& (Join-Path $sources 'Get-NextProductionVersion.ps1') -ProjectRoot $fixture) -ne '1.2.5') {
-        throw 'Production version was not advanced across invocations.'
-    }
+    if ($proof.version -ne '1.2.3-dev') { throw 'The untagged build did not use the development baseline.' }
     $packagedSource = Join-Path $fixture 'regenerated.zip'
     & git -C $fixture archive --format=zip "--output=$packagedSource" $revision
     if ($LASTEXITCODE -ne 0 -or $proof.source_archive_sha256 -ne (Get-FileHash -LiteralPath $packagedSource).Hash) {
         throw 'The package cannot reproduce the source archive used by Cargo.'
     }
     if ($env:CARGO_TARGET_DIR -ne 'relative-cache') { throw 'Build did not restore the target cache setting.' }
+    & (Join-Path $sources 'Build-ReleaseBinary.ps1') -ReleaseVersion '2.4.6-beta.1'
+    $taggedProof = Get-Content -Raw -LiteralPath "$candidate.build.json" | ConvertFrom-Json
+    if ($taggedProof.version -ne '2.4.6-beta.1') { throw 'The tagged build did not preserve the beta suffix.' }
     Write-Host 'Pinned release source and package archive provenance tests passed.'
 } finally {
     $env:CARGO_TARGET_DIR = $oldTarget

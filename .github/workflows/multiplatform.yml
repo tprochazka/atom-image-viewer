@@ -4,6 +4,14 @@ on:
     branches: [main, feature/multiplatform]
   pull_request:
     branches: [main]
+  workflow_call:
+    inputs:
+      release_version:
+        type: string
+        required: true
+      release_epoch:
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       verify_macos_smb:
@@ -22,6 +30,13 @@ permissions:
   contents: read
 
 jobs:
+  documentation:
+    if: ${{ !inputs.verify_macos_smb }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - run: python3 scripts/check_markdown_links.py
+
   build:
     if: ${{ !inputs.verify_macos_smb }}
     strategy:
@@ -33,13 +48,15 @@ jobs:
             package: ATomImageViewer-linux-amd64.deb
           - runner: macos-15
             target: aarch64-apple-darwin
-            package: ATomImageViewer-macos-arm64.app.tar.gz
+            package: ATomImageViewer-macos-arm64.zip
           - runner: macos-15-intel
             target: x86_64-apple-darwin
-            package: ATomImageViewer-macos-x64.app.tar.gz
+            package: ATomImageViewer-macos-x64.zip
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
@@ -156,6 +173,20 @@ jobs:
           cargo run --locked --example probe_macos_input --features native-macos-input-probe
       - name: Test release packaging policy
         run: python3 -m unittest discover -s scripts/startup-bench -p test_macos_notarization.py
+      - name: Set version for the executable and package
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+          RELEASE_EPOCH: ${{ inputs.release_epoch }}
+        shell: bash
+        run: |
+          if [[ -n "$RELEASE_VERSION" ]]; then
+            echo "SOURCE_DATE_EPOCH=$RELEASE_EPOCH" >> "$GITHUB_ENV"
+          else
+            resolver="$RUNNER_TEMP/resolve-build-version"
+            rustc --edition 2024 scripts/resolve_build_version.rs -o "$resolver"
+            RELEASE_VERSION="$("$resolver" "$GITHUB_WORKSPACE")"
+          fi
+          echo "ATOM_BUILD_VERSION=$RELEASE_VERSION" >> "$GITHUB_ENV"
       - name: Build native executable
         run: cargo build --locked --release --bin ATomImageViewer
       - name: Package desktop application
@@ -165,6 +196,7 @@ jobs:
         env:
           PACKAGE: ${{ matrix.package }}
         run: |
+          test "$(dpkg-deb --field "$PACKAGE" Version)" = "${ATOM_BUILD_VERSION/-/\~}"
           scratch="$(mktemp -d "$RUNNER_TEMP/atomviewer-package.XXXXXX")"
           export XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/share"
           mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME/applications"
@@ -204,10 +236,11 @@ jobs:
           PACKAGE: ${{ matrix.package }}
         run: |
           scratch="$(mktemp -d "$RUNNER_TEMP/atomviewer-bundle.XXXXXX")"
-          tar -xzf "$PACKAGE" -C "$scratch"
+          ditto -x -k "$PACKAGE" "$scratch"
           bundle="$scratch/ATomImageViewer.app"
           codesign --verify --strict "$bundle"
           test "$(lipo -archs "$bundle/Contents/MacOS/ATomImageViewer")" = "$(uname -m)"
+          test "$(plutil -extract CFBundleShortVersionString raw -o - "$bundle/Contents/Info.plist")" = "${ATOM_BUILD_VERSION%%-*}"
           swiftc -parse-as-library scripts/smoke_macos_bundle.swift -o "$scratch/smoke"
           "$scratch/smoke" "$bundle" "$scratch"
       - name: Verify native macOS file panels attach and cancel
@@ -236,6 +269,7 @@ jobs:
         with:
           name: ATomImageViewer-${{ matrix.target }}
           path: ${{ matrix.package }}
+          if-no-files-found: error
 
 
   windows:
@@ -243,16 +277,36 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
       - name: Install Python test dependencies
         run: |
           python -m pip install --only-binary=:all: -r scripts/visual-requirements.txt
       - name: Test and package Windows x64
         shell: pwsh
-        run: ./scripts/New-ReleasePackage.ps1 -Build -Jobs 3
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+          SOURCE_DATE_EPOCH: ${{ inputs.release_epoch }}
+        run: |
+          $options = @{ Build = $true; Jobs = 3 }
+          if ($env:RELEASE_VERSION) { $options.ReleaseVersion = $env:RELEASE_VERSION }
+          ./scripts/New-ReleasePackage.ps1 @options
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !inputs.release_version }}
         with:
           name: ATomImageViewer-x86_64-pc-windows-msvc
           path: dist/ATomImageViewer-win-x64.zip
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ inputs.release_version }}
+        with:
+          name: ATomImageViewer-x86_64-pc-windows-msvc
+          path: |
+            dist/ATomImageViewer/ATomImageViewer.exe
+            dist/ATomImageViewer/SOURCE.zip
+            dist/ATomImageViewer/LICENSE
+            dist/ATomImageViewer/THIRD_PARTY_NOTICES.md
           if-no-files-found: error
           compression-level: 0
 

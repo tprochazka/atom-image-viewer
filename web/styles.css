@@ -75,7 +75,45 @@ body.dark .theme-moon { opacity: 1; transform: rotate(0) scale(1); }
 .download-platforms {
   list-style: none;
   padding: 0;
-  margin: 1.25rem 0 0.75rem;
+  margin: 1.5rem 0 0.75rem;
   display: grid;
-  gap: 0.35rem;
+}
+.download-platforms li {
+  border-top: 1px solid #bfd0c44d;
+  padding: 0.9rem 0;
+}
+.download-platforms h3,
+.download-platforms p {
+  margin: 0;
+}
+.download-platforms p,
+#buildsSignIn {
+  color: #bfd0c4;
+  font-size: .85rem;
+}
+.platform-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin-top: .55rem;
+}
+.platform-actions .download-button {
+  margin: 0;
+  padding: .6rem .9rem;
+  white-space: normal;
+  text-align: center;
+}
+.download-platforms li:not(:first-child) .download-button {
+  background: transparent;
+  color: #f1f5ea;
+  border: 1px solid #bfd0c480;
+}
+.download-platforms li:not(:first-child) .download-button:hover {
+  background: #bfd0c426;
+}
+.download-platforms .release-build {
+  margin-top: .35rem;
+}
+.download [hidden] {
+  display: none;
 }

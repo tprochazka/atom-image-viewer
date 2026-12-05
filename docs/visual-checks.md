@@ -1,6 +1,6 @@
 # Offscreen UI checks
 
-The test renders the actual `Viewer::side_panel` with `egui_wgpu` on DX12. It does not create a native window, activate an application, move the pointer or send keyboard input to Windows.
+These optional checks run on Windows with a DirectX 12 (DX12) adapter. The test renders the actual `Viewer::side_panel` with `egui_wgpu` without creating a native window or sending any desktop input.
 
 Run from the repository root in PowerShell:
 
@@ -18,7 +18,7 @@ The current matrix contains 126 cases: six Settings categories and Slideshow, Li
 
 Each run uses temporary settings and synthetic paths/backgrounds. Glass is disabled in this form-rendering harness. It proves neither native dialog behavior nor Windows focus, title bars, fullscreen, startup time or animation smoothness. Those require separate native or performance checks. Offscreen renders must be reported separately from native observations.
 
-The checked-in HTML preview is a selected, compressed subset of the PNGs. It includes the complete parameter/bounds manifest. No private photographs are used.
+The locally generated HTML report displays a selected, compressed subset of the PNGs and includes the complete parameter and bounds manifest. It uses synthetic data.
 
 To exercise Settings placement between a synthetic path box and filmstrip:
 

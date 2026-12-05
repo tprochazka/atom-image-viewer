@@ -76,7 +76,7 @@ $packageNames = @($identity.executable_name, 'START.txt', 'SHA256SUMS.txt', 'LIC
 $names = $packageNames + @('deployment.json')
 $proof = Get-Content -LiteralPath (Join-Path $bundle 'build-provenance.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $version = $proof.version
-if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Could not determine the packaged production version.' }
+if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-dev|-beta\.[1-9][0-9]*)?$') { throw 'Could not determine the packaged build version.' }
 $commit = $proof.commit
 if ($commit -notmatch '^[0-9a-fA-F]{40}$' -or
     $proof.exe_sha256 -ne (Get-FileHash -LiteralPath (Join-Path $bundle $identity.executable_name)).Hash) {

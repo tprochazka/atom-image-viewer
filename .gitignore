@@ -1,6 +1,12 @@
 /target/
 /target-*/
 .*/
+# Expose the tag-triggered workflow while keeping other hidden files ignored.
+!/.github/
+/.github/*
+!/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/release.yml
 /dist/
 /screenshot-sources.json
 *.sqlite

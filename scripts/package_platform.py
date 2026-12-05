@@ -2,12 +2,12 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import plistlib
 import re
 import shutil
 import subprocess
-import tarfile
 import tempfile
 
 
@@ -27,11 +27,14 @@ def run(*arguments):
 
 
 def version():
-    manifest = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
-    match = re.search(r'^version = "(\d+\.\d+\.\d+)"$', manifest, re.MULTILINE)
-    if not match:
-        raise ValueError("Cargo.toml must specify a numeric application version")
-    return match.group(1)
+    build_version = os.environ.get("ATOM_BUILD_VERSION")
+    if not build_version:
+        manifest = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
+        match = re.search(r'^version = "([^"]+)"$', manifest, re.MULTILINE)
+        build_version = match.group(1) if match else ""
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-dev|-beta\.[1-9][0-9]*)?", build_version):
+        raise ValueError("Expected a numeric application version with an optional dev or beta suffix")
+    return build_version
 
 
 def install(source, destination, mode):
@@ -69,7 +72,7 @@ def package_linux(binary, output, stage):
     control.parent.mkdir()
     control.write_text(
         "Package: atom-image-viewer\n"
-        f"Version: {version()}\n"
+        f"Version: {version().replace('-', '~', 1)}\n"
         "Architecture: amd64\n"
         "Maintainer: ATomSoft <support@atomsoft.cz>\n"
         "Section: graphics\n"
@@ -93,6 +96,7 @@ def package_macos(binary, output, stage, developer_id=None, notary_profile=None)
     contents = bundle / "Contents"
     install(binary, contents / "MacOS" / BINARY, 0o755)
     info = contents / "Info.plist"
+    bundle_version = version().split("-", 1)[0]
     document_types = [uti for uti, _ in DOCUMENT_TYPES]
     info.write_bytes(plistlib.dumps({
         "CFBundleDisplayName": NAME,
@@ -102,8 +106,8 @@ def package_macos(binary, output, stage, developer_id=None, notary_profile=None)
         "CFBundlePackageType": "APPL",
         "CFBundleDevelopmentRegion": "en",
         "CFBundleLocalizations": ["en", "cs"],
-        "CFBundleShortVersionString": version(),
-        "CFBundleVersion": version(),
+        "CFBundleShortVersionString": bundle_version,
+        "CFBundleVersion": bundle_version,
         "CFBundleIconFile": ICON,
         "NSHighResolutionCapable": True,
         "CFBundleDocumentTypes": [{
@@ -130,11 +134,12 @@ def package_macos(binary, output, stage, developer_id=None, notary_profile=None)
     if developer_id:
         notarize(bundle, output, stage, developer_id, notary_profile)
         return
-    # Ad-hoc signing preserves a verifiable bundle for internal testing.
+    # Keep a verifiable bundle before and after creating the Finder-ready ZIP.
     run("codesign", "--force", "--sign", "-", bundle)
     run("codesign", "--verify", "--strict", bundle)
-    with tarfile.open(output, "w:gz") as archive:
-        archive.add(bundle, arcname=bundle.name)
+    archive = stage / "application.zip"
+    run("ditto", "-c", "-k", "--keepParent", bundle, archive)
+    archive.replace(output)
 
 
 def notarize(bundle, output, stage, developer_id, notary_profile):
@@ -178,13 +183,13 @@ def main():
     if args.developer_id or args.notary_profile:
         if args.platform != "macOS" or not args.developer_id or not args.notary_profile:
             parser.error("--developer-id and --notary-profile must be supplied together for macOS")
-        if args.output.suffix.lower() != ".zip":
-            parser.error("notarized macOS bundles must use a .zip output")
+    if args.platform == "macOS" and args.output.suffix.lower() != ".zip":
+        parser.error("macOS bundles must use a .zip output")
 
     output = args.output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(
-        prefix="atomviewer-package-", dir=output.parent if args.developer_id else None
+        prefix="atomviewer-package-", dir=output.parent if args.platform == "macOS" else None
     ) as stage:
         if args.platform == "macOS":
             package_macos(args.binary, output, Path(stage), args.developer_id, args.notary_profile)

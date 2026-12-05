@@ -6,7 +6,15 @@ Use `scripts/Update-ProductWeb.ps1` to refresh generated screenshots and the loc
 
 Language and appearance choices are stored in browser local storage. Appearance cycles through system, light, and dark. The website and the application use Czech and English.
 
-`data/release.js` supplies `window.ATOM_RELEASE` with `available`, `version`, `filename`, `bytes` and `sha256`. The ignored `data/release.js` and `data/release.json` are generated from the current local `dist` ZIP. They are deliberately excluded from source packages to avoid a cyclic hash when the ZIP contains `SOURCE.zip`. The public Windows beta link and build details come from `index.html`. The page also links to GitHub Actions for macOS and Linux test builds.
+`data/release.js` and `data/release.json` describe the local development ZIP. They are ignored by Git and excluded from source packages to avoid a cyclic hash when the ZIP contains `SOURCE.zip`. Public downloads are configured in [index.html](index.html).
+
+## Public downloads
+
+The download section puts the detected desktop platform first and shows every platform. While the `data-release-assets` attribute is empty, the page offers the existing Windows EXE and links macOS and Linux users to the main-branch workflow runs. The artifacts attached to those runs require a GitHub sign-in.
+
+Pushing a version tag runs the [release workflow](../.github/workflows/release.yml), which publishes `ATomImageViewer.exe`, `ATomImageViewer-macos-arm64.zip`, `ATomImageViewer-macos-x64.zip` and `ATomImageViewer-linux-amd64.deb` after verification. Set `data-release-assets` to `https://github.com/tprochazka/atom-image-viewer/releases/download/<tag>/` to make the page use that release. The alias `https://github.com/tprochazka/atom-image-viewer/releases/latest/download/` targets full releases. Both forms require the trailing slash. Each `data-asset` value must match the published filename.
+
+Verify all four download URLs before switching the page. Update the header version and replace the old Windows-only build details with the exact version and build timestamp for the release. Use a tag-specific URL when the page shows build metadata so that the download and displayed version advance together. If the public package format changes, update the filenames and labels together.
 
 For repeatable headless QA, start the local server and a dedicated Edge instance with remote debugging on `127.0.0.1:8782`, then run `node web/test-browser.mjs` from the repository root. The script opens and closes its own target, writes results and previews to `.local/product-web-qa`, and leaves the browser running. Pass `--close` only when that dedicated browser should also close.
 

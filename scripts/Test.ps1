@@ -14,6 +14,7 @@ function Invoke-Checked {
 
 Push-Location $root
 try {
+    Invoke-Checked -Command python -Arguments @('scripts/check_markdown_links.py')
     Invoke-Checked -Command cargo -Arguments @('fmt', '--all', '--', '--check')
     Invoke-Checked -Command cargo -Arguments @('clippy', '--locked', '--all-targets', '-j', "$Jobs", '--', '-D', 'warnings')
     Invoke-Checked -Command cargo -Arguments @('test', '--locked', '--all-targets', '-j', "$Jobs")

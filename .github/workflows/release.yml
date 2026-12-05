@@ -1,0 +1,90 @@
+name: Publish tagged desktop release
+
+on:
+  push:
+    tags:
+      - '*.*.*'
+
+permissions:
+  contents: read
+
+concurrency: release-${{ github.ref }}
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      epoch: ${{ steps.tag.outputs.epoch }}
+      prerelease: ${{ steps.tag.outputs.prerelease }}
+    steps:
+      - name: Validate release tag
+        id: tag
+        shell: bash
+        run: |
+          pattern='^v?((0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4}))(-beta\.[1-9][0-9]*)?$'
+          if [[ ! "$GITHUB_REF_NAME" =~ $pattern ]]; then
+            echo 'Use a tag such as 0.1.46 or 0.1.46-beta.1.' >&2
+            exit 1
+          fi
+          number="${BASH_REMATCH[1]}"
+          version="${GITHUB_REF_NAME#v}"
+          prerelease=false
+          if [[ -n "${BASH_REMATCH[5]}" ]]; then prerelease=true; fi
+          IFS=. read -r major minor patch <<< "$number"
+          if (( major > 65535 || minor > 65535 || patch > 65535 )); then
+            echo 'Version components must fit in the Windows version resource.' >&2
+            exit 1
+          fi
+          {
+            echo "version=$version"
+            echo "epoch=$(date -u +%s)"
+            echo "prerelease=$prerelease"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    uses: ./.github/workflows/multiplatform.yml
+    with:
+      release_version: ${{ needs.version.outputs.version }}
+      release_epoch: ${{ needs.version.outputs.epoch }}
+
+  publish:
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: ATomImageViewer-*
+          path: release
+          merge-multiple: true
+      - name: Publish all platform packages on GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+          BUILD_EPOCH: ${{ needs.version.outputs.epoch }}
+        shell: bash
+        run: |
+          assets=(
+            release/ATomImageViewer.exe
+            release/ATomImageViewer-macos-arm64.zip
+            release/ATomImageViewer-macos-x64.zip
+            release/ATomImageViewer-linux-amd64.deb
+            release/SOURCE.zip
+            release/LICENSE
+            release/THIRD_PARTY_NOTICES.md
+          )
+          for asset in "${assets[@]}"; do
+            if [[ ! -s "$asset" ]]; then
+              echo "Release asset is missing or empty: $asset" >&2
+              exit 1
+            fi
+          done
+          flags=()
+          if [[ "$PRERELEASE" == true ]]; then flags=(--prerelease); fi
+          build_time="$(date -u -d "@$BUILD_EPOCH" +%Y-%m-%dT%H:%M:%SZ)"
+          gh release create "$GITHUB_REF_NAME" "${assets[@]}" "${flags[@]}" \
+            --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
+            --notes "<!-- atomviewer-build: $build_time -->" --generate-notes --verify-tag

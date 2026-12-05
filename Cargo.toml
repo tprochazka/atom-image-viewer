@@ -1,6 +1,6 @@
 [package]
 name = "atom-image-viewer"
-version = "0.1.0"
+version = "0.9.0-dev"
 edition = "2024"
 rust-version = "1.99"
 description = "A small GPU photo viewer and persistent, streaming slideshow catalog"

@@ -1,6 +1,10 @@
 # Slideshow catalog
 
-The catalog stores relative native path bytes in `.atomviewer-slideshow.sqlite` under the chosen root. Paths round-trip losslessly on the platform where the catalog was created; catalogs are portable between locations on the same platform, not between Windows and Unix. Symbolic links are not followed. A complete scan is written to a temporary database and replaces the old one only after a successful commit. Close an open catalog before rebuilding it. EXIF dates are read only when explicitly requested; missing values sort as SQLite NULL. Shuffle generates fresh random keys on each invocation and retains the resulting order across reopen. Position is zero-based and can be saved with `set_position`.
+The catalog stores relative native path bytes in `.atomviewer-slideshow.sqlite` under the chosen root. Paths round-trip losslessly on the platform where the catalog was created, so the catalog can move with the photos on the same platform. Windows and Unix use different native path encodings. The scan skips symbolic links.
+
+A rebuild writes `.atomviewer-slideshow.sqlite.tmp` and publishes it only after a successful database commit. Close an open catalog before rebuilding it. The catalog reads EXIF dates on scans that request them and retains cached values where applicable. Missing dates sort as SQLite NULL. Shuffle generates fresh random keys and retains their resulting order across reopen. The catalog position API is zero-based. The app also persists per-root playback cursors in the [user profile](configuration.md#files-inside-the-profile).
+
+## Migrating legacy companions
 
 Close the viewer before migrating names on disk. From the project root, run the
 following commands for each photo tree. The first command previews the migration.
@@ -10,13 +14,18 @@ following commands for each photo tree. The first command previews the migration
 ./scripts/Rename-PhotoCompanions.ps1 -Root 'D:\Photos' -Apply
 ```
 
-The script renames recognized `.lumenview.sqlite` and `.atomviewer.sqlite` catalogs to
-`.atomviewer-slideshow.sqlite` and migrates
-`photo.ext.atomimage.json` crop files. It preserves existing destinations,
-skips catalogs with SQLite recovery files, and leaves pending delete and move
-artifacts alone because recovery still depends on their original paths.
+The script recognizes `.lumenview.sqlite`, `.atomviewer.sqlite`, and
+`.atomviewer.slideshow.sqlite` and renames them to
+`.atomviewer-slideshow.sqlite`. It also migrates `photo.ext.atomimage.json`
+crop files to `photo.ext.atomviewer.json`. It preserves existing destinations
+and skips catalogs with SQLite recovery files. Pending delete and move artifacts
+retain their original paths for recovery.
 
-`catalog-bench ROOT [--exif] [--db PATH]` reads the image tree and stores its temporary database outside the tree. It prints aggregate JSON timings and counts only. EXIF mode reads image metadata; otherwise image content is not read. The benchmark does not modify the source tree.
+## Which photos enter the index
 
-A scan predicate can exclude protected subtrees before traversal. Favorites can be synchronized from application settings and stably placed first. The application must also check privacy before displaying an existing catalog entry.
+A scan predicate can exclude protected subtrees before traversal. Favorites can be synchronized from the application's favorites store and placed first with stable ordering. Before displaying an existing catalog entry, the viewer checks the current privacy policy again.
+
+## Benchmark tool
+
+`catalog-bench ROOT [--exif] [--db PATH]` reads the image tree and prints aggregate JSON timings and counts. Use `--exif` to include image metadata reads. With no `--db`, it creates its database in an isolated temporary directory and cleans it up on exit. Use `--db PATH` to retain the database at a new path. Existing databases are protected from overwrite.
 

@@ -20,6 +20,43 @@ Object.assign(translations.cs,{explorerLabel:'FUNKCE',explorerTitle:'Prohlédně
 Object.assign(translations.en,{explorerLabel:'FEATURES',explorerTitle:'Explore the app’s features',explorerHint:'Select an item to preview',explorerZoom:'Enlarge screenshot',navFeatures:'Features',navGallery:'Screenshots',photosTitle:'Sample photographs',downloadTitle:'Download ATomImageViewer',footerText:'ATomSoft · Image viewer for Windows'});
 Object.assign(translations.cs,{betaDownload:'Stáhnout beta verzi',betaLicense:'Windows 10 nebo 11 (x64) · Veřejná beta verze',heroNote:'WINDOWS · MACOS · LINUX',downloadText:'Rozhraní je dostupné v češtině a angličtině.',macRequirements:'macOS 15 (ověřeno) · Apple Silicon a Intel',linuxRequirements:'Ubuntu 24.04 LTS (x64) · glibc 2.39 nebo novější',platformBuilds:'Testovací sestavení pro macOS a Linux ↗',footerText:'ATomSoft · Prohlížeč obrázků pro Windows, macOS a Linux.'});
 Object.assign(translations.en,{betaDownload:'Download beta version',betaLicense:'Windows 10 or 11 (x64) · Public beta',heroNote:'WINDOWS · MACOS · LINUX',downloadText:'The app is available in English and Czech.',macRequirements:'macOS 15 (tested) · Apple Silicon and Intel',linuxRequirements:'Ubuntu 24.04 LTS (x64) · glibc 2.39 or newer',platformBuilds:'Test builds for macOS and Linux ↗',footerText:'ATomSoft · Image viewer for Windows, macOS, and Linux.'});
+Object.assign(translations.cs, {
+  windowsRequirements: 'Windows 10 nebo 11 (x64)',
+  macTestBuilds: 'Testovací sestavení pro macOS ↗',
+  linuxTestBuilds: 'Testovací sestavení pro Linux ↗',
+  buildsSignIn: 'Stažení testovacích sestavení z GitHub Actions vyžaduje přihlášení.'
+});
+Object.assign(translations.en, {
+  windowsRequirements: 'Windows 10 or 11 (x64)',
+  macTestBuilds: 'macOS test builds ↗',
+  linuxTestBuilds: 'Linux test builds ↗',
+  buildsSignIn: 'Sign in to GitHub to download test builds from GitHub Actions.'
+});
+
+function configureDownloads() {
+  const platforms = document.querySelector('.download-platforms');
+  const platform = navigator.userAgentData?.platform || navigator.platform || '';
+  const agent = navigator.userAgent || '';
+  // iPadOS may identify itself as a Mac when requesting desktop websites.
+  if (!/Android|iPhone|iPad|iPod|CrOS/i.test(agent)) {
+    const detected = /^win/i.test(platform) ? 'windows'
+      : /^mac/i.test(platform) && (navigator.maxTouchPoints || 0) < 2 ? 'macos'
+      : /^linux/i.test(platform) ? 'linux' : null;
+    if (detected) platforms.prepend(platforms.querySelector(`[data-platform="${detected}"]`));
+  }
+
+  const releaseAssets = platforms.dataset.releaseAssets;
+  if (!releaseAssets) return;
+  for (const link of platforms.querySelectorAll('[data-asset]')) {
+    link.href = new URL(encodeURIComponent(link.dataset.asset), releaseAssets).href;
+    link.hidden = false;
+  }
+  for (const fallback of platforms.querySelectorAll('[data-release-fallback]')) fallback.hidden = true;
+  document.querySelector('#buildsSignIn').hidden = true;
+}
+
+configureDownloads();
+
 // Each leaf retains the detailed feature facts while the overview stays compact.
 const explorerCategories = [
  {title:['Prohlížení','Viewing'], summary:['Fotografie, formáty a ovládání zobrazení','Photos, formats and viewing controls'], preview:['Přibližujte, posouvejte a prohlížejte snímky v okně nebo na celé obrazovce.','Zoom, pan and view images in a window or full screen.'], shot:['fullscreen-landscape','folder-grid'], leaves:[
