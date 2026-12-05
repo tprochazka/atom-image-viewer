@@ -310,10 +310,11 @@ pub fn save(
     }
     Ok(())
 }
-/// Rotate the JPEG's orientation and update its validated crop in displayed coordinates.
-/// If updating the sidecar fails after the JPEG changes, the error explicitly reports the
+/// Rotate the photo and update its validated crop in displayed coordinates.
+/// If updating the sidecar fails after the photo changes, the error explicitly reports the
 /// partial result; callers must reload the actual source and sidecar rather than assume rollback.
-pub fn rotate_jpeg_preserving_crop(
+#[allow(clippy::too_many_arguments)]
+pub fn rotate_preserving_crop(
     source: &Path,
     clockwise: bool,
     identity: &SourceIdentity,
@@ -321,8 +322,9 @@ pub fn rotate_jpeg_preserving_crop(
     orientation: u8,
     expected_crop: Option<Bounds>,
     policy: &RwLock<PrivacySnapshot>,
+    mode: crate::settings::ExifRotation,
 ) -> Result<()> {
-    rotate_jpeg_preserving_crop_impl(
+    rotate_preserving_crop_impl(
         source,
         clockwise,
         identity,
@@ -330,12 +332,13 @@ pub fn rotate_jpeg_preserving_crop(
         orientation,
         expected_crop,
         policy,
+        mode,
         || {},
     )
 }
 
 #[allow(clippy::too_many_arguments)]
-fn rotate_jpeg_preserving_crop_impl(
+fn rotate_preserving_crop_impl(
     source: &Path,
     clockwise: bool,
     identity: &SourceIdentity,
@@ -343,6 +346,7 @@ fn rotate_jpeg_preserving_crop_impl(
     orientation: u8,
     expected_crop: Option<Bounds>,
     policy: &RwLock<PrivacySnapshot>,
+    mode: crate::settings::ExifRotation,
     before_publish: impl FnMut(),
 ) -> Result<()> {
     use image::ImageDecoder;
@@ -353,12 +357,13 @@ fn rotate_jpeg_preserving_crop_impl(
         tr("the-photo-has-changed-since-it-was-loaded")
     );
     let reader = image::ImageReader::open(source)?.with_guessed_format()?;
-    ensure!(
-        reader.format() == Some(image::ImageFormat::Jpeg),
-        tr("rotation-is-supported-only-for-jpeg")
-    );
+    let format = reader
+        .format()
+        .filter(|format| crate::rotation::supports(source, Some(*format)))
+        .context(tr("the-image-cannot-be-rewritten-in-its-original-format"))?;
     let mut decoder = reader.into_decoder()?;
     let size = decoder.dimensions();
+    let has_alpha = decoder.color_type().has_alpha();
     let actual_orientation = decoder.orientation()?.to_exif();
     let displayed = if (5..=8).contains(&actual_orientation) {
         [size.1, size.0]
@@ -366,9 +371,7 @@ fn rotate_jpeg_preserving_crop_impl(
         [size.0, size.1]
     };
     ensure!(
-        actual_orientation == orientation
-            && displayed == original
-            && crate::metadata::read(source).orientation == u32::from(orientation),
+        actual_orientation == orientation && displayed == original,
         tr("the-photo-dimensions-or-orientation-have-changed-since")
     );
     drop(decoder);
@@ -388,11 +391,47 @@ fn rotate_jpeg_preserving_crop_impl(
         crate::crop::source_identity(source)? == *identity,
         tr("the-photo-has-changed-since-it-was-loaded")
     );
-    crate::metadata::rotate_jpeg_impl(source, clockwise, &path, policy, before_publish)?;
+    let mut updated_orientation = 1;
+    crate::metadata::rewrite_photo(source, &path, identity, policy, before_publish, |output| {
+        updated_orientation = crate::rotation::write(
+            source,
+            output,
+            format,
+            clockwise,
+            orientation,
+            size,
+            has_alpha,
+            mode,
+        )?;
+        ensure!(
+            output.metadata()?.len() <= crate::metadata::MAX_REWRITE_BYTES,
+            tr("the-file-is-too-large-for-an-atomic")
+        );
+        // Both metadata and pixel rotations must be decodable before replacing the original.
+        output.rewind()?;
+        let reader =
+            image::ImageReader::new(std::io::BufReader::new(output)).with_guessed_format()?;
+        ensure!(
+            reader.format() == Some(format),
+            tr("the-image-cannot-be-rewritten-in-its-original-format")
+        );
+        let mut check = reader.into_decoder()?;
+        let actual = check.orientation()?.to_exif();
+        let (w, h) = check.dimensions();
+        let displayed = if (5..=8).contains(&actual) {
+            [h, w]
+        } else {
+            [w, h]
+        };
+        ensure!(
+            actual == updated_orientation
+                && (displayed == [original[1], original[0]] || format == image::ImageFormat::Ico),
+            tr("the-resulting-orientation-is-unexpected")
+        );
+        Ok(())
+    })?;
     let update = (|| -> Result<()> {
         let updated_identity = crate::crop::source_identity(source)?;
-        let updated_orientation =
-            crate::metadata::rotated_orientation(u32::from(orientation), clockwise) as u8;
         let mut check = image::ImageReader::open(source)?
             .with_guessed_format()?
             .into_decoder()?;
@@ -404,7 +443,8 @@ fn rotate_jpeg_preserving_crop_impl(
             [size.0, size.1]
         };
         ensure!(
-            actual == updated_orientation && displayed == [original[1], original[0]],
+            actual == updated_orientation
+                && (displayed == [original[1], original[0]] || format == image::ImageFormat::Ico),
             tr("the-resulting-orientation-is-unexpected")
         );
         drop(check);
@@ -701,6 +741,124 @@ mod tests {
             .photo
             .unwrap()
     }
+
+    #[test]
+    fn rotation_preserves_format_and_rotates_displayed_pixels() {
+        use image::{DynamicImage, ImageDecoder, ImageReader};
+
+        let dir = tempfile::tempdir().unwrap();
+        let policy = policy();
+        let mut pixels = image::RgbImage::new(8, 6);
+        for (x, y, pixel) in pixels.enumerate_pixels_mut() {
+            *pixel = image::Rgb([(x * 25) as u8, (y * 35) as u8, 40]);
+        }
+        use crate::settings::ExifRotation;
+        let cases = [
+            ("jpe", ExifRotation::Always, 6),
+            ("jpe", ExifRotation::LossyOnly, 6),
+            ("png", ExifRotation::Always, 6),
+            ("png", ExifRotation::LossyOnly, 1),
+            ("webp", ExifRotation::Always, 6),
+            ("webp", ExifRotation::LossyOnly, 1),
+            ("bmp", ExifRotation::Always, 1),
+            ("tiff", ExifRotation::Always, 6),
+            ("tiff", ExifRotation::LossyOnly, 1),
+            ("ico", ExifRotation::Always, 1),
+            ("gif", ExifRotation::Always, 1),
+        ];
+        for (extension, mode, first_orientation) in cases {
+            let path = dir.path().join(format!("photo.{extension}"));
+            if extension == "jpe" {
+                pixels
+                    .save_with_format(&path, image::ImageFormat::Jpeg)
+                    .unwrap();
+            } else if extension == "ico" {
+                DynamicImage::ImageRgb8(pixels.clone())
+                    .to_rgba8()
+                    .save(&path)
+                    .unwrap();
+            } else {
+                pixels.save(&path).unwrap();
+            }
+            let read = || {
+                let reader = ImageReader::open(&path)
+                    .unwrap()
+                    .with_guessed_format()
+                    .unwrap();
+                let format = reader.format().unwrap();
+                let mut decoder = reader.into_decoder().unwrap();
+                let orientation = decoder.orientation().unwrap();
+                let mut image = DynamicImage::from_decoder(decoder).unwrap();
+                image.apply_orientation(orientation);
+                (format, orientation.to_exif(), image.to_rgba8())
+            };
+            let (format, orientation, original) = read();
+            let mut size = [original.width(), original.height()];
+            let mut orientation = orientation;
+            for clockwise in [true, false] {
+                let identity = crate::crop::source_identity(&path).unwrap();
+                rotate_preserving_crop(
+                    &path,
+                    clockwise,
+                    &identity,
+                    size,
+                    orientation,
+                    None,
+                    &policy,
+                    mode,
+                )
+                .unwrap_or_else(|error| panic!("{extension}: {error:#}"));
+                let (actual_format, actual_orientation, actual) = read();
+                assert_eq!(actual_format, format, "{extension}");
+                assert_eq!(
+                    actual_orientation,
+                    if clockwise { first_orientation } else { 1 },
+                    "{extension}, {mode:?}"
+                );
+                let expected = if clockwise {
+                    image::imageops::rotate90(&original)
+                } else {
+                    original.clone()
+                };
+                assert_eq!(actual, expected, "{extension}");
+                orientation = actual_orientation;
+                size.swap(0, 1);
+            }
+        }
+    }
+
+    #[test]
+    fn never_uses_physical_jpeg_rotation_even_when_orientation_already_exists() {
+        use image::{ImageDecoder, ImageReader};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        image::RgbImage::from_pixel(8, 6, image::Rgb([30, 60, 90]))
+            .save(&path)
+            .unwrap();
+        let original = fs::read(&path).unwrap();
+        fs::write(
+            &path,
+            crate::metadata::jpeg_with_orientation(&original, 6).unwrap(),
+        )
+        .unwrap();
+        let identity = crate::crop::source_identity(&path).unwrap();
+        rotate_preserving_crop(
+            &path,
+            true,
+            &identity,
+            [6, 8],
+            6,
+            None,
+            &policy(),
+            crate::settings::ExifRotation::Never,
+        )
+        .unwrap();
+        let mut decoder = ImageReader::open(&path).unwrap().into_decoder().unwrap();
+        assert_eq!(decoder.dimensions(), (8, 6));
+        assert_eq!(decoder.orientation().unwrap().to_exif(), 1);
+    }
+
     #[test]
     fn rotation_updates_sidecar_and_display_both_directions_without_reencoding_scan() {
         let dir = tempfile::tempdir().unwrap();
@@ -728,7 +886,7 @@ mod tests {
             (before.original, before.source_original, before.applied_crop),
             ([4, 3], [8, 6], Some(original))
         );
-        rotate_jpeg_preserving_crop(
+        rotate_preserving_crop(
             &path,
             true,
             &before.source_identity,
@@ -736,6 +894,7 @@ mod tests {
             before.source_orientation,
             before.applied_crop,
             &policy,
+            crate::settings::ExifRotation::Always,
         )
         .unwrap();
         assert_eq!(jpeg_scan(&fs::read(&path).unwrap()), scan);
@@ -769,7 +928,7 @@ mod tests {
                 );
             }
         }
-        rotate_jpeg_preserving_crop(
+        rotate_preserving_crop(
             &path,
             false,
             &after.source_identity,
@@ -777,6 +936,7 @@ mod tests {
             after.source_orientation,
             after.applied_crop,
             &policy,
+            crate::settings::ExifRotation::Always,
         )
         .unwrap();
         assert_eq!(jpeg_scan(&fs::read(&path).unwrap()), scan);
@@ -826,7 +986,7 @@ mod tests {
         let worker_path = path.clone();
         let worker_policy = policy.clone();
         let worker = std::thread::spawn(move || {
-            rotate_jpeg_preserving_crop_impl(
+            rotate_preserving_crop_impl(
                 &worker_path,
                 true,
                 &id,
@@ -834,6 +994,7 @@ mod tests {
                 1,
                 Some(crop),
                 &worker_policy,
+                crate::settings::ExifRotation::Always,
                 || {
                     ready_tx.send(()).unwrap();
                     resume_rx.recv().unwrap();
@@ -882,7 +1043,7 @@ mod tests {
         let original_side = fs::read(&side).unwrap();
         let permissions = fs::metadata(&path).unwrap().permissions();
         let mut attempts = 0;
-        let result = rotate_jpeg_preserving_crop_impl(
+        let result = rotate_preserving_crop_impl(
             &path,
             true,
             &id,
@@ -890,6 +1051,7 @@ mod tests {
             1,
             Some(crop),
             &policy,
+            crate::settings::ExifRotation::Always,
             || {
                 attempts += 1;
                 if attempts == 1 {
@@ -924,18 +1086,59 @@ mod tests {
         let cancel = AtomicBool::new(false);
         save(&path, &id, [8, 6], 1, crop, &policy, &cancel).unwrap();
         let bytes = fs::read(&path).unwrap();
-        assert!(rotate_jpeg_preserving_crop(&path, true, &id, [8, 6], 1, None, &policy).is_err());
         assert!(
-            rotate_jpeg_preserving_crop(&path, true, &id, [8, 6], 6, Some(crop), &policy).is_err()
+            rotate_preserving_crop(
+                &path,
+                true,
+                &id,
+                [8, 6],
+                1,
+                None,
+                &policy,
+                crate::settings::ExifRotation::Always
+            )
+            .is_err()
         );
         assert!(
-            rotate_jpeg_preserving_crop(&path, true, &id, [9, 6], 1, Some(crop), &policy).is_err()
+            rotate_preserving_crop(
+                &path,
+                true,
+                &id,
+                [8, 6],
+                6,
+                Some(crop),
+                &policy,
+                crate::settings::ExifRotation::Always
+            )
+            .is_err()
+        );
+        assert!(
+            rotate_preserving_crop(
+                &path,
+                true,
+                &id,
+                [9, 6],
+                1,
+                Some(crop),
+                &policy,
+                crate::settings::ExifRotation::Always
+            )
+            .is_err()
         );
         let mut stale = id.clone();
         stale.len += 1;
         assert!(
-            rotate_jpeg_preserving_crop(&path, true, &stale, [8, 6], 1, Some(crop), &policy)
-                .is_err()
+            rotate_preserving_crop(
+                &path,
+                true,
+                &stale,
+                [8, 6],
+                1,
+                Some(crop),
+                &policy,
+                crate::settings::ExifRotation::Always
+            )
+            .is_err()
         );
         let locked = RwLock::new(PrivacySnapshot {
             epoch: 0,
@@ -943,12 +1146,32 @@ mod tests {
             unlocked: false,
         });
         assert!(
-            rotate_jpeg_preserving_crop(&path, true, &id, [8, 6], 1, Some(crop), &locked).is_err()
+            rotate_preserving_crop(
+                &path,
+                true,
+                &id,
+                [8, 6],
+                1,
+                Some(crop),
+                &locked,
+                crate::settings::ExifRotation::Always
+            )
+            .is_err()
         );
         assert_eq!(fs::read(&path).unwrap(), bytes);
         fs::write(sidecar_path(&path).unwrap(), b"foreign malformed").unwrap();
         assert!(
-            rotate_jpeg_preserving_crop(&path, true, &id, [8, 6], 1, Some(crop), &policy).is_err()
+            rotate_preserving_crop(
+                &path,
+                true,
+                &id,
+                [8, 6],
+                1,
+                Some(crop),
+                &policy,
+                crate::settings::ExifRotation::Always
+            )
+            .is_err()
         );
         assert_eq!(fs::read(&path).unwrap(), bytes);
     }

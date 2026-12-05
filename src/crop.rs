@@ -13,7 +13,7 @@ use std::{
 };
 
 #[path = "crop_metadata.rs"]
-mod crop_metadata;
+pub(crate) mod crop_metadata;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Bounds {
     pub x: u32,

@@ -15,10 +15,14 @@ motion-benchmark = ["gui"]
 native-dialog-probe = ["gui"]
 native-macos-input-probe = ["gui", "objc2-app-kit/NSGraphicsContext", "objc2-app-kit/objc2-core-graphics", "dep:objc2-core-graphics"]
 startup-profiling = ["gui", "dep:profiling", "profiling/profile-with-tracing", "dep:tracing"]
-gui = ["dep:eframe", "dep:egui-winit", "dep:wgpu", "dep:winreg", "dep:windows", "dep:windows-core", "dep:raw-window-handle", "dep:windows-future", "dep:pollster", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-uniform-type-identifiers", "dep:objc2-foundation", "dep:rfd", "dep:dispatch2", "dep:ashpd", "dep:arboard", "dep:gio", "dep:block2", "dep:secret-service", "dep:security-framework", "dep:core-foundation", "dep:objc2-local-authentication", "dep:mach2", "dep:libjpeg-turbo-rs", "dep:zune-core", "dep:zune-jpeg"]
+gui = ["dep:png", "dep:tiff", "dep:crc32fast", "dep:gif", "dep:eframe", "dep:egui-winit", "dep:wgpu", "dep:winreg", "dep:windows", "dep:windows-core", "dep:raw-window-handle", "dep:windows-future", "dep:pollster", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-uniform-type-identifiers", "dep:objc2-foundation", "dep:rfd", "dep:dispatch2", "dep:ashpd", "dep:arboard", "dep:gio", "dep:block2", "dep:secret-service", "dep:security-framework", "dep:core-foundation", "dep:objc2-local-authentication", "dep:mach2", "dep:libjpeg-turbo-rs", "dep:zune-core", "dep:zune-jpeg"]
 
 [dependencies]
 anyhow = "1"
+crc32fast = { version = "1.5", optional = true }
+gif = { version = "0.14", optional = true }
+png = { version = "0.18", optional = true }
+tiff = { version = "0.11", optional = true }
 argon2 = "0.6"
 blake2 = "0.11"
 directories = "6.0.0"

@@ -48,6 +48,8 @@ fn detail_metadata_line(
 
 #[derive(Default)]
 pub(super) struct HoverPanels {
+    gallery_was_expanded: bool,
+    pointer_at_gallery_exit: Option<egui::Pos2>,
     top: bool,
     info: bool,
     bottom: bool,
@@ -1189,13 +1191,23 @@ impl Viewer {
         }
     }
     pub(super) fn update_hover_panels(&mut self, ctx: &egui::Context, rect: egui::Rect) {
+        let left_gallery = self.hover_panels.gallery_was_expanded && !self.gallery.expanded;
+        self.hover_panels.gallery_was_expanded = self.gallery.expanded;
+        let pointer_pos = ctx.input(|i| i.pointer.hover_pos());
+        if left_gallery {
+            // The gallery shows controls independently of H. A cursor left at
+            // its edge should reveal detail controls only after moving again.
+            self.hover_panels.pointer_at_gallery_exit = pointer_pos;
+        } else if self.hover_panels.pointer_at_gallery_exit != pointer_pos {
+            self.hover_panels.pointer_at_gallery_exit = None;
+        }
         if ctx.input(|i| i.pointer.any_pressed()) {
             self.ui_keyboard_focus = false;
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Tab) || i.key_pressed(egui::Key::F6)) {
             self.ui_keyboard_focus = true;
         }
-        if !self.config.auto_reveal_panels || self.crop_session.is_some() {
+        if !self.config.auto_reveal_panels || self.crop_session.is_some() || self.gallery.expanded {
             self.hover_panels.top = false;
             self.hover_panels.info = false;
             self.hover_panels.bottom = false;
@@ -1220,10 +1232,11 @@ impl Viewer {
             let modal_open = self.settings_warning
                 || self.dialog.is_unlock()
                 || ctx.memory(|m| m.top_modal_layer().is_some());
-            let pointer = ctx.input(|i| i.pointer.hover_pos()).filter(|pos| {
+            let pointer = pointer_pos.filter(|pos| {
                 !self.cursor_hidden()
                     && !popup_open
                     && !modal_open
+                    && self.hover_panels.pointer_at_gallery_exit != Some(*pos)
                     && if self.dialog.has_side_panel() {
                         self.recent_side_panel_rect(ctx)
                             .is_some_and(|panel| !panel.contains(*pos))
@@ -1260,7 +1273,8 @@ impl Viewer {
                 }
             }
         }
-        let duration = if self.config.reduce_motion {
+        // Gallery opacity is not the starting point for the detail view.
+        let duration = if self.config.reduce_motion || left_gallery {
             0.0
         } else {
             ctx.global_style().animation_time

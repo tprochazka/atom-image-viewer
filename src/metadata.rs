@@ -119,7 +119,7 @@ fn w32(n: u32, le: bool) -> [u8; 4] {
 }
 
 /// Preserve unknown TIFF fields and their offsets by appending a new IFD0 when needed.
-fn set_tiff_orientation(tiff: &[u8], orientation: u16) -> Result<Vec<u8>> {
+pub(crate) fn set_tiff_orientation(tiff: &[u8], orientation: u16) -> Result<Vec<u8>> {
     ensure!(tiff.len() >= 8, tr("truncated-tiff-header"));
     let le = match &tiff[..2] {
         b"II" => true,
@@ -138,10 +138,19 @@ fn set_tiff_orientation(tiff: &[u8], orientation: u16) -> Result<Vec<u8>> {
     for i in 0..n {
         let p = offset + 2 + i * 12;
         if word(tiff, p, le)? == 0x112 {
+            let field_type = word(tiff, p + 2, le)?;
             ensure!(
-                word(tiff, p + 2, le)? == 3 && dword(tiff, p + 4, le)? == 1,
+                dword(tiff, p + 4, le)? == 1
+                    && (field_type == 3
+                        || field_type == 9 && (1..=8).contains(&dword(tiff, p + 8, le)?)),
                 tr("unsupported-orientation-field")
             );
+            if field_type == 9 {
+                // Some JPEG writers use inline SLONG for this tag. It has the
+                // same IFD entry size as SHORT, so other metadata stays in place.
+                out[p + 2..p + 4].copy_from_slice(&w16(3, le));
+                out[p + 10..p + 12].fill(0);
+            }
             out[p + 8..p + 10].copy_from_slice(&w16(orientation, le));
             return Ok(out);
         }
@@ -264,7 +273,41 @@ pub(crate) fn rotate_jpeg_impl(
     clockwise: bool,
     sidecar: &Path,
     policy: &std::sync::RwLock<crate::privacy::PrivacySnapshot>,
+    before_publish: impl FnMut(),
+) -> Result<()> {
+    let identity = crate::crop::source_identity(path)?;
+    rewrite_photo(path, sidecar, &identity, policy, before_publish, |output| {
+        let bytes = read_photo_bytes(path)?;
+        let new = jpeg_with_orientation(
+            &bytes,
+            rotated_orientation(read(path).orientation, clockwise),
+        )?;
+        output.write_all(&new)?;
+        Ok(())
+    })
+}
+
+pub(crate) const MAX_REWRITE_BYTES: u64 = 512 * 1024 * 1024;
+
+pub(crate) fn read_photo_bytes(path: &Path) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(MAX_REWRITE_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 <= MAX_REWRITE_BYTES,
+        tr("the-file-is-too-large-for-an-atomic")
+    );
+    Ok(bytes)
+}
+
+pub(crate) fn rewrite_photo(
+    path: &Path,
+    sidecar: &Path,
+    expected: &crate::crop::SourceIdentity,
+    policy: &std::sync::RwLock<crate::privacy::PrivacySnapshot>,
     mut before_publish: impl FnMut(),
+    write: impl FnOnce(&mut fs::File) -> Result<()>,
 ) -> Result<()> {
     let meta = fs::symlink_metadata(path)?;
     ensure!(
@@ -273,18 +316,16 @@ pub(crate) fn rotate_jpeg_impl(
     );
     ensure!(!meta.permissions().readonly(), tr("the-file-is-read-only"));
     ensure!(
-        meta.len() <= 512 * 1024 * 1024,
+        meta.len() <= MAX_REWRITE_BYTES,
         tr("the-file-is-too-large-for-an-atomic")
     );
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    fs::File::open(path)?.read_to_end(&mut bytes)?;
-    let new = jpeg_with_orientation(
-        &bytes,
-        rotated_orientation(read(path).orientation, clockwise),
-    )?;
+    ensure!(
+        crate::crop::SourceIdentity::from_metadata(&meta) == *expected,
+        tr("another-application-changed-the-file")
+    );
     let mut tmp =
         tempfile::NamedTempFile::new_in(path.parent().context(tr("the-folder-is-missing"))?)?;
-    tmp.write_all(&new)?;
+    write(tmp.as_file_mut())?;
     tmp.as_file().set_permissions(meta.permissions())?;
     let times = fs::FileTimes::new().set_modified(meta.modified()?);
     tmp.as_file().set_times(times)?;
@@ -305,8 +346,7 @@ pub(crate) fn rotate_jpeg_impl(
         ensure!(
             now.is_file()
                 && !now.file_type().is_symlink()
-                && now.len() == meta.len()
-                && now.modified()? == meta.modified()?,
+                && crate::crop::SourceIdentity::from_metadata(&now) == *expected,
             tr("another-application-changed-the-file")
         );
         let guard = crate::privacy::commit_guard(

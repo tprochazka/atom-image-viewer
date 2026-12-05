@@ -77,6 +77,8 @@ pub mod privacy;
 mod privacy_session;
 #[cfg(feature = "gui")]
 mod privacy_ui;
+#[cfg(feature = "gui")]
+mod rotation;
 pub mod settings;
 #[cfg(feature = "gui")]
 pub mod settings_writer;

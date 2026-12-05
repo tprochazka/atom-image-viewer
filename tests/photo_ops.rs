@@ -141,6 +141,32 @@ fn tiff_byte_orders_preserve_private_field_when_updating_or_adding_orientation()
 }
 
 #[test]
+fn rotation_normalizes_inline_slong_orientation_without_reencoding_the_jpeg() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("legacy-orientation.jpg");
+    // JPEG APP1 header, TIFF header, IFD0 count and the preceding private entry.
+    let orientation = 12 + 8 + 2 + 12;
+    for little_endian in [true, false] {
+        let mut bytes = with_exif(&jpeg(), little_endian, Some(1));
+        bytes[orientation + 2..orientation + 4].copy_from_slice(&u16_bytes(9, little_endian));
+        bytes[orientation + 8..orientation + 12].copy_from_slice(&u32_bytes(1, little_endian));
+        fs::write(&path, &bytes).unwrap();
+
+        rotate_jpeg(&path, true).unwrap();
+
+        let actual = fs::read(&path).unwrap();
+        assert_eq!(metadata::read(&path).orientation, 6);
+        assert_eq!(scan(&actual), scan(&bytes));
+        assert_eq!(
+            &actual[orientation + 2..orientation + 4],
+            &u16_bytes(3, little_endian)
+        );
+        assert_eq!(&actual[..orientation + 2], &bytes[..orientation + 2]);
+        assert_eq!(&actual[orientation + 12..], &bytes[orientation + 12..]);
+    }
+}
+
+#[test]
 fn malformed_inputs_fail_without_changing_original() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("broken.jpg");

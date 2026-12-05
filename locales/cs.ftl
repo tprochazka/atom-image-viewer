@@ -914,3 +914,12 @@ default-image-app-partial = Výchozí prohlížeč se změnil u { $changed } z {
 default-image-app-failed = Výchozí prohlížeč obrázků se nepodařilo změnit.
 default-image-app-install-first = Před změnou přiřazení souborů nainstalujte ATomImageViewer.
 default-image-app-use-finder = Ve Finderu vyberte ATomImageViewer přes Informace > Otevřít v aplikaci > Změnit vše.
+
+the-image-cannot-be-rewritten-in-its-original-format = Obrázek nelze znovu uložit v původním formátu
+photo-editing = Úpravy fotografií
+exif-rotation = Otočení přes EXIF
+exif-rotation-lossy-only = Při ztrátové kompresi
+exif-rotation-always = Vždy
+exif-rotation-never = Nikdy
+exif-rotation-description = Otočení přes EXIF je rychlejší, protože se změní jen údaj o orientaci. U snímků se ztrátovou kompresí, například JPEG, se tím předejde další ztrátě kvality. Některé prohlížeče ale tento údaj nemusí respektovat.
+tiff-pixels-cannot-be-rotated-safely = Tuto variantu TIFF nelze bezpečně uložit s otočenými pixely. Zvolte otočení přes EXIF.

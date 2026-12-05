@@ -217,10 +217,11 @@ impl Viewer {
         let operation = self.operation_generation;
         let origin_session = self.collection_session;
         let policy = self.policy.clone();
+        let mode = self.config.exif_rotation;
         let send = self.send.clone();
         let ctx = self.ctx.clone();
         std::thread::spawn(move || {
-            let result = crate::crop_edits::rotate_jpeg_preserving_crop(
+            let result = crate::crop_edits::rotate_preserving_crop(
                 &path,
                 clockwise,
                 &identity,
@@ -228,6 +229,7 @@ impl Viewer {
                 rotation.orientation,
                 rotation.applied_crop,
                 &policy,
+                mode,
             )
             .map_err(|error| error.to_string());
             let _ = send.send(Event::GridRotated {

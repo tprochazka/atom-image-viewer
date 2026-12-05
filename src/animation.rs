@@ -2,7 +2,7 @@
 use crate::localization::text as tr;
 use anyhow::{Result, ensure};
 use eframe::egui;
-use image::{AnimationDecoder, ImageDecoder};
+use image::{AnimationDecoder, DynamicImage, ImageDecoder, metadata::Orientation};
 use std::{
     fs::File,
     io::{BufReader, Read, Seek, SeekFrom},
@@ -78,7 +78,13 @@ fn gif_plays(path: &Path) -> Result<Option<u32>> {
     }
     Ok(Some(1))
 }
-fn frames(path: &Path) -> Result<Option<(image::Frames<'static>, Option<u32>)>> {
+struct Animation {
+    frames: image::Frames<'static>,
+    plays: Option<u32>,
+    orientation: Orientation,
+}
+
+fn frames(path: &Path) -> Result<Option<Animation>> {
     let file = BufReader::new(File::open(path)?);
     let ext = path
         .extension()
@@ -99,20 +105,29 @@ fn frames(path: &Path) -> Result<Option<(image::Frames<'static>, Option<u32>)>> 
             d.set_limits(limits())?;
             bound(&d)?;
             let plays = gif_plays(path)?;
-            Ok(Some((d.into_frames(), plays)))
+            Ok(Some(Animation {
+                frames: d.into_frames(),
+                plays,
+                orientation: Orientation::NoTransforms,
+            }))
         }
         "png" => {
-            let d = image::codecs::png::PngDecoder::with_limits(file, limits())?;
+            let mut d = image::codecs::png::PngDecoder::with_limits(file, limits())?;
             if !d.is_apng()? {
                 return Ok(None);
             }
             bound(&d)?;
+            let orientation = d.orientation()?;
             let a = d.apng()?;
             let plays = match a.loop_count() {
                 image::metadata::LoopCount::Infinite => None,
                 image::metadata::LoopCount::Finite(n) => Some(n.get()),
             };
-            Ok(Some((a.into_frames(), plays)))
+            Ok(Some(Animation {
+                frames: a.into_frames(),
+                plays,
+                orientation,
+            }))
         }
         "webp" => {
             let mut d = image::codecs::webp::WebPDecoder::new(file)?;
@@ -121,11 +136,16 @@ fn frames(path: &Path) -> Result<Option<(image::Frames<'static>, Option<u32>)>> 
                 return Ok(None);
             }
             bound(&d)?;
+            let orientation = d.orientation()?;
             let plays = match d.loop_count() {
                 image::metadata::LoopCount::Infinite => None,
                 image::metadata::LoopCount::Finite(n) => Some(n.get()),
             };
-            Ok(Some((d.into_frames(), plays)))
+            Ok(Some(Animation {
+                frames: d.into_frames(),
+                plays,
+                orientation,
+            }))
         }
         _ => Ok(None),
     }
@@ -152,7 +172,12 @@ impl Stream {
                     {
                         return;
                     }
-                    let Ok(Some((mut frames, plays))) = frames(&path) else {
+                    let Ok(Some(Animation {
+                        mut frames,
+                        plays,
+                        orientation,
+                    })) = frames(&path)
+                    else {
                         return;
                     };
                     if plays.is_some_and(|max| play >= max) {
@@ -177,7 +202,9 @@ impl Stream {
                         } else {
                             Duration::from_secs_f64(millis.max(10.0) / 1000.0)
                         };
-                        let rgba = frame.into_buffer();
+                        let mut pixels = DynamicImage::ImageRgba8(frame.into_buffer());
+                        pixels.apply_orientation(orientation);
+                        let rgba = pixels.into_rgba8();
                         let pixels = Arc::new(egui::ColorImage::from_rgba_unmultiplied(
                             [rgba.width() as usize, rgba.height() as usize],
                             rgba.as_raw(),

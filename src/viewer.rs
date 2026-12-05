@@ -4863,7 +4863,7 @@ impl Viewer {
             return;
         };
         if !photo.rotate_supported {
-            self.status = tr("lossless-permanent-rotation-is-currently-available-for-jpeg").into();
+            self.status = tr("the-image-cannot-be-rewritten-in-its-original-format").into();
             return;
         }
         self.sidecar_notice = None;
@@ -4886,10 +4886,11 @@ impl Viewer {
         }
         self.busy = true;
         let policy = self.policy.clone();
+        let mode = self.config.exif_rotation;
         let send = self.send.clone();
         let ctx = self.ctx.clone();
         std::thread::spawn(move || {
-            let result = crate::crop_edits::rotate_jpeg_preserving_crop(
+            let result = crate::crop_edits::rotate_preserving_crop(
                 &p,
                 cw,
                 &photo.source_identity,
@@ -4897,6 +4898,7 @@ impl Viewer {
                 photo.source_orientation,
                 photo.applied_crop,
                 &policy,
+                mode,
             )
             .map_err(|error| error.to_string());
             let _ = send.send(Event::Rotated(p, result));
@@ -10859,7 +10861,10 @@ mod tests {
         assert!(viewer.status.contains("Ořez"));
         viewer.rotate(true);
         assert!(viewer.rotation.is_none());
-        assert!(viewer.status.contains("JPEG"));
+        assert_eq!(
+            viewer.status,
+            tr("the-image-cannot-be-rewritten-in-its-original-format")
+        );
     }
 
     #[test]
@@ -11950,6 +11955,68 @@ mod tests {
                 assert_eq!(viewer.overlay, pinned);
                 assert_eq!(viewer.controls_painting(), pinned);
             }
+        }
+    }
+
+    #[test]
+    fn gallery_shortcut_restores_detail_controls_on_the_first_frame() {
+        for pinned in [false, true] {
+            let (temp, mut viewer, _, _) = quality_fixture();
+            set_fixture_photo(&mut viewer, temp.path().join("photo.jpg"));
+            viewer.content_requested = true;
+            viewer.overlay = pinned;
+            viewer.gallery.expanded = true;
+            viewer.config.fullscreen = true;
+            viewer.config.reduce_motion = false;
+            viewer.config.auto_reveal_panels = true;
+            let ctx = viewer.ctx.clone();
+            let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
+            let mut native = eframe::Frame::_new_kittest();
+            let mut frame = |viewer: &mut Viewer, time, events| {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(bounds),
+                        time: Some(time),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| eframe::App::ui(viewer, ui, &mut native),
+                );
+                output.textures_delta.clear();
+            };
+            frame(
+                &mut viewer,
+                1.0,
+                vec![egui::Event::PointerMoved(egui::pos2(200.0, 12.0))],
+            );
+            frame(&mut viewer, 1.1, vec![]);
+            assert!(viewer.controls_painting());
+
+            frame(
+                &mut viewer,
+                1.2,
+                vec![egui::Event::Key {
+                    key: egui::Key::G,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+            assert!(!viewer.gallery.expanded);
+            assert_eq!(viewer.controls_painting(), pinned);
+            assert_eq!(viewer.top_controls_alpha(), f32::from(pinned));
+            assert_eq!(viewer.bottom_controls_alpha(), f32::from(pinned));
+            assert_eq!(viewer.strip_controls_alpha(), f32::from(pinned));
+            frame(&mut viewer, 1.3, vec![]);
+            assert_eq!(viewer.controls_painting(), pinned);
+
+            frame(
+                &mut viewer,
+                1.4,
+                vec![egui::Event::PointerMoved(egui::pos2(220.0, 12.0))],
+            );
+            assert!(viewer.top_controls_visible());
         }
     }
 
@@ -15580,13 +15647,16 @@ mod tests {
             app.overlay = overlay;
             app.open_active_folder(root.clone(), None);
             let mut native = eframe::Frame::_new_kittest();
+            let mut frame_time = 0.0;
             let mut render = |app: &mut Viewer| {
+                frame_time += 1.0 / 60.0;
                 let mut out = ctx.run_ui(
                     egui::RawInput {
                         screen_rect: Some(egui::Rect::from_min_size(
                             egui::Pos2::ZERO,
                             egui::vec2(1024.0, 768.0),
                         )),
+                        time: Some(frame_time),
                         ..Default::default()
                     },
                     |ui| eframe::App::ui(app, ui, &mut native),
@@ -15625,6 +15695,19 @@ mod tests {
                 render(&mut app);
             }
             assert_eq!(app.gallery.selection, Some(30));
+            assert_eq!(
+                app.controls_painting(),
+                overlay,
+                "detail controls should preserve the prior pinned or hidden state"
+            );
+            if !overlay {
+                // A hidden strip has no current painted offset. Pin it after
+                // verifying the hidden state, then test its actual position.
+                app.overlay = true;
+                for _ in 0..8 {
+                    render(&mut app);
+                }
+            }
             let generation = app.gallery.generation;
             let before = app.gallery.test_strip_offset();
             assert!(

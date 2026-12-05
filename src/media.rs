@@ -197,12 +197,7 @@ fn source_capabilities(
 ) -> (bool, bool) {
     let jpeg = format == Some(image::ImageFormat::Jpeg);
     let crop = jpeg || (format == Some(image::ImageFormat::Png) && static_png);
-    let rotate = jpeg
-        && path.extension().is_some_and(|extension| {
-            extension.eq_ignore_ascii_case("jpg")
-                || extension.eq_ignore_ascii_case("jpeg")
-                || extension.eq_ignore_ascii_case("jpe")
-        });
+    let rotate = crate::rotation::supports(path, format);
     (crop, rotate)
 }
 /// Full-quality, orientation- and edit-aware decode for the collision comparison.
@@ -952,7 +947,7 @@ mod tests {
                 Some(image::ImageFormat::Png),
                 crate::crop_edits::is_supported_static(&png).unwrap()
             ),
-            (true, false)
+            (true, true)
         );
         let apng = dir.path().join("animated.png");
         let mut bytes = std::fs::read(&png).unwrap();
@@ -964,7 +959,7 @@ mod tests {
                 Some(image::ImageFormat::Png),
                 crate::crop_edits::is_supported_static(&apng).unwrap()
             ),
-            (false, false)
+            (false, true)
         );
         assert_eq!(
             source_capabilities(&png, Some(image::ImageFormat::Gif), false),

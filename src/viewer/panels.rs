@@ -2092,6 +2092,35 @@ impl Viewer {
                     };
                 }
             });
+            Self::settings_card(ui, |ui| {
+                Self::settings_card_heading(ui, tr("photo-editing"));
+                ui.label(tr("exif-rotation"));
+                let old = self.config.exif_rotation;
+                let rotation = crate::menu_navigation::combo(
+                    ui,
+                    "exif-rotation",
+                    egui::ComboBox::from_id_salt("exif-rotation")
+                        .width(ui.available_width())
+                        .selected_text(old.label()),
+                    |ui, menu| {
+                        for mode in crate::settings::ExifRotation::ALL {
+                            menu.item(ui.selectable_value(
+                                &mut self.config.exif_rotation,
+                                mode,
+                                mode.label(),
+                            ));
+                        }
+                    },
+                );
+                panel_focus_item(ui, &rotation.response, false);
+                ui.label(
+                    egui::RichText::new(tr("exif-rotation-description"))
+                        .color(ui.visuals().weak_text_color()),
+                );
+                if self.config.exif_rotation != old {
+                    self.save();
+                }
+            });
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             Self::settings_card(ui, |ui| {
                 Self::settings_card_heading(ui, tr("default-image-app"));

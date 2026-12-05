@@ -87,6 +87,42 @@ pub enum InitialScaleMode {
     Canvas,
     BetweenPanels,
 }
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ExifRotation {
+    #[default]
+    LossyOnly,
+    Always,
+    Never,
+}
+
+impl ExifRotation {
+    pub const ALL: [Self; 3] = [Self::LossyOnly, Self::Always, Self::Never];
+
+    pub fn label(self) -> &'static str {
+        tr(match self {
+            Self::LossyOnly => "exif-rotation-lossy-only",
+            Self::Always => "exif-rotation-always",
+            Self::Never => "exif-rotation-never",
+        })
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn exif_rotation_defaults_for_existing_settings_and_round_trips() {
+    let legacy: Settings = serde_json::from_str("{}").unwrap();
+    assert_eq!(legacy.exif_rotation, ExifRotation::LossyOnly);
+    for mode in ExifRotation::ALL {
+        let settings = Settings {
+            exif_rotation: mode,
+            ..Settings::default()
+        };
+        let stored = serde_json::to_string(&settings).unwrap();
+        let restored: Settings = serde_json::from_str(&stored).unwrap();
+        assert_eq!(restored.exif_rotation, mode);
+    }
+}
 fn deserialize_font_size<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<f32, D::Error> {
@@ -152,6 +188,7 @@ pub struct Settings {
     pub folder_recursive: bool,
     pub folder_repeat: bool,
     pub delete_permanently: bool,
+    pub exif_rotation: ExifRotation,
     pub privacy: crate::privacy::PrivacyConfig,
 }
 fn legacy_association_prompt_seen() -> bool {
@@ -206,6 +243,7 @@ impl Default for Settings {
             folder_recursive: false,
             folder_repeat: true,
             delete_permanently: false,
+            exif_rotation: ExifRotation::default(),
             privacy: Default::default(),
         }
     }

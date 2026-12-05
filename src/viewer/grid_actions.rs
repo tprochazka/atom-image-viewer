@@ -159,16 +159,12 @@ fn prepare(
     if SourceIdentity::from_metadata(&file.metadata().ok()?) != identity {
         return None;
     }
-    let mut signature = [0u8; 3];
-    let jpeg = file.read_exact(&mut signature).is_ok() && signature == [0xff, 0xd8, 0xff];
+    let mut signature = [0u8; 16];
+    let length = file.read(&mut signature).ok()?;
+    let format = image::guess_format(&signature[..length]).ok();
     file.seek(SeekFrom::Start(0)).ok()?;
     let crop_supported = crate::crop_edits::is_supported_static_reader(&mut file).unwrap_or(false);
-    let rotate_supported = jpeg
-        && path.extension().is_some_and(|extension| {
-            extension.eq_ignore_ascii_case("jpg")
-                || extension.eq_ignore_ascii_case("jpeg")
-                || extension.eq_ignore_ascii_case("jpe")
-        });
+    let rotate_supported = crate::rotation::supports(path, format);
     let rotation = if rotate_supported
         && matches!(
             action.kind,
@@ -280,7 +276,7 @@ mod tests {
         std::fs::write(&jpeg, [0xff, 0xd8, 0xff, 0, 0, 0, 0, 0]).unwrap();
         std::fs::write(&disguised, [0xff, 0xd8, 0xff, 0, 0, 0, 0, 0]).unwrap();
         let png = prepare(action(png), &policy()).unwrap();
-        assert!(png.crop_supported && !png.rotate_supported);
+        assert!(png.crop_supported && png.rotate_supported);
         let jpeg = prepare(action(jpeg), &policy()).unwrap();
         assert!(jpeg.crop_supported && jpeg.rotate_supported);
         let disguised = prepare(action(disguised), &policy()).unwrap();

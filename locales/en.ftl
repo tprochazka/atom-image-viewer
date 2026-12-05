@@ -904,3 +904,12 @@ default-image-app-partial = The default viewer changed for { $changed } of { $to
 default-image-app-failed = The default image viewer could not be changed.
 default-image-app-install-first = Install ATomImageViewer before changing file associations.
 default-image-app-use-finder = Choose ATomImageViewer in Finder using Get Info > Open with > Change All.
+
+the-image-cannot-be-rewritten-in-its-original-format = The image cannot be saved again in its original format
+photo-editing = Photo editing
+exif-rotation = EXIF rotation
+exif-rotation-lossy-only = For lossy compression
+exif-rotation-always = Always
+exif-rotation-never = Never
+exif-rotation-description = EXIF rotation is faster because it only changes the orientation tag. This avoids further quality loss for images with lossy compression, such as JPEG. Some viewers may ignore the orientation tag.
+tiff-pixels-cannot-be-rotated-safely = This TIFF variant cannot be safely saved with rotated pixels. Use EXIF rotation.
