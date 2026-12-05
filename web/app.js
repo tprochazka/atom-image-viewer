@@ -21,19 +21,41 @@ Object.assign(translations.en,{explorerLabel:'FEATURES',explorerTitle:'Explore t
 Object.assign(translations.cs,{betaDownload:'Stáhnout beta verzi',betaLicense:'Windows 10 nebo 11 (x64) · Veřejná beta verze',heroNote:'WINDOWS · MACOS · LINUX',downloadText:'Rozhraní je dostupné v češtině a angličtině.',macRequirements:'macOS 15 (ověřeno) · Apple Silicon a Intel',linuxRequirements:'Ubuntu 24.04 LTS (x64) · glibc 2.39 nebo novější',platformBuilds:'Testovací sestavení pro macOS a Linux ↗',footerText:'ATomSoft · Prohlížeč obrázků pro Windows, macOS a Linux.'});
 Object.assign(translations.en,{betaDownload:'Download beta version',betaLicense:'Windows 10 or 11 (x64) · Public beta',heroNote:'WINDOWS · MACOS · LINUX',downloadText:'The app is available in English and Czech.',macRequirements:'macOS 15 (tested) · Apple Silicon and Intel',linuxRequirements:'Ubuntu 24.04 LTS (x64) · glibc 2.39 or newer',platformBuilds:'Test builds for macOS and Linux ↗',footerText:'ATomSoft · Image viewer for Windows, macOS, and Linux.'});
 Object.assign(translations.cs, {
-  windowsRequirements: 'Windows 10 nebo 11 (x64)',
-  macTestBuilds: 'Testovací sestavení pro macOS ↗',
-  linuxTestBuilds: 'Testovací sestavení pro Linux ↗',
-  buildsSignIn: 'Stažení testovacích sestavení z GitHub Actions vyžaduje přihlášení.'
+  downloadRelease: 'Stáhnout',
+  windowsRequirements: 'Windows 10 nebo 11 (x64)'
 });
 Object.assign(translations.en, {
-  windowsRequirements: 'Windows 10 or 11 (x64)',
-  macTestBuilds: 'macOS test builds ↗',
-  linuxTestBuilds: 'Linux test builds ↗',
-  buildsSignIn: 'Sign in to GitHub to download test builds from GitHub Actions.'
+  downloadRelease: 'Download',
+  windowsRequirements: 'Windows 10 or 11 (x64)'
 });
 
-function configureDownloads() {
+const githubRepo = 'tprochazka/atom-image-viewer';
+
+function renderBuildTime(time) {
+  time.textContent = new Intl.DateTimeFormat(navigator.languages, {
+    year: 'numeric', month: 'short', day: 'numeric',
+    hour: 'numeric', minute: '2-digit',
+    timeZone: 'Europe/Prague', timeZoneName: 'short'
+  }).format(new Date(time.dateTime));
+}
+
+function findLatestDownload(releases, filenames, pinnedBuildTime) {
+  return releases.flatMap(release => {
+    const tag = release.tag_name;
+    const buildTime = release.body?.match(/<!-- atomviewer-build: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z) -->/)?.[1];
+    if (release.draft || !/^v?\d+\.\d+\.\d+(?:-beta\.[1-9]\d*)?$/.test(tag)
+      || !buildTime || !(Date.parse(buildTime) >= pinnedBuildTime)
+      || !Number.isFinite(Date.parse(release.published_at))) return [];
+
+    const base = `https://github.com/${githubRepo}/releases/download/${tag}/`;
+    const complete = filenames.every(name => release.assets?.some(asset =>
+      asset.name === name && asset.state === 'uploaded' && asset.size > 0
+      && asset.browser_download_url === new URL(name, base).href));
+    return complete ? [{tag, base, buildTime, published: Date.parse(release.published_at), beta: release.prerelease}] : [];
+  }).sort((left, right) => right.published - left.published)[0];
+}
+
+async function configureDownloads() {
   const platforms = document.querySelector('.download-platforms');
   const platform = navigator.userAgentData?.platform || navigator.platform || '';
   const agent = navigator.userAgent || '';
@@ -45,14 +67,36 @@ function configureDownloads() {
     if (detected) platforms.prepend(platforms.querySelector(`[data-platform="${detected}"]`));
   }
 
-  const releaseAssets = platforms.dataset.releaseAssets;
-  if (!releaseAssets) return;
-  for (const link of platforms.querySelectorAll('[data-asset]')) {
-    link.href = new URL(encodeURIComponent(link.dataset.asset), releaseAssets).href;
-    link.hidden = false;
+  const time = document.querySelector('.release-build time');
+  renderBuildTime(time);
+  if (!platforms.hasAttribute('data-github-releases')) return;
+
+  const links = [...platforms.querySelectorAll('[data-asset]')];
+  try {
+    const response = await fetch(`https://api.github.com/repos/${githubRepo}/releases?per_page=10`, {
+      headers: {Accept: 'application/vnd.github+json'},
+      signal: AbortSignal.timeout(5000)
+    });
+    if (!response.ok) return;
+    const release = findLatestDownload(await response.json(), links.map(link => link.dataset.asset), Date.parse(time.dateTime));
+    if (!release) return;
+
+    for (const link of links) link.href = new URL(link.dataset.asset, release.base).href;
+    const version = release.tag.replace(/^v/, '');
+    document.querySelector('.brand-version').textContent = version;
+    document.querySelector('.brand').setAttribute('aria-label', `ATomImageViewer ${version}`);
+    document.querySelector('.release-version').textContent = version;
+    time.dateTime = release.buildTime;
+    renderBuildTime(time);
+    if (!release.beta) {
+      for (const label of document.querySelectorAll('[data-i18n="betaDownload"]')) {
+        label.dataset.i18n = 'downloadRelease';
+        label.textContent = tr('downloadRelease');
+      }
+    }
+  } catch {
+    // The verified release links and metadata in the HTML remain usable offline.
   }
-  for (const fallback of platforms.querySelectorAll('[data-release-fallback]')) fallback.hidden = true;
-  document.querySelector('#buildsSignIn').hidden = true;
 }
 
 configureDownloads();
