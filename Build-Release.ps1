@@ -68,12 +68,22 @@ try {
         }
         if ($matchesCurrent) { $performanceStatus = 'pass' }
     }
-    & (Join-Path $root 'scripts\New-ReleasePackage.ps1')
+    & (Join-Path $root 'scripts\New-ReleasePackage.ps1') -LocalInstall -Jobs $Jobs
+    $codecBundle = & (Join-Path $root 'scripts\Build-CodecBundle.ps1') -PassThru
 } finally { Pop-Location }
 
-$bundle = Join-Path $root 'dist\ATomImageViewer'
-$packageNames = @($identity.executable_name, 'START.txt', 'SHA256SUMS.txt', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'SOURCE.zip')
-$names = $packageNames + @('deployment.json')
+$bundle = Join-Path $root 'dist\ATomImageViewer-local'
+$packageNames = @($identity.executable_name, 'START.txt', 'SHA256SUMS.txt', 'LICENSE', 'THIRD_PARTY_NOTICES.md')
+$sources = [ordered]@{}
+foreach ($name in $packageNames) { $sources[$name] = Join-Path $bundle $name }
+if (@($codecBundle.Modules).Count -eq 0) { throw 'No codec modules were built.' }
+$codecHashes = [ordered]@{}
+foreach ($module in $codecBundle.Modules) {
+    $filename = Split-Path -Leaf $module
+    if ($filename -cnotmatch '^aiv_codec_[a-z0-9]+\.dll$') { throw "Unexpected codec module name: $filename" }
+    $sources[(Join-Path 'codecs' $filename)] = $module
+}
+$names = @($sources.Keys) + @('deployment.json')
 $proof = Get-Content -LiteralPath (Join-Path $bundle 'build-provenance.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $version = $proof.version
 if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-dev|-beta\.[1-9][0-9]*)?$') { throw 'Could not determine the packaged build version.' }
@@ -83,42 +93,58 @@ if ($commit -notmatch '^[0-9a-fA-F]{40}$' -or
     throw 'Packaged executable does not match its build provenance.'
 }
 New-Item -ItemType Directory -Path $install -Force | Out-Null
+$installedCodecs = Join-Path $install 'codecs'
+New-Item -ItemType Directory -Path $installedCodecs -Force | Out-Null
+if ((Get-Item -LiteralPath $installedCodecs -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    throw 'The installed codecs directory is a reparse point.'
+}
 $stage = [IO.Path]::Combine($install, '.stage-' + [Guid]::NewGuid().ToString('N'))
 if ([IO.Path]::GetDirectoryName($stage) -ne $install) { throw 'Invalid staging directory.' }
 New-Item -ItemType Directory -Path $stage | Out-Null
+$stagedCodecs = Join-Path $stage 'codecs'
+$sourceHashes = @{}
 $changed = New-Object System.Collections.ArrayList
 $hadOldExe = Test-Path -LiteralPath $exe -PathType Leaf
 $rollbackErrors = @()
 try {
-    foreach ($name in $packageNames) {
-        $source = Join-Path $bundle $name
+    New-Item -ItemType Directory -Path $stagedCodecs | Out-Null
+    foreach ($name in $sources.Keys) {
+        $source = $sources[$name]
         if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Package file missing: $name" }
         $destination = Join-Path $stage $name
         Copy-Item -LiteralPath $source -Destination $destination
-        if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash) {
+        $sourceHashes[$name] = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
+        if ($name.StartsWith('codecs\')) {
+            $codecHashes[(Split-Path -Leaf $name)] = $sourceHashes[$name].ToLowerInvariant()
+        }
+        if ($sourceHashes[$name] -ne (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash) {
             throw "Staging hash mismatch: $name"
         }
     }
-    $sourceHash = (Get-FileHash -LiteralPath (Join-Path $bundle $identity.executable_name) -Algorithm SHA256).Hash.ToLowerInvariant()
-    [ordered]@{ version = $version; commit = $commit; source_sha256 = $sourceHash; app_id = $identity.app_id; prog_id = $identity.prog_id; executable_name = $identity.executable_name; performance_status = $performanceStatus } |
+    $sourceHash = $sourceHashes[$identity.executable_name].ToLowerInvariant()
+    [ordered]@{ version = $version; commit = $commit; source_sha256 = $sourceHash; app_id = $identity.app_id; prog_id = $identity.prog_id; executable_name = $identity.executable_name; performance_status = $performanceStatus; codec_sha256 = $codecHashes } |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stage 'deployment.json') -Encoding UTF8
     Assert-NoRunningInstances
     foreach ($name in $names) {
         $target = Join-Path $install $name
+        if ($name.StartsWith('codecs\') -and (Test-Path -LiteralPath $target) -and
+            ((Get-Item -LiteralPath $target -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "An installed codec module is a reparse point: $name"
+        }
         $incoming = Join-Path $stage $name
         $backup = Join-Path $stage ($name + '.previous')
         $existed = Test-Path -LiteralPath $target -PathType Leaf
         if ($existed) { [IO.File]::Replace($incoming, $target, $backup) }
         else { [IO.File]::Move($incoming, $target) }
         [void]$changed.Add([pscustomobject]@{ Target = $target; Backup = $backup; Existed = $existed })
-        if ($name -ne 'deployment.json' -and (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath (Join-Path $bundle $name) -Algorithm SHA256).Hash) {
+        if ($name -ne 'deployment.json' -and (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ne $sourceHashes[$name]) {
             throw "Installed hash mismatch: $name"
         }
     }
     $registration = Start-Process -FilePath $exe -ArgumentList '--register' -Wait -PassThru -WindowStyle Hidden
     if ($registration.ExitCode -ne 0) { throw "Registration failed ($($registration.ExitCode))." }
-    foreach ($name in $packageNames) {
-        if ((Get-FileHash -LiteralPath (Join-Path $install $name) -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath (Join-Path $bundle $name) -Algorithm SHA256).Hash) { throw "Installed hash changed during registration: $name" }
+    foreach ($name in $sources.Keys) {
+        if ((Get-FileHash -LiteralPath (Join-Path $install $name) -Algorithm SHA256).Hash -ne $sourceHashes[$name]) { throw "Installed hash changed during registration: $name" }
     }
     # Keep the rollback files until the required Start menu entry is ready.
     & (Join-Path $root 'scripts\Install-Shortcut.ps1') -ExecutablePath $exe
@@ -150,6 +176,9 @@ try {
                 $file = Join-Path $stage ($name + $suffix)
                 if (Test-Path -LiteralPath $file -PathType Leaf) { Remove-Item -LiteralPath $file -Force }
             }
+        }
+        if (Test-Path -LiteralPath $stagedCodecs -PathType Container) {
+            Remove-Item -LiteralPath $stagedCodecs -ErrorAction SilentlyContinue
         }
         Remove-Item -LiteralPath $stage -ErrorAction SilentlyContinue
     }

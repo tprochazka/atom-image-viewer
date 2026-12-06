@@ -1687,6 +1687,9 @@ impl Viewer {
                                                     self.set_pinned_controls(false); ui.close();
                                                 }
                                                 ui.separator();
+                                                if menu.item(ui.button(tr("supported-formats"))).clicked() {
+                                                    self.open_formats_panel(ctx); ui.close();
+                                                }
                                                 if menu.item(ui.button(tr("about"))).clicked() {
                                                     self.dialog = Dialog::About; ui.close();
                                                 }

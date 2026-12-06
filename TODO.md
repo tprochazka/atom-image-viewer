@@ -1,5 +1,9 @@
 # TODO
 
+## Image rendering
+
+- [ ] **Rasterize SVG detail to the display size.** Size the initial raster using the displayed bounds in physical pixels. When zoom or a resize outgrows that raster, use the existing background image worker to render a sharper version with a short debounce. Swap it in without changing the zoom or pan, discard results for photos that are no longer active, and keep the raster memory bounded.
+
 ## Replace vendored desktop dependencies
 
 - [ ] **winit.** Switch to upstream 0.31 once eframe supports that series. Use the per-event scroll source from winit for macOS photo navigation. Run the existing AppKit input probe on Apple Silicon and Intel, then run Windows and Linux integration checks. [Fork notes](third_party/winit/UPSTREAM.md) · [egui migration](https://github.com/emilk/egui/pull/7731)

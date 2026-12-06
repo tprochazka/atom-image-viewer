@@ -318,22 +318,35 @@ fn load_with_comparison(
     let (crop_supported, rotate_supported) = source_capabilities(path, format, static_png);
     let has_sidecar = crate::crop_edits::has_sidecar(path)?;
     let preview_allowed = is_jpeg && !original_mode && !high_quality && !has_sidecar;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    let frame = match preview_allowed
-        .then(|| jpeg_preview::try_decode(&opened_file, source_identity.len, id))
-        .flatten()
-    {
-        Some(Ok(frame)) => frame,
-        Some(Err(bytes)) => decode_standard(
-            ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Jpeg),
-            path,
-            false,
-            id,
-        )?,
-        None => decode_standard(reader, path, false, id)?,
+    let frame = if crate::system_codecs::needs_fallback(path, format) {
+        let _span = span_request("system_codec_decode", id);
+        let (pixels, orientation) = crate::system_codecs::decode(&opened_file, path, None)?;
+        DecodedFrame {
+            dimensions: (pixels.width(), pixels.height()),
+            pixels,
+            orientation,
+            reduced: false,
+        }
+    } else {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            match preview_allowed
+                .then(|| jpeg_preview::try_decode(&opened_file, source_identity.len, id))
+                .flatten()
+            {
+                Some(Ok(frame)) => frame,
+                Some(Err(bytes)) => decode_standard(
+                    ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Jpeg),
+                    path,
+                    false,
+                    id,
+                )?,
+                None => decode_standard(reader, path, false, id)?,
+            }
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        decode_standard(reader, path, preview_allowed, id)?
     };
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    let frame = decode_standard(reader, path, preview_allowed, id)?;
     let DecodedFrame {
         pixels: mut decoded,
         dimensions,
@@ -933,6 +946,87 @@ impl Worker {
 mod tests {
     use super::*;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires a JPEG XL sample and the optional DLL next to the test executable"]
+    fn optional_jpeg_xl_decodes_detail_and_thumbnail() {
+        let path =
+            PathBuf::from(std::env::var_os("ATOM_CODEC_JXL_SAMPLE").expect("JPEG XL sample"));
+        let (detail, thumbnail) = verify_optional_codec(&path, true);
+        println!("JPEG XL detail: {detail:?}; thumbnail: {thumbnail:?}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires the optional JPEG 2000 DLL next to the test executable"]
+    fn optional_jpeg2000_decodes_detail_and_thumbnail() {
+        let dir = tempfile::tempdir().unwrap();
+        let fixtures: [(&str, &[u8]); 2] = [
+            (
+                "jp2",
+                include_bytes!("../codecs/tests/fixtures/synthetic.jp2"),
+            ),
+            (
+                "j2k",
+                include_bytes!("../codecs/tests/fixtures/synthetic.j2k"),
+            ),
+        ];
+        for (extension, fixture) in fixtures {
+            let path = dir.path().join(format!("image.{extension}"));
+            std::fs::write(&path, fixture).unwrap();
+            let (detail, thumbnail) = verify_optional_codec(&path, true);
+            assert_eq!(detail, [256, 160]);
+            assert_eq!(thumbnail, [192, 120]);
+            println!("{extension}: detail {detail:?}; thumbnail {thumbnail:?}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires the size-aware SVG DLL next to the test executable"]
+    fn optional_svg_renders_viewbox_at_detail_and_thumbnail_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = dir.path().join("viewbox.svg");
+        std::fs::write(
+            &fixture,
+            br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 104 94">
+                <circle cx="52" cy="47" r="44" fill="green"/>
+            </svg>"#,
+        )
+        .unwrap();
+        let path = std::env::var_os("ATOM_CODEC_SYNC_SVG")
+            .map(PathBuf::from)
+            .unwrap_or(fixture);
+        let (detail, thumbnail) = verify_optional_codec(&path, false);
+        assert_eq!(detail, [4096, 3703]);
+        assert_eq!(thumbnail, [192, 174]);
+        println!("SVG: detail {detail:?}; thumbnail {thumbnail:?}");
+    }
+
+    #[cfg(windows)]
+    fn verify_optional_codec(path: &Path, private: bool) -> ([u32; 2], [usize; 2]) {
+        let policy = RwLock::new(crate::privacy::PrivacySnapshot {
+            epoch: 0,
+            folders: vec![],
+            unlocked: false,
+        });
+        assert!(crate::files::is_image(path));
+        let detail = load(path, 1, false, false, true, &policy).unwrap();
+        let thumbnail =
+            crate::thumbnails::comparison_thumbnail(path, 192, private, &policy).unwrap();
+        assert!(detail.original.iter().all(|side| *side > 0));
+        assert!(thumbnail.size.iter().all(|side| (1..=192).contains(side)));
+        assert!(
+            detail
+                .pixels
+                .pixels
+                .iter()
+                .any(|pixel| pixel.r() != pixel.g())
+        );
+        assert!(thumbnail.pixels.iter().any(|pixel| pixel.r() != pixel.g()));
+        (detail.original, thumbnail.size)
+    }
 
     #[test]
     fn source_capabilities_distinguish_static_and_animated_formats() {

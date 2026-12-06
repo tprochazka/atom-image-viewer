@@ -28,7 +28,7 @@ struct Value {
     data: String,
 }
 #[cfg(any(windows, test))]
-fn registration(exe: &Path, display: &str) -> Vec<Value> {
+fn registration(exe: &Path, display: &str, extensions: &[&str]) -> Vec<Value> {
     let id = crate::identity::app();
     let mut values = vec![];
     let mut add = |key: String, name: &str, data: String| {
@@ -47,7 +47,7 @@ fn registration(exe: &Path, display: &str) -> Vec<Value> {
         add(format!("{key}\\DefaultIcon"), "", file_icon.clone());
         add(key.clone(), "FriendlyAppName", display.into());
         add(format!("{key}\\shell\\open\\command"), "", command.clone());
-        for ext in crate::files::EXTENSIONS {
+        for ext in extensions {
             add(
                 format!("{key}\\SupportedTypes"),
                 &format!(".{ext}"),
@@ -73,7 +73,7 @@ fn registration(exe: &Path, display: &str) -> Vec<Value> {
         id.description.clone(),
     );
     add(cap.clone(), "ApplicationIcon", app_icon);
-    for ext in crate::files::EXTENSIONS {
+    for ext in extensions {
         add(
             format!("{cap}\\FileAssociations"),
             &format!(".{ext}"),
@@ -109,10 +109,55 @@ pub fn register() -> Result<()> {
             tr("the-running-application-file-was-not-found")
         );
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-        for value in registration(&exe, &crate::identity::app().display_name) {
+        let id = crate::identity::app();
+        let extensions = crate::image_formats::extensions();
+        let names: Vec<_> = extensions.iter().map(String::as_str).collect();
+        let capability_path = format!(
+            "Software\\{}\\{}\\Capabilities\\FileAssociations",
+            id.manufacturer, id.install_folder,
+        );
+        let capabilities = hkcu.create_subkey(capability_path)?.0;
+        let stale: Vec<_> = capabilities
+            .enum_values()
+            .filter_map(|value| value.ok())
+            .filter_map(|(name, _)| {
+                let extension = name.strip_prefix('.')?;
+                let normalized = crate::image_formats::normalized_extension(extension)?;
+                (normalized.eq_ignore_ascii_case(extension)
+                    && !extensions.contains(&normalized)
+                    && capabilities
+                        .get_value::<String, _>(&name)
+                        .is_ok_and(|value| value == id.prog_id))
+                .then_some(name)
+            })
+            .collect();
+        for value in registration(&exe, &id.display_name, &names) {
             hkcu.create_subkey(value.key)?
                 .0
                 .set_value(value.name, &value.data)?;
+        }
+        for extension in stale {
+            capabilities.delete_value(&extension)?;
+            for name in [id.executable_name.as_str(), "lumenview.exe"] {
+                if let Ok(key) = hkcu.open_subkey_with_flags(
+                    format!("Software\\Classes\\Applications\\{name}\\SupportedTypes"),
+                    winreg::enums::KEY_READ | winreg::enums::KEY_WRITE,
+                ) && key
+                    .get_value::<String, _>(&extension)
+                    .is_ok_and(|value| value.is_empty())
+                {
+                    key.delete_value(&extension)?;
+                }
+            }
+            if let Ok(key) = hkcu.open_subkey_with_flags(
+                format!("Software\\Classes\\{extension}\\OpenWithProgids"),
+                winreg::enums::KEY_READ | winreg::enums::KEY_WRITE,
+            ) && key
+                .get_value::<String, _>(&id.prog_id)
+                .is_ok_and(|value| value.is_empty())
+            {
+                key.delete_value(&id.prog_id)?;
+            }
         }
         // Remove only our obsolete discoverability entry, not the legacy ProgID aliases.
         if let Ok(key) = hkcu.open_subkey_with_flags(
@@ -179,8 +224,8 @@ mod tests {
         let path = Path::new(
             r"C:\Users\Test User\AppData\Local\Programs\ATomSoft\ImageViewer\ATomImageViewer.exe",
         );
-        let old = registration(path, "ATomImageViewer");
-        let new = registration(path, "Future Photo App");
+        let old = registration(path, "ATomImageViewer", &["jpg"]);
+        let new = registration(path, "Future Photo App", &["jpg"]);
         let stable = |v: Vec<Value>| {
             v.into_iter()
                 .filter(|v| {
@@ -198,6 +243,7 @@ mod tests {
         let values = registration(
             Path::new(r"C:\Program Folder\ATomImageViewer.exe"),
             "ATomImageViewer",
+            &["jpg"],
         );
         assert!(values.iter().any(|v| v.key.ends_with("DefaultIcon")
             && v.data == r#""C:\Program Folder\ATomImageViewer.exe",1"#));
@@ -209,9 +255,15 @@ mod tests {
         let values = registration(
             Path::new(r"C:\Program Folder\ATomImageViewer.exe"),
             "ATomImageViewer",
+            &["jpg", "jxl"],
         );
         assert!(values.iter().any(|v| v.key.contains("LumenView.Image")
             && v.data == r#""C:\Program Folder\ATomImageViewer.exe" "%1""#));
         assert!(!values.iter().any(|v| v.key.contains("UserChoice")));
+        assert!(
+            values
+                .iter()
+                .any(|v| v.key.ends_with("FileAssociations") && v.name == ".jxl")
+        );
     }
 }

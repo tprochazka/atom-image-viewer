@@ -17,9 +17,9 @@ use windows::{
     core::{Interface, PCWSTR},
 };
 
-struct Apartment;
+pub(crate) struct Apartment;
 impl Apartment {
-    fn new() -> Result<Self> {
+    pub(crate) fn new() -> Result<Self> {
         unsafe {
             CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
         }

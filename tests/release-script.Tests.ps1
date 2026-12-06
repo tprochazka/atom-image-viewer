@@ -2,21 +2,27 @@ $ErrorActionPreference = 'Stop'
 $base = Join-Path ([IO.Path]::GetTempPath()) ('release test ž ' + [Guid]::NewGuid().ToString('N'))
 $root = Join-Path $base 'project'
 $local = Join-Path $base 'local'
-New-Item -ItemType Directory -Path (Join-Path $root 'scripts'), (Join-Path $root 'dist\ATomImageViewer'), $local -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $root 'scripts'), (Join-Path $root 'dist\ATomImageViewer-local'), $local -Force | Out-Null
 try {
     $script = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\Build-Release.ps1')
     $script = $script.Replace('$local = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)', ('$local = ' + "'" + $local.Replace("'", "''") + "'"))
     Set-Content -LiteralPath (Join-Path $root 'Build-Release.ps1') -Value $script -Encoding UTF8
     '{"manufacturer":"ATomSoft","app_id":"ATomSoft.ATomImageViewer","prog_id":"ATomSoft.ATomImageViewer.Image","executable_name":"ATomImageViewer.exe","install_folder":"ImageViewer","cargo_binary":"ATomImageViewer"}' | Set-Content (Join-Path $root 'app-identity.json')
     'version = "1.2.0"' | Set-Content (Join-Path $root 'Cargo.toml')
-    '' | Set-Content (Join-Path $root 'scripts\New-ReleasePackage.ps1')
+    'param([switch]$LocalInstall, [int]$Jobs); if (!$LocalInstall) { throw "Local install must not build the distribution archive" }' | Set-Content (Join-Path $root 'scripts\New-ReleasePackage.ps1')
+    @'
+param([switch]$PassThru)
+$output = Join-Path (Split-Path -Parent $PSScriptRoot) 'dist\aiv_codec_jxl.dll'
+Set-Content -LiteralPath $output -Value 'new-codec'
+[pscustomobject]@{ Modules = @($output) }
+'@ | Set-Content (Join-Path $root 'scripts\Build-CodecBundle.ps1')
     'param($Jobs); if ($global:atomReleaseQualityFailure) { throw "Simulated quality failure" }' | Set-Content (Join-Path $root 'scripts\Test.ps1')
     $shortcutScript = Join-Path $root 'scripts\Install-Shortcut.ps1'
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\scripts\Install-Shortcut.ps1') -Destination $shortcutScript
     $programs = Join-Path $base 'Start Menu'
     $script = $script.Replace('-ExecutablePath $exe', ('-ExecutablePath $exe -ProgramsDirectory ' + "'" + $programs.Replace("'", "''") + "'"))
     Set-Content -LiteralPath (Join-Path $root 'Build-Release.ps1') -Value $script -Encoding UTF8
-    $bundle = Join-Path $root 'dist\ATomImageViewer'
+    $bundle = Join-Path $root 'dist\ATomImageViewer-local'
     foreach ($name in @('ATomImageViewer.exe','START.txt','SHA256SUMS.txt','LICENSE','THIRD_PARTY_NOTICES.md','SOURCE.zip')) { Set-Content (Join-Path $bundle $name) "new-$name" }
     @{ commit = '0123456789012345678901234567890123456789'; version = '1.2.3'; exe_sha256 = (Get-FileHash (Join-Path $bundle 'ATomImageViewer.exe')).Hash } |
         ConvertTo-Json | Set-Content (Join-Path $bundle 'build-provenance.json')
@@ -38,8 +44,12 @@ try {
     }
     & (Join-Path $root 'Build-Release.ps1') -SkipBuild -NoStart
     $installed = Join-Path $local 'Programs\ATomSoft\ImageViewer'
+    $codec = Join-Path $installed 'codecs\aiv_codec_jxl.dll'
     if ((Get-Content (Join-Path $installed 'ATomImageViewer.exe') -Raw).Trim() -ne 'new-ATomImageViewer.exe') { throw 'First install failed' }
-    if ((Get-Content (Join-Path $installed 'deployment.json') -Raw | ConvertFrom-Json).version -ne '1.2.3') { throw 'Manifest missing' }
+    if ((Get-Content -LiteralPath $codec -Raw).Trim() -ne 'new-codec') { throw 'First codec install failed' }
+    if (Test-Path -LiteralPath (Join-Path $installed 'SOURCE.zip')) { throw 'The local install copied the source archive' }
+    $manifest = Get-Content (Join-Path $installed 'deployment.json') -Raw | ConvertFrom-Json
+    if ($manifest.version -ne '1.2.3' -or $manifest.codec_sha256.'aiv_codec_jxl.dll' -ne (Get-FileHash -LiteralPath $codec).Hash) { throw 'Manifest missing or codec hash mismatch' }
     $shell = New-Object -ComObject WScript.Shell
     $target = Join-Path $installed 'ATomImageViewer.exe'
     $shortcut = $shell.CreateShortcut((Join-Path $programs 'ATomSoft\Atom Image Viewer.lnk'))
@@ -62,6 +72,7 @@ try {
     if (Test-Path -LiteralPath $legacy) { throw 'Old shortcut to this application was not removed.' }
     if (!(Test-Path -LiteralPath $unrelated)) { throw 'Unrelated shortcut was removed.' }
     foreach ($name in @('ATomImageViewer.exe','vcruntime140.dll','LICENSE','THIRD_PARTY_NOTICES.md','SOURCE.zip')) { Set-Content (Join-Path $installed $name) "old-$name" }
+    Set-Content -LiteralPath $codec -Value 'old-codec'
     $global:registrationCalls = 0; $global:failRegistration = $true
     $failed = $false
     try { & (Join-Path $root 'Build-Release.ps1') -SkipBuild -NoStart } catch { $failed = $true }
@@ -69,6 +80,7 @@ try {
     foreach ($name in @('ATomImageViewer.exe','vcruntime140.dll','LICENSE','THIRD_PARTY_NOTICES.md','SOURCE.zip')) {
         if ((Get-Content (Join-Path $installed $name) -Raw).Trim() -ne "old-$name") { throw "Rollback failed: $name" }
     }
+    if ((Get-Content -LiteralPath $codec -Raw).Trim() -ne 'old-codec') { throw 'Codec rollback failed' }
     if (@(Get-ChildItem -LiteralPath $installed -Directory -Filter '.stage-*').Count -ne 0) { throw 'Staging cleanup failed' }
     $global:atomReleaseQualityFailure = $true
     $global:registrationCalls = 0

@@ -3,6 +3,7 @@ mod about_panel;
 mod backdrop;
 mod chrome;
 mod crop_navigation;
+mod formats_panel;
 mod gallery_reveal;
 mod glass;
 mod grid_actions;
@@ -211,6 +212,7 @@ enum Dialog {
     Move,
     Slideshow,
     PhotoInfo,
+    Formats,
     Unlock,
     UnlockSettings,
     Help,
@@ -225,7 +227,11 @@ impl Dialog {
     fn has_side_panel(self) -> bool {
         matches!(
             self,
-            Self::Settings | Self::UnlockSettings | Self::Slideshow | Self::PhotoInfo
+            Self::Settings
+                | Self::UnlockSettings
+                | Self::Slideshow
+                | Self::PhotoInfo
+                | Self::Formats
         )
     }
 
@@ -1127,6 +1133,7 @@ struct Viewer {
     pending_previous: Option<PreviousFrame>,
     content_requested: bool,
     loading_started: Option<Instant>,
+    photo_load_error: Option<PathBuf>,
     pending_prefetch: Vec<PathBuf>,
     view: Option<library::View>,
     collection_active: bool,
@@ -1475,6 +1482,7 @@ impl Viewer {
             pending_previous: None,
             content_requested: path.is_some(),
             loading_started: None,
+            photo_load_error: None,
             pending_prefetch: vec![],
             view: None,
             collection_active: false,
@@ -3984,6 +3992,7 @@ impl Viewer {
         self.photo_request += 1;
         self.photo_in_flight = false;
         self.loading_started = None;
+        self.photo_load_error = None;
         self.pending_prefetch.clear();
         self.path = None;
         self.displayed_path = None;
@@ -5964,6 +5973,7 @@ impl Viewer {
             self.busy = false;
             match r.photo {
                 Ok(p) => {
+                    self.photo_load_error = None;
                     self.path = Some(r.path.clone());
                     let changed = self.displayed_path.as_ref() != Some(&r.path);
                     let previous = if changed {
@@ -6057,6 +6067,7 @@ impl Viewer {
                     self.status = e;
                 }
                 Err(e) => {
+                    self.photo_load_error = Some(r.path.clone());
                     self.pending_previous = None;
                     self.feedback = None;
                     self.restore_feedback_path = None;
@@ -7099,7 +7110,7 @@ impl Viewer {
                 }
                 return;
             }
-            if self.dialog == Dialog::PhotoInfo {
+            if matches!(self.dialog, Dialog::PhotoInfo | Dialog::Formats) {
                 self.close_photo_info();
             } else if self.dialog == Dialog::Browse {
                 self.close_browse();
@@ -8320,6 +8331,11 @@ impl eframe::App for Viewer {
                 started.elapsed(),
                 crate::loading_indicator::Style::Wave,
             );
+        } else if !self.gallery.expanded
+            && self.photo_load_error.is_some()
+            && self.photo_load_error == self.path
+        {
+            crate::widgets::paint_empty_message(ui, photo_viewport, tr("could-not-display-photo"));
         } else if !self.gallery.expanded
             && empty_canvas_state(self.content_requested, self.busy, self.photo_in_flight)
                 == EmptyCanvas::Welcome

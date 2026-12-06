@@ -4431,6 +4431,89 @@ fn render_photo_info_rows_offscreen() {
 }
 
 #[test]
+#[ignore = "offscreen supported formats screenshots; no native window"]
+fn render_supported_formats_offscreen() {
+    let out = PathBuf::from(".local/supported-formats-visual");
+    std::fs::create_dir_all(&out).unwrap();
+    let config = WgpuConfiguration::default();
+    let WgpuSetup::CreateNew(setup) = config.wgpu_setup.clone() else {
+        unreachable!()
+    };
+    let instance = wgpu::Instance::new(setup.instance_descriptor);
+    let renderer = pollster::block_on(RenderState::create(
+        &config,
+        &instance,
+        None,
+        RendererOptions::default(),
+    ))
+    .unwrap();
+    for (width, height, font_size, mode) in [
+        (1120, 900, 14.0, crate::settings::ThemeMode::Dark),
+        (1120, 900, 14.0, crate::settings::ThemeMode::Light),
+        (440, 510, 22.0, crate::settings::ThemeMode::Dark),
+        (440, 510, 22.0, crate::settings::ThemeMode::Light),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let settings = Settings {
+            theme_mode: mode,
+            font_size,
+            reduce_motion: true,
+            ..Default::default()
+        };
+        crate::theme::ThemeState::default().update(&ctx, &settings, true);
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            "Offscreen".into(),
+            None,
+            false,
+            settings,
+            policy.clone(),
+            media::Worker::start(policy),
+            temp.path().join("settings.json"),
+        );
+        app.open_formats_panel(&ctx);
+        let rows = ctx
+            .data(|data| {
+                data.get_temp::<Arc<std::sync::OnceLock<Vec<crate::image_formats::FormatRow>>>>(
+                    super::formats_panel::rows_id(),
+                )
+            })
+            .unwrap();
+        assert!(rows.wait().len() >= crate::files::BUILTIN_FORMATS.len());
+        let theme = if mode == crate::settings::ThemeMode::Dark {
+            "dark"
+        } else {
+            "light"
+        };
+        render_visual_frame(
+            &ctx,
+            &renderer,
+            width,
+            height,
+            &out.join(format!("{width}-{theme}-{font_size:.0}pt.png")),
+            |ctx, ui| {
+                ui.painter()
+                    .rect_filled(ctx.content_rect(), 0.0, ui.visuals().panel_fill);
+                let panel = app.side_panel(ctx);
+                let viewport = ctx.content_rect();
+                assert!(
+                    panel.center().distance(viewport.center()) <= 1.0,
+                    "{panel:?} / {viewport:?}"
+                );
+                let expected_width = (viewport.width() - 24.0).clamp(1.0, 1000.0);
+                assert!((panel.width() - expected_width).abs() <= 1.0, "{panel:?}");
+                if height == 900 {
+                    assert!(panel.height() > 750.0, "{panel:?}");
+                }
+            },
+        );
+    }
+}
+
+#[test]
 #[ignore = "offscreen standard dialog screenshots; no native window"]
 fn render_standard_dialogs_offscreen() {
     let out = std::env::var_os("ATOMIMAGEVIEWER_DIALOGS_VISUAL_DIR")

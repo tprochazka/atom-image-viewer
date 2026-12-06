@@ -96,7 +96,11 @@ fn info_row_layout(row_width: f32) -> InfoRowLayout {
     }
 }
 
-fn info_row_galley(ui: &egui::Ui, text: egui::WidgetText, width: f32) -> Arc<egui::Galley> {
+pub(super) fn info_row_galley(
+    ui: &egui::Ui,
+    text: egui::WidgetText,
+    width: f32,
+) -> Arc<egui::Galley> {
     let mut job = text.into_layout_job(ui.style(), egui::FontSelection::Default, egui::Align::Min);
     let job = Arc::make_mut(&mut job);
     job.halign = egui::Align::Min;

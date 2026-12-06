@@ -1,0 +1,27 @@
+[package]
+name = "atomviewer-codec"
+version = "1.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[lib]
+name = "atomcodec"
+crate-type = ["cdylib"]
+
+[features]
+tga = ["image/tga"]
+pnm = ["image/pnm"]
+jxl = ["dep:jxl-oxide"]
+heif = ["dep:heifer"]
+svg = ["dep:imagesize", "dep:resvg", "dep:roxmltree"]
+jp2 = ["dep:hayro-jpeg2000", "dep:moxcms"]
+
+[dependencies]
+image = { version = "=0.25.10", default-features = false }
+jxl-oxide = { version = "=0.12.6", default-features = false, features = ["moxcms"], optional = true }
+heifer = { version = "=1.0.0", default-features = false, features = ["heic", "avif"], optional = true }
+resvg = { version = "=0.50.0", default-features = false, features = ["text", "system-fonts", "raster-images"], optional = true }
+imagesize = { version = "=0.15.0", optional = true }
+roxmltree = { version = "=0.21.2", optional = true }
+hayro-jpeg2000 = { version = "=0.5.0", optional = true }
+moxcms = { version = "=0.8.1", optional = true }

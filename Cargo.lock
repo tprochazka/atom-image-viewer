@@ -412,6 +412,7 @@ dependencies = [
  "kamadak-exif",
  "libc",
  "libjpeg-turbo-rs",
+ "libloading",
  "mach2",
  "natord",
  "objc2 0.6.5",

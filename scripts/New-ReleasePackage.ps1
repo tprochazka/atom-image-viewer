@@ -1,5 +1,6 @@
 param(
     [switch]$Build,
+    [switch]$LocalInstall,
     [ValidateRange(1, 64)][int]$Jobs = 1,
     [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[1-9][0-9]*)?$')][string]$ReleaseVersion
 )
@@ -32,7 +33,7 @@ try {
     if ($proof.source_archive_sha256 -notmatch '^[0-9a-fA-F]{64}$') { throw 'Candidate lacks source archive provenance. Run a release build.' }
     & python (Join-Path $PSScriptRoot 'verify_static_crt.py') $candidate
     if ($LASTEXITCODE -ne 0) { throw 'Release executable failed static CRT import validation.' }
-    $packageDir = Join-Path $projectRoot 'dist\ATomImageViewer'
+    $packageDir = Join-Path $projectRoot $(if ($LocalInstall) { 'dist\ATomImageViewer-local' } else { 'dist\ATomImageViewer' })
     New-Item -ItemType Directory -Path $packageDir -Force | Out-Null
     # Remove only this obsolete package-owned file, not installed dependencies.
     $obsoleteRuntime = Join-Path $packageDir 'vcruntime140.dll'
@@ -42,10 +43,14 @@ try {
         throw 'Packaged candidate changed after provenance verification.'
     }
     Copy-Item -LiteralPath (Join-Path $projectRoot 'LICENSE'), (Join-Path $projectRoot 'THIRD_PARTY_NOTICES.md') -Destination $packageDir
-    & git -C $projectRoot archive --format=zip ('--output=' + (Join-Path $packageDir 'SOURCE.zip')) $commit
-    if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
-    if ($proof.source_archive_sha256 -ne (Get-FileHash -LiteralPath (Join-Path $packageDir 'SOURCE.zip')).Hash) {
-        throw 'Packaged source archive differs from the release build snapshot.'
+    $files = @($identity.executable_name, 'START.txt', 'LICENSE', 'THIRD_PARTY_NOTICES.md')
+    if (!$LocalInstall) {
+        $files += 'SOURCE.zip'
+        & git -C $projectRoot archive --format=zip ('--output=' + (Join-Path $packageDir 'SOURCE.zip')) $commit
+        if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
+        if ($proof.source_archive_sha256 -ne (Get-FileHash -LiteralPath (Join-Path $packageDir 'SOURCE.zip')).Hash) {
+            throw 'Packaged source archive differs from the release build snapshot.'
+        }
     }
     $instructions = @'
 ATomImageViewer {version} · ATomSoft — Windows x64
@@ -82,16 +87,19 @@ Filmstrip a grid načítají náhledy až podle viditelné oblasti. Video je pl�
 Výchozí renderer je OpenGL; v Nastavení lze pro další start zvolit DirectX 12.
 
 Licence aplikace: GPL-3.0-or-later (LICENSE). Původ kódu: THIRD_PARTY_NOTICES.md.
-Verzované zdroje a sestavovací skripty této aplikace: SOURCE.zip.
 '@
+    if (!$LocalInstall) { $instructions += "`nVerzované zdroje a sestavovací skripty této aplikace: SOURCE.zip." }
     $instructions.Replace('{version}', $proof.version) | Set-Content -LiteralPath (Join-Path $packageDir 'START.txt') -Encoding utf8
-    $hashes = $identity.executable_name,'START.txt','LICENSE','THIRD_PARTY_NOTICES.md','SOURCE.zip' | ForEach-Object {
+    $hashes = $files | ForEach-Object {
         $digest = Get-FileHash -LiteralPath (Join-Path $packageDir $_) -Algorithm SHA256
         "$($digest.Hash.ToLowerInvariant())  $_"
     }
     $hashes | Set-Content -LiteralPath (Join-Path $packageDir 'SHA256SUMS.txt') -Encoding ascii
-    $archiveFiles = @($identity.executable_name, 'START.txt', 'SHA256SUMS.txt', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'SOURCE.zip') | ForEach-Object { Join-Path $packageDir $_ }
-    Compress-Archive -LiteralPath $archiveFiles -DestinationPath (Join-Path $projectRoot 'dist\ATomImageViewer-win-x64.zip') -Force
     $proof | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $packageDir 'build-provenance.json') -Encoding UTF8
-    Get-Item -LiteralPath (Join-Path $projectRoot 'dist\ATomImageViewer-win-x64.zip') | Select-Object Name,Length
+    if (!$LocalInstall) {
+        $archiveFiles = ($files + 'SHA256SUMS.txt') | ForEach-Object { Join-Path $packageDir $_ }
+        $archivePath = Join-Path $projectRoot 'dist\ATomImageViewer-win-x64.zip'
+        Compress-Archive -LiteralPath $archiveFiles -DestinationPath $archivePath -Force
+        Get-Item -LiteralPath $archivePath | Select-Object Name,Length
+    }
 } finally { Pop-Location }

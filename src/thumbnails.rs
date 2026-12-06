@@ -394,6 +394,7 @@ fn load(
     #[cfg(windows)]
     if !private
         && !has_sidecar
+        && !crate::windows_codecs::has_svg_renderer(path)
         && let Some(image) = shell::thumbnail(path, size)
     {
         #[cfg(test)]
@@ -405,6 +406,12 @@ fn load(
     #[cfg(not(windows))]
     let _ = private;
     let mut reader = image::ImageReader::open(path)?.with_guessed_format()?;
+    if crate::system_codecs::needs_fallback(path, reader.format()) {
+        let file = reader.into_inner().into_inner();
+        let (mut pixels, orientation) = crate::system_codecs::decode(&file, path, Some(size))?;
+        pixels.apply_orientation(orientation);
+        return Ok(thumbnail_pixels(pixels, size));
+    }
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(384 * 1024 * 1024);
     limits.max_image_width = Some(32768);
@@ -426,11 +433,15 @@ fn load(
     {
         image = image.crop_imm(b.x, b.y, b.width, b.height);
     }
+    Ok(thumbnail_pixels(image, size))
+}
+
+fn thumbnail_pixels(image: image::DynamicImage, size: u32) -> ColorImage {
     let rgba = image.thumbnail(size, size).into_rgba8();
-    Ok(ColorImage::from_rgba_unmultiplied(
+    ColorImage::from_rgba_unmultiplied(
         [rgba.width() as usize, rgba.height() as usize],
         rgba.as_raw(),
-    ))
+    )
 }
 /// Load a comparison thumbnail on a standalone worker with its own COM apartment.
 pub(crate) fn comparison_thumbnail(

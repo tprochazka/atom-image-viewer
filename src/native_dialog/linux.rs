@@ -251,7 +251,12 @@ fn portal_unavailable(error: &anyhow::Error) -> bool {
 fn choose_without_parent(kind: Kind, path: Option<PathBuf>) -> anyhow::Result<Option<PathBuf>> {
     Ok(match kind {
         Kind::Image => dialog(tr("open-image"), path)
-            .add_filter(tr("images"), crate::files::EXTENSIONS)
+            .add_filter(
+                tr("images"),
+                &crate::image_formats::extensions()
+                    .into_iter()
+                    .collect::<Vec<_>>(),
+            )
             .pick_file(),
         Kind::Folder => dialog(tr("choose-a-folder"), path).pick_folder(),
         Kind::CropCopy => {
@@ -300,10 +305,10 @@ async fn choose_with_parent(
                 .directory(folders)
                 .current_folder::<&Path>(path)?;
             if !folders {
-                let filter = crate::files::EXTENSIONS
-                    .iter()
+                let filter = crate::image_formats::extensions()
+                    .into_iter()
                     .fold(FileFilter::new(tr("images")), |filter, extension| {
-                        filter.glob(&extension_glob(extension))
+                        filter.glob(&extension_glob(&extension))
                     });
                 request = request.filter(filter);
             }

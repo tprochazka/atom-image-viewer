@@ -5,6 +5,29 @@ static IMAGE_TYPES: LazyLock<Vec<(String, String)>> = LazyLock::new(|| {
         .expect("Invalid packaged image document types")
 });
 
+#[cfg(target_os = "linux")]
+fn image_types() -> std::collections::BTreeSet<&'static str> {
+    IMAGE_TYPES
+        .iter()
+        .map(|(_, mime)| mime.as_str())
+        .chain(["image/x-icon"])
+        .chain(crate::image_formats::system_associations())
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+fn image_types() -> Vec<&'static str> {
+    // macOS may stop the sequence at a consent prompt. Offer the packaged
+    // formats before formats supplied only by the current system.
+    let mut seen = std::collections::BTreeSet::new();
+    IMAGE_TYPES
+        .iter()
+        .map(|(uti, _)| uti.as_str())
+        .chain(crate::image_formats::system_associations())
+        .filter(|uti| seen.insert(*uti))
+        .collect()
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Report {
     pub changed: usize,
@@ -20,13 +43,10 @@ pub(crate) fn set() -> Result<Report, &'static str> {
         .into_iter()
         .find(|app| app.id().as_deref() == Some(id.as_str()))
         .ok_or("default-image-app-install-first")?;
-    let types = IMAGE_TYPES
-        .iter()
-        .map(|(_, mime)| mime.as_str())
-        .chain(["image/x-icon"]);
+    let types = image_types();
     let mut report = Report {
         changed: 0,
-        total: IMAGE_TYPES.len() + 1,
+        total: types.len(),
     };
     for mime in types {
         if launcher.set_as_default_for_type(mime).is_ok() {
@@ -62,11 +82,12 @@ pub(crate) fn set() -> Result<Report, &'static str> {
         )) {
             return Err("default-image-app-use-finder");
         }
+        let types = image_types();
         let mut report = Report {
             changed: 0,
-            total: IMAGE_TYPES.len(),
+            total: types.len(),
         };
-        for (identifier, _) in IMAGE_TYPES.iter() {
+        for identifier in types {
             let Some(content_type) = UTType::typeWithIdentifier(&NSString::from_str(identifier))
             else {
                 continue;
@@ -109,11 +130,7 @@ mod tests {
         let report = super::set().expect("installed viewer launcher");
         assert_eq!(report.changed, report.total);
         let id = format!("{}.desktop", crate::identity::app().app_id);
-        for mime in super::IMAGE_TYPES
-            .iter()
-            .map(|(_, mime)| mime.as_str())
-            .chain(["image/x-icon"])
-        {
+        for mime in super::image_types() {
             let handler = gio::AppInfo::default_for_type(mime, false).expect(mime);
             assert_eq!(handler.id().as_deref(), Some(id.as_str()), "{mime}");
         }

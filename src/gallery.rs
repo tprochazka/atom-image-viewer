@@ -5437,7 +5437,17 @@ impl State {
                                             (alpha * 255.0) as u8,
                                         ))
                                         .paint_at(ui, image_rect);
-                                } else if !self.failed_thumbnails.contains(&item.path) {
+                                } else if self.failed_thumbnails.contains(&item.path) {
+                                    let painter = ui.painter().with_clip_rect(image_card);
+                                    let galley = painter.layout(
+                                        tr("thumbnail-unavailable").to_owned(),
+                                        egui::TextStyle::Body.resolve(ui.style()),
+                                        egui::Color32::from_gray(215),
+                                        (image_card.width() - 12.0).max(1.0),
+                                    );
+                                    let origin = image_card.center() - galley.size() * 0.5;
+                                    painter.galley(origin, galley, egui::Color32::from_gray(215));
+                                } else {
                                     let started = *self
                                         .loading_since
                                         .entry(item.path.clone())

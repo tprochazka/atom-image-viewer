@@ -74,13 +74,33 @@ fn replacement_revalidates_before_retry_and_keeps_changed_destination() {
     assert_eq!(fs::read(target).unwrap(), b"external change");
 }
 
-pub const EXTENSIONS: &[&str] = &[
-    "jpg", "jpeg", "jpe", "png", "gif", "webp", "bmp", "tif", "tiff", "ico",
+pub(crate) const BUILTIN_FORMATS: &[(&str, &[&str])] = &[
+    ("JPEG", &["jpg", "jpeg", "jpe", "jfif"]),
+    ("PNG", &["png"]),
+    ("GIF", &["gif"]),
+    ("WebP", &["webp"]),
+    ("BMP", &["bmp"]),
+    ("TIFF", &["tif", "tiff"]),
+    ("ICO", &["ico", "icon"]),
 ];
+pub(crate) fn is_builtin_extension(extension: &str) -> bool {
+    BUILTIN_FORMATS
+        .iter()
+        .flat_map(|(_, extensions)| *extensions)
+        .any(|builtin| extension.eq_ignore_ascii_case(builtin))
+}
+
 pub fn is_image(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| EXTENSIONS.iter().any(|x| e.eq_ignore_ascii_case(x)))
+    let Some(extension) = path.extension().and_then(|extension| extension.to_str()) else {
+        return false;
+    };
+    if is_builtin_extension(extension) {
+        return true;
+    }
+    #[cfg(feature = "gui")]
+    return crate::image_formats::is_additional_extension(extension);
+    #[cfg(not(feature = "gui"))]
+    false
 }
 pub fn renamed_path(path: &Path, name: &str) -> Result<PathBuf> {
     ensure!(
@@ -1424,6 +1444,38 @@ pub fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn recognizes_jfif_and_icon_as_builtin_aliases() {
+        let dir = tempfile::tempdir().unwrap();
+        for (extension, format) in [
+            ("jfif", image::ImageFormat::Jpeg),
+            ("icon", image::ImageFormat::Ico),
+        ] {
+            let path = dir.path().join(format!("photo.{extension}"));
+            let fixture = if format == image::ImageFormat::Ico {
+                image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+                    8,
+                    8,
+                    image::Rgba([40, 100, 160, 255]),
+                ))
+            } else {
+                image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+                    8,
+                    8,
+                    image::Rgb([40, 100, 160]),
+                ))
+            };
+            fixture.save_with_format(&path, format).unwrap();
+            assert!(super::is_builtin_extension(extension));
+            let reader = image::ImageReader::open(&path)
+                .unwrap()
+                .with_guessed_format()
+                .unwrap();
+            assert_eq!(reader.format(), Some(format));
+            assert_eq!(reader.decode().unwrap().width(), 8);
+        }
+    }
+
     #[test]
     fn replace_checks_target_before_replacing() {
         let dir = tempfile::tempdir().unwrap();

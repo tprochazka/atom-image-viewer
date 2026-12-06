@@ -80,7 +80,7 @@ fn unlock_error_space(
     );
 }
 
-fn panel_focus_item(ui: &egui::Ui, response: &egui::Response, edits_arrows: bool) {
+pub(super) fn panel_focus_item(ui: &egui::Ui, response: &egui::Response, edits_arrows: bool) {
     panel_focus_item_group(ui, response, edits_arrows, None, false);
 }
 fn panel_focus_item_group(
@@ -114,7 +114,7 @@ fn panel_focus_item_group(
 pub(super) fn route_panel_keys(ctx: &egui::Context, dialog: Dialog) -> bool {
     if !matches!(
         dialog,
-        Dialog::Settings | Dialog::Slideshow | Dialog::PhotoInfo
+        Dialog::Settings | Dialog::Slideshow | Dialog::PhotoInfo | Dialog::Formats
     ) || egui::Popup::is_any_open(ctx)
     {
         return false;
@@ -351,7 +351,7 @@ pub(super) fn route_panel_keys(ctx: &egui::Context, dialog: Dialog) -> bool {
 pub(super) fn has_focus(ctx: &egui::Context, dialog: Dialog) -> bool {
     if !matches!(
         dialog,
-        Dialog::Settings | Dialog::Slideshow | Dialog::PhotoInfo
+        Dialog::Settings | Dialog::Slideshow | Dialog::PhotoInfo | Dialog::Formats
     ) {
         return false;
     }
@@ -1312,7 +1312,8 @@ impl Viewer {
         let bounds = ctx.content_rect();
         let modal_unlock = self.dialog == Dialog::UnlockSettings;
         let settings = self.dialog == Dialog::Settings || modal_unlock;
-        let info = self.dialog == Dialog::PhotoInfo;
+        let formats = self.dialog == Dialog::Formats;
+        let info = matches!(self.dialog, Dialog::PhotoInfo | Dialog::Formats);
         let close_region = if settings {
             2
         } else if info {
@@ -1331,8 +1332,6 @@ impl Viewer {
                 },
             )
         });
-        let width =
-            (if settings { 700.0_f32 } else { 650.0_f32 }).min((bounds.width() - 16.0).max(1.0));
         let font_size = crate::theme::font_size(ctx, 14.0);
         let metadata = Some(stable_panel_metadata_anchor(
             ctx,
@@ -1342,8 +1341,7 @@ impl Viewer {
             current_panel_anchor(ctx, "settings-metadata-rect"),
         ));
         let strip = current_panel_anchor(ctx, "settings-filmstrip-rect");
-        // Geometry depends on the window and typography, never the selected
-        // category or the amount of content in its scroll area.
+        // Navigation and content share stable window-relative geometry.
         let comfort = 420.0 * (font_size / 14.0).max(1.0);
         let (top, bottom) = panel_vertical_band(
             bounds,
@@ -1355,19 +1353,29 @@ impl Viewer {
             self.window_header_height(ctx),
         );
         let height = (bottom - top).max(1.0);
+        let panel_rect = if formats {
+            let width = (bounds.width() - 24.0).clamp(1.0, 1000.0);
+            egui::Rect::from_center_size(bounds.center(), egui::vec2(width, height))
+        } else {
+            let width = (if settings { 700.0_f32 } else { 650.0_f32 })
+                .min((bounds.width() - 16.0).max(1.0));
+            egui::Rect::from_min_size(
+                egui::pos2(bounds.right() - width - 8.0, top),
+                egui::vec2(width, height),
+            )
+        };
         let mut close = false;
-        let panel_id = egui::Id::unique("viewer-side-panel");
-        let panel_rect = egui::Rect::from_min_size(
-            egui::pos2(bounds.right() - width - 8.0, top),
-            egui::vec2(width, height),
-        );
+        let panel_id = egui::Id::unique(if formats {
+            "viewer-formats-panel"
+        } else {
+            "viewer-side-panel"
+        });
         let panel = crate::widgets::floating_area(ctx, panel_id, panel_rect)
             .order(egui::Order::Foreground)
             .enabled(!modal_unlock)
             .constrain(false)
             .show(ctx, |ui| {
-                let (rect, _) =
-                    ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+                let (rect, _) = ui.allocate_exact_size(panel_rect.size(), egui::Sense::hover());
                 self.panel_glass_background(ui, rect);
                 let fill = if self.config.glass_panels {
                     panel_surface(ui.ctx())
@@ -1394,6 +1402,8 @@ impl Viewer {
                     panel_id,
                     if settings {
                         tr("settings")
+                    } else if formats {
+                        tr("supported-formats")
                     } else if info {
                         tr("photo-information")
                     } else {
@@ -1401,7 +1411,7 @@ impl Viewer {
                     },
                 );
                 panel_focus_item(&header, &response, false);
-                if info {
+                if self.dialog == Dialog::PhotoInfo {
                     crate::keyboard_navigation::register(
                         ctx,
                         crate::keyboard_navigation::PHOTO,
@@ -1412,35 +1422,43 @@ impl Viewer {
                 }
                 close = response.clicked();
                 header.separator();
-                let mut footer = ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(inner)
-                        .layout(egui::Layout::bottom_up(egui::Align::Min)),
-                );
-                footer.set_clip_rect(footer.clip_rect().intersect(inner));
-                let playing = self.playing && self.collection_active;
-                panel_focus_region(
-                    ctx,
-                    if settings {
-                        close_region
-                    } else {
-                        close_region + 1
-                    },
-                );
-                if !info && panel_footer(&mut footer, &self.status, settings, playing) {
-                    if settings {
-                        close = true;
-                    } else if playing {
-                        self.user_set_playing(false);
-                    } else {
-                        self.gallery.expanded = false;
-                        self.start_selected_slideshow();
+                let (body_bottom, _footer_height) = if info {
+                    (inner.bottom(), 0.0)
+                } else {
+                    let mut footer = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(inner)
+                            .layout(egui::Layout::bottom_up(egui::Align::Min)),
+                    );
+                    footer.set_clip_rect(footer.clip_rect().intersect(inner));
+                    let playing = self.playing && self.collection_active;
+                    panel_focus_region(
+                        ctx,
+                        if settings {
+                            close_region
+                        } else {
+                            close_region + 1
+                        },
+                    );
+                    if panel_footer(&mut footer, &self.status, settings, playing) {
+                        if settings {
+                            close = true;
+                        } else if playing {
+                            self.user_set_playing(false);
+                        } else {
+                            self.gallery.expanded = false;
+                            self.start_selected_slideshow();
+                        }
                     }
-                }
-                footer.separator();
+                    footer.separator();
+                    (
+                        footer.min_rect().top() - ui.spacing().item_spacing.y,
+                        footer.min_rect().height(),
+                    )
+                };
                 let top =
                     (header.min_rect().bottom() + ui.spacing().item_spacing.y).min(inner.bottom());
-                let bottom = (footer.min_rect().top() - ui.spacing().item_spacing.y).max(top);
+                let bottom = body_bottom.max(top);
                 let body_rect = egui::Rect::from_min_max(
                     egui::pos2(inner.left(), top),
                     egui::pos2(inner.right(), bottom),
@@ -1564,6 +1582,9 @@ impl Viewer {
                         },
                     );
                     ctx.data_mut(|d| d.insert_temp(category_id, category));
+                } else if formats {
+                    panel_focus_region(ctx, 0);
+                    self.formats_panel_body(&mut body);
                 } else {
                     panel_focus_region(ctx, 0);
                     let _contents = egui::ScrollArea::vertical()
@@ -1605,7 +1626,7 @@ impl Viewer {
                 #[cfg(test)]
                 let needed_height = 28.0
                     + header.min_rect().height()
-                    + footer.min_rect().height()
+                    + _footer_height
                     + 2.0 * ui.spacing().item_spacing.y
                     + needed_body_height;
                 #[cfg(test)]
@@ -1637,6 +1658,9 @@ impl Viewer {
         if close {
             if info {
                 self.close_photo_info();
+                if formats {
+                    return panel.response.rect;
+                }
             } else {
                 self.dialog = Dialog::None;
             }

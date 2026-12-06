@@ -1,0 +1,17 @@
+# Image decoder selection
+
+The viewer checks the format from file contents on a media worker. Photos using a built-in format retain the existing decoder, including animation, editing, privacy checks, and optimized JPEG previews. When the built-in decoder does not cover the format, the viewer tries the platform backend on the already-open image. Camera RAW files that share the TIFF signature take this same route. Thumbnail generation can use the fallback as well.
+
+| Platform | Fallback | Availability |
+| --- | --- | --- |
+| Windows | Windows Imaging Component (WIC) | Depends on the codecs installed in Windows. The separate [optional codec bundle](../codecs/README.md) provides Windows modules for Targa, Netpbm, JPEG XL, HEIC/HEIF, AVIF, SVG, and JPEG 2000. The modules also handle images when Windows advertises a decoder that fails to initialize. |
+| macOS | Image I/O | Depends on what the installed macOS exposes through Image I/O. |
+| Linux | GdkPixbuf | Requires the distribution's GdkPixbuf library and a loader for the file. The library is loaded on demand. |
+
+The fallback is for viewing a still image. It does not enable edits or overwrite formats the viewer cannot encode. Open **Supported formats** in the toolbar menu to see the built-in decoder, installed system codecs and optional Windows modules. The table opens sorted by name. Activate any column header to sort by it, and activate it again to reverse the order. System entries reflect capabilities declared by the OS. Successful decoding also depends on the specific file. The Write column reports codec capability. The EXIF column reports the application's EXIF reading support for the container, when the file contains an EXIF block.
+
+The viewer uses the detected decoder extensions for browsing and file pickers. Windows registers these extensions and installed optional modules as available handlers. The Linux and macOS default-app actions request the discovered MIME types and UTIs respectively. Package declarations provide baseline associations. macOS leaves the signed bundle unchanged and may ask for consent or refuse an association. The viewer reports the result from the OS.
+
+WIC, Image I/O and GdkPixbuf can also encode selected formats. System decoders and encoders have separate capabilities. Switching the editing pipeline to another encoder would require checks of EXIF, color profiles, alpha, image quality and file size independently of speed.
+
+Use the ignored `benchmark_windows_codecs` Rust test in release mode to compare full JPEG and PNG decoding to RGBA and PNG encoding to memory. It alternates decoder order and reports warm medians and encoded sizes. It does not measure application startup, GPU upload or onscreen display.

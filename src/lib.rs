@@ -33,6 +33,8 @@ pub mod gpu_options;
 pub mod icons;
 pub mod identity;
 #[cfg(feature = "gui")]
+mod image_formats;
+#[cfg(feature = "gui")]
 mod install_ui;
 #[cfg(feature = "gui")]
 pub mod installation;
@@ -42,9 +44,13 @@ mod jpeg_native;
 mod keyboard_navigation;
 #[cfg(feature = "gui")]
 pub mod library;
+#[cfg(all(feature = "gui", target_os = "linux"))]
+mod linux_codecs;
 #[cfg(feature = "gui")]
 pub mod loading_indicator;
 pub mod localization;
+#[cfg(all(feature = "gui", target_os = "macos"))]
+mod macos_codecs;
 #[cfg(all(feature = "gui", target_os = "macos"))]
 mod macos_open_files;
 #[cfg(feature = "gui")]
@@ -90,6 +96,8 @@ pub mod startup_profile;
 #[cfg(feature = "gui")]
 pub mod support_log;
 #[cfg(feature = "gui")]
+mod system_codecs;
+#[cfg(feature = "gui")]
 pub mod theme;
 #[cfg(feature = "gui")]
 pub mod ui_design;
@@ -101,6 +109,8 @@ pub mod viewer;
 mod window_chrome;
 #[cfg(feature = "gui")]
 pub mod windows;
+#[cfg(all(feature = "gui", windows))]
+mod windows_codecs;
 
 #[cfg(feature = "gui")]
 pub mod thumbnails;

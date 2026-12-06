@@ -24,6 +24,7 @@ pub(super) fn select(
     initial: Option<PathBuf>,
 ) -> anyhow::Result<Option<PathBuf>> {
     run_dialog(|| {
+        let extensions = matches!(kind, Kind::Image).then(crate::image_formats::extensions);
         let (send, receive) = mpsc::channel();
         dispatch2::run_on_main(move |mtm| {
             autoreleasepool(|_| {
@@ -34,8 +35,8 @@ pub(super) fn select(
                         panel.setCanChooseDirectories(folder);
                         panel.setCanChooseFiles(!folder);
                         panel.setAllowsMultipleSelection(false);
-                        if !folder {
-                            let formats = content_types(crate::files::EXTENSIONS.iter().copied());
+                        if let Some(extensions) = &extensions {
+                            let formats = content_types(extensions.iter().map(String::as_str));
                             panel.setAllowedContentTypes(&formats);
                         }
                         let title = if folder {

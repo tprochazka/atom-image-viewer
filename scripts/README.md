@@ -8,6 +8,7 @@ PowerShell scripts use `Verb-Noun.ps1`. Python modules and command-line scripts 
 | --- | --- |
 | `Test.ps1` | Runs rustfmt, strict Clippy, Rust tests, and offline tool tests. |
 | `check_markdown_links.py` | Checks relative file links in first-party Markdown. Run by the test pipeline. |
+| `Build-CodecBundle.ps1` | Builds the separate Windows x64 Targa and Netpbm codec ZIP. |
 | `New-ReleasePackage.ps1` | Creates the Windows ZIP and its matching source archive. Use `-Build` to build first. |
 | `Build-ReleaseBinary.ps1` | Builds the release executable from a Git source archive and records its provenance. Called by the packaging and installation scripts. |
 | `resolve_build_version.rs` | Command-line entry point for the shared Git-tag version resolver used by Cargo and platform packaging. |
@@ -35,4 +36,4 @@ PowerShell scripts use `Verb-Noun.ps1`. Python modules and command-line scripts 
 | [`startup-bench/`](startup-bench/README.md) | Benchmark harness, summaries, artifact generators, and offline tool tests. |
 | `Rename-PhotoCompanions.ps1` | Migrate older index and sidecar filenames. Supports `-WhatIf`. |
 
-For local developer installation use [`Build-Release.ps1`](../Build-Release.ps1) at the repository root. See the [website instructions](../web/README.md) for capture and publication prerequisites.
+For local developer installation use [`Build-Release.ps1`](../Build-Release.ps1) at the repository root. It stages the executable in `dist/ATomImageViewer-local` and installs the Windows codec modules in the `codecs` subdirectory of the installation. `-SkipBuild` reuses the viewer executable and still refreshes the modules. The distribution package produced by [`New-ReleasePackage.ps1`](New-ReleasePackage.ps1) includes its matching source archive. See the [website instructions](../web/README.md) for capture and publication prerequisites.
