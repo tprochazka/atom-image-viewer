@@ -1,0 +1,27 @@
+name: Compare system image codecs
+on:
+  push:
+    branches: [codex/codec-system-inventory]
+permissions:
+  contents: read
+jobs:
+  inventory:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Probe installed GdkPixbuf
+        if: runner.os == 'Linux'
+        run: |
+          cat /etc/os-release
+          dpkg-query -W 'libgdk-pixbuf*' 'heif-gdk-pixbuf' 'webp-pixbuf-loader' || true
+          python3 system-codecs-linux.py fixtures/*
+      - name: Probe installed Apple Image I/O
+        if: runner.os == 'macOS'
+        run: |
+          sw_vers
+          uname -m
+          swift system-codecs-macos.swift fixtures/*
