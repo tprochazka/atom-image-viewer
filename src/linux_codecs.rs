@@ -3,20 +3,14 @@ use crate::image_formats::{SystemFormat, normalized_extension};
 use anyhow::{Context, Result, ensure};
 use image::{DynamicImage, RgbaImage, metadata::Orientation};
 use std::{
+    cell::Cell,
     ffi::{CStr, c_char, c_int, c_void},
     fs::File,
-    os::fd::AsRawFd,
-    ptr::{self, NonNull},
+    io::{Read, Seek, SeekFrom},
+    ptr,
+    rc::Rc,
     sync::OnceLock,
 };
-
-struct Pixbuf(NonNull<c_void>);
-
-impl Drop for Pixbuf {
-    fn drop(&mut self) {
-        unsafe { gio::glib::gobject_ffi::g_object_unref(self.0.as_ptr().cast()) };
-    }
-}
 
 fn library() -> Result<&'static libloading::Library> {
     // Loaders can register GObject types, so keep their owning library resident.
@@ -96,20 +90,32 @@ pub(crate) fn formats() -> Result<Vec<SystemFormat>> {
     Ok(formats)
 }
 
-pub(crate) fn decode(file: &File) -> Result<(DynamicImage, Orientation)> {
-    type Query = unsafe extern "C" fn(*const c_char, *mut c_int, *mut c_int) -> *mut c_void;
-    type Open = unsafe extern "C" fn(*const c_char, *mut *mut c_void) -> *mut c_void;
+pub(crate) fn decode(
+    mut file: &File,
+    longest_side: Option<u32>,
+) -> Result<(DynamicImage, Orientation)> {
+    use crate::system_codecs::{rgba_len, thumbnail_dimensions};
+    use gio::glib::{Object, gobject_ffi::GObject, prelude::*, translate::from_glib_full};
+
+    type Write = unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut *mut c_void) -> c_int;
+    type Close = unsafe extern "C" fn(*mut c_void, *mut *mut c_void) -> c_int;
+    type SetSize = unsafe extern "C" fn(*mut c_void, c_int, c_int);
     type Int = unsafe extern "C" fn(*mut c_void) -> c_int;
     type ReadPixels = unsafe extern "C" fn(*mut c_void) -> *const u8;
     type ByteLength = unsafe extern "C" fn(*mut c_void) -> usize;
     type OptionValue = unsafe extern "C" fn(*mut c_void, *const c_char) -> *const c_char;
-    let path = std::ffi::CString::new(format!("/proc/self/fd/{}", file.as_raw_fd()))?;
-    // Load only the distribution library. No executable, environment override,
-    // temporary photo, or path re-open outside the already-open descriptor.
+    // Feed the already-authorized bytes. A loader receives no filename or
+    // base directory to resolve external resources against.
     let lib = library()?;
     unsafe {
-        let query = lib.get::<Query>(b"gdk_pixbuf_get_file_info")?;
-        let open = lib.get::<Open>(b"gdk_pixbuf_new_from_file")?;
+        let new_loader =
+            lib.get::<unsafe extern "C" fn() -> *mut GObject>(b"gdk_pixbuf_loader_new")?;
+        let write = lib.get::<Write>(b"gdk_pixbuf_loader_write")?;
+        let close = lib.get::<Close>(b"gdk_pixbuf_loader_close")?;
+        let set_size = *lib.get::<SetSize>(b"gdk_pixbuf_loader_set_size")?;
+        let pixbuf = lib.get::<unsafe extern "C" fn(*mut c_void) -> *mut c_void>(
+            b"gdk_pixbuf_loader_get_pixbuf",
+        )?;
         let width_of = lib.get::<Int>(b"gdk_pixbuf_get_width")?;
         let height_of = lib.get::<Int>(b"gdk_pixbuf_get_height")?;
         let channels_of = lib.get::<Int>(b"gdk_pixbuf_get_n_channels")?;
@@ -118,23 +124,61 @@ pub(crate) fn decode(file: &File) -> Result<(DynamicImage, Orientation)> {
         let read = lib.get::<ReadPixels>(b"gdk_pixbuf_read_pixels")?;
         let byte_length = lib.get::<ByteLength>(b"gdk_pixbuf_get_byte_length")?;
         let option = lib.get::<OptionValue>(b"gdk_pixbuf_get_option")?;
-        let (mut width, mut height) = (0, 0);
-        ensure!(
-            !query(path.as_ptr(), &mut width, &mut height).is_null(),
-            "no installed GdkPixbuf loader accepted the image"
-        );
-        let len = super::system_codecs::rgba_len(width as u32, height as u32)
-            .context("invalid image dimensions")?;
-        let pixbuf = Pixbuf(
-            NonNull::new(open(path.as_ptr(), ptr::null_mut()))
-                .context("GdkPixbuf decode failed")?,
-        );
-        let raw = pixbuf.0.as_ptr();
+        let loader = new_loader();
+        ensure!(!loader.is_null(), "GdkPixbuf loader allocation failed");
+        let loader: Object = from_glib_full(loader);
+        let size = Rc::new(Cell::new(None));
+        let signal_size = Rc::clone(&size);
+        loader.connect_local("size-prepared", false, move |values| {
+            let loader = values[0].get::<Object>().ok()?;
+            let width = values[1].get::<i32>().ok()? as u32;
+            let height = values[2].get::<i32>().ok()? as u32;
+            let target =
+                rgba_len(width, height).map(|_| thumbnail_dimensions(width, height, longest_side));
+            signal_size.set(Some(target));
+            // Ask the loader to avoid output allocation for invalid dimensions,
+            // even if it finishes decoding before this chunk returns to Rust.
+            if target != Some((width, height)) {
+                let (width, height) = target.unwrap_or((1, 1));
+                set_size(loader.as_ptr().cast(), width as i32, height as i32);
+            }
+            None
+        });
+        let loader = loader.as_ptr().cast::<c_void>();
+        let input = (|| {
+            const INPUT_LIMIT: usize = 128 * 1024 * 1024;
+            file.seek(SeekFrom::Start(0))?;
+            let mut total = 0;
+            let mut bytes = [0; 32 * 1024];
+            loop {
+                let count = file.read(&mut bytes)?;
+                if count == 0 {
+                    return Ok(());
+                }
+                total += count;
+                ensure!(total <= INPUT_LIMIT, "GdkPixbuf input too large");
+                ensure!(
+                    write(loader, bytes.as_ptr(), count, ptr::null_mut()) != 0,
+                    "GdkPixbuf decode failed"
+                );
+                ensure!(size.get() != Some(None), "invalid image dimensions");
+            }
+        })();
+        let closed = close(loader, ptr::null_mut()) != 0;
+        input?;
+        ensure!(closed, "GdkPixbuf could not finish decoding");
+        let (target_width, target_height) =
+            size.get().flatten().context("invalid image dimensions")?;
+        let raw = pixbuf(loader);
+        ensure!(!raw.is_null(), "GdkPixbuf returned no image");
+        let width = width_of(raw);
+        let height = height_of(raw);
+        let len = rgba_len(width as u32, height as u32).context("invalid output dimensions")?;
         let channels = channels_of(raw);
         let stride = stride_of(raw);
         ensure!(
-            width_of(raw) == width
-                && height_of(raw) == height
+            width as u32 <= target_width
+                && height as u32 <= target_height
                 && depth_of(raw) == 8
                 && matches!(channels, 3 | 4)
                 && stride >= width * channels,
@@ -175,5 +219,28 @@ pub(crate) fn decode(file: &File) -> Result<(DynamicImage, Orientation)> {
         let image = RgbaImage::from_raw(width as u32, height as u32, pixels)
             .context("invalid GdkPixbuf pixel buffer")?;
         Ok((DynamicImage::ImageRgba8(image), orientation))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_a_thumbnail_from_the_open_file_without_its_path() {
+        if library().is_err() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("synthetic.png");
+        RgbaImage::from_pixel(120, 80, image::Rgba([90, 30, 180, 255]))
+            .save(&path)
+            .unwrap();
+        let file = File::open(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let (pixels, orientation) = decode(&file, Some(30)).unwrap();
+        assert_eq!((pixels.width(), pixels.height()), (30, 20));
+        assert_eq!(pixels.to_rgba8().get_pixel(5, 5).0, [90, 30, 180, 255]);
+        assert_eq!(orientation, Orientation::NoTransforms);
     }
 }

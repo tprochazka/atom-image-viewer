@@ -110,7 +110,7 @@ pub fn register() -> Result<()> {
         );
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         let id = crate::identity::app();
-        let extensions = crate::image_formats::extensions();
+        let (extensions, inventories_available) = crate::image_formats::registration_extensions();
         let names: Vec<_> = extensions.iter().map(String::as_str).collect();
         let capability_path = format!(
             "Software\\{}\\{}\\Capabilities\\FileAssociations",
@@ -123,7 +123,8 @@ pub fn register() -> Result<()> {
             .filter_map(|(name, _)| {
                 let extension = name.strip_prefix('.')?;
                 let normalized = crate::image_formats::normalized_extension(extension)?;
-                (normalized.eq_ignore_ascii_case(extension)
+                (inventories_available
+                    && normalized.eq_ignore_ascii_case(extension)
                     && !extensions.contains(&normalized)
                     && capabilities
                         .get_value::<String, _>(&name)

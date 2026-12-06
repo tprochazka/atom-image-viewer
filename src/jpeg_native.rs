@@ -3,7 +3,7 @@ use image::{DynamicImage, RgbaImage};
 use std::{os::windows::ffi::OsStrExt, path::Path};
 use windows::{
     Win32::{
-        Foundation::GENERIC_READ,
+        Foundation::{GENERIC_READ, RPC_E_CHANGED_MODE},
         Graphics::Imaging::{
             CLSID_WICImagingFactory, GUID_WICPixelFormat24bppBGR, GUID_WICPixelFormat24bppRGB,
             GUID_WICPixelFormat32bppBGRA, GUID_WICPixelFormat32bppRGBA, IWICBitmapSourceTransform,
@@ -17,18 +17,23 @@ use windows::{
     core::{Interface, PCWSTR},
 };
 
-pub(crate) struct Apartment;
+pub(crate) struct Apartment(bool);
 impl Apartment {
     pub(crate) fn new() -> Result<Self> {
-        unsafe {
-            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        let result = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        if result == RPC_E_CHANGED_MODE {
+            // COM is already usable. Do not uninitialize the caller's apartment.
+            return Ok(Self(false));
         }
-        Ok(Self)
+        result.ok()?;
+        Ok(Self(true))
     }
 }
 impl Drop for Apartment {
     fn drop(&mut self) {
-        unsafe { CoUninitialize() }
+        if self.0 {
+            unsafe { CoUninitialize() }
+        }
     }
 }
 

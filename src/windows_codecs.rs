@@ -1,27 +1,32 @@
 //! Windows fallback for formats outside the built-in decoder set.
 use crate::{
     image_formats::{SystemFormat, normalized_extension},
-    system_codecs::rgba_len,
+    system_codecs::{rgba_len, thumbnail_dimensions},
 };
 use anyhow::{Context, Result, ensure};
-use image::{DynamicImage, RgbaImage};
+use image::{DynamicImage, RgbaImage, metadata::Orientation};
 use std::{
     fs::File,
     io::{Read, Seek, SeekFrom},
     os::windows::{ffi::OsStrExt, fs::MetadataExt, io::AsRawHandle},
     path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
 };
 use windows::{
     Win32::{
         Foundation::{FreeLibrary, HMODULE},
         Graphics::Imaging::{
             CLSID_WICImagingFactory, GUID_WICPixelFormat32bppRGBA, IWICBitmapCodecInfo,
-            IWICImagingFactory, IWICPalette, WICBitmapDitherTypeNone, WICBitmapPaletteTypeCustom,
+            IWICBitmapSource, IWICImagingFactory, IWICPalette, WICBitmapDitherTypeNone,
+            WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom,
             WICComponentEnumerateDefault, WICDecodeMetadataCacheOnDemand, WICDecoder, WICEncoder,
         },
         Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT,
         System::{
-            Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
+            Com::{
+                CLSCTX_INPROC_SERVER, CoCreateInstance,
+                StructuredStorage::{PROPVARIANT, PropVariantClear, PropVariantToUInt16},
+            },
             LibraryLoader::{
                 GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
                 LoadLibraryExW,
@@ -95,12 +100,11 @@ pub(crate) fn formats() -> Result<Vec<SystemFormat>> {
         .collect())
 }
 
-pub(crate) fn decode_wic(mut file: &File) -> Result<DynamicImage> {
+fn decode_wic(mut file: &File, longest_side: Option<u32>) -> Result<(DynamicImage, Orientation)> {
     let _apartment = crate::jpeg_native::Apartment::new()?;
     file.seek(SeekFrom::Start(0))?;
-    // The WIC objects drop before the caller's file handle. Decoding the
-    // opened file also avoids passing a pathname to a separate Shell handler.
-    unsafe {
+    // Drop WIC's frame and stream before reusing the authorized file handle.
+    let (image, orientation) = unsafe {
         let factory: IWICImagingFactory =
             CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
         let decoder = factory.CreateDecoderFromFileHandle(
@@ -111,10 +115,38 @@ pub(crate) fn decode_wic(mut file: &File) -> Result<DynamicImage> {
         let frame = decoder.GetFrame(0)?;
         let (mut width, mut height) = (0, 0);
         frame.GetSize(&mut width, &mut height)?;
-        let len = rgba_len(width, height).context("invalid image dimensions")?;
+        rgba_len(width, height).context("invalid image dimensions")?;
+        let orientation = frame.GetMetadataQueryReader().ok().and_then(|reader| {
+            [
+                windows::core::w!("/ifd/{ushort=274}"),
+                windows::core::w!("/app1/ifd/{ushort=274}"),
+            ]
+            .into_iter()
+            .find_map(|query| {
+                let mut value = PROPVARIANT::default();
+                let result = reader
+                    .GetMetadataByName(query, &mut value)
+                    .and_then(|()| PropVariantToUInt16(&value));
+                let _ = PropVariantClear(&mut value);
+                result
+                    .ok()
+                    .and_then(|value| u8::try_from(value).ok())
+                    .and_then(Orientation::from_exif)
+            })
+        });
+        let size = thumbnail_dimensions(width, height, longest_side);
+        let source: IWICBitmapSource = if size == (width, height) {
+            frame.into()
+        } else {
+            let scaler = factory.CreateBitmapScaler()?;
+            scaler.Initialize(&frame, size.0, size.1, WICBitmapInterpolationModeFant)?;
+            scaler.into()
+        };
+        let (width, height) = size;
+        let len = rgba_len(width, height).context("invalid scaled dimensions")?;
         let converter = factory.CreateFormatConverter()?;
         converter.Initialize(
-            &frame,
+            &source,
             &GUID_WICPixelFormat32bppRGBA,
             WICBitmapDitherTypeNone,
             None::<&IWICPalette>,
@@ -123,10 +155,26 @@ pub(crate) fn decode_wic(mut file: &File) -> Result<DynamicImage> {
         )?;
         let mut pixels = vec![0; len];
         converter.CopyPixels(std::ptr::null(), width * 4, &mut pixels)?;
-        Ok(DynamicImage::ImageRgba8(
+        let image = DynamicImage::ImageRgba8(
             RgbaImage::from_raw(width, height, pixels).context("invalid WIC pixel buffer")?,
-        ))
-    }
+        );
+        (image, orientation)
+    };
+    let orientation = orientation
+        .or_else(|| {
+            use std::io::BufReader;
+            file.seek(SeekFrom::Start(0)).ok()?;
+            let exif = exif::Reader::new()
+                .read_from_container(&mut BufReader::new(file))
+                .ok()?;
+            let value = exif
+                .get_field(exif::Tag::Orientation, exif::In::PRIMARY)?
+                .value
+                .get_uint(0)?;
+            Orientation::from_exif(u8::try_from(value).ok()?)
+        })
+        .unwrap_or(Orientation::NoTransforms);
+    Ok((image, orientation))
 }
 
 struct CodecLibrary(HMODULE);
@@ -212,12 +260,17 @@ pub(crate) fn plugin_for_extension(extension: &str) -> Option<&'static Plugin> {
     })
 }
 
-pub(crate) fn executable_directory() -> Result<PathBuf> {
+pub(crate) fn executable_directory() -> Result<&'static Path> {
+    static DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
+    if let Some(directory) = DIRECTORY.get() {
+        return Ok(directory);
+    }
     let executable = std::env::current_exe()?.canonicalize()?;
-    Ok(executable
+    let directory = executable
         .parent()
         .context("missing executable directory")?
-        .to_owned())
+        .to_owned();
+    Ok(DIRECTORY.get_or_init(|| directory))
 }
 
 pub(crate) fn plugin_path(directory: &Path, name: &str) -> Result<PathBuf> {
@@ -240,17 +293,60 @@ pub(crate) fn has_svg_renderer(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"))
-        && executable_directory()
-            .and_then(|directory| plugin_path(&directory, SVG_MODULE))
-            .is_ok()
+        && installed_plugins().any(|plugin| plugin.module == SVG_MODULE)
 }
 
-fn decode_plugin(
-    mut file: &File,
-    directory: &Path,
-    name: &str,
-    longest_side: Option<u32>,
-) -> Result<DynamicImage> {
+pub(crate) fn installed_plugins() -> impl Iterator<Item = &'static Plugin> {
+    use std::time::{Duration, Instant};
+    static INVENTORY: Mutex<Option<(Instant, u64)>> = Mutex::new(None);
+    let mut inventory = INVENTORY.lock().unwrap();
+    // Scans can check thousands of extensions. Refresh the directory once per
+    // burst; the loader still validates a module before its first load.
+    if inventory.is_none_or(|(checked, _)| checked.elapsed() >= Duration::from_secs(1)) {
+        let mut mask = 0;
+        if let Ok(directory) = executable_directory() {
+            for (index, plugin) in PLUGINS.iter().enumerate() {
+                if plugin_path(directory, plugin.module).is_ok() {
+                    mask |= 1_u64 << index;
+                }
+            }
+        }
+        *inventory = Some((Instant::now(), mask));
+    }
+    let installed = inventory.map_or(0, |(_, mask)| mask);
+    PLUGINS
+        .iter()
+        .enumerate()
+        .filter_map(move |(index, plugin)| (installed & (1_u64 << index) != 0).then_some(plugin))
+}
+
+type Allocate = unsafe extern "C" fn(*mut std::ffi::c_void, u32, u32) -> *mut u8;
+type Decode = unsafe extern "C" fn(*const u8, usize, *mut std::ffi::c_void, Allocate) -> i32;
+type DecodeAtSize =
+    unsafe extern "C" fn(*const u8, usize, *mut std::ffi::c_void, Allocate, u32) -> i32;
+
+#[derive(Clone, Copy)]
+enum CodecEntry {
+    Full(Decode),
+    Sized(DecodeAtSize),
+}
+type WindowsSymbol = unsafe extern "system" fn() -> isize;
+
+fn codec_entry(name: &'static str) -> Result<CodecEntry> {
+    static LOADED: Mutex<Vec<(&str, CodecEntry)>> = Mutex::new(Vec::new());
+    let mut loaded = LOADED.lock().unwrap();
+    if let Some((_, entry)) = loaded.iter().find(|(module, _)| *module == name) {
+        return Ok(*entry);
+    }
+    let (lib, entry) = load_codec(executable_directory()?, name)?;
+    // Keep successful loads resident so function pointers and codec caches
+    // live until process exit. Windows releases the modules at that point.
+    std::mem::forget(lib);
+    loaded.push((name, entry));
+    Ok(entry)
+}
+
+fn load_codec(directory: &Path, name: &str) -> Result<(CodecLibrary, CodecEntry)> {
     let path = plugin_path(directory, name)?;
     let module: Vec<_> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     let lib = CodecLibrary(unsafe {
@@ -260,10 +356,26 @@ fn decode_plugin(
             LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
         )?
     });
-    type Allocate = unsafe extern "C" fn(*mut std::ffi::c_void, u32, u32) -> *mut u8;
-    type Decode = unsafe extern "C" fn(*const u8, usize, *mut std::ffi::c_void, Allocate) -> i32;
-    type DecodeAtSize =
-        unsafe extern "C" fn(*const u8, usize, *mut std::ffi::c_void, Allocate, u32) -> i32;
+    let entry = unsafe {
+        if let Some(symbol) = GetProcAddress(
+            lib.0,
+            windows::core::s!("atomviewer_decode_rgba_at_size_v1"),
+        ) {
+            CodecEntry::Sized(std::mem::transmute::<WindowsSymbol, DecodeAtSize>(symbol))
+        } else {
+            let symbol = GetProcAddress(lib.0, windows::core::s!("atomviewer_decode_rgba_v1"))
+                .context("decoder does not implement ABI v1")?;
+            CodecEntry::Full(std::mem::transmute::<WindowsSymbol, Decode>(symbol))
+        }
+    };
+    Ok((lib, entry))
+}
+
+fn decode_plugin(
+    mut file: &File,
+    entry: CodecEntry,
+    longest_side: Option<u32>,
+) -> Result<DynamicImage> {
     file.seek(SeekFrom::Start(0))?;
     let mut input = Vec::new();
     file.take(PLUGIN_INPUT_LIMIT + 1).read_to_end(&mut input)?;
@@ -274,23 +386,15 @@ fn decode_plugin(
     let mut pixels = CodecPixels::default();
     let context = std::ptr::from_mut(&mut pixels).cast();
     let status = unsafe {
-        if let Some(symbol) = GetProcAddress(
-            lib.0,
-            windows::core::s!("atomviewer_decode_rgba_at_size_v1"),
-        ) {
-            let decode: DecodeAtSize = std::mem::transmute(symbol);
-            decode(
+        match entry {
+            CodecEntry::Sized(decode) => decode(
                 input.as_ptr(),
                 input.len(),
                 context,
                 allocate_rgba,
                 longest_side.unwrap_or(0),
-            )
-        } else {
-            let symbol = GetProcAddress(lib.0, windows::core::s!("atomviewer_decode_rgba_v1"))
-                .context("decoder does not implement ABI v1")?;
-            let decode: Decode = std::mem::transmute(symbol);
-            decode(input.as_ptr(), input.len(), context, allocate_rgba)
+            ),
+            CodecEntry::Full(decode) => decode(input.as_ptr(), input.len(), context, allocate_rgba),
         }
     };
     ensure!(
@@ -303,11 +407,21 @@ fn decode_plugin(
     ))
 }
 
-pub(crate) fn decode(file: &File, path: &Path, longest_side: Option<u32>) -> Result<DynamicImage> {
+pub(crate) fn decode(
+    file: &File,
+    path: &Path,
+    longest_side: Option<u32>,
+) -> Result<(DynamicImage, Orientation)> {
+    let plugin_pixels = |name| {
+        // The optional HEIF and JPEG XL decoders already apply their container
+        // orientation before returning display pixels.
+        decode_plugin(file, codec_entry(name)?, longest_side)
+            .map(|image| (image, Orientation::NoTransforms))
+    };
     if has_svg_renderer(path) {
-        return decode_plugin(file, &executable_directory()?, SVG_MODULE, longest_side);
+        return plugin_pixels(SVG_MODULE);
     }
-    decode_wic(file).or_else(|system_error| {
+    decode_wic(file, longest_side).or_else(|system_error| {
         let Some(plugin) = path
             .extension()
             .and_then(|ext| ext.to_str())
@@ -316,7 +430,7 @@ pub(crate) fn decode(file: &File, path: &Path, longest_side: Option<u32>) -> Res
             return Err(system_error).context("no installed system decoder accepted the image");
         };
         let name = plugin.module;
-        decode_plugin(file, &executable_directory()?, name, longest_side).with_context(|| {
+        plugin_pixels(name).with_context(|| {
             format!("system decoder failed ({system_error}); optional codec {name}")
         })
     })

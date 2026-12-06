@@ -195,6 +195,11 @@ fn source_capabilities(
     format: Option<image::ImageFormat>,
     static_png: bool,
 ) -> (bool, bool) {
+    // Platform decoders supply viewing pixels. A RAW image can share TIFF's
+    // signature while having no safe round trip through the TIFF writer.
+    if crate::system_codecs::needs_fallback(path, format) {
+        return (false, false);
+    }
     let jpeg = format == Some(image::ImageFormat::Jpeg);
     let crop = jpeg || (format == Some(image::ImageFormat::Png) && static_png);
     let rotate = crate::rotation::supports(path, format);
@@ -1075,6 +1080,16 @@ mod tests {
             ),
             (true, false)
         );
+        for extension in ["dng", "cr2", "nef"] {
+            assert_eq!(
+                source_capabilities(
+                    Path::new(&format!("photo.{extension}")),
+                    Some(image::ImageFormat::Tiff),
+                    false,
+                ),
+                (false, false)
+            );
+        }
     }
 
     #[test]

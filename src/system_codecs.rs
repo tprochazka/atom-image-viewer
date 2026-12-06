@@ -22,6 +22,25 @@ pub(crate) fn rgba_len(width: u32, height: u32) -> Option<usize> {
     (len <= 384 * 1024 * 1024).then_some(len as usize)
 }
 
+pub(crate) fn thumbnail_dimensions(
+    width: u32,
+    height: u32,
+    longest_side: Option<u32>,
+) -> (u32, u32) {
+    let longest = width.max(height);
+    match longest_side {
+        Some(side) if side > 0 && side < longest => {
+            let scale = |dimension| {
+                ((u64::from(dimension) * u64::from(side) + u64::from(longest / 2))
+                    / u64::from(longest))
+                .max(1) as u32
+            };
+            (scale(width), scale(height))
+        }
+        _ => (width, height),
+    }
+}
+
 #[cfg(all(test, any(windows, target_os = "macos", target_os = "linux")))]
 mod tests {
     use super::*;
@@ -42,6 +61,13 @@ mod tests {
         ));
         assert!(needs_fallback(Path::new("photo.heic"), None));
     }
+
+    #[test]
+    fn thumbnail_dimensions_preserve_aspect_ratio_without_upscaling() {
+        assert_eq!(thumbnail_dimensions(800, 1200, Some(30)), (20, 30));
+        assert_eq!(thumbnail_dimensions(1200, 1, Some(30)), (30, 1));
+        assert_eq!(thumbnail_dimensions(20, 30, Some(100)), (20, 30));
+    }
 }
 
 pub(crate) fn decode(
@@ -50,12 +76,11 @@ pub(crate) fn decode(
     _longest_side: Option<u32>,
 ) -> anyhow::Result<(DynamicImage, Orientation)> {
     #[cfg(windows)]
-    return crate::windows_codecs::decode(file, _path, _longest_side)
-        .map(|pixels| (pixels, Orientation::NoTransforms));
+    return crate::windows_codecs::decode(file, _path, _longest_side);
     #[cfg(target_os = "linux")]
-    return crate::linux_codecs::decode(file);
+    return crate::linux_codecs::decode(file, _longest_side);
     #[cfg(target_os = "macos")]
-    return crate::macos_codecs::decode(file);
+    return crate::macos_codecs::decode(file, _longest_side);
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = file;

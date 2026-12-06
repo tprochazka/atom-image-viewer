@@ -64,7 +64,7 @@ fn decodes_extended_windows_format_using_wic() {
     let encoded = encode_wic(&source, &GUID_ContainerFormatWmp).unwrap();
     std::fs::write(&path, encoded).unwrap();
     assert!(crate::files::is_image(&path));
-    let photo = decode(&File::open(&path).unwrap(), &path, None).unwrap();
+    let (photo, _) = decode(&File::open(&path).unwrap(), &path, None).unwrap();
     assert_eq!((photo.width(), photo.height()), (19, 13));
     let pixel = photo.to_rgba8().get_pixel(7, 7).0;
     assert!(pixel[..3].iter().any(|channel| *channel != 0), "{pixel:?}");
@@ -95,18 +95,29 @@ fn optional_codec_bundle_decodes_tga_and_pnm() {
     for (ext, bytes) in [("tga", tga), ("ppm", ppm)] {
         let path = dir.path().join(format!("photo.{ext}"));
         std::fs::write(&path, bytes).unwrap();
+        let (_library, entry) =
+            load_codec(&bundle, plugin_for_extension(ext).unwrap().module).unwrap();
         assert_eq!(
-            decode_plugin(
-                &File::open(&path).unwrap(),
-                &bundle,
-                plugin_for_extension(ext).unwrap().module,
-                None,
-            )
-            .unwrap()
-            .into_rgba8(),
+            decode_plugin(&File::open(&path).unwrap(), entry, None)
+                .unwrap()
+                .into_rgba8(),
             source.to_rgba8(),
         );
     }
+}
+
+#[test]
+fn wic_keeps_orientation_when_scaling_a_thumbnail() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("oriented.jpg");
+    image::RgbImage::new(120, 80).save(&path).unwrap();
+    let bytes = crate::metadata::jpeg_with_orientation(&std::fs::read(&path).unwrap(), 6).unwrap();
+    std::fs::write(&path, bytes).unwrap();
+    let (mut pixels, orientation) = decode_wic(&File::open(&path).unwrap(), Some(30)).unwrap();
+    assert_eq!((pixels.width(), pixels.height()), (30, 20));
+    assert_eq!(orientation, Orientation::Rotate90);
+    pixels.apply_orientation(orientation);
+    assert_eq!((pixels.width(), pixels.height()), (20, 30));
 }
 
 fn median_pair(mut native: impl FnMut(), mut system: impl FnMut()) -> (f64, f64) {
@@ -154,8 +165,9 @@ fn benchmark_windows_codecs() {
             },
             || {
                 black_box(
-                    decode_wic(&File::open(&path).unwrap())
+                    decode_wic(&File::open(&path).unwrap(), None)
                         .unwrap()
+                        .0
                         .into_rgba8(),
                 );
             },

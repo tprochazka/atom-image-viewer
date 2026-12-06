@@ -1,4 +1,5 @@
 use resvg::{tiny_skia, usvg};
+use std::sync::{Arc, OnceLock};
 
 const MAX_SVG_INPUT: usize = 16 * 1024 * 1024;
 const MAX_RENDER_SIDE: f32 = 4096.0;
@@ -55,7 +56,12 @@ fn render(input: &[u8], target: Option<f32>) -> Option<image::RgbaImage> {
         ..usvg::Options::default()
     };
     if doc.descendants().any(|node| node.has_tag_name("text")) {
-        options.fontdb_mut().load_system_fonts();
+        static FONTS: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
+        options.fontdb = Arc::clone(FONTS.get_or_init(|| {
+            let mut fonts = usvg::fontdb::Database::new();
+            fonts.load_system_fonts();
+            Arc::new(fonts)
+        }));
     }
     let tree = usvg::Tree::from_xmltree(&doc, &options).ok()?;
     let size = tree.size();

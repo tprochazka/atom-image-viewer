@@ -8,7 +8,7 @@ PowerShell scripts use `Verb-Noun.ps1`. Python modules and command-line scripts 
 | --- | --- |
 | `Test.ps1` | Runs rustfmt, strict Clippy, Rust tests, and offline tool tests. |
 | `check_markdown_links.py` | Checks relative file links in first-party Markdown. Run by the test pipeline. |
-| `Build-CodecBundle.ps1` | Builds the separate Windows x64 Targa and Netpbm codec ZIP. |
+| `Build-CodecBundle.ps1` | Builds the optional Windows x64 codec ZIP for JPEG XL, HEIC/HEIF, AVIF, SVG, JPEG 2000, Targa, and Netpbm. |
 | `New-ReleasePackage.ps1` | Creates the Windows ZIP and its matching source archive. Use `-Build` to build first. |
 | `Build-ReleaseBinary.ps1` | Builds the release executable from a Git source archive and records its provenance. Called by the packaging and installation scripts. |
 | `resolve_build_version.rs` | Command-line entry point for the shared Git-tag version resolver used by Cargo and platform packaging. |

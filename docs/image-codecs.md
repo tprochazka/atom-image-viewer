@@ -10,6 +10,8 @@ The viewer checks the format from file contents on a media worker. Photos using 
 
 The fallback is for viewing a still image. It does not enable edits or overwrite formats the viewer cannot encode. Open **Supported formats** in the toolbar menu to see the built-in decoder, installed system codecs and optional Windows modules. The table opens sorted by name. Activate any column header to sort by it, and activate it again to reverse the order. System entries reflect capabilities declared by the OS. Successful decoding also depends on the specific file. The Write column reports codec capability. The EXIF column reports the application's EXIF reading support for the container, when the file contains an EXIF block.
 
+Thumbnail requests pass the target size to the platform backend. A codec may still do internal work at the source resolution. Linux streams the already-open file to GdkPixbuf without providing a filename or a base directory for external resources.
+
 The viewer uses the detected decoder extensions for browsing and file pickers. Windows registers these extensions and installed optional modules as available handlers. The Linux and macOS default-app actions request the discovered MIME types and UTIs respectively. Package declarations provide baseline associations. macOS leaves the signed bundle unchanged and may ask for consent or refuse an association. The viewer reports the result from the OS.
 
 WIC, Image I/O and GdkPixbuf can also encode selected formats. System decoders and encoders have separate capabilities. Switching the editing pipeline to another encoder would require checks of EXIF, color profiles, alpha, image quality and file size independently of speed.

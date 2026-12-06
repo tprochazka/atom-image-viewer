@@ -156,7 +156,7 @@ pub unsafe extern "C" fn atomviewer_decode_rgba_v1(
 /// The caller supplies readable input bytes and a synchronous allocator
 /// returning writable storage for width × height × 4 bytes, or null.
 /// A longest side of zero requests the codec's full-size output.
-#[cfg(feature = "svg")]
+#[cfg(any(feature = "svg", feature = "jp2"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn atomviewer_decode_rgba_at_size_v1(
     input: *const u8,
@@ -165,9 +165,13 @@ pub unsafe extern "C" fn atomviewer_decode_rgba_at_size_v1(
     allocate: Allocate,
     longest_side: u32,
 ) -> i32 {
+    #[cfg(feature = "jp2")]
+    use jp2::decode_at_size;
+    #[cfg(feature = "svg")]
+    use svg::decode_at_size;
     unsafe {
         decode_rgba(input, len, context, allocate, |bytes| {
-            svg::decode_at_size(bytes, longest_side)
+            decode_at_size(bytes, longest_side)
         })
     }
 }

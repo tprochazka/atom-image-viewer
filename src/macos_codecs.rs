@@ -4,7 +4,10 @@ use anyhow::{Context, Result, ensure};
 use core_foundation::{
     array::{CFArray, CFArrayRef},
     base::TCFType,
+    boolean::CFBoolean,
     data::CFData,
+    dictionary::CFDictionary,
+    number::CFNumber,
     string::CFString,
 };
 use image::{DynamicImage, RgbaImage, metadata::Orientation};
@@ -55,6 +58,9 @@ unsafe extern "C" {
     fn CGImageSourceGetPrimaryImageIndex(source: CfRef) -> usize;
     fn CGImageSourceCopyPropertiesAtIndex(source: CfRef, index: usize, options: CfRef) -> CfRef;
     fn CGImageSourceCreateImageAtIndex(source: CfRef, index: usize, options: CfRef) -> CfRef;
+    fn CGImageSourceCreateThumbnailAtIndex(source: CfRef, index: usize, options: CfRef) -> CfRef;
+    static kCGImageSourceCreateThumbnailFromImageIfAbsent: CfRef;
+    static kCGImageSourceThumbnailMaxPixelSize: CfRef;
     static kCGImagePropertyPixelWidth: CfRef;
     static kCGImagePropertyPixelHeight: CfRef;
     static kCGImagePropertyOrientation: CfRef;
@@ -133,7 +139,10 @@ unsafe extern "C" {
     fn CGContextDrawImage(context: CfRef, rect: Rect, image: CfRef);
 }
 
-pub(crate) fn decode(mut file: &File) -> Result<(DynamicImage, Orientation)> {
+pub(crate) fn decode(
+    mut file: &File,
+    longest_side: Option<u32>,
+) -> Result<(DynamicImage, Orientation)> {
     const INPUT_LIMIT: u64 = 128 * 1024 * 1024;
     file.seek(SeekFrom::Start(0))?;
     let mut bytes = Vec::new();
@@ -164,22 +173,52 @@ pub(crate) fn decode(mut file: &File) -> Result<(DynamicImage, Orientation)> {
         };
         let width = number(kCGImagePropertyPixelWidth).context("unknown image width")? as u32;
         let height = number(kCGImagePropertyPixelHeight).context("unknown image height")? as u32;
-        let len =
-            super::system_codecs::rgba_len(width, height).context("invalid image dimensions")?;
+        super::system_codecs::rgba_len(width, height).context("invalid image dimensions")?;
         let orientation = number(kCGImagePropertyOrientation)
             .and_then(|value| u8::try_from(value).ok())
             .and_then(Orientation::from_exif)
             .unwrap_or(Orientation::NoTransforms);
-        let image = Owned::new(CGImageSourceCreateImageAtIndex(
-            source.0,
-            index,
-            ptr::null(),
-        ))?;
-        ensure!(
-            CGImageGetWidth(image.0) == width as usize
-                && CGImageGetHeight(image.0) == height as usize,
-            "Image I/O dimensions changed while decoding"
+        let target = super::system_codecs::thumbnail_dimensions(width, height, longest_side);
+        let thumbnail = target != (width, height);
+        let image = if thumbnail {
+            let key = |value: CfRef| CFString::wrap_under_get_rule(value.cast());
+            let options = CFDictionary::from_CFType_pairs(&[
+                (
+                    key(kCGImageSourceCreateThumbnailFromImageIfAbsent),
+                    CFBoolean::true_value().as_CFType(),
+                ),
+                (
+                    key(kCGImageSourceThumbnailMaxPixelSize),
+                    CFNumber::from(target.0.max(target.1) as i32).as_CFType(),
+                ),
+            ]);
+            Owned::new(CGImageSourceCreateThumbnailAtIndex(
+                source.0,
+                index,
+                options.as_CFTypeRef(),
+            ))?
+        } else {
+            Owned::new(CGImageSourceCreateImageAtIndex(
+                source.0,
+                index,
+                ptr::null(),
+            ))?
+        };
+        let actual = (
+            u32::try_from(CGImageGetWidth(image.0))?,
+            u32::try_from(CGImageGetHeight(image.0))?,
         );
+        ensure!(
+            if thumbnail {
+                actual.0.max(actual.1) <= target.0.max(target.1)
+            } else {
+                actual == (width, height)
+            },
+            "unexpected Image I/O output dimensions"
+        );
+        let (width, height) = actual;
+        let len =
+            super::system_codecs::rgba_len(width, height).context("invalid output dimensions")?;
         let space = Owned::new(CGColorSpaceCreateWithName(kCGColorSpaceSRGB))?;
         let mut pixels = vec![0_u8; len];
         {
