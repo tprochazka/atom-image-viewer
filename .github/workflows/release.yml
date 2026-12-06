@@ -72,7 +72,6 @@ jobs:
             release/ATomImageViewer-macos-arm64.zip
             release/ATomImageViewer-macos-x64.zip
             release/ATomImageViewer-linux-amd64.deb
-            release/SOURCE.zip
             release/LICENSE
             release/THIRD_PARTY_NOTICES.md
           )
@@ -85,6 +84,8 @@ jobs:
           flags=()
           if [[ "$PRERELEASE" == true ]]; then flags=(--prerelease); fi
           build_time="$(date -u -d "@$BUILD_EPOCH" +%Y-%m-%dT%H:%M:%SZ)"
+          source_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/archive/refs/tags/$GITHUB_REF_NAME.zip"
+          notes="$(printf '<!-- atomviewer-build: %s -->\n\n[Corresponding source code for this release](%s)\n\n' "$build_time" "$source_url")"
           gh release create "$GITHUB_REF_NAME" "${assets[@]}" "${flags[@]}" \
             --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
-            --notes "<!-- atomviewer-build: $build_time -->" --generate-notes --verify-tag
+            --notes "$notes" --generate-notes --verify-tag

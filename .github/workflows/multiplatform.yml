@@ -289,7 +289,12 @@ jobs:
           SOURCE_DATE_EPOCH: ${{ inputs.release_epoch }}
         run: |
           $options = @{ Build = $true; Jobs = 3 }
-          if ($env:RELEASE_VERSION) { $options.ReleaseVersion = $env:RELEASE_VERSION }
+          if ($env:RELEASE_VERSION) {
+            # Tagged releases distribute the executable directly and GitHub
+            # provides the source archive for the verified tag.
+            $options.ReleaseVersion = $env:RELEASE_VERSION
+            $options.LocalInstall = $true
+          }
           ./scripts/New-ReleasePackage.ps1 @options
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !inputs.release_version }}
@@ -303,10 +308,9 @@ jobs:
         with:
           name: ATomImageViewer-x86_64-pc-windows-msvc
           path: |
-            dist/ATomImageViewer/ATomImageViewer.exe
-            dist/ATomImageViewer/SOURCE.zip
-            dist/ATomImageViewer/LICENSE
-            dist/ATomImageViewer/THIRD_PARTY_NOTICES.md
+            dist/ATomImageViewer-local/ATomImageViewer.exe
+            dist/ATomImageViewer-local/LICENSE
+            dist/ATomImageViewer-local/THIRD_PARTY_NOTICES.md
           if-no-files-found: error
           compression-level: 0
 
