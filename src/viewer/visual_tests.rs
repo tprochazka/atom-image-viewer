@@ -4069,14 +4069,25 @@ fn render_returning_welcome_and_about_offscreen() {
         assert_eq!(app.view_stats.total(), Some(12_345));
         assert!(!app.association_prompt_active);
         if kind == "about" {
+            let id = egui::Id::unique("about-panel");
             let about = ctx
-                .memory(|memory| memory.area_rect(egui::Id::unique("about-panel")))
+                .memory(|memory| memory.area_rect(id))
                 .expect("About dialog area");
             assert!(
                 ctx.content_rect().contains_rect(about),
                 "About dialog escaped content at {width}x{height}/{font}pt: {about:?} / {:?}",
                 ctx.content_rect()
             );
+            #[cfg(not(feature = "qa-distribution"))]
+            {
+                let (content, visible) = ctx
+                    .data(|data| data.get_temp::<(f32, f32)>(id.with("body-heights")))
+                    .expect("About dialog body heights");
+                assert!(
+                    content <= visible + 1.0,
+                    "About dialog body is clipped at {width}x{height}/{font}pt: {content} > {visible}"
+                );
+            }
         }
     }
 }
