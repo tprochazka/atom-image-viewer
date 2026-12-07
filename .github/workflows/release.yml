@@ -72,8 +72,6 @@ jobs:
             release/ATomImageViewer-macos-arm64.zip
             release/ATomImageViewer-macos-x64.zip
             release/ATomImageViewer-linux-amd64.deb
-            release/LICENSE
-            release/THIRD_PARTY_NOTICES.md
           )
           for asset in "${assets[@]}"; do
             if [[ ! -s "$asset" ]]; then
@@ -84,8 +82,11 @@ jobs:
           flags=()
           if [[ "$PRERELEASE" == true ]]; then flags=(--prerelease); fi
           build_time="$(date -u -d "@$BUILD_EPOCH" +%Y-%m-%dT%H:%M:%SZ)"
-          source_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/archive/refs/tags/$GITHUB_REF_NAME.zip"
-          notes="$(printf '<!-- atomviewer-build: %s -->\n\n[Corresponding source code for this release](%s)\n\n' "$build_time" "$source_url")"
+          repository_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          source_url="$repository_url/archive/refs/tags/$GITHUB_REF_NAME.zip"
+          tag_files_url="$repository_url/blob/$GITHUB_REF_NAME"
+          notes="$(printf '<!-- atomviewer-build: %s -->\n\n[Corresponding source code for this release](%s)\n\n[LICENSE](%s/LICENSE) · [THIRD_PARTY_NOTICES.md](%s/THIRD_PARTY_NOTICES.md)\n' \
+            "$build_time" "$source_url" "$tag_files_url" "$tag_files_url")"
           gh release create "$GITHUB_REF_NAME" "${assets[@]}" "${flags[@]}" \
             --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
             --notes "$notes" --generate-notes --verify-tag

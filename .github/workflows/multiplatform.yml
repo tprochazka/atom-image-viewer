@@ -307,10 +307,7 @@ jobs:
         if: ${{ inputs.release_version }}
         with:
           name: ATomImageViewer-x86_64-pc-windows-msvc
-          path: |
-            dist/ATomImageViewer-local/ATomImageViewer.exe
-            dist/ATomImageViewer-local/LICENSE
-            dist/ATomImageViewer-local/THIRD_PARTY_NOTICES.md
+          path: dist/ATomImageViewer-local/ATomImageViewer.exe
           if-no-files-found: error
           compression-level: 0
 
