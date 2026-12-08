@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -118,7 +119,12 @@ def build(target, jobs):
                 subprocess.run(["codesign", "--force", "--sign", "-", str(module)], check=True)
                 subprocess.run(["codesign", "--verify", "--strict", str(module)], check=True)
             modules.append(module)
-        smoke_test(modules)
+        # Windows keeps loaded DLLs mapped until the verifier exits.
+        subprocess.run(
+            [sys.executable, str(Path(__file__).resolve()), "--target", target,
+             "--smoke-directory", str(bundle / "codecs")],
+            cwd=ROOT, check=True,
+        )
         data = subprocess.check_output(
             ["cargo", "metadata", "--locked", "--format-version", "1",
              "--manifest-path", str(MANIFEST), "--features", ",".join(CODECS),
@@ -144,11 +150,16 @@ def main():
     parser.add_argument("--target", choices=TARGETS, required=True)
     parser.add_argument("--jobs", type=int)
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--smoke-directory", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     host = next(line[6:] for line in subprocess.check_output(["rustc", "-vV"], cwd=ROOT, text=True).splitlines()
                 if line.startswith("host: "))
     if host != args.target:
         parser.error(f"the codec smoke test needs a native {args.target} host (current host: {host})")
+    if args.smoke_directory is not None:
+        suffix = TARGETS[args.target][2]
+        smoke_test([args.smoke_directory.resolve() / f"aiv_codec_{codec}{suffix}" for codec in CODECS])
+        return
     result = build(args.target, args.jobs)
     print(json.dumps(result) if args.json else result["Archive"])
 
