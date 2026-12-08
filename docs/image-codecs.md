@@ -4,11 +4,23 @@ The viewer checks the format from file contents on a media worker. Photos using 
 
 | Platform | Fallback | Availability |
 | --- | --- | --- |
-| Windows | Windows Imaging Component (WIC) | Depends on the codecs installed in Windows. The separate [optional codec bundle](../codecs/README.md) provides Windows modules for Targa, Netpbm, JPEG XL, HEIC/HEIF, AVIF, SVG, and JPEG 2000. The modules also handle images when Windows advertises a decoder that fails to initialize. |
+| Windows | Windows Imaging Component (WIC) | Depends on the codecs installed in Windows. |
 | macOS | Image I/O | Depends on what the installed macOS exposes through Image I/O. |
 | Linux | GdkPixbuf | Requires the distribution's GdkPixbuf library and a loader for the file. The library is loaded on demand. |
 
-The fallback is for viewing a still image. It does not enable edits or overwrite formats the viewer cannot encode. Open **Supported formats** in the toolbar menu to see the built-in decoder, installed system codecs and optional Windows modules. The table opens sorted by name. Activate any column header to sort by it, and activate it again to reverse the order. System entries reflect capabilities declared by the OS. Successful decoding also depends on the specific file. The Write column reports codec capability. The EXIF column reports the application's EXIF reading support for the container, when the file contains an EXIF block.
+The [optional codec bundles](../codecs/README.md) provide native modules for
+Targa, Netpbm, JPEG XL, HEIC/HEIF, AVIF, SVG, and JPEG 2000 on Windows, Linux,
+and both macOS architectures. They can also handle an image when an installed
+system decoder fails.
+
+Linux uses existing thumbnails from the [freedesktop.org thumbnail cache](https://specifications.freedesktop.org/thumbnail/latest-single/)
+when the URI and modification time match and the PNG is large enough.
+Missing, stale, invalid, or inaccessible entries fall back to the existing
+thumbnail decoder. The viewer never writes to the shared cache and skips it
+for protected or locally cropped images. macOS currently uses the viewer's
+decoder or Image I/O, depending on format.
+
+The fallback is for viewing a still image. It does not enable edits or overwrite formats the viewer cannot encode. Open **Supported formats** in the toolbar menu to see the built-in decoder, installed system codecs and optional modules. The table opens sorted by name. Activate any column header to sort by it, and activate it again to reverse the order. System entries reflect capabilities declared by the OS. Successful decoding also depends on the specific file. The Write column reports codec capability. The EXIF column reports the application's EXIF reading support for the container, when the file contains an EXIF block.
 
 Thumbnail requests pass the target size to the platform backend. A codec may still do internal work at the source resolution. Linux streams the already-open file to GdkPixbuf without providing a filename or a base directory for external resources.
 

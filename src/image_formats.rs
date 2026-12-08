@@ -17,7 +17,7 @@ pub(crate) struct SystemFormat {
 pub(crate) enum Source {
     BuiltIn,
     System,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     Plugin,
 }
 
@@ -89,9 +89,9 @@ pub(crate) fn is_additional_extension(extension: &str) -> bool {
     }) {
         return true;
     }
-    #[cfg(windows)]
-    if let Some(plugin) = crate::windows_codecs::plugin_for_extension(extension) {
-        return crate::windows_codecs::installed_plugins()
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    if let Some(plugin) = crate::codec_plugins::plugin_for_extension(extension) {
+        return crate::codec_plugins::installed_plugins()
             .any(|installed| installed.module == plugin.module);
     }
     false
@@ -117,9 +117,9 @@ fn available_extensions(inventory: Option<&Inventory>) -> BTreeSet<String> {
             .iter()
             .flat_map(|(_, extensions)| extensions.iter().map(|extension| (*extension).to_owned())),
     );
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     extensions.extend(
-        crate::windows_codecs::installed_plugins().flat_map(|plugin| {
+        crate::codec_plugins::installed_plugins().flat_map(|plugin| {
             plugin
                 .extensions
                 .iter()
@@ -195,8 +195,8 @@ pub(crate) fn rows() -> Vec<FormatRow> {
             format.writable.iter().any(|writable| writable == extension)
         });
     }
-    #[cfg(windows)]
-    for plugin in crate::windows_codecs::installed_plugins() {
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    for plugin in crate::codec_plugins::installed_plugins() {
         add(plugin.name, Source::Plugin, plugin.extensions, &|_| false);
     }
     rows

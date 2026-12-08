@@ -1,4 +1,4 @@
-//! Lazy, bounded thumbnail work. Filesystem and Shell access stay on the worker.
+//! Lazy, bounded thumbnail work. Filesystem and desktop thumbnail access stay on the worker.
 use crate::privacy::PrivacySnapshot;
 use eframe::egui::{self, ColorImage};
 use image::ImageDecoder;
@@ -270,7 +270,7 @@ fn run_lane<L>(
         if !snapshot.allows(&path) {
             continue;
         }
-        // Even unlocked private items never go through Shell, which can persist its cache.
+        // Even unlocked private items bypass desktop thumbnail services and caches.
         let mut locked = snapshot.clone();
         locked.unlocked = false;
         let private_or_unknown = !locked.allows(&path);
@@ -394,16 +394,24 @@ fn load(
     #[cfg(windows)]
     if !private
         && !has_sidecar
-        && !crate::windows_codecs::has_svg_renderer(path)
+        && !crate::codec_plugins::has_svg_renderer(path)
         && let Some(image) = shell::thumbnail(path, size)
     {
         #[cfg(test)]
         PROBE_SHELL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         return Ok(image);
     }
+    #[cfg(target_os = "linux")]
+    if !private
+        && !has_sidecar
+        && !crate::codec_plugins::has_svg_renderer(path)
+        && let Some(image) = linux_cache::load(path, size)
+    {
+        return Ok(thumbnail_pixels(image, size));
+    }
     #[cfg(test)]
     PROBE_FALLBACK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     let _ = private;
     let mut reader = image::ImageReader::open(path)?.with_guessed_format()?;
     if crate::system_codecs::needs_fallback(path, reader.format()) {
@@ -454,6 +462,8 @@ pub(crate) fn comparison_thumbnail(
     let _apartment = shell::Apartment::new();
     load(path, size, private, policy)
 }
+#[cfg(target_os = "linux")]
+mod linux_cache;
 #[cfg(windows)]
 mod shell {
     use super::*;

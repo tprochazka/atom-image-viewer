@@ -72,6 +72,10 @@ jobs:
             release/ATomImageViewer-macos-arm64.zip
             release/ATomImageViewer-macos-x64.zip
             release/ATomImageViewer-linux-amd64.deb
+            release/ATomImageViewer-codecs-win-x64.zip
+            release/ATomImageViewer-codecs-linux-amd64.zip
+            release/ATomImageViewer-codecs-macos-arm64.zip
+            release/ATomImageViewer-codecs-macos-x64.zip
           )
           for asset in "${assets[@]}"; do
             if [[ ! -s "$asset" ]]; then

@@ -1,4 +1,5 @@
 use super::*;
+use anyhow::ensure;
 use image::{ExtendedColorType, ImageEncoder};
 use std::{hint::black_box, time::Instant};
 use windows::{
@@ -64,46 +65,11 @@ fn decodes_extended_windows_format_using_wic() {
     let encoded = encode_wic(&source, &GUID_ContainerFormatWmp).unwrap();
     std::fs::write(&path, encoded).unwrap();
     assert!(crate::files::is_image(&path));
-    let (photo, _) = decode(&File::open(&path).unwrap(), &path, None).unwrap();
+    let (photo, _) =
+        super::super::system_codecs::decode(&File::open(&path).unwrap(), &path, None).unwrap();
     assert_eq!((photo.width(), photo.height()), (19, 13));
     let pixel = photo.to_rgba8().get_pixel(7, 7).0;
     assert!(pixel[..3].iter().any(|channel| *channel != 0), "{pixel:?}");
-}
-
-#[test]
-#[ignore = "requires the separately built Windows DLL bundle"]
-fn optional_codec_bundle_decodes_tga_and_pnm() {
-    use image::ImageFormat;
-    let bundle =
-        PathBuf::from(std::env::var_os("ATOM_CODEC_BUNDLE").expect("bundle parent directory"));
-    let dir = tempfile::tempdir().unwrap();
-    let source = DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
-        11,
-        9,
-        image::Rgb([49, 105, 163]),
-    ));
-    // P6 is usable without enabling the host's built-in PNM codec.
-    let mut ppm = b"P6\n11 9\n255\n".to_vec();
-    ppm.extend([49, 105, 163].repeat(99));
-    let mut tga = vec![0_u8; 18];
-    tga[2] = 2;
-    tga[12] = 11;
-    tga[14] = 9;
-    tga[16] = 24;
-    tga.extend([163, 105, 49].repeat(99));
-    assert!(!ImageFormat::Pnm.reading_enabled() && !ImageFormat::Tga.reading_enabled());
-    for (ext, bytes) in [("tga", tga), ("ppm", ppm)] {
-        let path = dir.path().join(format!("photo.{ext}"));
-        std::fs::write(&path, bytes).unwrap();
-        let (_library, entry) =
-            load_codec(&bundle, plugin_for_extension(ext).unwrap().module).unwrap();
-        assert_eq!(
-            decode_plugin(&File::open(&path).unwrap(), entry, None)
-                .unwrap()
-                .into_rgba8(),
-            source.to_rgba8(),
-        );
-    }
 }
 
 #[test]

@@ -75,12 +75,45 @@ pub(crate) fn decode(
     _path: &Path,
     _longest_side: Option<u32>,
 ) -> anyhow::Result<(DynamicImage, Orientation)> {
-    #[cfg(windows)]
-    return crate::windows_codecs::decode(file, _path, _longest_side);
-    #[cfg(target_os = "linux")]
-    return crate::linux_codecs::decode(file, _longest_side);
-    #[cfg(target_os = "macos")]
-    return crate::macos_codecs::decode(file, _longest_side);
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    {
+        use crate::codec_plugins;
+        use anyhow::Context as _;
+        let plugin = _path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .and_then(codec_plugins::plugin_for_extension);
+        let decode_plugin = |plugin| {
+            codec_plugins::decode(file, plugin, _longest_side)
+                .map(|pixels| (pixels, Orientation::NoTransforms))
+        };
+        let decode_system = || {
+            #[cfg(windows)]
+            return crate::windows_codecs::decode_wic(file, _longest_side);
+            #[cfg(target_os = "linux")]
+            return crate::linux_codecs::decode(file, _longest_side);
+            #[cfg(target_os = "macos")]
+            return crate::macos_codecs::decode(file, _longest_side);
+        };
+        // Prefer the same SVG renderer on every platform, including for
+        // thumbnails. Other formats still try the operating system first.
+        if let Some(plugin) = plugin
+            && codec_plugins::has_svg_renderer(_path)
+        {
+            return decode_plugin(plugin).or_else(|error| decode_system().context(error));
+        }
+        decode_system().or_else(|error| {
+            let Some(plugin) = plugin else {
+                return Err(error);
+            };
+            decode_plugin(plugin).with_context(|| {
+                format!(
+                    "system decoder failed ({error}); optional codec {}",
+                    plugin.module
+                )
+            })
+        })
+    }
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = file;

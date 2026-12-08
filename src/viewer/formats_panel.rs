@@ -177,7 +177,7 @@ fn formats_table(
                 let source = match row.source {
                     Source::BuiltIn => tr("format-built-in"),
                     Source::System => tr("format-system"),
-                    #[cfg(windows)]
+                    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
                     Source::Plugin => tr("format-plugin"),
                 };
                 format_row(

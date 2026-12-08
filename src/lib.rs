@@ -3,6 +3,11 @@ pub mod animation;
 pub mod catalog;
 #[cfg(feature = "gui")]
 pub mod clipboard;
+#[cfg(all(
+    feature = "gui",
+    any(windows, target_os = "linux", target_os = "macos")
+))]
+mod codec_plugins;
 pub mod crop;
 #[cfg(feature = "gui")]
 pub mod crop_edges;
