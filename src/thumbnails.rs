@@ -104,7 +104,17 @@ impl Worker {
                         }
                         .into(),
                     )
-                    .spawn(move || run_lane(shared, policy, ctx, lane, load))
+                    .spawn(move || {
+                        run_lane(
+                            shared,
+                            policy,
+                            ctx,
+                            lane,
+                            move |path, size, private, policy| {
+                                load_inner(path, size, private, policy, lane == 0)
+                            },
+                        );
+                    })
                     .expect("thumbnail worker creation failed");
             }
         }
@@ -385,6 +395,16 @@ fn load(
     private: bool,
     policy: &RwLock<PrivacySnapshot>,
 ) -> anyhow::Result<ColorImage> {
+    load_inner(path, size, private, policy, false)
+}
+
+fn load_inner(
+    path: &Path,
+    size: u32,
+    private: bool,
+    policy: &RwLock<PrivacySnapshot>,
+    _local_gallery: bool,
+) -> anyhow::Result<ColorImage> {
     #[cfg(test)]
     let _timer = {
         PROBE_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -409,9 +429,17 @@ fn load(
     {
         return Ok(thumbnail_pixels(image, size));
     }
+    #[cfg(target_os = "macos")]
+    if _local_gallery
+        && !private
+        && !has_sidecar
+        && let Some(image) = quick_look::thumbnail(path, size)
+    {
+        return Ok(thumbnail_pixels(image, size));
+    }
     #[cfg(test)]
     PROBE_FALLBACK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     let _ = private;
     let mut reader = image::ImageReader::open(path)?.with_guessed_format()?;
     if crate::system_codecs::needs_fallback(path, reader.format()) {
@@ -464,6 +492,8 @@ pub(crate) fn comparison_thumbnail(
 }
 #[cfg(target_os = "linux")]
 mod linux_cache;
+#[cfg(target_os = "macos")]
+mod quick_look;
 #[cfg(windows)]
 mod shell {
     use super::*;

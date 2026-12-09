@@ -11,6 +11,7 @@ Copyright (c) 2026 ATomSoft. ATomImageViewer is distributed under GPL-3.0-or-lat
 - **egui-winit.** See `third_party/egui-winit/` for its license texts, source provenance and local changes.
 - **Smithay Clipboard 0.7.3 (MIT).** The local changes share the Wayland clipboard connection with file drag-and-drop and allow publishing PNG data alongside a reference to the original file. See `third_party/smithay-clipboard/` for the upstream source, local changes and license.
 - **ashpd 0.13.13 (MIT).** Used by the Linux file chooser.
+- **[objc2-quick-look-thumbnailing 0.3.2](https://crates.io/crates/objc2-quick-look-thumbnailing) (Zlib OR Apache-2.0 OR MIT).** Rust bindings to the public macOS Quick Look Thumbnailing API.
 - **[libjpeg-turbo-rs 0.10.0](https://github.com/developer0hye/libjpeg-turbo-rs/releases/tag/v0.10.0) (MIT OR Apache-2.0).** Used for scaled JPEG decoding on Linux and macOS.
 - **[jpeg-encoder 0.7.1](https://github.com/vstroebel/jpeg-encoder) by Volker Ströbel ((MIT OR Apache-2.0) AND IJG).** Used when encoding JPEG crops. This software is based in part on the work of the Independent JPEG Group.
 

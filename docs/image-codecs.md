@@ -17,8 +17,15 @@ Linux uses existing thumbnails from the [freedesktop.org thumbnail cache](https:
 when the URI and modification time match and the PNG is large enough.
 Missing, stale, invalid, or inaccessible entries fall back to the existing
 thumbnail decoder. The viewer never writes to the shared cache and skips it
-for protected or locally cropped images. macOS currently uses the viewer's
-decoder or Image I/O, depending on format.
+for protected or locally cropped images.
+
+On macOS, thumbnail workers can ask the public [Quick Look Thumbnailing API](https://developer.apple.com/documentation/quicklookthumbnailing/qlthumbnailgenerator)
+for an undecorated preview of a local raster photo. Protected photos, images with
+viewer crop edits, and network files use the existing thumbnail decoding path.
+The worker falls back to that path when Quick Look has no suitable preview or
+fails to reply within 40 ms. A timeout briefly pauses new Quick Look requests.
+Quick Look may generate the preview itself and does not report whether it used
+its cache. The viewer does not access the private Quick Look cache.
 
 The fallback is for viewing a still image. It does not enable edits or overwrite formats the viewer cannot encode. Open **Supported formats** in the toolbar menu to see the built-in decoder, installed system codecs and optional modules. The table opens sorted by name. Activate any column header to sort by it, and activate it again to reverse the order. System entries reflect capabilities declared by the OS. Successful decoding also depends on the specific file. The Write column reports codec capability. The EXIF column reports the application's EXIF reading support for the container, when the file contains an EXIF block.
 

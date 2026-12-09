@@ -216,7 +216,27 @@ pub(crate) fn decode(
             },
             "unexpected Image I/O output dimensions"
         );
-        let (width, height) = actual;
+        Ok((rgba_from_cg_image(image.0, actual)?, orientation))
+    }
+}
+
+/// # Safety
+/// The caller keeps a valid CGImage alive until this function returns.
+pub(crate) unsafe fn rgba_thumbnail(image: *const c_void, max_size: u32) -> Option<DynamicImage> {
+    let width = u32::try_from(unsafe { CGImageGetWidth(image) }).ok()?;
+    let height = u32::try_from(unsafe { CGImageGetHeight(image) }).ok()?;
+    if width.max(height) > max_size {
+        return None;
+    }
+    unsafe { rgba_from_cg_image(image, (width, height)).ok() }
+}
+
+/// Safety: keep a valid CGImage of the specified dimensions alive through the draw.
+unsafe fn rgba_from_cg_image(
+    image: *const c_void,
+    (width, height): (u32, u32),
+) -> Result<DynamicImage> {
+    unsafe {
         let len =
             super::system_codecs::rgba_len(width, height).context("invalid output dimensions")?;
         let space = Owned::new(CGColorSpaceCreateWithName(kCGColorSpaceSRGB))?;
@@ -240,7 +260,7 @@ pub(crate) fn decode(
                     width: f64::from(width),
                     height: f64::from(height),
                 },
-                image.0,
+                image,
             );
         }
         for pixel in pixels.as_chunks_mut::<4>().0 {
@@ -253,6 +273,6 @@ pub(crate) fn decode(
         }
         let image =
             RgbaImage::from_raw(width, height, pixels).context("invalid Image I/O pixel buffer")?;
-        Ok((DynamicImage::ImageRgba8(image), orientation))
+        Ok(DynamicImage::ImageRgba8(image))
     }
 }

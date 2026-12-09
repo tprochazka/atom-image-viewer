@@ -15,7 +15,7 @@ motion-benchmark = ["gui"]
 native-dialog-probe = ["gui"]
 native-macos-input-probe = ["gui", "objc2-app-kit/NSGraphicsContext", "objc2-app-kit/objc2-core-graphics", "dep:objc2-core-graphics"]
 startup-profiling = ["gui", "dep:profiling", "profiling/profile-with-tracing", "dep:tracing"]
-gui = ["dep:png", "dep:tiff", "dep:crc32fast", "dep:gif", "dep:eframe", "dep:egui-winit", "dep:wgpu", "dep:winreg", "dep:windows", "dep:windows-core", "dep:raw-window-handle", "dep:windows-future", "dep:pollster", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-uniform-type-identifiers", "dep:objc2-foundation", "dep:rfd", "dep:dispatch2", "dep:ashpd", "dep:arboard", "dep:gio", "dep:libloading", "dep:block2", "dep:secret-service", "dep:security-framework", "dep:core-foundation", "dep:objc2-local-authentication", "dep:mach2", "dep:libjpeg-turbo-rs", "dep:zune-core", "dep:zune-jpeg"]
+gui = ["dep:png", "dep:tiff", "dep:crc32fast", "dep:gif", "dep:eframe", "dep:egui-winit", "dep:wgpu", "dep:winreg", "dep:windows", "dep:windows-core", "dep:raw-window-handle", "dep:windows-future", "dep:pollster", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-uniform-type-identifiers", "dep:objc2-foundation", "dep:rfd", "dep:dispatch2", "dep:ashpd", "dep:arboard", "dep:gio", "dep:libloading", "dep:block2", "dep:secret-service", "dep:security-framework", "dep:core-foundation", "dep:objc2-local-authentication", "dep:objc2-quick-look-thumbnailing", "dep:mach2", "dep:libjpeg-turbo-rs", "dep:zune-core", "dep:zune-jpeg"]
 
 [dependencies]
 anyhow = "1"
@@ -71,12 +71,13 @@ mach2 = { version = "0.8.0", optional = true }
 block2 = { version = "0.6.2", optional = true }
 core-foundation = { version = "0.10.1", optional = true }
 security-framework = { version = "3.7.0", default-features = false, optional = true }
+objc2-quick-look-thumbnailing = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "objc2-core-graphics", "QLThumbnailGenerationRequest", "QLThumbnailGenerator", "QLThumbnailRepresentation"], optional = true }
 objc2-local-authentication = { version = "0.3.2", default-features = false, features = ["std", "LAContext", "LABiometryType", "block2"], optional = true }
 objc2 = { version = "0.6.5", optional = true }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSAppearance", "NSColor", "NSColorSpace", "NSEvent", "objc2-core-foundation", "NSPasteboard", "NSPasteboardItem", "NSImage", "NSOpenPanel", "NSSavePanel", "NSPanel", "NSResponder", "NSView", "NSWindow", "NSRunningApplication", "NSWorkspace", "block2", "objc2-uniform-type-identifiers"], optional = true }
 objc2-uniform-type-identifiers = { version = "0.3.2", default-features = false, features = ["std", "UTCoreTypes", "UTTagClass", "UTType"], optional = true }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["CGEvent", "CGEventTypes"], optional = true }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSBundle", "NSFileManager", "NSLocale", "NSAppleEventDescriptor", "NSAppleEventManager", "objc2-core-services", "FoundationErrors", "NSError", "NSPathUtilities", "NSNotification", "NSObject", "NSString"], optional = true }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSBundle", "NSFileManager", "NSURL", "NSLocale", "NSAppleEventDescriptor", "NSAppleEventManager", "objc2-core-services", "FoundationErrors", "NSError", "NSPathUtilities", "NSNotification", "NSObject", "NSString"], optional = true }
 wgpu = { version = "30.0.2", default-features = false, features = ["metal"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
