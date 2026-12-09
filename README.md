@@ -35,6 +35,18 @@ Public packages are published on [GitHub Releases](https://github.com/tprochazka
 | `F11` or `Alt+Enter` | Toggle full screen |
 | `F1` | Open keyboard help |
 
+## Optional codecs
+
+Optional codecs add Targa, Netpbm, JPEG XL, HEIC/HEIF, AVIF, static SVG, and JPEG 2000 support. Use a viewer build that supports external codecs on your platform. Extract the matching ZIP and copy its complete `codecs` folder so it ends up at the path shown below.
+
+| Platform | Codec archive | Final location of the `codecs` folder |
+| --- | --- | --- |
+| Windows x64 | `ATomImageViewer-codecs-win-x64.zip` | Next to `ATomImageViewer.exe`. For a standard per-user installation, use `%LOCALAPPDATA%\Programs\ATomSoft\ImageViewer\codecs`. |
+| Linux x64 | `ATomImageViewer-codecs-linux-amd64.zip` | `$XDG_DATA_HOME/atom-image-viewer/codecs`, or `~/.local/share/atom-image-viewer/codecs` when `XDG_DATA_HOME` is unset. For a system-wide installation with the DEB package, use `/usr/lib/atom-image-viewer/codecs`. |
+| macOS | `ATomImageViewer-codecs-macos-arm64.zip` (Apple Silicon) or `ATomImageViewer-codecs-macos-x64.zip` (Intel) | `~/Library/Application Support/ATomSoft/ImageViewer/codecs`, outside the `.app` bundle. Open the location in Finder with `Cmd+Shift+G`. |
+
+The viewer discovers new codecs when browsing. Restart it after replacing a loaded codec. [Codec details and build instructions](codecs/README.md)
+
 ## Build and test
 
 Install Rust through rustup. The repository pins the toolchain in [rust-toolchain.toml](rust-toolchain.toml) and the dependencies in [Cargo.lock](Cargo.lock).

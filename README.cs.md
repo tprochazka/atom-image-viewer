@@ -35,6 +35,18 @@ Veřejné balíčky vycházejí na [GitHub Releases](https://github.com/tprochaz
 | `F11` nebo `Alt+Enter` | Přepnout celou obrazovku |
 | `F1` | Otevřít nápovědu ke klávesám |
 
+## Doplňkové kodeky
+
+Doplňkové kodeky přidávají podporu formátů Targa, Netpbm, JPEG XL, HEIC/HEIF, AVIF, statických SVG a JPEG 2000. Použijte sestavení prohlížeče, které na vaší platformě podporuje externí kodeky. Rozbalte odpovídající ZIP a zkopírujte celou složku `codecs` tak, aby výsledná cesta odpovídala tabulce.
+
+| Platforma | Archiv kodeků | Výsledné umístění složky `codecs` |
+| --- | --- | --- |
+| Windows x64 | `ATomImageViewer-codecs-win-x64.zip` | Vedle `ATomImageViewer.exe`. Pro běžnou instalaci pro jednoho uživatele použijte `%LOCALAPPDATA%\Programs\ATomSoft\ImageViewer\codecs`. |
+| Linux x64 | `ATomImageViewer-codecs-linux-amd64.zip` | `$XDG_DATA_HOME/atom-image-viewer/codecs`, nebo `~/.local/share/atom-image-viewer/codecs`, pokud proměnná `XDG_DATA_HOME` není nastavená. Pro systémovou instalaci z balíčku DEB použijte `/usr/lib/atom-image-viewer/codecs`. |
+| macOS | `ATomImageViewer-codecs-macos-arm64.zip` (Apple Silicon) nebo `ATomImageViewer-codecs-macos-x64.zip` (Intel) | `~/Library/Application Support/ATomSoft/ImageViewer/codecs` mimo balíček `.app`. Cestu otevřete ve Finderu zkratkou `Cmd+Shift+G`. |
+
+Prohlížeč vyhledá nové kodeky během procházení obrázků. Po výměně již načteného kodeku aplikaci restartujte. [Podrobnosti o kodecích a návod k sestavení](codecs/README.md)
+
 ## Sestavení a testy
 
 Nainstalujte Rust přes rustup. Verzi nástrojů určuje [rust-toolchain.toml](rust-toolchain.toml) a verze závislostí [Cargo.lock](Cargo.lock).
