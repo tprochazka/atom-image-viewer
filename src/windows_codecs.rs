@@ -13,9 +13,9 @@ use std::{
 use windows::{
     Win32::{
         Graphics::Imaging::{
-            CLSID_WICImagingFactory, GUID_WICPixelFormat32bppRGBA, IWICBitmapCodecInfo,
-            IWICBitmapSource, IWICImagingFactory, IWICPalette, WICBitmapDitherTypeNone,
-            WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom,
+            CLSID_WICImagingFactory, GUID_ContainerFormatWmp, GUID_WICPixelFormat32bppRGBA,
+            IWICBitmapCodecInfo, IWICBitmapSource, IWICImagingFactory, IWICPalette,
+            WICBitmapDitherTypeNone, WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom,
             WICComponentEnumerateDefault, WICDecodeMetadataCacheOnDemand, WICDecoder, WICEncoder,
         },
         System::Com::{
@@ -125,7 +125,17 @@ pub(crate) fn decode_wic(
                     .and_then(Orientation::from_exif)
             })
         });
-        let size = thumbnail_dimensions(width, height, longest_side);
+        let mut size = thumbnail_dimensions(width, height, longest_side);
+        if size != (width, height)
+            && decoder
+                .GetContainerFormat()
+                .is_ok_and(|format| format == GUID_ContainerFormatWmp)
+        {
+            // The WIC scaler can clip floating-point JPEG XR highlights before
+            // conversion to RGBA8. Decode like the detail view and let the
+            // thumbnail worker resize the result after orientation is applied.
+            size = (width, height);
+        }
         let source: IWICBitmapSource = if size == (width, height) {
             frame.into()
         } else {

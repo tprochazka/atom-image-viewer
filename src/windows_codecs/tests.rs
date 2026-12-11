@@ -5,9 +5,7 @@ use std::{hint::black_box, time::Instant};
 use windows::{
     Win32::{
         Foundation::HGLOBAL,
-        Graphics::Imaging::{
-            GUID_ContainerFormatPng, GUID_ContainerFormatWmp, WICBitmapEncoderNoCache,
-        },
+        Graphics::Imaging::{GUID_ContainerFormatPng, WICBitmapEncoderNoCache},
         System::Com::{
             STATFLAG_NONAME, STATSTG, STREAM_SEEK_SET, StructuredStorage::CreateStreamOnHGlobal,
         },
@@ -60,7 +58,9 @@ use std::ptr::null as ptr_null;
 #[test]
 fn decodes_extended_windows_format_using_wic() {
     let dir = tempfile::tempdir().unwrap();
-    let source = RgbaImage::from_pixel(19, 13, image::Rgba([90, 30, 180, 255]));
+    let source = RgbaImage::from_fn(19, 13, |x, y| {
+        image::Rgba([(x * 11) as u8, (y * 17) as u8, 180, 255])
+    });
     let path = dir.path().join("test.jxr");
     let encoded = encode_wic(&source, &GUID_ContainerFormatWmp).unwrap();
     std::fs::write(&path, encoded).unwrap();
@@ -70,6 +70,19 @@ fn decodes_extended_windows_format_using_wic() {
     assert_eq!((photo.width(), photo.height()), (19, 13));
     let pixel = photo.to_rgba8().get_pixel(7, 7).0;
     assert!(pixel[..3].iter().any(|channel| *channel != 0), "{pixel:?}");
+
+    let policy = std::sync::RwLock::new(crate::privacy::PrivacySnapshot {
+        epoch: 0,
+        folders: vec![],
+        unlocked: false,
+    });
+    let thumb = crate::thumbnails::comparison_thumbnail(&path, 8, true, &policy).unwrap();
+    let expected = photo.thumbnail(8, 8).into_rgba8();
+    let expected = eframe::egui::ColorImage::from_rgba_unmultiplied(
+        [expected.width() as usize, expected.height() as usize],
+        expected.as_raw(),
+    );
+    assert_eq!(thumb, expected);
 }
 
 #[test]
