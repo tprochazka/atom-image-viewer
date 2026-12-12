@@ -121,14 +121,16 @@ def build(target, jobs):
         bundle = Path(temp)
         modules = []
         for codec in CODECS:
-            args = ["cargo", "build", "--locked", "--release", "--manifest-path", str(MANIFEST),
+            # Keep full optimization for JPEG XL while eliminating cross-crate dead code.
+            profile = "jpeg-xl-release" if codec == "jxl" else "release"
+            args = ["cargo", "build", "--locked", "--profile", profile, "--manifest-path", str(MANIFEST),
                     "--target-dir", str(TARGET_DIR), "--target", target, "--features", codec]
             if jobs:
                 args += ["--jobs", str(jobs)]
             subprocess.run(args, cwd=ROOT, env=env, check=True)
             module = bundle / "codecs" / f"aiv_codec_{codec}{suffix}"
             module.parent.mkdir(exist_ok=True)
-            shutil.copy2(TARGET_DIR / target / "release" / artifact, module)
+            shutil.copy2(TARGET_DIR / target / profile / artifact, module)
             if target.endswith("apple-darwin"):
                 subprocess.run(["codesign", "--force", "--sign", "-", str(module)], check=True)
                 subprocess.run(["codesign", "--verify", "--strict", str(module)], check=True)

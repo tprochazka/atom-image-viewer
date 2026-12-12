@@ -30,3 +30,9 @@ moxcms = { version = "=0.8.1", optional = true }
 
 [build-dependencies]
 cc = { version = "1", optional = true }
+
+[profile.jpeg-xl-release]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
