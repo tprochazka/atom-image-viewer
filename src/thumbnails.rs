@@ -414,7 +414,6 @@ fn load_inner(
     #[cfg(windows)]
     if !private
         && !has_sidecar
-        && !crate::codec_plugins::prefers_plugin(path)
         && let Some(image) = shell::thumbnail(path, size)
     {
         #[cfg(test)]
@@ -507,7 +506,7 @@ mod quick_look;
 #[cfg(windows)]
 mod shell {
     use super::*;
-    use std::{mem::size_of, os::windows::ffi::OsStrExt};
+    use std::mem::size_of;
     use windows::{
         Win32::{
             Foundation::SIZE,
@@ -553,7 +552,11 @@ mod shell {
         }
     }
     pub fn thumbnail(path: &Path, size: u32) -> Option<ColorImage> {
-        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let prefer_plugin = crate::codec_plugins::prefers_plugin(path);
+        if prefer_plugin && !crate::codec_plugins::is_jpeg_xr(path) {
+            return None;
+        }
+        let wide = crate::path_display::shell_path(path)?;
         unsafe {
             let factory: IShellItemImageFactory =
                 SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).ok()?;
@@ -561,10 +564,15 @@ mod shell {
                 cx: size as i32,
                 cy: size as i32,
             };
-            let bitmap = factory
-                .GetImage(dimensions, SIIGBF_THUMBNAILONLY | SIIGBF_INCACHEONLY)
-                .or_else(|_| factory.GetImage(dimensions, SIIGBF_THUMBNAILONLY))
-                .ok()?;
+            let cached = factory.GetImage(dimensions, SIIGBF_THUMBNAILONLY | SIIGBF_INCACHEONLY);
+            // Reuse a ready JPEG XR thumbnail. On a miss, let the installed plugin
+            // produce it so its HDR conversion matches the detail view.
+            let bitmap = if prefer_plugin {
+                cached
+            } else {
+                cached.or_else(|_| factory.GetImage(dimensions, SIIGBF_THUMBNAILONLY))
+            }
+            .ok()?;
             let bitmap = Bitmap(bitmap);
             let mut info = BITMAP::default();
             if Gdi::GetObjectW(

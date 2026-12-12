@@ -180,16 +180,23 @@ fn plugin_path(directory: &Path, name: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+pub(crate) fn is_jpeg_xr(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            JXR_EXTENSIONS
+                .iter()
+                .any(|name| extension.eq_ignore_ascii_case(name))
+        })
+}
+
 pub(crate) fn prefers_plugin(path: &Path) -> bool {
     let Some(extension) = path.extension().and_then(|extension| extension.to_str()) else {
         return false;
     };
     let module = if extension.eq_ignore_ascii_case("svg") {
         SVG_MODULE
-    } else if JXR_EXTENSIONS
-        .iter()
-        .any(|name| extension.eq_ignore_ascii_case(name))
-    {
+    } else if is_jpeg_xr(path) {
         JXR_MODULE
     } else {
         return false;
