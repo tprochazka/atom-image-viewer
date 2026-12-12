@@ -1010,7 +1010,7 @@ mod tests {
     }
 
     #[cfg(windows)]
-    fn verify_optional_codec(path: &Path, private: bool) -> ([u32; 2], [usize; 2]) {
+    fn verify_optional_codec(path: &Path, decode_only: bool) -> ([u32; 2], [usize; 2]) {
         let policy = RwLock::new(crate::privacy::PrivacySnapshot {
             epoch: 0,
             folders: vec![],
@@ -1019,7 +1019,7 @@ mod tests {
         assert!(crate::files::is_image(path));
         let detail = load(path, 1, false, false, true, &policy).unwrap();
         let thumbnail =
-            crate::thumbnails::comparison_thumbnail(path, 192, private, &policy).unwrap();
+            crate::thumbnails::comparison_thumbnail(path, 192, decode_only, &policy).unwrap();
         assert!(detail.original.iter().all(|side| *side > 0));
         assert!(thumbnail.size.iter().all(|side| (1..=192).contains(side)));
         assert!(

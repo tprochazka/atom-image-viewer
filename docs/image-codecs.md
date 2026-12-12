@@ -11,21 +11,24 @@ The viewer checks the format from file contents on a media worker. Photos using 
 The [optional codec bundles](../codecs/README.md) provide native modules for
 Targa, Netpbm, JPEG XL, JPEG XR, HEIC/HEIF, AVIF, SVG, and JPEG 2000 on Windows, Linux,
 and both macOS architectures. They can also handle an image when an installed
-system decoder fails. When installed, the JPEG XR module takes precedence so its native-resolution and reduced-resolution paths use the same HDR-to-SDR conversion.
+system decoder fails. On Windows, the viewer reuses ready thumbnails from the Windows Shell cache, including JPEG XR when its optional decoder is installed. On a JPEG XR cache miss with the module installed, its native-resolution and reduced-resolution paths use the same HDR-to-SDR conversion.
 
 Linux uses existing thumbnails from the [freedesktop.org thumbnail cache](https://specifications.freedesktop.org/thumbnail/latest-single/)
 when the URI and modification time match and the PNG is large enough.
 Missing, stale, invalid, or inaccessible entries fall back to the existing
 thumbnail decoder. The viewer never writes to the shared cache and skips it
-for protected or locally cropped images.
+for locally cropped images.
 
 On macOS, thumbnail workers can ask the public [Quick Look Thumbnailing API](https://developer.apple.com/documentation/quicklookthumbnailing/qlthumbnailgenerator)
-for an undecorated preview of a local raster photo. Protected photos, images with
-viewer crop edits, and network files use the existing thumbnail decoding path.
+for an undecorated preview of a local raster photo. Images with viewer crop edits and network files use the existing thumbnail decoding path.
 The worker falls back to that path when Quick Look has no suitable preview or
 fails to reply within 40 ms. A timeout briefly pauses new Quick Look requests.
 Quick Look may generate the preview itself and does not report whether it used
 its cache. The viewer does not access the private Quick Look cache.
+
+Unlocked protected folders can use the same desktop thumbnail services as other
+folders. The viewer checks access before loading and rejects results after a
+lock. The application's PIN does not control thumbnails kept by the desktop.
 
 The fallback is for viewing a still image. It does not enable edits or overwrite formats the viewer cannot encode. Open **Supported formats** in the toolbar menu to see the built-in decoder, installed system codecs and optional modules. The table opens sorted by name. Activate any column header to sort by it, and activate it again to reverse the order. System entries reflect capabilities declared by the OS. Successful decoding also depends on the specific file. The Write column reports codec capability. The EXIF column reports the application's EXIF reading support for the container, when the file contains an EXIF block.
 

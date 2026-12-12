@@ -105,15 +105,9 @@ impl Worker {
                         .into(),
                     )
                     .spawn(move || {
-                        run_lane(
-                            shared,
-                            policy,
-                            ctx,
-                            lane,
-                            move |path, size, private, policy| {
-                                load_inner(path, size, private, policy, lane == 0)
-                            },
-                        );
+                        run_lane(shared, policy, ctx, lane, move |path, size, policy| {
+                            load_inner(path, size, false, policy, lane == 0)
+                        });
                     })
                     .expect("thumbnail worker creation failed");
             }
@@ -249,7 +243,7 @@ fn run_lane<L>(
     lane: usize,
     loader: L,
 ) where
-    L: Fn(&Path, u32, bool, &RwLock<PrivacySnapshot>) -> anyhow::Result<ColorImage>
+    L: Fn(&Path, u32, &RwLock<PrivacySnapshot>) -> anyhow::Result<ColorImage>
         + Send
         + Sync
         + 'static,
@@ -280,21 +274,16 @@ fn run_lane<L>(
         if !snapshot.allows(&path) {
             continue;
         }
-        // Even unlocked private items bypass desktop thumbnail services and caches.
-        let mut locked = snapshot.clone();
-        locked.unlocked = false;
-        let private_or_unknown = !locked.allows(&path);
-        let image = loader(&path, size, private_or_unknown, &policy)
+        // Authorization controls loading and publication independently of where
+        // the thumbnail comes from. Even a cache hit must pass both checks.
+        let image = loader(&path, size, &policy)
             .map(Arc::new)
             .map_err(|e| e.to_string());
         let current = match policy.read() {
             Ok(p) => p.clone(),
             Err(_) => continue,
         };
-        if current.unlocked != snapshot.unlocked
-            || current.folders != snapshot.folders
-            || !current.allows(&path)
-        {
+        if !crate::privacy::same_policy(&snapshot, &current) || !current.allows(&path) {
             continue;
         }
         let Ok(mut s) = shared.0.lock() else { return };
@@ -392,16 +381,16 @@ impl Drop for ProbeTimer {
 fn load(
     path: &Path,
     size: u32,
-    private: bool,
+    decode_only: bool,
     policy: &RwLock<PrivacySnapshot>,
 ) -> anyhow::Result<ColorImage> {
-    load_inner(path, size, private, policy, false)
+    load_inner(path, size, decode_only, policy, false)
 }
 
 fn load_inner(
     path: &Path,
     size: u32,
-    private: bool,
+    decode_only: bool,
     policy: &RwLock<PrivacySnapshot>,
     _local_gallery: bool,
 ) -> anyhow::Result<ColorImage> {
@@ -412,7 +401,7 @@ fn load_inner(
     };
     let has_sidecar = crate::crop_edits::has_sidecar(path)?;
     #[cfg(windows)]
-    if !private
+    if !decode_only
         && !has_sidecar
         && let Some(image) = shell::thumbnail(path, size)
     {
@@ -421,7 +410,7 @@ fn load_inner(
         return Ok(image);
     }
     #[cfg(target_os = "linux")]
-    if !private
+    if !decode_only
         && !has_sidecar
         && !crate::codec_plugins::prefers_plugin(path)
         && let Some(image) = linux_cache::load(path, size)
@@ -430,7 +419,7 @@ fn load_inner(
     }
     #[cfg(target_os = "macos")]
     if _local_gallery
-        && !private
+        && !decode_only
         && !has_sidecar
         && let Some(image) = quick_look::thumbnail(path, size)
     {
@@ -439,7 +428,7 @@ fn load_inner(
     #[cfg(test)]
     PROBE_FALLBACK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-    let _ = private;
+    let _ = decode_only;
     let mut reader = image::ImageReader::open(path)?.with_guessed_format()?;
     if crate::system_codecs::needs_fallback(path, reader.format()) {
         let file = reader.into_inner().into_inner();
@@ -492,12 +481,12 @@ fn thumbnail_pixels(image: image::DynamicImage, size: u32) -> ColorImage {
 pub(crate) fn comparison_thumbnail(
     path: &Path,
     size: u32,
-    private: bool,
+    decode_only: bool,
     policy: &RwLock<PrivacySnapshot>,
 ) -> anyhow::Result<ColorImage> {
     #[cfg(windows)]
     let _apartment = shell::Apartment::new();
-    load(path, size, private, policy)
+    load(path, size, decode_only, policy)
 }
 #[cfg(target_os = "linux")]
 mod linux_cache;
@@ -681,6 +670,83 @@ mod tests {
     }
 
     #[test]
+    fn locking_discards_an_in_flight_thumbnail_and_skips_remaining_protected_items() {
+        use std::{sync::mpsc, time::Duration};
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("protected");
+        std::fs::create_dir(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let first = root.join("first.jpg");
+        let second = root.join("second.jpg");
+        let public = dir.path().join("public.jpg");
+        for path in [&first, &second, &public] {
+            std::fs::write(path, []).unwrap();
+        }
+
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            epoch: 1,
+            folders: vec![root],
+            unlocked: true,
+        }));
+        let mut worker = Worker::new(egui::Context::default(), policy.clone());
+        let shared = worker.shared.clone();
+        shared.0.lock().unwrap().batches[0] = Some(Batch::new(
+            0,
+            0,
+            vec![(first.clone(), 32), (second, 32), (public.clone(), 32)],
+        ));
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let release_rx = Mutex::new(Some(release_rx));
+        let lane = thread::spawn({
+            let policy = policy.clone();
+            move || {
+                run_lane(
+                    shared,
+                    policy,
+                    egui::Context::default(),
+                    0,
+                    move |path, _, _| {
+                        entered_tx.send(path.to_path_buf()).unwrap();
+                        if let Some(release) = release_rx.lock().unwrap().take() {
+                            release.recv_timeout(Duration::from_secs(5)).unwrap();
+                        }
+                        Ok(ColorImage::from_rgba_unmultiplied([1, 1], &[1, 2, 3, 255]))
+                    },
+                );
+            }
+        });
+        assert_eq!(
+            entered_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            first
+        );
+        {
+            let mut snapshot = policy.write().unwrap();
+            snapshot.epoch += 1;
+            snapshot.unlocked = false;
+        }
+        release_tx.send(()).unwrap();
+        assert_eq!(
+            entered_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            public
+        );
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let ready = loop {
+            if let Some(ready) = worker.poll() {
+                break ready;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(1));
+        };
+        assert_eq!(ready.path, public);
+        assert!(ready.image.is_ok());
+        assert!(worker.poll().is_none());
+        drop(worker);
+        lane.join().unwrap();
+    }
+
+    #[test]
     fn sidecar_uses_oriented_crop_instead_of_shell_thumbnail() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("photo.png");
@@ -720,7 +786,7 @@ mod tests {
         assert!(thumb.pixels[0].b() > thumb.pixels[0].r());
     }
     #[test]
-    fn private_decode_applies_exif_orientation_and_rejects_excessive_width() {
+    fn fallback_decode_applies_exif_orientation_and_rejects_excessive_width() {
         let dir = tempfile::tempdir().unwrap();
         let jpeg = dir.path().join("oriented.jpg");
         ImageBuffer::from_pixel(80, 40, Rgb([220u8, 30, 10]))
@@ -868,7 +934,7 @@ mod tests {
                     policy,
                     egui::Context::default(),
                     0,
-                    move |path, _, _, _| {
+                    move |path, _, _| {
                         entered_tx.send(path.to_path_buf()).unwrap();
                         release_rx.lock().unwrap().recv().unwrap();
                         Ok(ColorImage::from_rgba_unmultiplied([1, 1], &[1, 2, 3, 255]))
@@ -987,14 +1053,14 @@ mod tests {
         let (release_tx, release_rx) = mpsc::channel();
         let release_rx = Arc::new(Mutex::new(release_rx));
         let loaded = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
-        type TestLoader = dyn Fn(&Path, u32, bool, &RwLock<PrivacySnapshot>) -> anyhow::Result<ColorImage>
+        type TestLoader = dyn Fn(&Path, u32, &RwLock<PrivacySnapshot>) -> anyhow::Result<ColorImage>
             + Send
             + Sync;
         let loader: Arc<TestLoader> = Arc::new({
             let release_rx = release_rx.clone();
             let loaded = loaded.clone();
             let network_entered_tx = network_entered_tx.clone();
-            move |path: &Path, _size: u32, _private: bool, _policy: &RwLock<PrivacySnapshot>| {
+            move |path: &Path, _size: u32, _policy: &RwLock<PrivacySnapshot>| {
                 loaded.lock().unwrap().push(path.to_path_buf());
                 if path.to_string_lossy().starts_with("nas://") {
                     network_entered_tx.send(()).unwrap();
@@ -1011,17 +1077,13 @@ mod tests {
             let policy = policy.clone();
             let ctx = egui::Context::default();
             let loader = loader.clone();
-            thread::spawn(move || {
-                run_lane(shared, policy, ctx, 0, move |p, s, v, l| loader(p, s, v, l))
-            })
+            thread::spawn(move || run_lane(shared, policy, ctx, 0, move |p, s, l| loader(p, s, l)))
         };
         let network = {
             let shared = shared.clone();
             let policy = policy.clone();
             let ctx = egui::Context::default();
-            thread::spawn(move || {
-                run_lane(shared, policy, ctx, 1, move |p, s, v, l| loader(p, s, v, l))
-            })
+            thread::spawn(move || run_lane(shared, policy, ctx, 1, move |p, s, l| loader(p, s, l)))
         };
 
         network_entered_rx
@@ -1102,7 +1164,7 @@ mod tests {
                     policy,
                     egui::Context::default(),
                     lane,
-                    move |path, _, _, _| {
+                    move |path, _, _| {
                         loaded_tx.send(path.to_path_buf()).unwrap();
                         if path == Path::new("network-first") {
                             entered_tx.send(()).unwrap();

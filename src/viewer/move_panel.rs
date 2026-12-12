@@ -77,17 +77,9 @@ fn collision_image(
         .ok()
         .and_then(crate::date_format::local_file_time)
         .unwrap_or_else(|| tr("unknown-2").into());
-    // Match the gallery's privacy-aware thumbnail path, including Shell cache
-    // avoidance for protected folders and the bounded fallback decoder.
-    let private = policy
-        .read()
-        .map(|snapshot| {
-            let mut locked = snapshot.clone();
-            locked.unlocked = false;
-            !locked.allows(path)
-        })
-        .unwrap_or(true);
-    let pixels = crate::thumbnails::comparison_thumbnail(path, 512, private, policy).ok();
+    // The move worker authorizes both paths before loading and checks the
+    // proofs again before returning the comparison.
+    let pixels = crate::thumbnails::comparison_thumbnail(path, 512, false, policy).ok();
     Ok(CollisionImage {
         pixels,
         dimensions,
