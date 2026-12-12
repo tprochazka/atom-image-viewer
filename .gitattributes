@@ -9,3 +9,5 @@
 
 web/data/screenshots.js linguist-generated
 web/data/videos.js linguist-generated
+
+codecs/vendor/jxrlib/** linguist-vendored -whitespace

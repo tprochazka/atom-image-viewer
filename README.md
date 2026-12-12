@@ -37,7 +37,7 @@ Public packages are published on [GitHub Releases](https://github.com/tprochazka
 
 ## Optional codecs
 
-Optional codecs add Targa, Netpbm, JPEG XL, HEIC/HEIF, AVIF, static SVG, and JPEG 2000 support. Use a viewer build that supports external codecs on your platform. Extract the matching ZIP and copy its complete `codecs` folder so it ends up at the path shown below.
+Optional codecs add Targa, Netpbm, JPEG XL, JPEG XR, HEIC/HEIF, AVIF, static SVG, and JPEG 2000 support. Use a viewer build that supports external codecs on your platform. Extract the matching ZIP and copy its complete `codecs` folder so it ends up at the path shown below.
 
 | Platform | Codec archive | Final location of the `codecs` folder |
 | --- | --- | --- |

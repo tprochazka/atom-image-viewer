@@ -68,6 +68,8 @@ pub(crate) struct Plugin {
 }
 
 const SVG_MODULE: &str = "svg";
+const JXR_MODULE: &str = "jxr";
+const JXR_EXTENSIONS: &[&str] = &["jxr", "wdp", "hdp"];
 
 pub(crate) const PLUGINS: &[Plugin] = &[
     Plugin {
@@ -84,6 +86,11 @@ pub(crate) const PLUGINS: &[Plugin] = &[
         name: "HEIF / AVIF",
         module: "heif",
         extensions: &["heic", "heif", "hif", "avif"],
+    },
+    Plugin {
+        name: "JPEG XR",
+        module: JXR_MODULE,
+        extensions: JXR_EXTENSIONS,
     },
     Plugin {
         name: "JPEG XL",
@@ -173,11 +180,21 @@ fn plugin_path(directory: &Path, name: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-pub(crate) fn has_svg_renderer(path: &Path) -> bool {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"))
-        && installed_plugins().any(|plugin| plugin.module == SVG_MODULE)
+pub(crate) fn prefers_plugin(path: &Path) -> bool {
+    let Some(extension) = path.extension().and_then(|extension| extension.to_str()) else {
+        return false;
+    };
+    let module = if extension.eq_ignore_ascii_case("svg") {
+        SVG_MODULE
+    } else if JXR_EXTENSIONS
+        .iter()
+        .any(|name| extension.eq_ignore_ascii_case(name))
+    {
+        JXR_MODULE
+    } else {
+        return false;
+    };
+    installed_plugins().any(|installed| installed.module == module)
 }
 
 pub(crate) fn installed_plugins() -> impl Iterator<Item = &'static Plugin> {

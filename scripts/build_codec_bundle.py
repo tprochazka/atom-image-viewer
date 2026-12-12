@@ -15,7 +15,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "codecs" / "Cargo.toml"
 TARGET_DIR = Path(os.environ.get("ATOM_CODEC_TARGET_DIR", ROOT / "target" / "optional-codecs")).resolve()
-CODECS = ("tga", "pnm", "jxl", "heif", "svg", "jp2")
+CODECS = ("tga", "pnm", "jxl", "heif", "svg", "jp2", "jxr")
 TARGETS = {
     "x86_64-pc-windows-msvc": ("win-x64", "atomcodec.dll", ".dll"),
     "x86_64-unknown-linux-gnu": ("linux-amd64", "libatomcodec.so", ".so"),
@@ -45,6 +45,10 @@ def copy_licenses(packages, destination):
         for file in files:
             shutil.copy2(file, folder)
         entries.append(f"{package['name']} {package['version']} | {package['license']} | {package['repository']}")
+    jxr = destination / "jxrlib-1.4.8"
+    jxr.mkdir()
+    shutil.copy2(ROOT / "codecs" / "vendor" / "jxrlib" / "LICENSE", jxr)
+    entries.append("jxrlib 1.4.8 | BSD-2-Clause | https://github.com/mircomir/jxrlib")
     (destination / "dependencies.txt").write_text("\n".join(entries) + "\n", encoding="utf-8")
 
 
@@ -76,6 +80,16 @@ def smoke_test(modules):
             sized.argtypes, sized.restype = (*arg_types, ctypes.c_uint32), ctypes.c_int
             status = sized(svg, len(svg), 1, allocate, 40)
             expected = (40, 20)
+        elif codec == "jxr":
+            input_bytes = (fixtures / "synthetic.jxr").read_bytes()
+            status = full(input_bytes, len(input_bytes), 1, allocate)
+            if status != 0 or len(result) != 1 or result[0][:2] != (192, 128):
+                raise RuntimeError(f"{module.name} failed its full image decode smoke test")
+            result.clear()
+            sized = library.atomviewer_decode_rgba_at_size_v1
+            sized.argtypes, sized.restype = (*arg_types, ctypes.c_uint32), ctypes.c_int
+            status = sized(input_bytes, len(input_bytes), 1, allocate, 40)
+            expected = (48, 32)
         elif codec in ("pnm", "jp2", "heif"):
             input_bytes, expected = {
                 "pnm": (ppm, (2, 2)),

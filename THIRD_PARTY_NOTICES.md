@@ -17,6 +17,8 @@ Copyright (c) 2026 ATomSoft. ATomImageViewer is distributed under GPL-3.0-or-lat
 
 [Cargo.lock](Cargo.lock) records exact dependency versions and checksums. Dependencies retain their original licenses. The distribution tooling can generate a package-specific inventory and include required license texts and notices; the upstream supplements below supply texts missing from published crate archives. Any separately distributed Microsoft Visual C++ runtime has its own license terms.
 
+**Optional JPEG XR codec.** [jxrlib 1.4.8](https://github.com/mircomir/jxrlib/tree/aa6e8c51bd4c413ff6c34969dfe67011af4ab38f) (BSD-2-Clause) is bundled only in the optional module. See the [license](codecs/vendor/jxrlib/LICENSE) and [provenance](codecs/vendor/jxrlib/README.md).
+
 ## Demo and website photography
 
 Demo photographs and the photographs visible in screenshots retain the licenses and attributions listed in the [photo credits](web/data/photo-credits.md). The collection includes public-domain, CC0, CC BY and CC BY-SA works. Website thumbnails may resize or crop photographs. Their use does not imply endorsement by the photographers, people depicted, or Wikimedia Commons.

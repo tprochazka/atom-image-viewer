@@ -19,3 +19,5 @@
 /web/data/release.json
 /web/data/release.js
 __pycache__/
+
+/codecs/target/

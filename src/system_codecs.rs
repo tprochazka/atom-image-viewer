@@ -95,10 +95,10 @@ pub(crate) fn decode(
             #[cfg(target_os = "macos")]
             return crate::macos_codecs::decode(file, _longest_side);
         };
-        // Prefer the same SVG renderer on every platform, including for
-        // thumbnails. Other formats still try the operating system first.
+        // SVG and JPEG XR share their renderer and color conversion with
+        // thumbnails when the optional codec is installed.
         if let Some(plugin) = plugin
-            && codec_plugins::has_svg_renderer(_path)
+            && codec_plugins::prefers_plugin(_path)
         {
             return decode_plugin(plugin).or_else(|error| decode_system().context(error));
         }

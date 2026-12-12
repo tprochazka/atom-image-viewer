@@ -27,21 +27,38 @@ mod jp2;
             feature = "svg"
         )
     ),
+    all(
+        feature = "jxr",
+        any(
+            feature = "tga",
+            feature = "pnm",
+            feature = "jxl",
+            feature = "heif",
+            feature = "svg",
+            feature = "jp2"
+        )
+    ),
     not(any(
         feature = "tga",
         feature = "pnm",
         feature = "jxl",
         feature = "heif",
         feature = "svg",
-        feature = "jp2"
+        feature = "jp2",
+        feature = "jxr"
     ))
 ))]
-compile_error!("Select exactly one codec feature: tga, pnm, jxl, heif, svg or jp2");
+compile_error!("Select exactly one codec feature: tga, pnm, jxl, heif, svg, jp2 or jxr");
 
 #[cfg(feature = "svg")]
 use svg::decode;
 #[cfg(feature = "svg")]
 mod svg;
+
+#[cfg(feature = "jxr")]
+mod jxr;
+#[cfg(feature = "jxr")]
+use jxr::decode;
 
 const MAX_INPUT: usize = 128 * 1024 * 1024;
 const MAX_RGBA: u64 = 384 * 1024 * 1024;
@@ -156,7 +173,7 @@ pub unsafe extern "C" fn atomviewer_decode_rgba_v1(
 /// The caller supplies readable input bytes and a synchronous allocator
 /// returning writable storage for width × height × 4 bytes, or null.
 /// A longest side of zero requests the codec's full-size output.
-#[cfg(any(feature = "svg", feature = "jp2"))]
+#[cfg(any(feature = "svg", feature = "jp2", feature = "jxr"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn atomviewer_decode_rgba_at_size_v1(
     input: *const u8,
@@ -167,6 +184,8 @@ pub unsafe extern "C" fn atomviewer_decode_rgba_at_size_v1(
 ) -> i32 {
     #[cfg(feature = "jp2")]
     use jp2::decode_at_size;
+    #[cfg(feature = "jxr")]
+    use jxr::decode_at_size;
     #[cfg(feature = "svg")]
     use svg::decode_at_size;
     unsafe {

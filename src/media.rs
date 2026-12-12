@@ -9,8 +9,8 @@ use std::{
     time::Instant,
 };
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-mod jpeg_preview;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub(crate) mod jpeg_preview;
 
 const MAX_IMAGE_DIMENSION: u32 = 32768;
 const MAX_DECODE_BYTES: u64 = 384 * 1024 * 1024;

@@ -19,6 +19,7 @@ requires codecs signed by the same Apple Developer Team.
 | --- | --- |
 | `aiv_codec_tga` | Targa (`.tga`) |
 | `aiv_codec_pnm` | Netpbm (`.pbm`, `.pgm`, `.ppm`, `.pam`, `.pnm`) |
+| `aiv_codec_jxr` | JPEG XR and HD Photo (`.jxr`, `.wdp`, `.hdp`), via jxrlib |
 | `aiv_codec_jxl` | JPEG XL (`.jxl`), first frame via jxl-oxide |
 | `aiv_codec_heif` | Primary image in HEIC/HEIF (`.heic`, `.heif`, `.hif`) and AVIF (`.avif`), via Heifer |
 | `aiv_codec_svg` | Static SVG (`.svg`), rendered with resvg |
@@ -44,3 +45,8 @@ On Linux and macOS, run [build_codec_bundle.py](../scripts/build_codec_bundle.py
 with `--target` set to the native Rust target. The workflow builds each
 archive on the matching operating system and architecture. The build loads
 all six libraries and checks the ABI before packaging.
+
+JPEG XR uses reduced-resolution decoding when possible. Floating-point scRGB
+uses the same fixed SDR exposure and highlight roll-off for both views.
+Supported layouts include common 8-bit RGB/gray and floating-point RGB/RGBA.
+Unsupported files fall back to the installed system decoder when available.

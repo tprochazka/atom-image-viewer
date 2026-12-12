@@ -37,7 +37,7 @@ Veřejné balíčky vycházejí na [GitHub Releases](https://github.com/tprochaz
 
 ## Doplňkové kodeky
 
-Doplňkové kodeky přidávají podporu formátů Targa, Netpbm, JPEG XL, HEIC/HEIF, AVIF, statických SVG a JPEG 2000. Použijte sestavení prohlížeče, které na vaší platformě podporuje externí kodeky. Rozbalte odpovídající ZIP a zkopírujte celou složku `codecs` tak, aby výsledná cesta odpovídala tabulce.
+Doplňkové kodeky přidávají podporu formátů Targa, Netpbm, JPEG XL, JPEG XR, HEIC/HEIF, AVIF, statických SVG a JPEG 2000. Použijte sestavení prohlížeče, které na vaší platformě podporuje externí kodeky. Rozbalte odpovídající ZIP a zkopírujte celou složku `codecs` tak, aby výsledná cesta odpovídala tabulce.
 
 | Platforma | Archiv kodeků | Výsledné umístění složky `codecs` |
 | --- | --- | --- |

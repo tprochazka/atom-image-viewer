@@ -414,7 +414,7 @@ fn load_inner(
     #[cfg(windows)]
     if !private
         && !has_sidecar
-        && !crate::codec_plugins::has_svg_renderer(path)
+        && !crate::codec_plugins::prefers_plugin(path)
         && let Some(image) = shell::thumbnail(path, size)
     {
         #[cfg(test)]
@@ -424,7 +424,7 @@ fn load_inner(
     #[cfg(target_os = "linux")]
     if !private
         && !has_sidecar
-        && !crate::codec_plugins::has_svg_renderer(path)
+        && !crate::codec_plugins::prefers_plugin(path)
         && let Some(image) = linux_cache::load(path, size)
     {
         return Ok(thumbnail_pixels(image, size));
@@ -447,6 +447,16 @@ fn load_inner(
         let (mut pixels, orientation) = crate::system_codecs::decode(&file, path, Some(size))?;
         pixels.apply_orientation(orientation);
         return Ok(thumbnail_pixels(pixels, size));
+    }
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    if !has_sidecar && reader.format() == Some(image::ImageFormat::Jpeg) {
+        use std::io::Seek;
+        let mut bytes = reader.into_inner();
+        if let Some(pixels) = crate::media::jpeg_preview::try_thumbnail(&mut bytes, size) {
+            return Ok(thumbnail_pixels(pixels, size));
+        }
+        bytes.rewind()?;
+        reader = image::ImageReader::with_format(bytes, image::ImageFormat::Jpeg);
     }
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(384 * 1024 * 1024);
