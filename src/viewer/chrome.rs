@@ -1229,7 +1229,7 @@ impl Viewer {
                 .map_or(fallback_height, |r| r.height().max(fallback_height));
             let now = ctx.input(|i| i.time);
             let popup_open = egui::Popup::is_any_open(ctx);
-            let modal_open = self.settings_warning
+            let modal_open = self.settings_recovery.is_some()
                 || self.dialog.is_unlock()
                 || ctx.memory(|m| m.top_modal_layer().is_some());
             let pointer = pointer_pos.filter(|pos| {

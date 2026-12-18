@@ -274,7 +274,7 @@ impl Settings {
     pub fn load() -> Self {
         Self::load_with_warning().0
     }
-    pub fn load_with_warning() -> (Self, bool) {
+    pub(crate) fn load_with_warning() -> (Self, Option<SettingsRecovery>) {
         if config_override().is_none() && portable_config_dir().is_none() {
             let (legacy, current) = default_dirs();
             // If migration fails, path() continues to use the legacy settings until
@@ -282,14 +282,17 @@ impl Settings {
             let _ = migrate_between(&legacy, &current);
         }
         let path = Self::path();
-        let (mut settings, primary_valid) = load_from(&path);
+        let (mut settings, source) = load_with_source(&path);
         let baseline = settings.clone();
-        if settings.merge_slideshow_roots() && primary_valid {
+        if settings.merge_slideshow_roots() && source == SettingsSource::Primary {
             let _ = settings.merge_save_to(&path, &baseline);
         }
-        let warning = !primary_valid
-            && (path.exists() || backup_entries(&path).is_ok_and(|entries| !entries.is_empty()));
-        (settings, warning)
+        let recovery = match source {
+            SettingsSource::Backup => Some(SettingsRecovery::Backup),
+            SettingsSource::Unreadable => Some(SettingsRecovery::Unreadable),
+            SettingsSource::Primary | SettingsSource::New => None,
+        };
+        (settings, recovery)
     }
     pub fn merge_slideshow_roots(&mut self) -> bool {
         let mut changed = false;
@@ -595,22 +598,68 @@ fn backup_entries(path: &Path) -> std::io::Result<Vec<PathBuf>> {
     Ok(files)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SettingsRecovery {
+    Backup,
+    Unreadable,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SettingsSource {
+    Primary,
+    Backup,
+    New,
+    Unreadable,
+}
+
 fn load_from(path: &Path) -> (Settings, bool) {
-    if let Ok(bytes) = std::fs::read(path)
-        && let Some(settings) = parse_settings(&bytes)
-    {
-        return (settings, true);
-    }
+    let (settings, source) = load_with_source(path);
+    (settings, source == SettingsSource::Primary)
+}
+
+fn load_with_source(path: &Path) -> (Settings, SettingsSource) {
+    let primary_missing = match std::fs::read(path) {
+        Ok(bytes) => {
+            if let Some(settings) = parse_settings(&bytes) {
+                return (settings, SettingsSource::Primary);
+            }
+            false
+        }
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    };
     if let Ok(entries) = backup_entries(path) {
+        if primary_missing && entries.is_empty() {
+            return (Settings::default(), SettingsSource::New);
+        }
         for entry in entries.iter().rev() {
             if let Ok(bytes) = std::fs::read(entry)
                 && let Some(settings) = parse_settings(&bytes)
             {
-                return (settings, false);
+                return (settings, SettingsSource::Backup);
             }
         }
     }
-    (Settings::default(), false)
+    (Settings::default(), SettingsSource::Unreadable)
+}
+
+#[test]
+fn distinguishes_a_new_profile_from_unreadable_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    assert!(matches!(load_with_source(&path).1, SettingsSource::New));
+    std::fs::write(&path, b"broken").unwrap();
+    assert!(matches!(
+        load_with_source(&path).1,
+        SettingsSource::Unreadable
+    ));
+    let backups = backup_dir(&path);
+    std::fs::create_dir(&backups).unwrap();
+    std::fs::write(
+        backups.join("recent-1.json"),
+        serde_json::to_vec(&Settings::default()).unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(load_with_source(&path).1, SettingsSource::Backup));
 }
 
 fn backup_settings(path: &Path, bytes: &[u8], now: std::time::SystemTime) -> anyhow::Result<()> {

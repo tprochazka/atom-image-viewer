@@ -401,6 +401,19 @@ fn shortcut_capture_id() -> egui::Id {
 fn shortcut_reset_confirm_id() -> egui::Id {
     egui::Id::unique("shortcut-reset-confirm")
 }
+pub(super) fn shortcut_reset_pending(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<Option<Option<Action>>>(shortcut_reset_confirm_id()))
+        .is_some()
+}
+pub(super) fn shortcut_reset_handles_keys(ctx: &egui::Context) -> bool {
+    if !shortcut_reset_pending(ctx) {
+        return false;
+    }
+    if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        ctx.data_mut(|d| d.remove::<Option<Option<Action>>>(shortcut_reset_confirm_id()));
+    }
+    true
+}
 fn request_shortcut_reset(ctx: &egui::Context, action: Option<Action>) {
     ctx.data_mut(|d| {
         d.remove::<ShortcutCapture>(shortcut_capture_id());

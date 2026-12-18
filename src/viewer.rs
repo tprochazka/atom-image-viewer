@@ -643,7 +643,7 @@ pub fn run() -> eframe::Result {
     let slide = args.first().is_some_and(|s| s == "--slideshow");
     let path = args.get(usize::from(slide)).map(PathBuf::from);
     crate::startup_profile::mark("args_ready");
-    let (config, settings_warning) = {
+    let (config, settings_recovery) = {
         let _s = crate::startup_profile::span("settings_load");
         Settings::load_with_warning()
     };
@@ -661,11 +661,15 @@ pub fn run() -> eframe::Result {
             path.is_some() && !slide
         )
     });
-    if settings_warning {
+    if settings_recovery.is_some() {
         record(Level::Warn, "Settings", || {
             "Primary settings could not be read".into()
         });
     }
+    let discard_startup_open =
+        settings_recovery == Some(crate::settings::SettingsRecovery::Unreadable);
+    let path = path.filter(|_| !discard_startup_open);
+    let slide = slide && !discard_startup_open;
     let renderer_preference = config.renderer;
     let policy = {
         let _s = crate::startup_profile::span("privacy_snapshot");
@@ -728,14 +732,16 @@ pub fn run() -> eframe::Result {
             #[cfg(target_os = "macos")]
             let path = {
                 crate::macos_open_files::attach(&cc.egui_ctx);
-                if slide {
+                if slide || discard_startup_open {
                     path
                 } else {
                     crate::macos_open_files::take().or(path)
                 }
             };
-            let mut app = Viewer::new(cc, path, slide, config, policy, media);
-            app.settings_warning = settings_warning;
+            let mut app = Viewer::new(cc, path, slide, config, policy, media, settings_recovery);
+            if !discard_startup_open {
+                app.start_profile_services();
+            }
             crate::startup_profile::mark("viewer_construct_end_closure");
             app.started = started;
             Ok(Box::new(app))
@@ -815,7 +821,7 @@ impl eframe::App for SetupApp {
                 }
             }
             crate::install_ui::Outcome::Portable => {
-                let (config, warning) = Settings::load_with_warning();
+                let (config, recovery) = Settings::load_with_warning();
                 crate::localization::set_language(config.language);
                 if let Err(error) = crate::support_log::configure(
                     config.support_logging,
@@ -825,6 +831,9 @@ impl eframe::App for SetupApp {
                 }
                 let slide = self.args.first().is_some_and(|s| s == "--slideshow");
                 let path = self.args.get(usize::from(slide)).map(PathBuf::from);
+                let discard_open = recovery == Some(crate::settings::SettingsRecovery::Unreadable);
+                let path = path.filter(|_| !discard_open);
+                let slide = slide && !discard_open;
                 let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
                 let media = media::Worker::start(policy.clone());
                 let renderer_info = self
@@ -839,7 +848,7 @@ impl eframe::App for SetupApp {
                     .send_viewport_cmd(egui::ViewportCommand::Decorations(false));
                 ui.ctx()
                     .send_viewport_cmd(egui::ViewportCommand::Fullscreen(config.fullscreen));
-                let mut viewer = Viewer::new_in_context(
+                let mut viewer = Viewer::new_with_recovery(
                     ui.ctx().clone(),
                     self.hwnd,
                     renderer_info,
@@ -849,14 +858,16 @@ impl eframe::App for SetupApp {
                     policy,
                     media,
                     Settings::path(),
+                    recovery,
                 );
-                viewer.start_profile_services();
+                if !discard_open {
+                    viewer.start_profile_services();
+                }
                 viewer.backdrop.set_state(self.render_state.clone());
                 if let Some(state) = &self.render_state {
                     let info = state.adapter.get_info();
                     crate::gallery::State::set_cache_adapter(ui.ctx(), info.vendor, info.device);
                 }
-                viewer.settings_warning = warning;
                 viewer.started = self.started;
                 self.viewer = Some(viewer);
                 ui.ctx().request_repaint();
@@ -1075,7 +1086,7 @@ struct Viewer {
     hover_panels: chrome::HoverPanels,
     ui_keyboard_focus: bool,
     dock_rect: Option<egui::Rect>,
-    settings_warning: bool,
+    settings_recovery: Option<crate::settings::SettingsRecovery>,
     settings_path: PathBuf,
     privacy_session: crate::privacy_session::Manager,
     settings_writer: crate::settings_writer::Writer,
@@ -1260,6 +1271,7 @@ impl Viewer {
         config: Settings,
         policy: Arc<RwLock<privacy::PrivacySnapshot>>,
         media: media::Worker,
+        recovery: Option<crate::settings::SettingsRecovery>,
     ) -> Self {
         let _construct = crate::startup_profile::span("viewer_construct");
         if let (Some(state), Some(path)) = (
@@ -1286,7 +1298,7 @@ impl Viewer {
                 _ => None,
             })
             .unwrap_or(0);
-        let mut viewer = Self::new_in_context(
+        let mut viewer = Self::new_with_recovery(
             cc.egui_ctx.clone(),
             hwnd,
             renderer_info,
@@ -1296,6 +1308,7 @@ impl Viewer {
             policy,
             media,
             Settings::path(),
+            recovery,
         );
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
@@ -1303,7 +1316,6 @@ impl Viewer {
                 window.clone() as std::sync::Arc<dyn crate::native_dialog::PlatformWindow>
             });
         }
-        viewer.start_profile_services();
         viewer.backdrop.set_state(cc.wgpu_render_state.clone());
         if let Some(state) = &cc.wgpu_render_state {
             let info = state.adapter.get_info();
@@ -1328,8 +1340,35 @@ impl Viewer {
             ctx.request_repaint();
         });
     }
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     fn new_in_context(
+        ctx: egui::Context,
+        hwnd: isize,
+        renderer_info: String,
+        path: Option<PathBuf>,
+        slide: bool,
+        config: Settings,
+        policy: Arc<RwLock<privacy::PrivacySnapshot>>,
+        media: media::Worker,
+        settings_path: PathBuf,
+    ) -> Self {
+        Self::new_with_recovery(
+            ctx,
+            hwnd,
+            renderer_info,
+            path,
+            slide,
+            config,
+            policy,
+            media,
+            settings_path,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn new_with_recovery(
         ctx: egui::Context,
         hwnd: isize,
         renderer_info: String,
@@ -1339,6 +1378,7 @@ impl Viewer {
         policy: Arc<RwLock<privacy::PrivacySnapshot>>,
         media: media::Worker,
         settings_path: PathBuf,
+        recovery: Option<crate::settings::SettingsRecovery>,
     ) -> Self {
         let _styles = crate::startup_profile::span("styles_config");
         // We draw the title bar ourselves. Native theme synchronization sends
@@ -1362,7 +1402,9 @@ impl Viewer {
             let _s = crate::startup_profile::span("library_worker_start");
             library::Worker::new(ctx.clone(), policy.clone())
         };
-        let deletion = {
+        let deletion = if recovery == Some(crate::settings::SettingsRecovery::Unreadable) {
+            crate::deletion::Worker::inactive()
+        } else {
             let _s = crate::startup_profile::span("deletion_worker_start");
             crate::deletion::Worker::new(
                 ctx.clone(),
@@ -1419,7 +1461,7 @@ impl Viewer {
             hover_panels: chrome::HoverPanels::default(),
             ui_keyboard_focus: false,
             dock_rect: None,
-            settings_warning: false,
+            settings_recovery: recovery,
             settings_writer: crate::settings_writer::Writer::for_viewer(config.clone()),
             shutdown_started: false,
             config,
@@ -3040,6 +3082,9 @@ impl Viewer {
         });
     }
     fn save(&mut self) {
+        if self.settings_recovery == Some(crate::settings::SettingsRecovery::Unreadable) {
+            return;
+        }
         self.privacy_session.configure(&self.config.privacy);
         self.settings_writer.queue(
             self.config.clone(),
@@ -7083,6 +7128,19 @@ impl Viewer {
     fn keyboard(&mut self, ctx: &egui::Context) {
         use crate::shortcuts::{self, Action};
         shortcuts::publish(ctx, &self.config.shortcuts);
+        if let Some(recovery) = self.settings_recovery {
+            if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+                if recovery == crate::settings::SettingsRecovery::Backup {
+                    self.settings_recovery = None;
+                } else {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+            return;
+        }
+        if self.dialog == Dialog::Settings && panels::shortcut_reset_handles_keys(ctx) {
+            return;
+        }
         self.update_keyboard_pan(ctx);
         if panels::capture_shortcut_input(ctx, &self.config) {
             return;
@@ -7753,6 +7811,7 @@ impl eframe::App for Viewer {
         self.drain();
         #[cfg(target_os = "macos")]
         if !self.busy
+            && self.settings_recovery.is_none()
             && self.dialog == Dialog::None
             && self.crop_session.is_none()
             && let Some(path) = crate::macos_open_files::take()
@@ -8075,9 +8134,14 @@ impl eframe::App for Viewer {
             native_shortcuts.clear();
         }
         crate::shortcuts::publish_native(&ctx, native_shortcuts);
+        let recovery_open = self.settings_recovery.is_some();
+        let shortcut_reset_open =
+            self.dialog == Dialog::Settings && panels::shortcut_reset_pending(&ctx);
         self.keyboard(&ctx);
         while let Some(command) = self.media_keys.poll() {
-            self.handle_media_command(command, media_foreground);
+            if !recovery_open && !shortcut_reset_open {
+                self.handle_media_command(command, media_foreground);
+            }
         }
         self.tick_animation();
         self.theme.update(
@@ -8105,7 +8169,7 @@ impl eframe::App for Viewer {
                 .map(|f| f.path().to_owned())
                 .collect::<Vec<_>>()
         });
-        if !dropped.is_empty() {
+        if !dropped.is_empty() && !recovery_open && !shortcut_reset_open {
             let id = ctx.data_mut(|data| {
                 let key = egui::Id::unique("drop-generation");
                 let id = data.get_temp::<u64>(key).unwrap_or(0).wrapping_add(1);
@@ -8739,7 +8803,7 @@ impl eframe::App for Viewer {
         self.dialogs(&ctx);
         self.draw_grid_open_with(&ctx);
         raise_open_popups(&ctx);
-        if self.settings_warning {
+        if let Some(recovery) = self.settings_recovery {
             let id = egui::Id::unique("settings-recovery-dialog");
             let width = 540.0_f32.min((ctx.content_rect().width() - 32.0).max(1.0));
             egui::Modal::new(id)
@@ -8751,15 +8815,40 @@ impl eframe::App for Viewer {
                 .frame(crate::widgets::dialog_frame(&ctx))
                 .show(&ctx, |ui| {
                     ui.set_width((width - 40.0).max(1.0));
+                    let backup = recovery == crate::settings::SettingsRecovery::Backup;
                     if crate::widgets::dialog_header(ui, id, tr("settings-recovery")).clicked() {
-                        self.settings_warning = false;
+                        if backup {
+                            self.settings_recovery = None;
+                        } else {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
                     }
                     ui.add_space(12.0);
-                    ui.label(tr("could-not-load-settings-used-the-latest-valid"));
+                    ui.label(tr(if backup {
+                        "could-not-load-settings-used-the-latest-valid"
+                    } else {
+                        "could-not-recover-settings-no-photos"
+                    }));
                     ui.label(tr("the-original-file-will-be-preserved-in-the"));
                     crate::widgets::dialog_footer(ui, |ui| {
-                        if ui.button(tr("ok")).clicked() {
-                            self.settings_warning = false;
+                        let label = if backup {
+                            "ok"
+                        } else {
+                            "start-with-default-settings"
+                        };
+                        if ui.button(tr(label)).clicked() {
+                            self.settings_recovery = None;
+                            if !backup {
+                                self.deletion = crate::deletion::Worker::new(
+                                    self.ctx.clone(),
+                                    self.policy.clone(),
+                                    self.settings_path.parent().unwrap().to_path_buf(),
+                                );
+                                self.start_profile_services();
+                            }
+                        }
+                        if !backup && ui.button(tr("close")).clicked() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
                     });
                 });
@@ -11064,6 +11153,46 @@ mod tests {
         viewer.photo_in_flight = false;
         viewer.begin_crop();
         assert!(viewer.crop_session.as_ref().unwrap().help_visible);
+    }
+
+    #[test]
+    fn settings_recovery_owns_escape_and_delete() {
+        let (temp, mut viewer, _, _) = quality_fixture();
+        let path = temp.path().join("photo.jpg");
+        std::fs::write(&path, b"photo").unwrap();
+        set_fixture_photo(&mut viewer, path);
+        viewer.settings_recovery = Some(crate::settings::SettingsRecovery::Backup);
+        let ctx = viewer.ctx.clone();
+        let input = |key| egui::RawInput {
+            events: vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        ctx.run_ui(input(egui::Key::Delete), |_| viewer.keyboard(&ctx))
+            .textures_delta
+            .clear();
+        assert!(viewer.delete_capture.is_none());
+        assert!(viewer.settings_recovery.is_some());
+        let mut reply = ctx.run_ui(input(egui::Key::Escape), |_| viewer.keyboard(&ctx));
+        reply.textures_delta.clear();
+        assert!(viewer.settings_recovery.is_none());
+        viewer.settings_recovery = Some(crate::settings::SettingsRecovery::Unreadable);
+        std::fs::write(&viewer.settings_path, b"broken settings").unwrap();
+        viewer.shutdown();
+        assert_eq!(
+            std::fs::read(&viewer.settings_path).unwrap(),
+            b"broken settings"
+        );
+        assert!(!reply.viewport_output.values().any(|out| {
+            out.commands
+                .iter()
+                .any(|command| matches!(command, egui::ViewportCommand::Close))
+        }));
     }
 
     #[test]

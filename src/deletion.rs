@@ -253,6 +253,16 @@ impl Worker {
     ) -> Self {
         Self::start(ctx, policy, state_dir, Box::new(recycle))
     }
+    pub(crate) fn inactive() -> Self {
+        let (tx, _) = mpsc::channel();
+        let (_, rx) = mpsc::channel();
+        Self {
+            tx,
+            rx,
+            thread: None,
+        }
+    }
+
     fn start(
         ctx: egui::Context,
         policy: Arc<RwLock<PrivacySnapshot>>,
