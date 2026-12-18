@@ -32,6 +32,35 @@ class ProductPublicationTests(unittest.TestCase):
                 row[key], row[hash_key] = path.relative_to(source).as_posix(), sha(path)
             emit(manifest, [row], global_name, source / 'data')
 
+    def test_all_localized_screenshots_and_thumbnails_are_verified_before_switch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            source, output = base / 'web', base / 'output'
+            self.fixture(source)
+            rows = product.read_json(source / 'data/screenshots.json')
+            variants = rows[0]['localizedAssets'] = {}
+            for language in ('en', 'fr'):
+                variant = variants[language] = {}
+                for key, digest in (('src', 'sha256'), ('thumbnail', 'thumbnailSha256')):
+                    path = source / 'assets' / 'screenshots' / language / f'{key}.webp'
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(f'{language} {key}'.encode())
+                    variant[key], variant[digest] = path.relative_to(source).as_posix(), sha(path)
+            emit('screenshots', rows, 'ATOM_SCREENSHOTS', source / 'data')
+            release = product.publish(source, output)
+            entry = (output / 'index.html').read_bytes()
+            for variant in variants.values():
+                for key in ('src', 'thumbnail'):
+                    path = source / variant[key]
+                    saved = path.read_bytes()
+                    self.assertEqual((release / variant[key]).read_bytes(), saved)
+                    path.write_bytes(b'changed')
+                    with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
+                        product.publish(source, output)
+                    path.write_bytes(saved)
+            self.assertEqual((output / 'index.html').read_bytes(), entry)
+            self.assertEqual(list((output / 'releases').iterdir()), [release])
+
     def test_old_media_remains_after_canonical_entry_switch(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp).resolve()

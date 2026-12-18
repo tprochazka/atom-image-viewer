@@ -49,14 +49,18 @@ def stage_site(source: Path, snapshot: Path):
         for row in rows:
             if 'photoCreditsUrl' in row:
                 inside(snapshot, row['photoCreditsUrl']).stat()
-            for path_key, hash_key in assets:
-                path = row[path_key]
-                if not path.startswith('assets/'):
-                    raise ValueError(f'invalid media path: {path}')
-                if path not in asset_hashes:
-                    asset_hashes[path] = sha(copy_file(source, snapshot, path))
-                if asset_hashes[path] != row[hash_key]:
-                    raise ValueError(f'{name} checksum mismatch: {path}')
+            localized = row.get('localizedAssets', {})
+            if not isinstance(localized, dict):
+                raise ValueError(f'{name} invalid localizedAssets')
+            for variant in (row, *localized.values()):
+                for path_key, hash_key in assets:
+                    path = variant[path_key]
+                    if not path.startswith('assets/'):
+                        raise ValueError(f'invalid media path: {path}')
+                    if path not in asset_hashes:
+                        asset_hashes[path] = sha(copy_file(source, snapshot, path))
+                    if asset_hashes[path] != variant[hash_key]:
+                        raise ValueError(f'{name} checksum mismatch: {path}')
 
     # The static hero uses the filmstrip capture before app.js is loaded.
     inside(snapshot, 'assets/screenshots/photo-strip.webp').stat()

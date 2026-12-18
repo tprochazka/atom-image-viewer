@@ -50,6 +50,25 @@ try {
   await call('Page.navigate',{url:process.env.ATOM_WEB_QA_URL ?? fileSite});
   await evaluate("new Promise(resolve => document.readyState === 'complete' ? resolve() : addEventListener('load', resolve, {once:true}))");
   await evaluate("if (document.documentElement.lang !== 'cs') document.querySelector('#language').click()");
+  for (const [index, key, code, windowsVirtualKeyCode] of [[1, 'Enter', 'Enter', 13], [0, ' ', 'Space', 32]]) {
+    await evaluate(`document.querySelectorAll('#galleryFilters button')[${index}].focus()`);
+    for (const type of ['keyDown', 'keyUp']) {
+      const text = type === 'keyDown' ? (key === 'Enter' ? '\r' : key) : '';
+      await call('Input.dispatchKeyEvent', {type, key, code, text, windowsVirtualKeyCode});
+    }
+    const filter = await evaluate(`(() => {
+      const buttons = document.querySelectorAll('#galleryFilters button');
+      const selected = buttons[${index}];
+      return {
+        focused: document.activeElement === selected,
+        pressed: selected.getAttribute('aria-pressed'),
+        selectedCount: document.querySelectorAll('#galleryFilters [aria-pressed="true"]').length,
+        cards: document.querySelectorAll('#galleryGrid .gallery-card').length
+      };
+    })()`);
+    check(`Gallery retains keyboard focus on ${code}`, filter.focused && filter.pressed === 'true'
+      && filter.selectedCount === 1 && filter.cards > 0, filter);
+  }
   for (const width of [1440, 390]) {
     await viewport(width, 900);
     const state = await evaluate(`(async()=>{
@@ -175,6 +194,9 @@ try {
     const first=image.src;
     const animating=document.documentElement.classList.contains('theme-animating');
     const dark=document.body.classList.contains('dark');
+    // The reduced-motion stylesheet still has a 0.01ms transition. Sample
+    // the rendered icon after painting instead of reading its starting value.
+    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
     const iconOpacity=getComputedStyle(button.querySelector('.theme-sun')).opacity;
     await new Promise(r=>setTimeout(r,1700));
     return {animating,dark,iconOpacity,staticImage:image.src===first};
