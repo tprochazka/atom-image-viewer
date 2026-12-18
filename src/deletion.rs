@@ -233,6 +233,7 @@ fn remove_staged(entry: &Entry) -> anyhow::Result<()> {
 }
 struct Pending {
     entry: Entry,
+    recycle_fallback: bool,
     expires: Instant,
 }
 type LocationValidator = Box<dyn Fn(&Path) -> anyhow::Result<bool> + Send>;
@@ -617,16 +618,19 @@ impl Actor {
                 Ok(Command::Undo(id)) => self.undo(id),
                 Err(RecvTimeoutError::Timeout) => {}
                 Ok(Command::Shutdown) => {
-                    // A normal close completes accepted deletions without waiting
-                    // for their undo deadlines. A recycle failure may restage the
-                    // same file as a permanent fallback, so drain that as well.
-                    for _ in 0..2 {
-                        for id in self.pending.iter().map(|p| p.entry.id).collect::<Vec<_>>() {
-                            self.commit(id);
-                        }
+                    // An explicit delete may finish on close. A permanent
+                    // fallback still owes the user its full Undo window.
+                    let accepted = self
+                        .pending
+                        .iter()
+                        .filter(|p| !p.recycle_fallback || p.expires <= Instant::now())
+                        .map(|p| p.entry.id)
+                        .collect::<Vec<_>>();
+                    for id in accepted {
+                        self.commit(id);
                     }
-                    // Do not loop forever if a future failure path can restage
-                    // repeatedly; preserve any unresolved entries by restoration.
+                    // Restore unfinished fallbacks, including those just
+                    // restaged by an unsuccessful attempt to use the Trash.
                     for id in self.pending.iter().map(|p| p.entry.id).collect::<Vec<_>>() {
                         self.restore(id);
                     }
@@ -783,7 +787,11 @@ impl Actor {
         }
         let expires =
             Instant::now() + Duration::from_secs(if recycle_unavailable { 30 } else { 10 });
-        self.pending.push(Pending { entry, expires });
+        self.pending.push(Pending {
+            entry,
+            expires,
+            recycle_fallback: recycle_unavailable,
+        });
         self.send(Event::Staged {
             id,
             path: original,
@@ -909,6 +917,7 @@ impl Actor {
             self.pending.push(Pending {
                 entry,
                 expires: Instant::now(),
+                recycle_fallback: false,
             });
             self.restore(id);
             return;
@@ -928,6 +937,7 @@ impl Actor {
                     self.pending.push(Pending {
                         entry: entry.clone(),
                         expires: Instant::now(),
+                        recycle_fallback: false,
                     });
                     self.restore(id);
                     let restored = !entry.staged.exists() && entry.original.exists();
@@ -2056,7 +2066,7 @@ mod tests {
         assert!(!path.exists());
     }
     #[test]
-    fn shutdown_commits_a_recycle_failure_reclassified_as_permanent() {
+    fn shutdown_restores_a_recycle_failure_reclassified_as_permanent() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("photo.jpg");
         fs::write(&path, b"pixels").unwrap();
@@ -2102,8 +2112,8 @@ mod tests {
                 ..
             }
         )));
-        assert!(events.iter().any(|e| matches!(e, Event::Committed { .. })));
-        assert!(!path.exists());
+        assert!(!events.iter().any(|e| matches!(e, Event::Committed { .. })));
+        assert_eq!(fs::read(path).unwrap(), b"pixels");
     }
     #[cfg(windows)]
     #[test]
