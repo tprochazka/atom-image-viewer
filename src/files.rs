@@ -270,18 +270,19 @@ impl MoveReceipt {
                 .context(tr("the-original-folder-is-missing"))?;
             let name = original
                 .file_name()
-                .and_then(|name| name.to_str())
                 .context(tr("the-original-name-is-missing"))?;
             ensure!(
                 original != destination,
                 tr("the-source-and-destination-are-the-same")
             );
-            move_photo_named_authorized_expected(
+            // This name came from the filesystem. Preserve its exact bytes even
+            // when the rename dialog would reject it as a new name.
+            move_photo_to_checked(
                 destination,
                 folder,
-                name,
+                folder.join(name),
                 policy,
-                &self.identity,
+                Some(&self.identity),
             )?;
             return Ok(());
         }
@@ -694,6 +695,16 @@ pub(crate) fn move_photo_checked(
     } else {
         dest
     };
+    move_photo_to_checked(path, folder, dest, policy, expected)
+}
+
+fn move_photo_to_checked(
+    path: &Path,
+    folder: &Path,
+    dest: PathBuf,
+    policy: &SharedPolicy,
+    expected: Option<&crate::crop::SourceIdentity>,
+) -> Result<(PathBuf, crate::crop::SourceIdentity)> {
     authorize(policy, &[path, &dest])?;
     ensure!(folder.is_dir(), tr("the-destination-folder-does-not-exist"));
     if let Some(expected) = expected {
@@ -1513,6 +1524,61 @@ mod tests {
         .unwrap();
         assert!(!source.exists());
         assert_eq!(std::fs::read(&target).unwrap(), b"new photograph");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn undo_move_restores_native_name_and_edit_without_overwriting() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("target");
+        fs::create_dir(&folder).unwrap();
+        let policy = unrestricted();
+        for new_name in [None, Some("alternate.jpg")] {
+            let original = temp.path().join("12:34.jpg");
+            let edit = fixture(&original);
+            assert!(renamed_path(&original, "12:34.jpg").is_err());
+            let (destination, identity) =
+                move_photo_checked(&original, &folder, new_name, &policy, None).unwrap();
+            let mut receipt = MoveReceipt {
+                original: original.clone(),
+                destination,
+                identity,
+                replacement: None,
+            };
+            fs::write(&original, b"another photo").unwrap();
+            assert!(receipt.undo(&policy).is_err());
+            assert_eq!(fs::read(&original).unwrap(), b"another photo");
+            fs::remove_file(&original).unwrap();
+            receipt.undo(&policy).unwrap();
+            assert_eq!(fs::read(&original).unwrap(), b"original photo bytes");
+            assert_eq!(fs::read(companion_path(&original).unwrap()).unwrap(), edit);
+            assert!(!receipt.destination.exists());
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn undo_move_restores_non_unicode_name() {
+        use std::os::unix::ffi::OsStrExt;
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("target");
+        fs::create_dir(&folder).unwrap();
+        let policy = unrestricted();
+        let original = temp
+            .path()
+            .join(std::ffi::OsStr::from_bytes(b"photo-\xff.jpg"));
+        fs::write(&original, b"photo").unwrap();
+        let (destination, identity) =
+            move_photo_checked(&original, &folder, Some("new.jpg"), &policy, None).unwrap();
+        let mut receipt = MoveReceipt {
+            original: original.clone(),
+            destination,
+            identity,
+            replacement: None,
+        };
+        receipt.undo(&policy).unwrap();
+        assert_eq!(fs::read(&original).unwrap(), b"photo");
+        assert!(!receipt.destination.exists());
     }
 
     #[test]
