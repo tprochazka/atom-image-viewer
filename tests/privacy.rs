@@ -33,8 +33,70 @@ fn folder_boundary_and_missing_destinations() {
     assert!(locked.allows(&sibling.join("new.jpg")));
     assert!(snapshot(&config, true).allows(&protected));
     let broken = PrivacyConfig {
-        protected_folders: vec![temp.path().join("gone")],
+        protected_folders: vec![temp.path().join("missing/../gone")],
         ..Default::default()
     };
     assert!(!snapshot(&broken, false).allows(&sibling));
+}
+
+#[cfg(unix)]
+#[test]
+fn missing_saved_location_stays_protected_without_blocking_public_photos() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let mount = base.join("volume");
+    let protected = mount.join("private");
+    let public = base.join("public.jpg");
+    std::fs::create_dir_all(&protected).unwrap();
+    std::fs::write(&public, b"photo").unwrap();
+    let config = PrivacyConfig {
+        protected_folders: vec![validate_directory(&protected).unwrap()],
+        ..Default::default()
+    };
+    std::fs::remove_dir(&protected).unwrap();
+    std::fs::remove_dir(&mount).unwrap();
+    let locked = snapshot(&config, false);
+    assert!(locked.allows(&public));
+    assert!(!locked.allows(&protected));
+    assert!(!locked.allows(&protected.join("new.jpg")));
+
+    std::fs::create_dir_all(&protected).unwrap();
+    let alias = base.join("alias");
+    std::os::unix::fs::symlink(&protected, &alias).unwrap();
+    std::os::unix::fs::symlink(&public, protected.join("link.jpg")).unwrap();
+    assert!(!locked.allows(&alias.join("new.jpg")));
+    assert!(!locked.allows(&protected.join("link.jpg")));
+    assert!(locked.allows(&public));
+}
+
+#[cfg(unix)]
+#[test]
+fn legacy_unresolved_roots_and_dangling_aliases_fail_closed() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let alias = base.join("alias");
+    let target = base.join("target");
+    let public = base.join("public.jpg");
+    std::fs::write(&public, b"photo").unwrap();
+    std::os::unix::fs::symlink(&target, &alias).unwrap();
+    for root in [
+        alias.clone(),
+        alias.join("nested"),
+        base.join("./missing"),
+        std::path::PathBuf::from("missing/../private"),
+    ] {
+        let config = PrivacyConfig {
+            protected_folders: vec![root],
+            ..Default::default()
+        };
+        assert!(!snapshot(&config, false).allows(&public));
+    }
+    let config = PrivacyConfig {
+        protected_folders: vec![alias],
+        ..Default::default()
+    };
+    std::fs::create_dir(&target).unwrap();
+    let locked = snapshot(&config, false);
+    assert!(!locked.allows(&target.join("new.jpg")));
+    assert!(locked.allows(&public));
 }

@@ -163,6 +163,33 @@ fn saved_canonical_root(root: &Path) -> bool {
     }
 }
 
+// Unix has no distinct verbatim path prefix. A missing location can still be
+// protected by its absolute path, but only when its existing ancestors resolve
+// exactly as saved. Do not treat dangling aliases as missing directories.
+#[cfg(unix)]
+fn missing_root_is_unambiguous(root: &Path) -> bool {
+    if !root.is_absolute()
+        || root
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+        || root.components().collect::<PathBuf>().as_os_str() != root.as_os_str()
+    {
+        return false;
+    }
+    for ancestor in root.ancestors() {
+        match ancestor.symlink_metadata() {
+            Ok(metadata) => {
+                return ancestor != root
+                    && metadata.is_dir()
+                    && ancestor.canonicalize().is_ok_and(|path| path == ancestor);
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
 impl PrivacySnapshot {
     pub(crate) fn locked_root_for(&self, path: &Path) -> Option<&Path> {
         if self.unlocked {
@@ -205,11 +232,24 @@ impl PrivacySnapshot {
             // including the Windows verbatim prefix. These roots are locations,
             // so an offline share does not take part in resolving another path.
             // Older unnormalized entries still require resolution.
+            if is_under(requested, root) || is_under(resolved, root) {
+                return Ok(false);
+            }
             if saved_canonical_root(root) {
-                if is_under(requested, root) || is_under(resolved, root) {
-                    return Ok(false);
+                continue;
+            }
+            let current = match root.canonicalize() {
+                Ok(path) => path,
+                #[cfg(unix)]
+                Err(error)
+                    if error.kind() == io::ErrorKind::NotFound
+                        && missing_root_is_unambiguous(root) =>
+                {
+                    continue;
                 }
-            } else if is_under(resolved, &root.canonicalize()?) {
+                Err(error) => return Err(error),
+            };
+            if is_under(resolved, &current) {
                 return Ok(false);
             }
         }
