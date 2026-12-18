@@ -345,6 +345,11 @@ struct ReversePlanner {
     cache: VecDeque<PreviewPhoto>,
     known_end: u64,
 }
+// Prepared galleries and the visible thumbnail batch share one bounded window.
+// A smaller playback grid retains only its usual eight pages.
+pub(crate) const MAX_GRID_WINDOW: usize = 40 * 128;
+const DEFAULT_GRID_WINDOW: usize = 8 * 128;
+
 /// Session-local bounded continuation; dropped on every library mutation.
 pub(crate) struct PlaybackGridPlanner {
     cursor: GridCursor,
@@ -353,6 +358,7 @@ pub(crate) struct PlaybackGridPlanner {
     cache: VecDeque<PreviewPhoto>,
     known_end: u64,
     current: PreviewPhoto,
+    cache_limit: usize,
     reverse: Option<ReversePlanner>,
 }
 pub(crate) struct PlaybackGridPage {
@@ -373,7 +379,8 @@ impl PlaybackGridPlanner {
         count: usize,
         policy: &RwLock<PrivacySnapshot>,
     ) -> Result<PlaybackGridPage> {
-        let count = count.clamp(1, 1024);
+        let count = count.clamp(1, MAX_GRID_WINDOW);
+        self.cache_limit = count.max(DEFAULT_GRID_WINDOW);
         let end = start + count as i64;
         anyhow::ensure!(
             start >= -(i32::MAX as i64) + 1024 && end <= i32::MAX as i64 - 1024,
@@ -458,6 +465,7 @@ impl PlaybackGridPlanner {
             cache: VecDeque::from([current.clone()]),
             known_end: 1,
             current,
+            cache_limit: DEFAULT_GRID_WINDOW,
             reverse: None,
         })
     }
@@ -668,7 +676,7 @@ impl PlaybackGridPlanner {
                 break;
             };
             reverse.cache.push_back(photo);
-            while reverse.cache.len() > 1024 {
+            while reverse.cache.len() > self.cache_limit {
                 reverse.cache.pop_front();
             }
             reverse.cursor.next_index += 1;
@@ -744,7 +752,7 @@ impl PlaybackGridPlanner {
                 break;
             };
             self.cache.push_back(photo);
-            while self.cache.len() > 1024 {
+            while self.cache.len() > self.cache_limit {
                 self.cache.pop_front();
             }
             self.cursor.next_index += 1;
@@ -2743,6 +2751,35 @@ mod tests {
         }
         cleanup(&roots);
     }
+    #[test]
+    fn prepared_grid_keeps_a_dense_viewport_across_page_boundaries() {
+        let (_dir, roots) = fixture();
+        let policy = policy();
+        let mix = open(&roots, [2, 1], &policy);
+        let mut planner = PlaybackGridPlanner::new(&mix, &policy).unwrap();
+        let count = DEFAULT_GRID_WINDOW + 128;
+        let mut window = planner.window(&mix, 0, count, &policy).unwrap();
+        for _ in 0..16 {
+            if !window.pending {
+                break;
+            }
+            window = planner.window(&mix, 0, count, &policy).unwrap();
+        }
+        assert_eq!(window.items.len(), count);
+        assert!(
+            window
+                .items
+                .iter()
+                .enumerate()
+                .all(|(index, item)| item.offset == index as i32)
+        );
+        assert_eq!(
+            planner.window(&mix, 0, count, &policy).unwrap().items,
+            window.items
+        );
+        cleanup(&roots);
+    }
+
     #[test]
     fn playback_grid_continuation_matches_real_steps_and_revisits() {
         let (_dir, roots) = fixture();

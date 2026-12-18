@@ -16,7 +16,10 @@ use std::{
     sync::{Arc, RwLock, mpsc},
 };
 pub const PAGE_SIZE: u64 = 128;
-pub const MAX_PAGES: u64 = 8;
+// Only request the pages covering the viewport. Leave room for an 8K display
+// at 65% UI scale, including the partially visible end pages and overscan.
+pub const MAX_PAGES: u64 = crate::slideshow::MAX_GRID_WINDOW as u64 / PAGE_SIZE;
+const MIN_PLAYBACK_PAGES: u64 = 8;
 pub const STRIP_HEIGHT: f32 = 120.0;
 const GROUP_HEADER_HEIGHT: f32 = 34.0;
 pub(crate) struct RevealSnapshot {
@@ -45,7 +48,7 @@ fn grid_header_height(ui: &egui::Ui) -> f32 {
         .max(ui.spacing().interact_size.y)
         .max(GRID_HEADER_HEIGHT)
 }
-const MAX_VISIBLE_THUMBNAILS: usize = 512;
+pub(crate) const MAX_VISIBLE_THUMBNAILS: usize = (PAGE_SIZE * MAX_PAGES) as usize;
 const TEXTURE_BUDGET: usize = 96 * 1024 * 1024;
 const CACHE_ADAPTER_ID: &str = "thumbnail-cache-adapter";
 
@@ -885,6 +888,7 @@ pub struct State {
     grid_complete: bool,
     grid_truncated: bool,
     grid_demand: Option<u64>,
+    playback_viewport: std::ops::Range<u64>,
     pub generation: u64,
     pub source: Option<Source>,
     worker: Option<Worker>,
@@ -899,6 +903,7 @@ pub struct State {
     tombstones: std::collections::HashSet<PathBuf>,
     hidden_grid_indices: std::collections::HashSet<u64>,
     thumb_batch: Vec<(PathBuf, u32)>,
+    active_thumbnails: std::collections::HashSet<PathBuf>,
     textures: std::collections::HashMap<PathBuf, egui::TextureHandle>,
     loading_since: std::collections::HashMap<PathBuf, std::time::Instant>,
     failed_thumbnails: std::collections::HashSet<PathBuf>,
@@ -909,6 +914,9 @@ pub struct State {
     texture_sizes: std::collections::HashMap<PathBuf, u32>,
     texture_arrivals: std::collections::HashMap<PathBuf, std::time::Instant>,
     texture_recency: std::collections::HashMap<PathBuf, u64>,
+    texture_lru: std::collections::BTreeMap<u64, PathBuf>,
+    texture_bytes: usize,
+    active_bytes: usize,
     texture_clock: u64,
     cache_monitor: crate::memory_budget::Monitor,
     cache_budget: usize,
@@ -1009,7 +1017,7 @@ impl State {
         tree.open = tree_open;
         let (tx, _commands) = mpsc::channel();
         let (_sender, rx) = mpsc::channel();
-        Self {
+        let mut state = Self {
             folder_tree: Some(tree),
             folder_root: Some(root),
             folder_recursive: true,
@@ -1029,7 +1037,6 @@ impl State {
                 items,
                 unavailable: 0,
             }),
-            textures,
             texture_sizes: sizes,
             selection: Some(0),
             focus_selection: true,
@@ -1040,7 +1047,11 @@ impl State {
                 ..Default::default()
             },
             ..Default::default()
+        };
+        for (path, texture) in textures {
+            state.insert_texture(path, texture);
         }
+        state
     }
     pub(crate) fn visual_fixture(
         ctx: &egui::Context,
@@ -1088,7 +1099,7 @@ impl State {
                 ),
             );
         }
-        Self {
+        let mut state = Self {
             folder_tree: Some(tree),
             folder_root: Some(root),
             expanded: true,
@@ -1107,7 +1118,6 @@ impl State {
                 items,
                 unavailable: 0,
             }),
-            textures,
             selection: Some(0),
             focus_selection: true,
             grid_focus_intent: true,
@@ -1116,7 +1126,11 @@ impl State {
                 ..Default::default()
             },
             ..Default::default()
+        };
+        for (path, texture) in textures {
+            state.insert_texture(path, texture);
         }
+        state
     }
     pub(crate) fn visual_geometry(&self) -> (Option<egui::Rect>, Option<egui::Rect>, bool) {
         (
@@ -1162,6 +1176,7 @@ impl Default for State {
             grid_complete: false,
             grid_truncated: false,
             grid_demand: None,
+            playback_viewport: 0..0,
             generation: 0,
             source: None,
             worker: None,
@@ -1176,6 +1191,7 @@ impl Default for State {
             tombstones: Default::default(),
             hidden_grid_indices: Default::default(),
             thumb_batch: vec![],
+            active_thumbnails: Default::default(),
             textures: Default::default(),
             loading_since: Default::default(),
             failed_thumbnails: Default::default(),
@@ -1186,6 +1202,9 @@ impl Default for State {
             texture_sizes: Default::default(),
             texture_arrivals: Default::default(),
             texture_recency: Default::default(),
+            texture_lru: Default::default(),
+            texture_bytes: 0,
+            active_bytes: 0,
             texture_clock: 0,
             cache_monitor: Default::default(),
             cache_budget: TEXTURE_BUDGET,
@@ -1280,7 +1299,11 @@ impl State {
             origin: *origin,
             clip: *clip,
             viewport: ctx.content_rect(),
-            _textures: self.textures.values().cloned().collect(),
+            _textures: self
+                .active_thumbnails
+                .iter()
+                .filter_map(|path| self.textures.get(path).cloned())
+                .collect(),
         })
     }
     pub(crate) fn prepare_rename_reselect(&mut self, old: &std::path::Path, new: &std::path::Path) {
@@ -1339,6 +1362,7 @@ impl State {
         self.failed_thumbnails.remove(path);
         self.deferred_thumbnails.remove(path);
         self.thumb_batch.retain(|(p, _)| p != path);
+        self.active_thumbnails.remove(path);
     }
     pub(crate) fn invalidate_photo_thumbnail(&mut self, path: &PathBuf) {
         self.remove_texture(path);
@@ -1346,6 +1370,7 @@ impl State {
         self.failed_thumbnails.remove(path);
         self.deferred_thumbnails.remove(path);
         self.thumb_batch.retain(|(candidate, _)| candidate != path);
+        self.active_thumbnails.remove(path);
         if let Some(worker) = &mut self.thumbnails {
             worker.request(self.generation, vec![]);
         }
@@ -1433,7 +1458,7 @@ impl State {
         }
         self.virtual_origin = 0;
         self.recenter_current = false;
-        self.thumb_batch.clear();
+        self.clear_thumb_batch();
         if !preserve_removal {
             self.clear_textures();
             self.loading_since.clear();
@@ -1483,7 +1508,7 @@ impl State {
         if let Some(t) = &mut self.thumbnails {
             t.request(self.generation, vec![]);
         }
-        self.thumb_batch.clear();
+        self.clear_thumb_batch();
     }
     pub fn hold_playback_prefixes(&self) -> bool {
         self.hold_playback_prefixes
@@ -1603,6 +1628,7 @@ impl State {
         self.grid_complete = false;
         self.grid_truncated = false;
         self.grid_demand = Some(self.virtual_origin);
+        self.playback_viewport = 0..0;
         self.page = None;
         self.selection = Some(self.virtual_origin);
         self.center = true;
@@ -1610,7 +1636,7 @@ impl State {
         self.grid_focus_intent = true;
         self.grid_focus_id = None;
         self.pending_focus_origin = None;
-        self.thumb_batch.clear();
+        self.clear_thumb_batch();
         self.clear_textures();
         self.loading_since.clear();
         self.failed_thumbnails.clear();
@@ -1679,8 +1705,15 @@ impl State {
             });
         }
         // Bound metadata to a viewport-centered window; pages may be requested again.
-        page.items.sort_by_key(|item| item.index.abs_diff(start));
-        page.items.truncate((PAGE_SIZE * MAX_PAGES) as usize);
+        let viewport = &self.playback_viewport;
+        let capacity = (viewport.end.saturating_sub(viewport.start) + 2 * PAGE_SIZE)
+            .clamp(MIN_PLAYBACK_PAGES * PAGE_SIZE, MAX_PAGES * PAGE_SIZE);
+        if page.items.len() > capacity as usize {
+            // Keep the entire visible range when the next page arrives at one end.
+            page.items
+                .sort_by_key(|item| (!viewport.contains(&item.index), item.index.abs_diff(start)));
+            page.items.truncate(capacity as usize);
+        }
         page.items.sort_by_key(|item| item.index);
         self.grid_known_end = self.grid_known_end.max(known_end);
         if let Some(limit) = backward_limit {
@@ -1712,7 +1745,7 @@ impl State {
         self.selection_velocity = [egui::Vec2::ZERO; 2];
         self.strip_target_offset = None;
         self.strip_velocity = 0.0;
-        self.thumb_batch.clear();
+        self.clear_thumb_batch();
         self.generation = self.generation.wrapping_add(1);
         if let Some(t) = &mut self.thumbnails {
             t.request(self.generation, vec![]);
@@ -2667,7 +2700,7 @@ impl State {
         self.grid_offset = 0.0;
         self.grid_anchor = None;
         self.grid_rect = None;
-        self.thumb_batch.clear();
+        self.clear_thumb_batch();
         if let Some(worker) = &mut self.thumbnails {
             worker.request(self.generation, vec![]);
         }
@@ -2924,11 +2957,48 @@ impl State {
         // Merely compare snapshots in the UI; all path checks are on workers.
         let _ = policy;
     }
+    fn clear_thumb_batch(&mut self) {
+        self.thumb_batch.clear();
+        self.active_thumbnails.clear();
+        self.active_bytes = 0;
+    }
+
+    fn set_thumb_batch(&mut self, batch: Vec<(PathBuf, u32)>) -> bool {
+        if self.thumb_batch == batch {
+            return false;
+        }
+        // Recency changes when the viewport changes or new textures arrive.
+        // Revisiting the same controls each frame must not walk the cache.
+        self.clear_thumb_batch();
+        for (path, _) in &batch {
+            if self.active_thumbnails.insert(path.clone())
+                && let Some(texture) = self.textures.get(path)
+            {
+                self.active_bytes += texture.byte_size();
+                self.touch_texture(path);
+            }
+        }
+        self.thumb_batch = batch;
+        self.loading_since
+            .retain(|path, _| self.active_thumbnails.contains(path));
+        self.failed_thumbnails.clear();
+        self.deferred_thumbnails.clear();
+        true
+    }
+
     fn remove_texture(&mut self, path: &PathBuf) {
-        self.textures.remove(path);
+        if let Some(texture) = self.textures.remove(path) {
+            let bytes = texture.byte_size();
+            self.texture_bytes -= bytes;
+            if self.active_thumbnails.contains(path) {
+                self.active_bytes -= bytes;
+            }
+        }
         self.texture_sizes.remove(path);
         self.texture_arrivals.remove(path);
-        self.texture_recency.remove(path);
+        if let Some(stamp) = self.texture_recency.remove(path) {
+            self.texture_lru.remove(&stamp);
+        }
     }
 
     fn clear_textures(&mut self) {
@@ -2936,20 +3006,41 @@ impl State {
         self.texture_sizes.clear();
         self.texture_arrivals.clear();
         self.texture_recency.clear();
+        self.texture_lru.clear();
+        self.texture_bytes = 0;
+        self.active_bytes = 0;
         self.texture_clock = 0;
     }
 
-    fn touch_texture(&mut self, path: &PathBuf) {
-        if self.textures.contains_key(path) {
-            self.texture_clock = self.texture_clock.saturating_add(1);
-            if let Some(stamp) = self.texture_recency.get_mut(path) {
-                *stamp = self.texture_clock;
-            } else {
-                self.texture_recency
-                    .insert(path.clone(), self.texture_clock);
-            }
+    fn touch_texture(&mut self, path: &std::path::Path) {
+        self.texture_clock += 1;
+        if let Some(old) = self
+            .texture_recency
+            .insert(path.to_path_buf(), self.texture_clock)
+        {
+            self.texture_lru.remove(&old);
+        }
+        self.texture_lru
+            .insert(self.texture_clock, path.to_path_buf());
+    }
+
+    fn trim_textures(&mut self, limit: usize, visible: bool, replacing: Option<&PathBuf>) {
+        while self.texture_bytes > limit && (!visible || self.texture_bytes > self.active_bytes) {
+            let Some(victim) = self
+                .texture_lru
+                .values()
+                .find(|path| {
+                    Some(*path) != replacing
+                        && (!visible || !self.active_thumbnails.contains(*path))
+                })
+                .cloned()
+            else {
+                break;
+            };
+            self.remove_texture(&victim);
         }
     }
+
     pub fn set_chrome_opacity(&mut self, opacity: f32) {
         self.chrome_opacity = opacity.clamp(0.0, 1.0);
     }
@@ -2966,19 +3057,12 @@ impl State {
         ctx.data_mut(|data| data.insert_temp(egui::Id::unique(CACHE_ADAPTER_ID), (vendor, device)));
     }
 
-    fn cache_used_bytes(&self) -> usize {
-        self.textures
-            .values()
-            .map(|t| t.size()[0] * t.size()[1] * 4)
-            .sum()
-    }
-
     pub(crate) fn cache_stats(
         &self,
     ) -> (usize, usize, usize, Option<crate::memory_budget::Snapshot>) {
         (
             self.textures.len(),
-            self.cache_used_bytes(),
+            self.texture_bytes,
             self.cache_budget,
             self.cache_monitor.last_snapshot,
         )
@@ -2988,23 +3072,12 @@ impl State {
         if self.textures.is_empty() && !(visible && self.source.is_some()) {
             return;
         }
-        let mut used = self.cache_used_bytes();
         let adapter =
             ctx.data(|data| data.get_temp::<(u32, u32)>(egui::Id::unique(CACHE_ADAPTER_ID)));
-        self.cache_budget = self
-            .cache_monitor
-            .update(ctx, adapter, used, self.cache_manual_limit);
-        while used > self.cache_budget {
-            let victim = self
-                .textures
-                .keys()
-                .filter(|path| !visible || !self.thumb_batch.iter().any(|(p, _)| p == *path))
-                .min_by_key(|path| self.texture_recency.get(*path).copied().unwrap_or(0))
-                .cloned();
-            let Some(victim) = victim else { break };
-            used -= self.textures[&victim].size()[0] * self.textures[&victim].size()[1] * 4;
-            self.remove_texture(&victim);
-        }
+        self.cache_budget =
+            self.cache_monitor
+                .update(ctx, adapter, self.texture_bytes, self.cache_manual_limit);
+        self.trim_textures(self.cache_budget, visible, None);
     }
 
     fn admit_texture(
@@ -3018,41 +3091,19 @@ impl State {
         let old = self
             .textures
             .get(&path)
-            .map_or(0, |t| t.size()[0] * t.size()[1] * 4);
-        let mut used: usize = self
-            .textures
-            .values()
-            .map(|t| t.size()[0] * t.size()[1] * 4)
-            .sum();
-        if used.saturating_sub(old).saturating_add(bytes) > self.cache_budget {
-            let evictable: usize = self
-                .textures
-                .iter()
-                .filter(|(p, _)| {
-                    **p != path && !self.thumb_batch.iter().any(|(active, _)| active == *p)
-                })
-                .map(|(_, t)| t.size()[0] * t.size()[1] * 4)
-                .sum();
-            if used
-                .saturating_sub(old)
-                .saturating_sub(evictable)
-                .saturating_add(bytes)
-                > self.cache_budget
-            {
-                return false;
-            }
+            .map_or(0, egui::TextureHandle::byte_size);
+        let active = self.active_thumbnails.contains(&path);
+        let protected = if active {
+            self.active_bytes - old
+        } else {
+            self.active_bytes
+        };
+        if protected.saturating_add(bytes) > self.cache_budget {
+            return false;
         }
-        while used.saturating_sub(old).saturating_add(bytes) > self.cache_budget {
-            let victim = self
-                .textures
-                .keys()
-                .filter(|p| **p != path && !self.thumb_batch.iter().any(|(active, _)| active == *p))
-                .min_by_key(|p| self.texture_recency.get(*p).copied().unwrap_or(0))
-                .cloned();
-            let Some(victim) = victim else { return false };
-            used -= self.textures[&victim].size()[0] * self.textures[&victim].size()[1] * 4;
-            self.remove_texture(&victim);
-        }
+        // Check feasibility before evicting anything. Keep the old texture until
+        // its replacement fits and preserve the original fade-in timestamp.
+        self.trim_textures(self.cache_budget - bytes + old, true, Some(&path));
         let tex = ctx.load_texture(
             format!("gallery-{}-{}", self.generation, self.texture_clock),
             image.clone(),
@@ -3062,9 +3113,21 @@ impl State {
             .entry(path.clone())
             .or_insert_with(std::time::Instant::now);
         self.texture_sizes.insert(path.clone(), size);
-        self.textures.insert(path.clone(), tex);
-        self.touch_texture(&path);
+        self.insert_texture(path, tex);
         true
+    }
+
+    fn insert_texture(&mut self, path: PathBuf, texture: egui::TextureHandle) {
+        let bytes = texture.byte_size();
+        let old = self
+            .textures
+            .insert(path.clone(), texture)
+            .map_or(0, |previous| previous.byte_size());
+        self.texture_bytes = self.texture_bytes - old + bytes;
+        if self.active_thumbnails.contains(&path) {
+            self.active_bytes = self.active_bytes - old + bytes;
+        }
+        self.touch_texture(&path);
     }
 
     fn missing_thumbnails(&self) -> Vec<(PathBuf, u32)> {
@@ -3085,17 +3148,14 @@ impl State {
     fn retry_deferred_thumbnails(&mut self) -> bool {
         let before = self.deferred_thumbnails.len();
         self.deferred_thumbnails.retain(|path, budget| {
-            self.thumb_batch.iter().any(|(active, _)| active == path)
-                && self.cache_budget <= *budget
+            self.active_thumbnails.contains(path) && self.cache_budget <= *budget
         });
         self.deferred_thumbnails.len() != before
     }
 
     fn poll_thumbnails(&mut self, ctx: &egui::Context) {
         while let Some(r) = self.thumbnails.as_mut().and_then(|t| t.poll()) {
-            if r.generation != self.generation
-                || !self.thumb_batch.iter().any(|(p, _)| p == &r.path)
-            {
+            if r.generation != self.generation || !self.active_thumbnails.contains(&r.path) {
                 continue;
             }
             self.loading_since.remove(&r.path);
@@ -4273,7 +4333,7 @@ impl State {
             });
             self.page = None;
             self.requested = None;
-            self.thumb_batch.clear();
+            self.clear_thumb_batch();
             if let Some(t) = &mut self.thumbnails {
                 t.request(self.generation, vec![]);
             }
@@ -4362,14 +4422,7 @@ impl State {
             .div_ceil(PAGE_SIZE)
             .clamp(1, MAX_PAGES);
         self.fetch(ctx, policy, start, pages, current);
-        let changed = batch != self.thumb_batch;
-        if changed {
-            self.loading_since
-                .retain(|path, _| batch.iter().any(|(p, _)| p == path));
-            self.failed_thumbnails.clear();
-            self.deferred_thumbnails.clear();
-            self.thumb_batch = batch;
-        }
+        let changed = self.set_thumb_batch(batch);
         self.poll_thumbnails(ctx);
         if self.retry_deferred_thumbnails() || changed {
             let missing = self.missing_thumbnails();
@@ -5162,11 +5215,12 @@ impl State {
                             let last = last.min(total);
                             let start = first / PAGE_SIZE * PAGE_SIZE;
                             if self.playback_grid {
+                                self.playback_viewport = first..last;
                                 let after = self.virtual_origin + self.grid_known_end;
                                 let before = self.grid_backward_limit.map_or(0, |limit| self.virtual_origin.saturating_sub(limit));
                                 let missing = (first.max(before)..last.min(after)).find(|index| {
                                     !self.hidden_grid_indices.contains(index)
-                                        && !page.items.iter().any(|item| item.index == *index)
+                                        && page.items.binary_search_by_key(index, |item| item.index).is_err()
                                 });
                                 self.grid_demand = missing
                                     .map(|index| index / PAGE_SIZE * PAGE_SIZE)
@@ -5277,7 +5331,6 @@ impl State {
                                         && v.index < last
                                         && !self.tombstones.contains(&v.path)
                                 })
-                                .take(MAX_VISIBLE_THUMBNAILS)
                             {
                                 let (x, y) = if full {
                                     grid_position(item.index)
@@ -5834,22 +5887,7 @@ impl State {
             ));
         }
         self.fetch(ctx, policy, viewport.0, viewport.1, current);
-        let changed = batch != self.thumb_batch;
-        if changed {
-            self.loading_since
-                .retain(|path, _| batch.iter().any(|(p, _)| p == path));
-            self.failed_thumbnails.clear();
-            self.deferred_thumbnails.clear();
-            self.thumb_batch = batch;
-        }
-        // Mark the current viewport before admitting replies, so visible textures cannot
-        // become victims when a grid/strip transition changes the active batch.
-        for (path, _) in &self.thumb_batch {
-            if let Some(stamp) = self.texture_recency.get_mut(path) {
-                self.texture_clock = self.texture_clock.saturating_add(1);
-                *stamp = self.texture_clock;
-            }
-        }
+        let changed = self.set_thumb_batch(batch);
         self.poll_thumbnails(ctx);
         if self.retry_deferred_thumbnails() || changed {
             let missing = self.missing_thumbnails();
@@ -8595,7 +8633,7 @@ mod tests {
     fn four_k_grid_keeps_all_visible_cells_in_the_bounded_thumbnail_batch() {
         let ctx = egui::Context::default();
         let paths: Arc<Vec<PathBuf>> = Arc::new(
-            (0..500)
+            (0..1600)
                 .map(|n| PathBuf::from(format!("{n}.jpg")))
                 .collect(),
         );
@@ -8616,7 +8654,7 @@ mod tests {
                 groups: None,
                 generation: 0,
                 start: 0,
-                total: 500,
+                total: paths.len() as u64,
                 current: Some(0),
                 unavailable: 0,
                 items: paths
@@ -8634,7 +8672,7 @@ mod tests {
             ..Default::default()
         };
         for path in paths.iter() {
-            state.textures.insert(
+            state.insert_texture(
                 path.clone(),
                 ctx.load_texture(
                     "fixture",
@@ -8707,6 +8745,51 @@ mod tests {
         for path in paths.iter().take(last_visible as usize) {
             assert!(state.thumb_batch.iter().any(|(p, _)| p == path));
         }
+
+        // A 4K monitor at minimum UI zoom has more than 512 visible controls.
+        state.restore_grid_thumbnail_scale(0.9);
+        state.restore_show_names(false);
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(3840.0, 2160.0) / 0.65,
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    state.show(
+                        ui.ctx(),
+                        &policy,
+                        Some(paths[0].clone()),
+                        true,
+                        false,
+                        ui.ctx().content_rect(),
+                        false,
+                    );
+                },
+            );
+            output.textures_delta.clear();
+        }
+        let rows = (state.grid_rect.unwrap().height() / state.grid_step.y).floor() as usize;
+        let expected = (rows - 1) * state.columns as usize;
+        assert!(expected > 700);
+        assert!(
+            state
+                .visible_card_rects
+                .iter()
+                .any(
+                    |(index, rect, clip)| *index as usize == expected - 1 && rect.intersects(*clip)
+                )
+        );
+        assert!(
+            paths
+                .iter()
+                .take(expected)
+                .all(|path| state.active_thumbnails.contains(path))
+        );
+        assert!(state.thumb_batch.len() <= MAX_VISIBLE_THUMBNAILS);
     }
     #[test]
     fn grid_keyboard_navigation_keeps_viewport_stable_and_scrolls_only_when_needed() {
@@ -10112,7 +10195,7 @@ mod tests {
             generation: 2,
             ..Default::default()
         };
-        state.textures.insert(
+        state.insert_texture(
             b.path.clone(),
             ctx.load_texture(
                 "test-playback",
@@ -10174,10 +10257,8 @@ mod tests {
         }
         let original = state.textures[&paths[0]].id();
         // Grid -> strip -> grid: a cached texture is still available with the same ID.
-        state.thumb_batch = vec![(paths[1].clone(), 512)];
-        state.touch_texture(&paths[1]);
-        state.thumb_batch = vec![(paths[0].clone(), 512)];
-        state.touch_texture(&paths[0]);
+        state.set_thumb_batch(vec![(paths[1].clone(), 512)]);
+        state.set_thumb_batch(vec![(paths[0].clone(), 512)]);
         assert_eq!(state.textures[&paths[0]].id(), original);
         assert!(state.missing_thumbnails().is_empty());
         assert!(state.admit_texture(&ctx, paths[6].clone(), 512, &image));
@@ -10198,6 +10279,37 @@ mod tests {
     }
 
     #[test]
+    fn texture_accounting_survives_replacement_duplicate_cards_and_invalidation() {
+        let ctx = egui::Context::default();
+        let a = PathBuf::from("a.jpg");
+        let b = PathBuf::from("b.jpg");
+        let mut state = State {
+            cache_budget: 40,
+            ..Default::default()
+        };
+        let small = egui::ColorImage::filled([2, 2], egui::Color32::WHITE);
+        let large = egui::ColorImage::filled([3, 3], egui::Color32::WHITE);
+        assert!(state.admit_texture(&ctx, a.clone(), 2, &small));
+        assert!(state.admit_texture(&ctx, b.clone(), 2, &small));
+        let batch = vec![(a.clone(), 3), (a.clone(), 3)];
+        assert!(state.set_thumb_batch(batch.clone()));
+        assert_eq!((state.texture_bytes, state.active_bytes), (32, 16));
+        let clock = state.texture_clock;
+        assert!(!state.set_thumb_batch(batch));
+        assert_eq!(state.texture_clock, clock);
+        assert!(!state.admit_texture(&ctx, b.clone(), 3, &large));
+        assert_eq!((state.texture_bytes, state.active_bytes), (32, 16));
+        assert!(state.admit_texture(&ctx, a.clone(), 3, &large));
+        assert_eq!((state.texture_bytes, state.active_bytes), (36, 36));
+        assert_eq!(state.texture_lru.len(), 1);
+        assert!(!state.textures.contains_key(&b));
+        state.invalidate_photo_thumbnail(&a);
+        assert_eq!((state.texture_bytes, state.active_bytes), (0, 0));
+        assert!(state.texture_lru.is_empty());
+        assert!(state.active_thumbnails.is_empty());
+    }
+
+    #[test]
     fn thumbnail_admission_keeps_active_entries_and_does_not_evict_on_failure() {
         let ctx = egui::Context::default();
         let mut state = State::default();
@@ -10206,10 +10318,10 @@ mod tests {
         for path in &paths[..6] {
             assert!(state.admit_texture(&ctx, path.clone(), 512, &image));
         }
-        state.thumb_batch = paths[..6].iter().cloned().map(|p| (p, 512)).collect();
+        state.set_thumb_batch(paths[..6].iter().cloned().map(|p| (p, 512)).collect());
         assert!(!state.admit_texture(&ctx, paths[6].clone(), 512, &image));
         assert_eq!(state.textures.len(), 6);
-        state.thumb_batch.pop();
+        state.set_thumb_batch(paths[..5].iter().cloned().map(|p| (p, 512)).collect());
         assert!(state.admit_texture(&ctx, paths[6].clone(), 512, &image));
         assert!(!state.textures.contains_key(&paths[5]));
         assert!(!state.failed_thumbnails.contains(&paths[6]));
@@ -10219,7 +10331,7 @@ mod tests {
     fn deferred_thumbnail_is_retried_only_when_budget_increases() {
         let mut state = State::default();
         let path = PathBuf::from("deferred.jpg");
-        state.thumb_batch = vec![(path.clone(), 64)];
+        state.set_thumb_batch(vec![(path.clone(), 64)]);
         state.cache_budget = 100;
         state.deferred_thumbnails.insert(path.clone(), 100);
         assert!(!state.retry_deferred_thumbnails());
@@ -10256,7 +10368,7 @@ mod tests {
             egui::ColorImage::filled([1, 1], egui::Color32::WHITE),
             egui::TextureOptions::LINEAR,
         );
-        state.textures.insert(path.clone(), texture);
+        state.insert_texture(path.clone(), texture);
         let make = |generation, revision, index| Reply {
             generation,
             revision,
@@ -10335,7 +10447,7 @@ mod tests {
             ));
         }
         let page = state.page.as_ref().unwrap();
-        assert_eq!(page.items.len(), (PAGE_SIZE * MAX_PAGES) as usize);
+        assert_eq!(page.items.len(), (PAGE_SIZE * MIN_PLAYBACK_PAGES) as usize);
         assert_eq!(page.total, 1280 + PAGE_SIZE);
         assert_eq!(page.current, Some(PAGE_SIZE));
         let last = page.items.last().unwrap();
@@ -11145,13 +11257,13 @@ mod tests {
         for path in &paths {
             assert!(state.admit_texture(&ctx, path.clone(), 512, &pixels));
         }
-        state.thumb_batch = vec![(paths[0].clone(), 512), (paths[1].clone(), 512)];
+        state.set_thumb_batch(vec![(paths[0].clone(), 512), (paths[1].clone(), 512)]);
         state.set_cache_preferences(false, 32);
         state.maintain_cache(&ctx, true);
         assert_eq!(state.cache_budget, 32 * 1024 * 1024);
         assert_eq!(state.textures.len(), 2);
         assert!(state.textures.contains_key(&paths[0]) && state.textures.contains_key(&paths[1]));
-        assert_eq!(state.cache_used_bytes(), state.cache_budget);
+        assert_eq!(state.texture_bytes, state.cache_budget);
         state.invalidate();
         assert!(state.textures.is_empty());
     }

@@ -9,7 +9,7 @@ use std::{
     thread,
 };
 
-const MAX_BATCH: usize = 512;
+const MAX_BATCH: usize = crate::gallery::MAX_VISIBLE_THUMBNAILS;
 // Each lane holds at most 64 MiB of pixel storage; the two queues are independent.
 const MAX_READY: usize = 64;
 const MAX_SIZE: u32 = 512;
@@ -638,7 +638,7 @@ mod tests {
         worker.request(1, vec![]);
         assert!(!worker.started);
         // Inspect a bounded pending batch without starting a background thread.
-        let items = (0..600)
+        let items = (0..MAX_BATCH + 1)
             .map(|n| (PathBuf::from(n.to_string()), 999))
             .collect::<Vec<_>>();
         let batch = Batch::new(2, 0, items);
