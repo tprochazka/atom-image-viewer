@@ -391,6 +391,10 @@ fn step_position(pos: u64, delta: i64, len: u64, repeat: bool) -> u64 {
 }
 enum Session {
     Empty,
+    OrderedFavorites {
+        reader: Arc<crate::photo_favorites::Reader>,
+        pos: u64,
+    },
     Folder {
         root: PathBuf,
         entries: Vec<Entry>,
@@ -547,6 +551,52 @@ fn load_cursor(root: &Path) -> u64 {
     crate::slideshow::load_cursor(root).unwrap_or(0)
 }
 impl Session {
+    // Keep detail navigation on the indexed snapshot shared with the gallery.
+    // Only the existing edit/undo handlers need a mutable folder list.
+    fn materialize_favorites(&mut self, policy: &RwLock<PrivacySnapshot>) -> anyhow::Result<()> {
+        let Self::OrderedFavorites { reader, pos } = self else {
+            return Ok(());
+        };
+        anyhow::ensure!(reader.permitted(policy), tr("privacy-policy-unavailable"));
+        let cached = reader.metadata();
+        let entries = reader
+            .page(0, reader.total)?
+            .into_iter()
+            .map(|path| {
+                let meta = cached.get(&path).cloned().unwrap_or_default();
+                Entry {
+                    name: path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_lowercase(),
+                    modified: meta.modified,
+                    created: meta.created,
+                    exif: None,
+                    size: meta.size,
+                    path,
+                }
+            })
+            .collect();
+        anyhow::ensure!(reader.permitted(policy), tr("privacy-policy-unavailable"));
+        *self = Self::Folder {
+            root: PathBuf::new(),
+            entries,
+            pos: *pos as usize,
+        };
+        Ok(())
+    }
+
+    fn item_path(&self, index: u64) -> anyhow::Result<Option<PathBuf>> {
+        match self {
+            Self::Folder { entries, .. } => Ok(entries.get(index as usize).map(|e| e.path.clone())),
+            Self::OrderedFavorites { reader, .. } => reader.get(index),
+            Self::Index { db, .. } => db.get(index),
+            Self::Empty => Ok(None),
+            Self::Mixed(_) => unreachable!("mixed slideshows have a separate planner"),
+        }
+    }
+
     fn playback_preview(
         &self,
         before: usize,
@@ -575,11 +625,15 @@ impl Session {
         }
         let before = before.min(127);
         let after = after.min(127 - before);
-        let (root, len, current, catalog): (&PathBuf, u64, u64, bool) = match self {
+        let (root, len, current, catalog): (&Path, u64, u64, bool) = match self {
             Session::Folder { root, entries, pos } => {
                 (root, entries.len() as u64, *pos as u64, false)
             }
             Session::Index { root, db, pos } => (root, db.len(), *pos, true),
+            Session::OrderedFavorites { reader, pos } => {
+                anyhow::ensure!(reader.permitted(policy), tr("privacy-policy-unavailable"));
+                (Path::new(""), reader.total, *pos, false)
+            }
             _ => anyhow::bail!(tr("no-active-library")),
         };
         anyhow::ensure!(len > 0, tr("no-photos"));
@@ -588,16 +642,8 @@ impl Session {
         } else {
             repeat.folder
         };
-        let get = |pos: u64| -> anyhow::Result<Option<PathBuf>> {
-            match self {
-                Session::Folder { entries, .. } => {
-                    Ok(entries.get(pos as usize).map(|e| e.path.clone()))
-                }
-                Session::Index { db, .. } => db.get(pos),
-                _ => unreachable!(),
-            }
-        };
-        let path = get(current)?
+        let path = self
+            .item_path(current)?
             .filter(|p| allowed(policy, p))
             .ok_or_else(|| anyhow::anyhow!(tr("the-current-photo-is-unavailable")))?;
         let mut previous = Vec::new();
@@ -618,7 +664,7 @@ impl Session {
                         break;
                     }
                     pos = next;
-                    if let Some(path) = get(pos)?
+                    if let Some(path) = self.item_path(pos)?
                         && allowed(policy, &path)
                     {
                         found = Some((pos, path));
@@ -632,7 +678,7 @@ impl Session {
                 let Some((position, path)) = found else { break };
                 out.push(PreviewPhoto {
                     path,
-                    root: root.clone(),
+                    root: root.to_owned(),
                     position,
                     offset: 0,
                 });
@@ -643,7 +689,7 @@ impl Session {
         let mut photos = previous;
         photos.push(PreviewPhoto {
             path,
-            root: root.clone(),
+            root: root.to_owned(),
             position: current,
             offset: 0,
         });
@@ -666,6 +712,9 @@ impl Session {
         let direction = delta.signum();
         for _ in 0..delta.unsigned_abs() {
             match self {
+                Session::OrderedFavorites { reader, pos } => {
+                    *pos = step_position(*pos, direction, reader.total, repeat.folder);
+                }
                 Session::Folder { entries, pos, .. } if !entries.is_empty() => {
                     *pos =
                         step_position(*pos as u64, direction, entries.len() as u64, repeat.folder)
@@ -730,7 +779,7 @@ impl Session {
                 mixed: true,
             });
         }
-        let (root, total, pos, catalog) = match self {
+        let (root, total, pos, catalog): (&Path, u64, u64, bool) = match self {
             Self::Empty => {
                 return Ok(View {
                     backward_end: false,
@@ -748,19 +797,14 @@ impl Session {
                 });
             }
             Self::Folder { root, entries, pos } => (root, entries.len() as u64, *pos as u64, false),
+            Self::OrderedFavorites { reader, pos } => {
+                anyhow::ensure!(reader.permitted(policy), tr("privacy-policy-unavailable"));
+                (Path::new(""), reader.total, *pos, false)
+            }
             Self::Index { root, db, pos } => (root, db.len(), *pos, true),
             Self::Mixed(_) => unreachable!("mixed view handled above"),
         };
-        let get = |i: u64| -> anyhow::Result<Option<PathBuf>> {
-            Ok(match self {
-                Self::Folder { entries, .. } => entries.get(i as usize).map(|e| e.path.clone()),
-                Self::Index { db, .. } => db.get(i)?,
-                Self::Empty => None,
-                Self::Mixed(_) => unreachable!("mixed view handled above"),
-            }
-            .filter(|p| allowed(policy, p)))
-        };
-        let path = get(pos)?;
+        let path = self.item_path(pos)?.filter(|p| allowed(policy, p));
         let repeating = if catalog {
             repeat.presentation
         } else {
@@ -778,11 +822,7 @@ impl Session {
                 if i == pos {
                     continue;
                 }
-                let candidate = match self {
-                    Self::Folder { entries, .. } => entries.get(i as usize).map(|e| e.path.clone()),
-                    Self::Index { db, .. } => db.get(i).ok().flatten(),
-                    _ => None,
-                };
+                let candidate = self.item_path(i).ok().flatten();
                 if let Some(candidate) = candidate
                     && !next.contains(&candidate)
                 {
@@ -804,7 +844,7 @@ impl Session {
             },
             path,
             next,
-            root: root.clone(),
+            root: root.to_owned(),
             total,
             collection_total: None,
             position: pos,
@@ -1326,6 +1366,9 @@ impl Worker {
                         let mut guards: Vec<_> = locks.iter().map(|lock| lock.lock().expect("maintenance root")).collect();
                         let sequence = coordinator.append_relocate(old.clone(), new.clone());
                         let result = (|| -> anyhow::Result<bool> {
+                            if permitted {
+                                session.materialize_favorites(&policy)?;
+                            }
                             let mut changed = false;
                             match &mut session {
                                 Session::Folder { entries, pos, .. } if permitted => {
@@ -1422,6 +1465,7 @@ impl Worker {
                         coordinator.append(path.clone(), DeleteAction::Stage);
                         let sequence = coordinator.append(path.clone(), DeleteAction::Commit);
                         let result = (|| -> anyhow::Result<bool> {
+                            session.materialize_favorites(&policy)?;
                             let mut changed = false;
                             match &mut session {
                                 Session::Index { root, db, pos } if active_roots.contains(root) && allowed(&policy, root) => {
@@ -1886,6 +1930,14 @@ impl Worker {
                     let delete_timing = matches!(&command, Command::StageDeleteDirected { .. } | Command::CommitDelete(..))
                         .then(|| crate::support_log::delete_library_phase("delete_library_select", id));
                     let result = (|| -> anyhow::Result<View> {
+                        if matches!(&command,
+                            Command::StageDelete(..) | Command::StageDeleteDirected { .. }
+                            | Command::RemoveMoved { .. } | Command::UndoDelete(..)
+                            | Command::UndoDeleteKeepingSelection(..) | Command::CommitDelete(..)
+                            | Command::Sort(..) | Command::Star(_, false) | Command::Relocate(..))
+                        {
+                            session.materialize_favorites(&policy)?;
+                        }
                         match command {
                             Command::StageDelete(path, roots)
                             | Command::StageDeleteDirected { path, roots, .. }
@@ -2138,24 +2190,12 @@ impl Worker {
                                 let reader = crate::photo_favorites::Reader::open(&query)?;
                                 let pos = if let Some(target) = &target {
                                     anyhow::ensure!(allowed(&policy, target) && target.is_file(), tr("the-item-is-locked-or-unavailable"));
-                                    reader.position(target)?.ok_or_else(|| anyhow::anyhow!(tr("the-item-is-no-longer-in-favorites")))? as usize
+                                    reader.position(target)?.ok_or_else(|| anyhow::anyhow!(tr("the-item-is-no-longer-in-favorites")))?
                                 } else {
                                     0
                                 };
-                                let cached = crate::favorites_metadata::read_cached(&query.settings);
-                                let entries = reader.page(0, reader.total)?.into_iter().map(|path| {
-                                    let meta = cached.get(&path).cloned().unwrap_or_default();
-                                    Entry {
-                                        name: path.file_name().unwrap_or_default().to_string_lossy().to_lowercase(),
-                                        modified: meta.modified,
-                                        created: meta.created,
-                                        exif: None,
-                                        size: meta.size,
-                                        path,
-                                    }
-                                }).collect();
                                 anyhow::ensure!(query.permitted(&policy), tr("privacy-policy-unavailable"));
-                                session = Session::Folder { root: PathBuf::new(), entries, pos };
+                                session = Session::OrderedFavorites { reader, pos };
                             }
                             Command::Catalog {
                                 root,
@@ -2327,6 +2367,9 @@ impl Worker {
                                 }
                             }
                             Command::Step(delta) => match &mut session {
+                                Session::OrderedFavorites { reader, pos } => {
+                                    *pos = step_position(*pos, delta, reader.total, repeat.folder);
+                                }
                                 Session::Folder { entries, pos, .. } => {
                                     if !entries.is_empty() {
                                         *pos = step_position(*pos as u64, delta, entries.len() as u64, repeat.folder) as usize;
@@ -2340,6 +2383,9 @@ impl Worker {
                                 _ => {}
                             },
                             Command::Jump(value) => match &mut session {
+                                Session::OrderedFavorites { reader, pos } => {
+                                    *pos = value.min(reader.total.saturating_sub(1));
+                                }
                                 Session::Folder { entries, pos, .. } => {
                                     *pos = (value as usize).min(entries.len().saturating_sub(1))
                                 }
@@ -2360,6 +2406,9 @@ impl Worker {
                                     tr("the-item-is-locked-or-unavailable")
                                 );
                                 match &mut session {
+                                    Session::OrderedFavorites { reader, pos } => {
+                                        *pos = reader.position(&path)?.ok_or_else(|| anyhow::anyhow!(tr("the-item-is-no-longer-in-favorites")))?;
+                                    }
                                     Session::Folder { entries, pos, .. } => {
                                         *pos =
                                             entries.iter().position(|e| e.path == path).ok_or_else(

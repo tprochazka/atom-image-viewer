@@ -2862,7 +2862,7 @@ fn render_favorites_sort_header_offscreen() {
                 shuffle_seed: 17,
                 privacy_epoch: policy.read().unwrap().epoch,
                 verified: None,
-                metadata: Default::default(),
+                cache: Default::default(),
             },
             None,
         );

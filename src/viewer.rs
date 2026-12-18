@@ -3117,7 +3117,7 @@ impl Viewer {
             shuffle_seed: self.favorite_shuffle_seed,
             privacy_epoch: self.policy.read().ok()?.epoch,
             verified: None,
-            metadata: Default::default(),
+            cache: Default::default(),
         })
     }
     fn change_favorite_order(&mut self, order: Sort, descending: bool) {

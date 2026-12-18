@@ -232,7 +232,7 @@ fn allowed(policy: &RwLock<PrivacySnapshot>, path: &std::path::Path) -> bool {
 }
 enum OpenSource {
     Paths(Arc<Vec<PathBuf>>, bool),
-    FavoriteDatabase(crate::photo_favorites::Reader),
+    FavoriteDatabase(Arc<crate::photo_favorites::Reader>),
     FolderMatches {
         paths: Arc<Vec<PathBuf>>,
         positions: Arc<Vec<usize>>,
