@@ -6,7 +6,7 @@ use blake2::{Blake2s256, Digest};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 use std::{
-    io::Read,
+    io::{Read, Seek, Write},
     path::{Path, PathBuf},
     sync::mpsc,
     time::{SystemTime, UNIX_EPOCH},
@@ -60,6 +60,8 @@ struct Grant {
     profile: PathBuf,
     binding: [u8; 32],
     minutes: u32,
+    #[serde(default)]
+    revocation: [u8; 16],
 }
 impl Grant {
     fn valid(&self, config: &PrivacyConfig, profile: &Path, time: u64) -> bool {
@@ -79,8 +81,9 @@ impl Grant {
 }
 enum Work {
     Restore(u64, PrivacyConfig, egui::Context),
+    Authorize(u64, SystemTime, egui::Context),
     Store(Grant),
-    Remove(u64, egui::Context),
+    Remove(u64, egui::Context, bool),
 }
 enum Reply {
     Restored(u64, Option<Grant>),
@@ -91,47 +94,138 @@ struct PendingWorker {
     jobs: mpsc::Receiver<Work>,
     results: mpsc::Sender<Reply>,
 }
+// Keep the lock on the stable file so every window serializes reads and
+// changes to the same generation. An empty file is the pre-upgrade epoch.
+fn lock_revocation(directory: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::create_dir_all(directory)?;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(directory.join("session.revocation"))?;
+    file.lock()?;
+    Ok(file)
+}
+
+#[derive(Default)]
+struct Revocation {
+    id: [u8; 16],
+    recorded_at: u128,
+}
+
+fn unix_nanos(time: SystemTime) -> u128 {
+    time.duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos()
+}
+
+fn read_revocation(file: &mut std::fs::File) -> std::io::Result<Revocation> {
+    let mut revision = Revocation::default();
+    if file.metadata()?.len() != 0 {
+        file.read_exact(&mut revision.id)?;
+        let mut recorded_at = [0; 16];
+        file.read_exact(&mut recorded_at)?;
+        revision.recorded_at = u128::from_le_bytes(recorded_at);
+    }
+    Ok(revision)
+}
+
 fn run_worker(pending: PendingWorker) {
     let PendingWorker {
         directory,
         jobs,
         results,
     } = pending;
-
     // Resolution and token I/O stay off the UI/first-photo path.
     let path = directory.join("session");
+    let mut authorization = None;
     for job in jobs {
         match job {
             Work::Restore(revision, config, ctx) => {
-                let grant = directory
-                    .canonicalize()
-                    .ok()
-                    .and_then(|profile| load(&path, &profile, &config).ok().flatten());
+                let grant = (|| {
+                    let mut lock = lock_revocation(&directory).ok()?;
+                    let current = read_revocation(&mut lock).ok()?;
+                    let profile = directory.canonicalize().ok()?;
+                    let grant = load(&path, &profile, &config).ok().flatten()?;
+                    (grant.revocation == current.id).then_some(grant)
+                })();
+                authorization = grant.as_ref().map(|grant| grant.revocation);
                 let _ = results.send(Reply::Restored(revision, grant));
+                ctx.request_repaint();
+            }
+            Work::Authorize(revision, verified_at, ctx) => {
+                authorization = None;
+                let result = (|| {
+                    let mut lock = lock_revocation(&directory)?;
+                    let current = read_revocation(&mut lock)?;
+                    // The worker may handle an earlier authentication after
+                    // another window has completed Lock now.
+                    if unix_nanos(verified_at) > current.recorded_at {
+                        remove(&path)?;
+                        authorization = Some(current.id);
+                    }
+                    Ok(())
+                })()
+                .map_err(|_: std::io::Error| {
+                    tr("could-not-revoke-remembered-access-it-may-remain").to_owned()
+                });
+                let _ = results.send(Reply::Removed(revision, result));
                 ctx.request_repaint();
             }
             Work::Store(mut grant) => {
                 let result = (|| -> anyhow::Result<()> {
-                    std::fs::create_dir_all(&directory)?;
+                    let Some(authorized) = authorization else {
+                        return Ok(());
+                    };
+                    let mut lock = lock_revocation(&directory)?;
+                    if read_revocation(&mut lock)?.id != authorized {
+                        return Ok(());
+                    }
+                    grant.revocation = authorized;
                     grant.profile = directory.canonicalize()?;
-                    store(&path, &grant)
+                    if let Err(error) = store(&path, &grant) {
+                        let _ = remove(&path);
+                        return Err(error);
+                    }
+                    Ok(())
                 })();
                 if result.is_err() {
-                    let _ = std::fs::remove_file(&path);
                     crate::support_log::record(crate::support_log::Level::Warn, "Privacy", || {
                         "Could not save remembered access on close".into()
                     });
                 }
             }
-            Work::Remove(revision, ctx) => {
-                let result = remove(&path)
-                    .map_err(|_| tr("could-not-revoke-remembered-access-it-may-remain").to_owned());
+            Work::Remove(revision, ctx, preserve_authorization) => {
+                let previous_authorization = authorization.take();
+                let result = (|| {
+                    let mut lock = lock_revocation(&directory)?;
+                    let previous = read_revocation(&mut lock).ok();
+                    let current = rand::random::<[u8; 16]>();
+                    let recorded_at = unix_nanos(SystemTime::now())
+                        .max(previous.as_ref().map_or(0, |entry| entry.recorded_at));
+                    lock.rewind()?;
+                    lock.write_all(&[current, recorded_at.to_le_bytes()].concat())?;
+                    lock.sync_all()?;
+                    remove(&path)?;
+                    if preserve_authorization
+                        && previous.map(|entry| entry.id) == previous_authorization
+                        && previous_authorization.is_some()
+                    {
+                        authorization = Some(current);
+                    }
+                    Ok(())
+                })()
+                .map_err(|_: std::io::Error| {
+                    tr("could-not-revoke-remembered-access-it-may-remain").to_owned()
+                });
                 let _ = results.send(Reply::Removed(revision, result));
                 ctx.request_repaint();
             }
         }
     }
 }
+
 pub(crate) struct Manager {
     tx: mpsc::Sender<Work>,
     rx: mpsc::Receiver<Reply>,
@@ -191,9 +285,15 @@ impl Manager {
     }
     /// Only call after successful PIN/Hello verification, never from a checkbox.
     pub(crate) fn authenticated(&mut self, config: &PrivacyConfig) {
-        self.revoke();
+        self.reset_local();
         self.config = config.clone();
         self.can_persist = true;
+        self.ensure_worker();
+        let _ = self.tx.send(Work::Authorize(
+            self.revision,
+            SystemTime::now(),
+            self.ctx.clone(),
+        ));
     }
     /// The saved grant measures time between launches. A running viewer has no deadline.
     pub(crate) fn remember_at_close(&mut self) {
@@ -208,6 +308,7 @@ impl Manager {
             profile: PathBuf::new(),
             binding: binding(&self.config),
             minutes: self.config.session_minutes,
+            revocation: [0; 16],
         };
         self.ensure_worker();
         let _ = self.tx.send(Work::Store(grant));
@@ -216,15 +317,22 @@ impl Manager {
         if self.config != *config {
             // New credentials or folders require fresh verification before persisting again.
             let can_persist = self.can_persist && !self.access_rules_changed(config);
-            self.revoke();
+            self.revoke_access(can_persist);
             self.config = config.clone();
             self.can_persist = can_persist;
         }
     }
     pub(crate) fn revoke(&mut self) {
+        self.revoke_access(false);
+    }
+    fn revoke_access(&mut self, preserve_authorization: bool) {
         self.ensure_worker();
         self.reset_local();
-        let _ = self.tx.send(Work::Remove(self.revision, self.ctx.clone()));
+        let _ = self.tx.send(Work::Remove(
+            self.revision,
+            self.ctx.clone(),
+            preserve_authorization,
+        ));
     }
     fn access_rules_changed(&self, config: &PrivacyConfig) -> bool {
         self.config.pin_hash != config.pin_hash
@@ -397,7 +505,6 @@ fn store(path: &Path, grant: &Grant) -> anyhow::Result<()> {
         .parent()
         .ok_or_else(|| anyhow::anyhow!("Missing session directory"))?;
     std::fs::create_dir_all(parent)?;
-    use std::io::Write;
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
     file.write_all(&protected)?;
     file.as_file().sync_all()?;
@@ -506,6 +613,7 @@ pub(crate) fn save_test_grant(settings: &Path, config: &PrivacyConfig, age_secon
         profile: profile.clone(),
         binding: binding(config),
         minutes: config.session_minutes,
+        revocation: [0; 16],
     };
     store(&profile.join("session"), &grant).unwrap();
 }
@@ -627,6 +735,7 @@ mod tests {
             profile: profile.to_owned(),
             binding: binding(config),
             minutes: config.session_minutes,
+            revocation: [0; 16],
         }
     }
     #[cfg(windows)]
@@ -640,6 +749,31 @@ mod tests {
             std::thread::yield_now();
         }
     }
+    #[cfg(windows)]
+    #[test]
+    fn stale_window_cannot_remember_access_after_another_window_revokes_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let settings = temp.path().join("settings.json");
+        let ctx = egui::Context::default();
+        let cfg = config(2);
+        save_test_grant(&settings, &cfg, 0);
+        let mut first = Manager::new(&settings, &cfg, &ctx);
+        let mut second = Manager::new(&settings, &cfg, &ctx);
+        assert!(restored(&mut first));
+        assert!(restored(&mut second));
+        first.revoke();
+        first.finish();
+
+        second.remember_at_close();
+        second.finish();
+        let mut next = Manager::new(&settings, &cfg, &ctx);
+        assert!(!restored(&mut next));
+        next.authenticated(&cfg);
+        next.remember_at_close();
+        next.finish();
+        assert!(restored(&mut Manager::new(&settings, &cfg, &ctx)));
+    }
+
     #[test]
     fn grant_rejects_expiry_rollback_wrong_profile_policy_and_invalid_durations() {
         let cfg = config(2);
