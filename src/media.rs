@@ -98,6 +98,17 @@ pub enum Command {
     LoadFresh(Request),
     Prefetch(Vec<PathBuf>),
 }
+impl Command {
+    fn request(&self) -> Option<&Request> {
+        match self {
+            Self::Load(r)
+            | Self::LoadOriginal(r)
+            | Self::LoadHighQuality(r)
+            | Self::LoadFresh(r) => Some(r),
+            Self::Prefetch(_) => None,
+        }
+    }
+}
 fn coalesce(current: Command, next: Command) -> Command {
     match (current, next) {
         (
@@ -145,16 +156,12 @@ struct DriveLanes {
 impl RequestSender {
     pub fn send(&self, command: Command) -> Result<(), mpsc::SendError<Command>> {
         use std::path::{Component, Prefix};
-        let path = match &command {
-            Command::Load(request)
-            | Command::LoadOriginal(request)
-            | Command::LoadHighQuality(request)
-            | Command::LoadFresh(request) => &request.path,
-            Command::Prefetch(_) => return self.local.send(command),
+        let Some(request) = command.request() else {
+            return self.local.send(command);
         };
         // Classify from path syntax alone. A Windows drive-type probe can
         // block, so isolate each non-system drive without probing it here.
-        let Some(Component::Prefix(prefix)) = path.components().next() else {
+        let Some(Component::Prefix(prefix)) = request.path.components().next() else {
             return self.local.send(command);
         };
         match prefix.kind() {
@@ -502,8 +509,14 @@ const CACHE_BYTES: usize = 192 * 1024 * 1024;
 struct Cache {
     entries: Vec<Cached>,
     generation: u64,
+    // A queued request in a blocked mount lane may start after a newer
+    // foreground request has already finished on the other lane.
+    latest_mount_request: Option<u64>,
 }
 impl Cache {
+    fn superseded(&self, id: u64) -> bool {
+        self.latest_mount_request.is_some_and(|latest| latest != id)
+    }
     fn advance(&mut self, clear: bool) -> u64 {
         self.generation = self.generation.wrapping_add(1);
         if clear {
@@ -678,6 +691,45 @@ fn schedule_prefetch(
     *sender.latest.lock().expect("prefetch queue") = Some((generation, paths));
     let _ = sender.wake.try_send(());
 }
+fn receive_latest(requests: &mpsc::Receiver<Command>) -> Option<Command> {
+    let first = requests.recv().ok()?;
+    Some(requests.try_iter().fold(first, coalesce))
+}
+
+// Unix mount discovery may inspect local symlinks. Do it on one dispatcher
+// before any potentially blocking resolution or decode in the two workers.
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+fn dispatch_mounts(
+    local: mpsc::Sender<Command>,
+    network: mpsc::Sender<Command>,
+    cache: Arc<Mutex<Cache>>,
+    is_network: impl Fn(&Path) -> bool + Send + 'static,
+) -> mpsc::Sender<Command> {
+    let (tx, requests) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("photo-mount-dispatch".into())
+        .spawn(move || {
+            while let Some(command) = receive_latest(&requests) {
+                let sender = if let Some(request) = command.request() {
+                    cache.lock().expect("cache").latest_mount_request = Some(request.id);
+                    if is_network(&request.path) {
+                        &network
+                    } else {
+                        &local
+                    }
+                } else {
+                    // Hints already run on a separate, latest-only prefetch worker.
+                    &local
+                };
+                if sender.send(command).is_err() {
+                    break;
+                }
+            }
+        })
+        .expect("photo mount dispatcher");
+    tx
+}
+
 impl Worker {
     pub fn new(ctx: egui::Context, policy: Arc<RwLock<crate::privacy::PrivacySnapshot>>) -> Self {
         let worker = Self::start(policy);
@@ -704,6 +756,11 @@ impl Worker {
             policy.clone(),
             cache.clone(),
         );
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let local = dispatch_mounts(local, network.clone(), cache.clone(), |path| {
+            let mut mounts = crate::network_mounts::Mounts::read();
+            std::path::absolute(path).map_or(true, |path| mounts.is_network(&path))
+        });
         let system = std::env::var("SystemDrive")
             .ok()
             .and_then(|drive| drive.as_bytes().first().copied())
@@ -739,10 +796,7 @@ impl Worker {
             .name(name.into())
             .spawn(move || {
                 let mut prefetch_tx: Option<PrefetchQueue> = None;
-                while let Ok(mut command) = requests.recv() {
-                    while let Ok(new) = requests.try_recv() {
-                        command = coalesce(command, new);
-                    }
+                while let Some(command) = receive_latest(&requests) {
                     let (request, original_mode, fresh, high_quality) = match command {
                         Command::Load(r) => (Some(r), false, false, false),
                         Command::LoadOriginal(r) => (Some(r), true, true, true),
@@ -755,10 +809,20 @@ impl Worker {
                         }
                     };
                     if let Some(mut request) = request {
-                        let generation = cache.lock().expect("cache").advance(fresh);
+                        let generation = {
+                            let mut cache = cache.lock().expect("cache");
+                            if cache.superseded(request.id) {
+                                continue;
+                            }
+                            cache.advance(fresh)
+                        };
                         let (path, allowed) =
                             resolve_media_path(request.path, &policy, Some(request.id));
                         request.path = path;
+                        #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+                        if cache.lock().expect("cache").superseded(request.id) {
+                            continue;
+                        }
                         if !allowed {
                             {
                                 let mut cache = cache.lock().expect("cache");
@@ -862,6 +926,9 @@ impl Worker {
                         if authorization.is_none() {
                             {
                                 let mut cache = cache.lock().expect("cache");
+                                if cache.superseded(request.id) {
+                                    continue;
+                                }
                                 if cache.generation == generation {
                                     cache.advance(true);
                                 }
@@ -889,6 +956,9 @@ impl Worker {
                             && cache_stamp(&request.path).ok().as_ref() == Some(&stamp)
                         {
                             let mut cache = cache.lock().expect("cache");
+                            if cache.superseded(request.id) {
+                                continue;
+                            }
                             if cache.generation == generation {
                                 cache.insert(
                                     Cached {
@@ -899,6 +969,10 @@ impl Worker {
                                     true,
                                 );
                             }
+                        }
+                        #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+                        if cache.lock().expect("cache").superseded(request.id) {
+                            continue;
                         }
                         crate::startup_profile::mark_request(
                             "photo_ready_channel_send",
@@ -1117,6 +1191,58 @@ mod tests {
             .expect("denied request must terminate");
         assert_eq!(result.id, 7);
         assert!(result.photo.is_err());
+    }
+
+    #[test]
+    fn mount_dispatch_isolates_local_loads_and_skips_stale_queued_network_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let local_path = dir.path().join("photo.png");
+        image::RgbaImage::new(2, 2).save(&local_path).unwrap();
+        let cache = Arc::new(Mutex::new(Cache::default()));
+        let policy = Arc::new(RwLock::new(crate::privacy::snapshot(
+            &Default::default(),
+            false,
+        )));
+        let (results, rx) = mpsc::channel();
+        let decoder = Worker::start_lane(
+            "test-local",
+            results,
+            Arc::new(RwLock::new(None)),
+            policy,
+            cache.clone(),
+        );
+        // Hold the remote queue until the next local request has finished.
+        let (network, blocked) = mpsc::channel();
+        let caller = std::thread::current().id();
+        let dispatch = dispatch_mounts(decoder.clone(), network, cache, move |path| {
+            assert_ne!(std::thread::current().id(), caller);
+            path.starts_with("/mnt/share")
+        });
+        dispatch
+            .send(Command::LoadFresh(Request {
+                id: 1,
+                path: "/mnt/share/stalled.png".into(),
+                prefetch: vec![],
+            }))
+            .unwrap();
+        let stale = blocked.recv_timeout(Duration::from_secs(3)).unwrap();
+        dispatch
+            .send(Command::LoadHighQuality(Request {
+                id: 2,
+                path: local_path,
+                prefetch: vec![],
+            }))
+            .unwrap();
+        let ready = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(ready.id, 2);
+        assert!(ready.photo.is_ok());
+        decoder.send(stale).unwrap();
+        drop(dispatch);
+        drop(decoder);
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(3)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
     }
 
     #[test]
