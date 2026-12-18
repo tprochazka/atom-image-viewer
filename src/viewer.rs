@@ -496,6 +496,7 @@ struct CropSession {
     original: [u32; 2],
     orientation: u8,
     existing: Option<crate::crop::Bounds>,
+    edit_revision: Option<crate::crop_edits::EditRevision>,
     state: Option<crate::crop_ui::State>,
     old_view: (bool, f32, Vec2, bool),
     token: u64,
@@ -3674,6 +3675,7 @@ impl Viewer {
             original: photo.source_original,
             orientation: photo.source_orientation,
             existing: photo.applied_crop,
+            edit_revision: None,
             state: None,
             old_view: (self.fit, self.zoom, self.pan, self.overlay),
             token: self.crop_serial,
@@ -3756,6 +3758,10 @@ impl Viewer {
         session.identity = photo.source_identity.clone();
         session.original = photo.source_original;
         session.orientation = photo.source_orientation;
+        if let Some(edit) = photo.editor_edit {
+            session.existing = edit.bounds;
+            session.edit_revision = Some(edit.revision);
+        }
         let mut state = crate::crop_ui::State::new();
         if let Some(bounds) = session.existing {
             state.set_bounds(bounds, session.original);
@@ -3808,6 +3814,7 @@ impl Viewer {
             session.token,
             session.cancel.clone(),
         );
+        let edit_revision = session.edit_revision;
         let (policy, send, ctx) = (self.policy.clone(), self.send.clone(), self.ctx.clone());
         let owner = self.dialog_owner();
         std::thread::spawn(move || {
@@ -3820,23 +3827,25 @@ impl Viewer {
                         Ok(CropCompletion::OverwriteChecked)
                     }
                     Action::Save(bounds) => {
-                        crate::crop_edits::save(
+                        crate::crop_edits::save_checked(
                             &path,
                             &identity,
                             original,
                             orientation,
                             bounds,
+                            edit_revision
+                                .ok_or_else(|| anyhow::anyhow!(tr("the-edit-file-is-invalid")))?,
                             &policy,
                             &cancel,
                         )?;
                         Ok(CropCompletion::Saved)
                     }
                     Action::Reset => {
-                        crate::crop_edits::reset(
+                        crate::crop_edits::reset_checked(
                             &path,
                             &identity,
-                            original,
-                            orientation,
+                            edit_revision
+                                .ok_or_else(|| anyhow::anyhow!(tr("the-edit-file-is-invalid")))?,
                             &policy,
                             &cancel,
                         )?;
@@ -9479,6 +9488,7 @@ mod tests {
             applied_crop: None,
             sidecar_warning: None,
             sidecar_present: false,
+            editor_edit: None,
             metadata: Default::default(),
             elapsed_ms: 0.0,
         })

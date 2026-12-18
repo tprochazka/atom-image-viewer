@@ -146,6 +146,7 @@ pub(super) fn set_photo(app: &mut Viewer, ctx: &egui::Context, path: &Path) {
         applied_crop: None,
         sidecar_warning: None,
         sidecar_present: false,
+        editor_edit: None,
         metadata: Default::default(),
         elapsed_ms: 0.0,
     }));
@@ -591,6 +592,7 @@ fn render_product_web_screenshots() {
                 original,
                 orientation: 1,
                 existing: None,
+                edit_revision: None,
                 state: Some(crate::crop_ui::State::new()),
                 old_view: (true, 1.0, Vec2::ZERO, false),
                 token: 1,

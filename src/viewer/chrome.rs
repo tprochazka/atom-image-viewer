@@ -2643,6 +2643,7 @@ mod shortcut_hint_tests {
             applied_crop: None,
             sidecar_warning: None,
             sidecar_present: false,
+            editor_edit: None,
             metadata: Default::default(),
             elapsed_ms: 0.0,
         }));
@@ -2707,6 +2708,7 @@ mod shortcut_hint_tests {
             applied_crop: None,
             sidecar_warning: None,
             sidecar_present: false,
+            editor_edit: None,
             metadata: crate::metadata::PhotoMetadata {
                 taken: Some(taken),
                 ..Default::default()

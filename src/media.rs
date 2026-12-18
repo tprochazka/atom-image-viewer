@@ -83,6 +83,7 @@ pub struct Photo {
     pub applied_crop: Option<crate::crop::Bounds>,
     pub sidecar_warning: Option<String>,
     pub sidecar_present: bool,
+    pub(crate) editor_edit: Option<crate::crop_edits::EditorEdit>,
     pub metadata: crate::metadata::PhotoMetadata,
     pub elapsed_ms: f64,
 }
@@ -386,6 +387,18 @@ fn load_with_comparison(
     let source_orientation = orientation.to_exif();
     let mut sidecar_warning = None;
     let sidecar_present = has_sidecar && crate::crop_edits::is_owned(path, policy).unwrap_or(false);
+    let editor_edit = original_mode
+        .then(|| {
+            crate::crop_edits::read_editor_edit(
+                path,
+                &source_identity,
+                source_original,
+                source_orientation,
+                policy,
+            )
+            .ok()
+        })
+        .flatten();
     let applied_crop = if original_mode || !has_sidecar {
         None
     } else {
@@ -476,6 +489,7 @@ fn load_with_comparison(
         applied_crop,
         sidecar_warning,
         sidecar_present,
+        editor_edit,
         metadata,
         elapsed_ms: time.elapsed().as_secs_f64() * 1000.0,
     })

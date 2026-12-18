@@ -102,6 +102,7 @@ mod tests {
             applied_crop: None,
             sidecar_warning: None,
             sidecar_present: false,
+            editor_edit: None,
             metadata: Default::default(),
             elapsed_ms: 0.0,
         }));

@@ -5,6 +5,7 @@ use crate::{
     privacy::PrivacySnapshot,
 };
 use anyhow::{Context, Result, bail, ensure};
+use blake2::{Blake2s256, Digest};
 use std::{
     fs,
     io::{Read, Seek, SeekFrom, Write},
@@ -225,6 +226,52 @@ pub fn is_owned(source: &Path, policy: &RwLock<PrivacySnapshot>) -> Result<bool>
     )?;
     Ok(true)
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct EditRevision(Option<[u8; 32]>);
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct EditorEdit {
+    pub revision: EditRevision,
+    pub bounds: Option<Bounds>,
+}
+
+fn edit_revision(existing: Option<&(Sidecar, Vec<u8>, SourceIdentity)>) -> EditRevision {
+    EditRevision(existing.map(|(_, bytes, _)| Blake2s256::digest(bytes).into()))
+}
+
+pub(crate) fn read_editor_edit(
+    source: &Path,
+    identity: &SourceIdentity,
+    original: [u32; 2],
+    orientation: u8,
+    policy: &RwLock<PrivacySnapshot>,
+) -> Result<EditorEdit> {
+    let path = sidecar_path(source)?;
+    allowed(policy, source, &path)?;
+    let existing = read_existing(&path)?;
+    Ok(EditorEdit {
+        revision: edit_revision(existing.as_ref()),
+        bounds: existing.as_ref().and_then(|(edit, _, _)| {
+            validate(edit, identity, original, orientation)
+                .ok()
+                .map(|()| edit.crop)
+        }),
+    })
+}
+
+// A non-destructive edit never replaces the source, so its open handle
+// provides a stable advisory lock across concurrent save and reset calls.
+fn lock_editor_source(source: &Path, identity: &SourceIdentity) -> Result<fs::File> {
+    let file = fs::File::open(source)?;
+    file.lock()?;
+    ensure!(
+        SourceIdentity::from_metadata(&file.metadata()?) == *identity
+            && crate::crop::source_identity(source)? == *identity,
+        tr("the-source-image-has-changed")
+    );
+    Ok(file)
+}
+
 /// Saves beside the source. Existing files are replaced only if they are valid matching sidecars.
 pub fn save(
     source: &Path,
@@ -232,6 +279,30 @@ pub fn save(
     original: [u32; 2],
     orientation: u8,
     bounds: Bounds,
+    policy: &RwLock<PrivacySnapshot>,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    let expected = read_editor_edit(source, identity, original, orientation, policy)?.revision;
+    save_checked(
+        source,
+        identity,
+        original,
+        orientation,
+        bounds,
+        expected,
+        policy,
+        cancel,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn save_checked(
+    source: &Path,
+    identity: &SourceIdentity,
+    original: [u32; 2],
+    orientation: u8,
+    bounds: Bounds,
+    expected: EditRevision,
     policy: &RwLock<PrivacySnapshot>,
     cancel: &AtomicBool,
 ) -> Result<()> {
@@ -255,7 +326,12 @@ pub fn save(
         crop: bounds,
     };
     validate(&edit, identity, original, orientation)?;
+    let _locked_source = lock_editor_source(source, identity)?;
     let previous = read_existing(&path)?;
+    ensure!(
+        edit_revision(previous.as_ref()) == expected,
+        tr("the-edit-file-changed-in-the-meantime")
+    );
     if let Some((existing, _, _)) = &previous {
         validate(
             existing,
@@ -495,8 +571,19 @@ pub fn remove_after_overwrite(
 pub fn reset(
     source: &Path,
     identity: &SourceIdentity,
-    _original: [u32; 2],
-    _orientation: u8,
+    original: [u32; 2],
+    orientation: u8,
+    policy: &RwLock<PrivacySnapshot>,
+    cancel: &AtomicBool,
+) -> Result<bool> {
+    let expected = read_editor_edit(source, identity, original, orientation, policy)?.revision;
+    reset_checked(source, identity, expected, policy, cancel)
+}
+
+pub(crate) fn reset_checked(
+    source: &Path,
+    identity: &SourceIdentity,
+    expected: EditRevision,
     policy: &RwLock<PrivacySnapshot>,
     cancel: &AtomicBool,
 ) -> Result<bool> {
@@ -510,7 +597,13 @@ pub fn reset(
         crate::crop::source_identity(source)? == *identity,
         tr("the-source-image-has-changed")
     );
-    let Some((edit, old, stamp)) = read_existing(&path)? else {
+    let _locked_source = lock_editor_source(source, identity)?;
+    let previous = read_existing(&path)?;
+    ensure!(
+        edit_revision(previous.as_ref()) == expected,
+        tr("the-edit-file-changed-in-the-meantime")
+    );
+    let Some((edit, old, stamp)) = previous else {
         return Ok(false);
     };
     validate(
@@ -557,6 +650,45 @@ mod tests {
             unlocked: false,
         })
     }
+    #[test]
+    fn editor_cannot_replace_or_reset_an_edit_saved_by_another_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = picture(dir.path());
+        let identity = crate::crop::source_identity(&path).unwrap();
+        let policy = policy();
+        let cancel = AtomicBool::new(false);
+        let original = [20, 10];
+        let first = Bounds {
+            x: 1,
+            y: 1,
+            width: 10,
+            height: 7,
+        };
+        let latest = Bounds { x: 2, ..first };
+        save(&path, &identity, original, 1, first, &policy, &cancel).unwrap();
+        let stale = read_editor_edit(&path, &identity, original, 1, &policy).unwrap();
+        assert_eq!(stale.bounds, Some(first));
+        save(&path, &identity, original, 1, latest, &policy, &cancel).unwrap();
+        assert!(
+            save_checked(
+                &path,
+                &identity,
+                original,
+                1,
+                first,
+                stale.revision,
+                &policy,
+                &cancel
+            )
+            .is_err()
+        );
+        assert!(reset_checked(&path, &identity, stale.revision, &policy, &cancel).is_err());
+        assert_eq!(
+            load(&path, &identity, original, 1, &policy).unwrap(),
+            Some(latest)
+        );
+    }
+
     fn picture(dir: &Path) -> PathBuf {
         let path = dir.join("příliš-猫.png");
         image::RgbaImage::from_pixel(20, 10, image::Rgba([30, 40, 50, 255]))

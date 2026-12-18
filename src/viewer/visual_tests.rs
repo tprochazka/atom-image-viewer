@@ -302,6 +302,7 @@ fn render_crop_controls_offscreen() {
                         applied_crop: None,
                         sidecar_warning: None,
                         sidecar_present: false,
+                        editor_edit: None,
                         metadata: Default::default(),
                         elapsed_ms: 0.0,
                     }));
@@ -316,6 +317,7 @@ fn render_crop_controls_offscreen() {
                         original: [1080, 2400],
                         orientation: 1,
                         existing: None,
+                        edit_revision: None,
                         state: Some(crate::crop_ui::State::new()),
                         old_view: (true, 1.0, Vec2::ZERO, false),
                         token: 1,
@@ -676,6 +678,7 @@ fn render_crop_overwrite_confirmation_offscreen() {
             applied_crop: None,
             sidecar_warning: None,
             sidecar_present: false,
+            editor_edit: None,
             metadata: Default::default(),
             elapsed_ms: 0.0,
         }));
@@ -692,6 +695,7 @@ fn render_crop_overwrite_confirmation_offscreen() {
             original: [320, 200],
             orientation: 1,
             existing: None,
+            edit_revision: None,
             state: Some(crop),
             old_view: (true, 1.0, Vec2::ZERO, false),
             token: 1,
@@ -1569,6 +1573,7 @@ fn render_header_and_folder_tree_offscreen() {
             applied_crop: None,
             sidecar_warning: None,
             sidecar_present: false,
+            editor_edit: None,
             metadata: Default::default(),
             elapsed_ms: 0.0,
         }));
@@ -2983,6 +2988,7 @@ fn render_opening_fade_stages_offscreen() {
         applied_crop: None,
         sidecar_warning: None,
         sidecar_present: false,
+        editor_edit: None,
         metadata: Default::default(),
         elapsed_ms: 0.0,
     }));
@@ -3107,6 +3113,7 @@ fn capture_landscape_portrait_fadezoom_sequence() {
         applied_crop: None,
         sidecar_warning: None,
         sidecar_present: false,
+        editor_edit: None,
         metadata: Default::default(),
         elapsed_ms: 0.0,
     });
@@ -3139,6 +3146,7 @@ fn capture_landscape_portrait_fadezoom_sequence() {
         applied_crop: None,
         sidecar_warning: None,
         sidecar_present: false,
+        editor_edit: None,
         metadata: Default::default(),
         elapsed_ms: 0.0,
     });
