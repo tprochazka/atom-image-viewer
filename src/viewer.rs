@@ -4079,6 +4079,7 @@ impl Viewer {
                 .then(|| p.clone());
         self.smooth_zoom = None;
         self.content_requested = true;
+        self.cancel_grid_selection();
         self.ui_collection = crate::gallery::Context::Folder;
         self.gallery.invalidate();
         self.gallery.context = crate::gallery::Context::Folder;
@@ -11171,6 +11172,20 @@ mod tests {
         viewer.photo_in_flight = false;
         viewer.begin_crop();
         assert!(viewer.crop_session.as_ref().unwrap().help_visible);
+    }
+
+    #[test]
+    fn opening_another_photo_cancels_pending_gallery_open() {
+        let (temp, mut viewer, commands, _) = quality_fixture();
+        viewer.gallery.expanded = true;
+        viewer.gallery_open_pending = true;
+        let path = temp.path().join("another.jpg");
+        viewer.open(path.clone());
+        assert!(!viewer.gallery_open_pending);
+        assert!(!viewer.gallery.expanded);
+        assert!(
+            matches!(commands.try_recv().unwrap(), media::Command::Load(request) if request.path == path)
+        );
     }
 
     #[test]
