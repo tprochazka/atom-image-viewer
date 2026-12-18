@@ -234,6 +234,7 @@ mod tests {
     }
     fn policy() -> RwLock<privacy::PrivacySnapshot> {
         RwLock::new(privacy::PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 1,
             folders: vec![],
             unlocked: true,

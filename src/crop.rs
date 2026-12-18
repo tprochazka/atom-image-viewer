@@ -780,6 +780,7 @@ mod tests {
     use super::*;
     fn policy() -> RwLock<PrivacySnapshot> {
         RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: true,
@@ -1057,6 +1058,7 @@ mod tests {
             .is_err()
         );
         let private = RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![d.path().to_path_buf()],
             unlocked: false,

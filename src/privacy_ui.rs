@@ -238,6 +238,7 @@ mod tests {
     };
     fn restricted(epoch: u64) -> PrivacySnapshot {
         PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch,
             unlocked: false,
             folders: vec![PathBuf::from("private")],
@@ -348,6 +349,7 @@ mod tests {
             false
         }));
         let policy = RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 41,
             unlocked: false,
             folders: Vec::new(),

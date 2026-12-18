@@ -44,7 +44,11 @@ fn enabled(config: &PrivacyConfig) -> bool {
         && DURATIONS.iter().any(|(m, _)| *m == config.session_minutes)
 }
 fn binding(config: &PrivacyConfig) -> [u8; 32] {
-    Blake2s256::digest(serde_json::to_vec(config).expect("privacy serialization")).into()
+    // Recording a folder's canonical spelling does not change the credentials
+    // or the list of protected folders bound to an existing grant.
+    let mut grant_policy = config.clone();
+    grant_policy.canonical_locations.clear();
+    Blake2s256::digest(serde_json::to_vec(&grant_policy).expect("privacy serialization")).into()
 }
 fn now() -> u64 {
     SystemTime::now()
@@ -315,6 +319,10 @@ impl Manager {
     }
     pub(crate) fn configure(&mut self, config: &PrivacyConfig) {
         if self.config != *config {
+            if !self.grant_policy_changed(config) {
+                self.config = config.clone();
+                return;
+            }
             // New credentials or folders require fresh verification before persisting again.
             let can_persist = self.can_persist && !self.access_rules_changed(config);
             self.revoke_access(can_persist);
@@ -340,7 +348,16 @@ impl Manager {
             || self.config.use_windows_hello != config.use_windows_hello
             || self.config.use_touch_id != config.use_touch_id
     }
+
+    fn grant_policy_changed(&self, config: &PrivacyConfig) -> bool {
+        self.access_rules_changed(config) || self.config.session_minutes != config.session_minutes
+    }
+
     pub(crate) fn external_config(&mut self, config: &PrivacyConfig) -> bool {
+        if !self.grant_policy_changed(config) {
+            self.config = config.clone();
+            return false;
+        }
         let access_rules_changed = self.access_rules_changed(config);
         let can_persist = self.can_persist && !access_rules_changed;
         self.config = config.clone();
@@ -738,6 +755,23 @@ mod tests {
             revocation: [0; 16],
         }
     }
+
+    #[test]
+    fn location_confirmation_preserves_grant_binding_but_rules_do_not() {
+        let mut settings = config(2);
+        let root = PathBuf::from("private");
+        settings.protected_folders.push(root.clone());
+        let original = binding(&settings);
+        settings.canonical_locations.push(root);
+        assert_eq!(binding(&settings), original);
+
+        let mut changed_pin = settings.clone();
+        changed_pin.pin_hash = Some("different".into());
+        assert_ne!(binding(&changed_pin), original);
+        settings.protected_folders.push("another".into());
+        assert_ne!(binding(&settings), original);
+    }
+
     #[cfg(windows)]
     fn restored(manager: &mut Manager) -> bool {
         let limit = Instant::now() + Duration::from_secs(5);

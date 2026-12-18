@@ -127,6 +127,7 @@ mod tests {
         assert!(!discarded_in_trash.exists() && !kept_in_trash.exists());
 
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: false,

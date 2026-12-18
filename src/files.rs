@@ -1030,6 +1030,7 @@ fn move_photo_copy(
 }
 fn unrestricted() -> SharedPolicy {
     Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+        canonical_locations: Default::default(),
         epoch: 0,
         folders: vec![],
         unlocked: true,
@@ -1753,6 +1754,7 @@ mod tests {
         let bytes = fixture(&src);
         let dest = d.path().join("b.png");
         let policy = Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![d.path().to_owned()],
             unlocked: true,
@@ -1806,6 +1808,7 @@ mod tests {
         let bytes = fixture(&src);
         let dest = d.path().join("b.png");
         let policy = Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![d.path().to_owned()],
             unlocked: true,

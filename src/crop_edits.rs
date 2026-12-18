@@ -645,6 +645,7 @@ mod tests {
     use std::sync::atomic::AtomicBool;
     fn policy() -> RwLock<PrivacySnapshot> {
         RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: false,
@@ -1089,6 +1090,7 @@ mod tests {
         let path = dir.path().join("photo.jpg");
         image::RgbImage::new(8, 6).save(&path).unwrap();
         let policy = std::sync::Arc::new(RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![dir.path().to_owned()],
             unlocked: true,
@@ -1149,6 +1151,7 @@ mod tests {
         let path = dir.path().join("photo.jpg");
         image::RgbImage::new(8, 6).save(&path).unwrap();
         let policy = RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![dir.path().to_owned()],
             unlocked: true,
@@ -1273,6 +1276,7 @@ mod tests {
             .is_err()
         );
         let locked = RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![dir.path().to_owned()],
             unlocked: false,
@@ -1314,6 +1318,7 @@ mod tests {
         let id = crate::crop::source_identity(&path).unwrap();
         let cancel = AtomicBool::new(false);
         let policy = RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![dir.path().to_owned()],
             unlocked: false,

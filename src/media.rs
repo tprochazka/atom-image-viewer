@@ -1100,6 +1100,7 @@ mod tests {
     #[cfg(windows)]
     fn verify_optional_codec(path: &Path, decode_only: bool) -> ([u32; 2], [usize; 2]) {
         let policy = RwLock::new(crate::privacy::PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: false,
@@ -1186,6 +1187,7 @@ mod tests {
         let path = temp.path().join("photo.jpg");
         std::fs::write(&path, b"fixture").unwrap();
         let policy = Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![temp.path().to_path_buf()],
             unlocked: false,
@@ -1322,6 +1324,7 @@ mod tests {
             .lock()
             .unwrap() = Some((neighbor.canonicalize().unwrap(), entered_tx, release_rx));
         let policy = Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: false,
@@ -1358,6 +1361,7 @@ mod tests {
             })
             .collect();
         let policy = RwLock::new(crate::privacy::PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: false,
@@ -1386,6 +1390,7 @@ mod tests {
         prefetch_one(paths[1].clone(), 0, &policy, &cache);
         assert!(cache.lock().unwrap().entries.is_empty());
         *policy.write().unwrap() = crate::privacy::PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![dir.path().canonicalize().unwrap()],
             unlocked: false,
@@ -1410,6 +1415,7 @@ mod tests {
         image.save(&path).unwrap();
         let source_bytes = std::fs::read(&path).unwrap();
         let policy = Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: false,
@@ -1494,6 +1500,7 @@ mod tests {
         let path = std::path::PathBuf::from(path_text.trim_start_matches('\u{feff}').trim());
         let source_bytes = std::fs::metadata(&path).unwrap().len();
         let policy = RwLock::new(crate::privacy::PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: false,
@@ -1563,6 +1570,7 @@ mod tests {
         image.save(&path).unwrap();
         let base = std::fs::read(&path).unwrap();
         let policy = Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: false,
@@ -1661,6 +1669,7 @@ mod tests {
         std::fs::write(&path, bytes).unwrap();
         let identity = crate::crop::source_identity(&path).unwrap();
         let policy = RwLock::new(crate::privacy::PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: false,
@@ -1720,6 +1729,7 @@ mod tests {
         )
         .unwrap();
         let policy = RwLock::new(crate::privacy::PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: false,
@@ -1748,6 +1758,7 @@ mod tests {
         let public = dir.join("public.png");
         image::RgbaImage::new(2, 2).save(&public).unwrap();
         let policy = Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![private_dir],
             unlocked: false,

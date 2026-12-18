@@ -2584,10 +2584,14 @@ impl Viewer {
                         });
                     }
                     if let Some(i) = remove {
-                        self.config.privacy.protected_folders.remove(i);
+                        let removed = self.config.privacy.protected_folders.remove(i);
+                        self.config
+                            .privacy
+                            .canonical_locations
+                            .retain(|path| path.as_os_str() != removed.as_os_str());
+                        self.sync_unlocked_privacy_policy();
                         self.save();
                     }
-                    self.sync_unlocked_privacy_policy();
                 } else {
                     ui.label(tr("the-protected-folder-list-is-hidden"));
                     let unlock = ui.button(tr("unlock-to-edit"));

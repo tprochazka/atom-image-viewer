@@ -558,6 +558,7 @@ mod tests {
         let root = temp.path().canonicalize().unwrap();
         let path = path.canonicalize().unwrap();
         let policy = Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![root],
             unlocked: true,
@@ -603,6 +604,7 @@ mod tests {
         let path = temp.path().join("secret.jpg");
         std::fs::write(&path, b"fixture").unwrap();
         let policy = Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![temp.path().canonicalize().unwrap()],
             unlocked: true,

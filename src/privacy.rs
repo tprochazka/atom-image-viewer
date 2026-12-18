@@ -5,6 +5,8 @@ mod macos;
 #[cfg(all(target_os = "macos", feature = "gui"))]
 pub(crate) use macos::touch_id_verify;
 use std::{
+    collections::HashSet,
+    ffi::OsString,
     io,
     path::{Path, PathBuf},
 };
@@ -19,6 +21,9 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct PrivacyConfig {
     pub protected_folders: Vec<PathBuf>,
+    /// Roots validated as locations when selected or rechecked by the app.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub canonical_locations: Vec<PathBuf>,
     pub pin_hash: Option<String>,
     pub use_windows_hello: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -32,12 +37,14 @@ pub struct PrivacySnapshot {
     /// Unique policy revision; UI proofs never survive a new snapshot.
     pub epoch: u64,
     pub folders: Vec<PathBuf>,
+    pub canonical_locations: HashSet<OsString>,
     pub unlocked: bool,
 }
 
 pub fn snapshot(config: &PrivacyConfig, unlocked: bool) -> PrivacySnapshot {
     static EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     PrivacySnapshot {
+        canonical_locations: config.confirmed_locations(),
         epoch: EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         folders: config.protected_folders.clone(),
         unlocked,
@@ -80,6 +87,58 @@ pub fn validate_directory(path: &Path) -> io::Result<PathBuf> {
         ));
     }
     Ok(canonical)
+}
+
+impl PrivacyConfig {
+    pub(crate) fn confirmed_locations(&self) -> HashSet<OsString> {
+        self.canonical_locations
+            .iter()
+            .filter(|root| normalized_absolute(root))
+            .map(|path| path.as_os_str().to_owned())
+            .collect()
+    }
+
+    /// Call with the result of validate_directory, never with raw input.
+    pub fn add_validated_directory(&mut self, location: PathBuf) -> bool {
+        let added = !contains_exact_path(&self.protected_folders, &location);
+        if added {
+            self.protected_folders.push(location.clone());
+        }
+        self.mark_canonical_location(location) || added
+    }
+
+    pub(crate) fn mark_canonical_location(&mut self, location: PathBuf) -> bool {
+        if !contains_exact_path(&self.protected_folders, &location)
+            || contains_exact_path(&self.canonical_locations, &location)
+        {
+            return false;
+        }
+        self.canonical_locations.push(location);
+        true
+    }
+
+    #[cfg(all(unix, feature = "gui"))]
+    pub(crate) fn unconfirmed_locations(&self) -> Vec<PathBuf> {
+        self.protected_folders
+            .iter()
+            .filter(|path| !contains_exact_path(&self.canonical_locations, path))
+            .cloned()
+            .collect()
+    }
+}
+
+fn contains_exact_path(paths: &[PathBuf], path: &Path) -> bool {
+    paths
+        .iter()
+        .any(|entry| entry.as_os_str() == path.as_os_str())
+}
+
+fn normalized_absolute(root: &Path) -> bool {
+    root.is_absolute()
+        && !root
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+        && root.components().collect::<PathBuf>().as_os_str() == root.as_os_str()
 }
 
 // Canonicalize the nearest existing ancestor, allowing a not-yet-created target.
@@ -168,12 +227,7 @@ fn saved_canonical_root(root: &Path) -> bool {
 // exactly as saved. Do not treat dangling aliases as missing directories.
 #[cfg(unix)]
 fn missing_root_is_unambiguous(root: &Path) -> bool {
-    if !root.is_absolute()
-        || root
-            .components()
-            .any(|c| c == std::path::Component::ParentDir)
-        || root.components().collect::<PathBuf>().as_os_str() != root.as_os_str()
-    {
+    if !normalized_absolute(root) {
         return false;
     }
     for ancestor in root.ancestors() {
@@ -191,6 +245,13 @@ fn missing_root_is_unambiguous(root: &Path) -> bool {
 }
 
 impl PrivacySnapshot {
+    #[cfg(feature = "gui")]
+    pub(crate) fn has_removed_locations(&self, config: &PrivacyConfig) -> bool {
+        self.canonical_locations
+            .iter()
+            .any(|path| !contains_exact_path(&config.canonical_locations, Path::new(path)))
+    }
+
     pub(crate) fn locked_root_for(&self, path: &Path) -> Option<&Path> {
         if self.unlocked {
             return None;
@@ -228,14 +289,14 @@ impl PrivacySnapshot {
 
     fn check_resolved(&self, requested: &Path, resolved: &Path) -> io::Result<bool> {
         for root in &self.folders {
-            // The settings dialog persists the result of validate_directory,
-            // including the Windows verbatim prefix. These roots are locations,
-            // so an offline share does not take part in resolving another path.
-            // Older unnormalized entries still require resolution.
             if is_under(requested, root) || is_under(resolved, root) {
                 return Ok(false);
             }
-            if saved_canonical_root(root) {
+        }
+        for root in &self.folders {
+            // A confirmed location is already compared against the resolved
+            // candidate. Looking it up again would touch unrelated mounts.
+            if saved_canonical_root(root) || self.canonical_locations.contains(root.as_os_str()) {
                 continue;
             }
             let current = match root.canonicalize() {
@@ -373,7 +434,10 @@ pub fn accept_authorized(
 }
 
 pub fn same_policy(a: &PrivacySnapshot, b: &PrivacySnapshot) -> bool {
-    a.epoch == b.epoch && a.unlocked == b.unlocked && a.folders == b.folders
+    a.epoch == b.epoch
+        && a.unlocked == b.unlocked
+        && a.folders == b.folders
+        && a.canonical_locations == b.canonical_locations
 }
 
 /// Display/choice permission only. Never use this proof for filesystem access.

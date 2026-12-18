@@ -100,3 +100,34 @@ fn legacy_unresolved_roots_and_dangling_aliases_fail_closed() {
     assert!(!locked.allows(&target.join("new.jpg")));
     assert!(locked.allows(&public));
 }
+
+#[cfg(unix)]
+#[test]
+fn confirmed_locations_survive_reload_and_protect_both_path_spellings() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let protected = base.join("private");
+    let public = base.join("public.jpg");
+    let alias = base.join("alias");
+    std::fs::create_dir(&protected).unwrap();
+    std::fs::write(&public, b"photo").unwrap();
+    std::os::unix::fs::symlink(&protected, &alias).unwrap();
+    std::os::unix::fs::symlink(&public, protected.join("public-link.jpg")).unwrap();
+    let mut config = PrivacyConfig::default();
+    assert!(config.add_validated_directory(validate_directory(&alias).unwrap()));
+    assert!(!config.add_validated_directory(validate_directory(&alias).unwrap()));
+    let json = serde_json::to_string(&config).unwrap();
+    let config: PrivacyConfig = serde_json::from_str(&json).unwrap();
+    assert_eq!(config.canonical_locations, vec![protected.clone()]);
+    let locked = snapshot(&config, false);
+    assert!(!locked.allows(&alias.join("new.jpg")));
+    assert!(!locked.allows(&protected.join("public-link.jpg")));
+    assert!(locked.allows(&public));
+
+    // Missing legacy aliases still fail closed, even alongside a verified root.
+    let mut legacy = config;
+    let dangling = base.join("dangling");
+    std::os::unix::fs::symlink(base.join("unavailable"), &dangling).unwrap();
+    legacy.protected_folders.push(dangling);
+    assert!(!snapshot(&legacy, false).allows(&public));
+}

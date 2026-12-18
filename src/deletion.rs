@@ -1141,6 +1141,7 @@ mod tests {
     fn actor(dir: &Path, recycler: Recycler) -> Actor {
         let (tx, _rx) = mpsc::channel();
         let policy = PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: true,
@@ -1659,6 +1660,7 @@ mod tests {
         assert!(a.try_stage(&path, false).is_err());
         assert_eq!(fs::read(&path).unwrap(), b"pixels");
         *a.policy.write().unwrap() = PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![dir.path().to_path_buf()],
             unlocked: false,
@@ -1743,6 +1745,7 @@ mod tests {
                 Ok(true)
             } else {
                 *policy.write().unwrap() = PrivacySnapshot {
+                    canonical_locations: Default::default(),
                     epoch: 0,
                     folders: vec![folder.clone()],
                     unlocked: false,
@@ -1941,6 +1944,7 @@ mod tests {
         let path = dir.path().join("photo.jpg");
         fs::write(&path, b"pixels").unwrap();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: true,
@@ -1976,6 +1980,7 @@ mod tests {
             fs::write(path, b"pixels").unwrap();
         }
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: true,
@@ -2033,6 +2038,7 @@ mod tests {
         let (commands_tx, commands_rx) = mpsc::channel();
         let (events_tx, events_rx) = mpsc::channel();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: true,
@@ -2083,6 +2089,7 @@ mod tests {
         let (commands_tx, commands_rx) = mpsc::channel();
         let (events_tx, events_rx) = mpsc::channel();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: true,
@@ -2133,6 +2140,7 @@ mod tests {
         let path = dir.path().join("atom-viewer-actor-fixture.txt");
         fs::write(&path, b"synthetic fixture").unwrap();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: true,
@@ -2185,6 +2193,7 @@ mod tests {
         a.try_stage(&path, true).unwrap();
         let id = a.pending[0].entry.id;
         *a.policy.write().unwrap() = PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![dir.path().to_path_buf()],
             unlocked: false,
@@ -2207,6 +2216,7 @@ mod tests {
         drop(first);
         let (tx, rx) = mpsc::channel();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: true,
@@ -2233,6 +2243,7 @@ mod tests {
         drop(first);
         let (tx, rx) = mpsc::channel();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: true,
@@ -2261,6 +2272,7 @@ mod tests {
         drop(first);
         let (tx, rx) = mpsc::channel();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: true,

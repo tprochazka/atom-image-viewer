@@ -479,6 +479,7 @@ mod tests {
         let path = dir.path().join("a.png");
         std::fs::write(&path, b"image").unwrap();
         let policy = Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![dir.path().to_owned()],
             unlocked: true,

@@ -629,6 +629,7 @@ mod tests {
     #[test]
     fn lazy_start_batch_limit_and_stale_policy_filter() {
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: false,
@@ -685,6 +686,7 @@ mod tests {
         }
 
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 1,
             folders: vec![root],
             unlocked: true,
@@ -760,6 +762,7 @@ mod tests {
         }
         image.save(&path).unwrap();
         let policy = RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: false,
@@ -807,6 +810,7 @@ mod tests {
             40,
             true,
             &RwLock::new(PrivacySnapshot {
+                canonical_locations: Default::default(),
                 epoch: 0,
                 folders: vec![],
                 unlocked: false,
@@ -825,6 +829,7 @@ mod tests {
                 64,
                 true,
                 &RwLock::new(PrivacySnapshot {
+                    canonical_locations: Default::default(),
                     epoch: 0,
                     folders: vec![],
                     unlocked: false
@@ -863,6 +868,7 @@ mod tests {
         let mut worker = Worker::new(
             egui::Context::default(),
             Arc::new(RwLock::new(PrivacySnapshot {
+                canonical_locations: Default::default(),
                 epoch: 0,
                 folders: vec![],
                 unlocked: true,
@@ -901,6 +907,7 @@ mod tests {
     fn local_workers_share_priority_queue_without_duplicate_loads() {
         use std::{sync::mpsc, time::Duration};
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: true,
@@ -985,6 +992,7 @@ mod tests {
         let mut worker = Worker::new(
             egui::Context::default(),
             Arc::new(RwLock::new(PrivacySnapshot {
+                canonical_locations: Default::default(),
                 epoch: 0,
                 folders: vec![],
                 unlocked: true,
@@ -1016,6 +1024,7 @@ mod tests {
         };
 
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: true,
@@ -1127,6 +1136,7 @@ mod tests {
         use std::{sync::mpsc, time::Duration};
 
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: true,
@@ -1213,6 +1223,7 @@ mod tests {
             .save(&path)
             .unwrap();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![dir.path().to_path_buf()],
             unlocked: true,

@@ -2644,6 +2644,7 @@ mod preview_tests {
         let worker = Worker::new(
             egui::Context::default(),
             Arc::new(RwLock::new(PrivacySnapshot {
+                canonical_locations: Default::default(),
                 epoch: 0,
                 folders: vec![],
                 unlocked: false,
@@ -2693,6 +2694,7 @@ mod preview_tests {
         let worker = Worker::new(
             egui::Context::default(),
             Arc::new(RwLock::new(PrivacySnapshot {
+                canonical_locations: Default::default(),
                 epoch: 0,
                 folders: vec![],
                 unlocked: false,
@@ -2854,6 +2856,7 @@ mod preview_tests {
                 .collect();
             let path = roots[0].join("a.jpg");
             let policy = Arc::new(RwLock::new(PrivacySnapshot {
+                canonical_locations: Default::default(),
                 epoch: 0,
                 folders: vec![],
                 unlocked: false,
@@ -2940,6 +2943,7 @@ mod preview_tests {
         }
         Catalog::build(&root, false, |_| {}, &AtomicBool::new(false)).unwrap();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: false,
@@ -3002,6 +3006,7 @@ mod preview_tests {
                 std::fs::write(path, b"fixture").unwrap();
             }
             let policy = Arc::new(RwLock::new(PrivacySnapshot {
+                canonical_locations: Default::default(),
                 epoch: 0,
                 folders: vec![],
                 unlocked: false,
@@ -3056,6 +3061,7 @@ mod preview_tests {
             let old_root = old_root.canonicalize().unwrap();
             let other_root = other_root.canonicalize().unwrap();
             let policy = Arc::new(RwLock::new(PrivacySnapshot {
+                canonical_locations: Default::default(),
                 epoch: 0,
                 folders: vec![],
                 unlocked: false,
@@ -3128,6 +3134,7 @@ mod preview_tests {
             }
             Catalog::build(&root, false, |_| {}, &AtomicBool::new(false)).unwrap();
             let policy = Arc::new(RwLock::new(PrivacySnapshot {
+                canonical_locations: Default::default(),
                 epoch: 0,
                 folders: vec![],
                 unlocked: false,
@@ -3213,6 +3220,7 @@ mod preview_tests {
                         std::fs::write(path, b"fixture").unwrap();
                     }
                     let policy = Arc::new(RwLock::new(PrivacySnapshot {
+                        canonical_locations: Default::default(),
                         epoch: 0,
                         folders: vec![],
                         unlocked: false,
@@ -3290,6 +3298,7 @@ mod preview_tests {
                         Catalog::build(&root, false, |_| {}, &AtomicBool::new(false)).unwrap();
                     }
                     let policy = Arc::new(RwLock::new(PrivacySnapshot {
+                        canonical_locations: Default::default(),
                         epoch: 0,
                         folders: vec![],
                         unlocked: false,
@@ -3389,6 +3398,7 @@ mod preview_tests {
                 })
                 .collect();
             let policy = Arc::new(RwLock::new(PrivacySnapshot {
+                canonical_locations: Default::default(),
                 epoch: 0,
                 folders: vec![],
                 unlocked: false,
@@ -3508,6 +3518,7 @@ mod preview_tests {
         }
         Catalog::build(&root, false, |_| {}, &AtomicBool::new(false)).unwrap();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: false,
@@ -3579,6 +3590,7 @@ mod preview_tests {
         std::fs::write(&first, b"a").unwrap();
         std::fs::write(root.join("b.jpg"), b"b").unwrap();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: false,
@@ -3617,6 +3629,7 @@ mod preview_tests {
         std::fs::write(root.join("b.jpg"), b"b").unwrap();
         Catalog::build(&root, false, |_| {}, &AtomicBool::new(false)).unwrap();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: false,
@@ -3700,6 +3713,7 @@ mod preview_tests {
         std::fs::write(&path, b"photo").unwrap();
         Catalog::build(&root, false, |_| {}, &AtomicBool::new(false)).unwrap();
         let policy = RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![root.clone()],
             unlocked: false,
@@ -3736,6 +3750,7 @@ mod preview_tests {
         std::fs::write(&second, b"b").unwrap();
         Catalog::build(&root, false, |_| {}, &AtomicBool::new(false)).unwrap();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: false,
@@ -4001,6 +4016,7 @@ mod preview_tests {
         tx.commit().unwrap();
         drop(conn);
         let policy = RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![private],
             unlocked: false,
@@ -4115,6 +4131,7 @@ mod preview_tests {
         let roots = [mount.join("blocked-one"), alias, local.path().to_path_buf()];
         let (tx, rx) = mpsc::channel();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             unlocked: true,
             folders: vec![],
@@ -4164,6 +4181,7 @@ mod preview_tests {
             std::fs::write(path, b"x").unwrap();
         }
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![secret],
             unlocked: false,
@@ -4244,6 +4262,7 @@ mod preview_tests {
         std::fs::write(&nested_visible, []).unwrap();
         std::fs::write(nested.join("hidden.png"), []).unwrap();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             unlocked: false,
             folders: vec![private.clone()],
@@ -4317,6 +4336,7 @@ mod preview_tests {
             std::fs::write(dir.path().join(name), b"fixture").unwrap();
         }
         let policy = RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: true,
@@ -4363,6 +4383,7 @@ mod preview_tests {
     fn recursive_folder_reports_cancellation_even_when_filter_stops_walk() {
         let dir = tempfile::tempdir().unwrap();
         let policy = RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: true,
@@ -4406,6 +4427,7 @@ mod preview_tests {
             })
             .collect();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: false,
@@ -4437,6 +4459,7 @@ mod preview_tests {
             })
             .collect();
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: false,
@@ -4689,6 +4712,7 @@ mod preview_tests {
             std::fs::write(root.join(format!("{i}.jpg")), b"x").unwrap();
         }
         let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: false,

@@ -549,6 +549,12 @@ enum Event {
     DefaultAppUpdated(Result<crate::default_app::Report, &'static str>),
     DroppedPaths(u64, u64, u64, u64, u64, Option<(PathBuf, bool)>),
     PrivateFolderValidated(u64, u64, usize, String, Result<PathBuf, String>),
+    #[cfg(unix)]
+    PrivateLocationsConfirmed {
+        profile: PathBuf,
+        roots: Vec<PathBuf>,
+        confirmed: Vec<PathBuf>,
+    },
     PrivateFolderPicked(u64, u64, Result<Option<PathBuf>, String>),
     CropHints(u64, crate::crop_edges::Hints),
     CropFinished(u64, Result<CropCompletion, String>),
@@ -1330,6 +1336,34 @@ impl Viewer {
     fn start_profile_services(&mut self) {
         self.settings_writer
             .watch_privacy(self.settings_path.clone(), self.ctx.clone());
+        #[cfg(unix)]
+        {
+            let legacy = self.config.privacy.unconfirmed_locations();
+            if !legacy.is_empty() {
+                let (send, ctx) = (self.send.clone(), self.ctx.clone());
+                let profile = self.settings_path.clone();
+                let roots = self.config.privacy.protected_folders.clone();
+                // A legacy entry might be an alias or live on a stalled share.
+                // Validate away from both the UI and the first-photo worker.
+                std::thread::spawn(move || {
+                    let confirmed: Vec<_> = legacy
+                        .into_iter()
+                        .filter(|root| {
+                            privacy::validate_directory(root)
+                                .is_ok_and(|path| path.as_os_str() == root.as_os_str())
+                        })
+                        .collect();
+                    if !confirmed.is_empty() {
+                        let _ = send.send(Event::PrivateLocationsConfirmed {
+                            profile,
+                            roots,
+                            confirmed,
+                        });
+                        ctx.request_repaint();
+                    }
+                });
+            }
+        }
         let directory = self.settings_path.with_file_name("moves");
         let policy = self.policy.clone();
         let send = self.send.clone();
@@ -1681,11 +1715,17 @@ impl Viewer {
         if let Some(privacy) = self.settings_writer.poll_privacy()
             && privacy != self.config.privacy
         {
+            let locations_removed = self
+                .policy
+                .read()
+                .is_ok_and(|policy| policy.has_removed_locations(&privacy));
             self.config.privacy = privacy;
             if self.privacy_session.external_config(&self.config.privacy) {
                 // Invalidate UI proofs before an old decode or PIN reply can reach this frame.
                 self.clear_locked_content();
                 self.status = tr("privacy-rules-changed-in-another-window").into();
+            } else if locations_removed && !self.unlocked {
+                self.clear_locked_content();
             }
         }
         if let Some(restored) = self.privacy_session.poll()
@@ -1708,10 +1748,11 @@ impl Viewer {
         }
     }
     pub(super) fn sync_unlocked_privacy_policy(&mut self) {
-        let changed = self
-            .policy
-            .read()
-            .is_ok_and(|p| !p.unlocked || p.folders != self.config.privacy.protected_folders);
+        let changed = self.policy.read().is_ok_and(|p| {
+            !p.unlocked
+                || p.folders != self.config.privacy.protected_folders
+                || p.canonical_locations != self.config.privacy.confirmed_locations()
+        });
         if changed {
             *self.policy.write().unwrap() = privacy::snapshot(&self.config.privacy, true);
         }
@@ -5493,6 +5534,31 @@ impl Viewer {
                 Event::PrivateFolderPicked(token, epoch, result) => {
                     self.apply_private_folder_picker(token, epoch, result)
                 }
+                #[cfg(unix)]
+                Event::PrivateLocationsConfirmed {
+                    profile,
+                    roots,
+                    confirmed,
+                } => {
+                    if profile == self.settings_path
+                        && roots.iter().map(|p| p.as_os_str()).eq(self
+                            .config
+                            .privacy
+                            .protected_folders
+                            .iter()
+                            .map(|p| p.as_os_str()))
+                    {
+                        let mut changed = false;
+                        for location in confirmed {
+                            changed |= self.config.privacy.mark_canonical_location(location);
+                        }
+                        if changed {
+                            // Keep in-flight startup and navigation authorizations
+                            // valid. Use confirmations at the next policy refresh.
+                            self.save();
+                        }
+                    }
+                }
                 Event::PrivateFolderValidated(token, epoch, lane, input, result) => {
                     self.private_validation_lanes.remove(&lane);
                     if token == self.operation_generation
@@ -5504,8 +5570,7 @@ impl Viewer {
                     {
                         match result {
                             Ok(path) => {
-                                if !self.config.privacy.protected_folders.contains(&path) {
-                                    self.config.privacy.protected_folders.push(path);
+                                if self.config.privacy.add_validated_directory(path) {
                                     self.sync_unlocked_privacy_policy();
                                     self.save();
                                 }
@@ -12642,6 +12707,7 @@ mod tests {
         let next = next.canonicalize().unwrap();
         let ctx = egui::Context::default();
         let policy = Arc::new(RwLock::new(privacy::PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: false,
@@ -13650,6 +13716,7 @@ mod tests {
         ));
         let id = viewer.photo_request;
         *viewer.policy.write().unwrap() = privacy::PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![temp.path().to_path_buf()],
             unlocked: false,
@@ -13666,6 +13733,45 @@ mod tests {
         assert!(!viewer.photo_in_flight && !viewer.busy);
         assert!(viewer.photo.is_none() && viewer.path.is_none());
         assert_eq!(viewer.status, "Položka je zamčená nebo nedostupná");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn confirming_legacy_location_does_not_invalidate_a_ready_public_photo() {
+        let (temp, mut viewer, commands, ready) = quality_fixture();
+        let protected = temp.path().join("private");
+        let path = temp.path().join("photo.jpg");
+        std::fs::create_dir(&protected).unwrap();
+        std::fs::write(&path, b"fixture").unwrap();
+        let protected = privacy::validate_directory(&protected).unwrap();
+        viewer.config.privacy.protected_folders = vec![protected.clone()];
+        viewer.unlocked = false;
+        *viewer.policy.write().unwrap() = privacy::snapshot(&viewer.config.privacy, false);
+        viewer.request(path.clone(), vec![]);
+        assert!(matches!(
+            commands.try_recv().unwrap(),
+            media::Command::Load(_)
+        ));
+        ready
+            .send(media::Ready {
+                authorization: privacy::authorize_worker(&viewer.policy, &path),
+                id: viewer.photo_request,
+                path: path.clone(),
+                photo: Ok(fixture_photo(false)),
+            })
+            .unwrap();
+        viewer
+            .send
+            .send(Event::PrivateLocationsConfirmed {
+                profile: viewer.settings_path.clone(),
+                roots: vec![protected.clone()],
+                confirmed: vec![protected.clone()],
+            })
+            .unwrap();
+        viewer.drain();
+        assert_eq!(viewer.config.privacy.canonical_locations, vec![protected]);
+        assert_eq!(viewer.displayed_path.as_ref(), Some(&path));
+        assert!(!viewer.dialog.is_unlock());
     }
 
     #[test]
@@ -13843,6 +13949,7 @@ mod tests {
     fn shuffle_status_tracks_each_reply_even_if_stale_or_failed() {
         let temp = tempfile::tempdir().unwrap();
         let policy = Arc::new(RwLock::new(privacy::PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: false,
@@ -14005,6 +14112,7 @@ mod tests {
             })
             .collect();
         let policy = Arc::new(RwLock::new(privacy::PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: false,
@@ -14081,6 +14189,7 @@ mod tests {
             let temp = tempfile::tempdir().unwrap();
             let settings = Settings::default();
             let policy = Arc::new(RwLock::new(privacy::PrivacySnapshot {
+                canonical_locations: Default::default(),
                 epoch: 0,
                 folders: if locked {
                     vec![temp.path().join("protected")]
@@ -14656,6 +14765,7 @@ mod tests {
         let root = root.canonicalize().unwrap();
         let ctx = egui::Context::default();
         let policy = Arc::new(RwLock::new(privacy::PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: false,
@@ -14729,6 +14839,7 @@ mod tests {
         let root = root.canonicalize().unwrap();
         let ctx = egui::Context::default();
         let policy = Arc::new(RwLock::new(privacy::PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: false,
@@ -15127,6 +15238,7 @@ mod tests {
         let path = dir.join("photo.png");
         image::RgbaImage::new(2, 2).save(&path).unwrap();
         let policy = Arc::new(RwLock::new(privacy::PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![],
             unlocked: false,

@@ -72,6 +72,7 @@ fn decodes_extended_windows_format_using_wic() {
     assert!(pixel[..3].iter().any(|channel| *channel != 0), "{pixel:?}");
 
     let policy = std::sync::RwLock::new(crate::privacy::PrivacySnapshot {
+        canonical_locations: Default::default(),
         epoch: 0,
         folders: vec![],
         unlocked: false,

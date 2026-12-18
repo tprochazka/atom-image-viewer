@@ -152,6 +152,7 @@ mod tests {
         assert_eq!(listed.name, "Association test");
         assert_eq!(listed.icon.unwrap().size, [8, 8]);
         let policy = Arc::new(RwLock::new(crate::privacy::PrivacySnapshot {
+            canonical_locations: Default::default(),
             epoch: 0,
             folders: vec![photos],
             unlocked: false,
