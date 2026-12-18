@@ -1141,6 +1141,7 @@ struct Viewer {
     photo_in_flight: bool,
     quality_in_flight: bool,
     quality_attempted: bool,
+    preserve_pan_request: Option<u64>,
     pending_previous: Option<PreviousFrame>,
     content_requested: bool,
     loading_started: Option<Instant>,
@@ -1521,6 +1522,7 @@ impl Viewer {
             photo_in_flight: false,
             quality_in_flight: false,
             quality_attempted: false,
+            preserve_pan_request: None,
             pending_previous: None,
             content_requested: path.is_some(),
             loading_started: None,
@@ -3708,10 +3710,13 @@ impl Viewer {
         (self.fit, self.zoom, self.pan, self.overlay) = session.old_view;
         if reload && self.allowed(&session.path) {
             self.reload_cropped_photo(session.path);
+            self.preserve_pan_request = Some(self.photo_request);
         }
     }
     fn reload_cropped_photo(&mut self, path: PathBuf) {
         self.photo_request = self.photo_request.wrapping_add(1);
+        self.quality_attempted = false;
+        self.quality_in_flight = false;
         self.finish_transition();
         self.animation = None;
         self.photo = None;
@@ -5992,6 +5997,7 @@ impl Viewer {
             self.close_on_startup_unlock_cancel = false;
             self.photo_in_flight = false;
             let quality_upgrade = std::mem::take(&mut self.quality_in_flight);
+            let preserve_pan = self.preserve_pan_request.take() == Some(r.id);
             if let Some(started) = self.loading_started
                 && started.elapsed() >= Duration::from_millis(500)
             {
@@ -6104,7 +6110,9 @@ impl Viewer {
                         });
                         self.animation_due = Instant::now();
                         self.animation_count = 0;
-                        self.pan = Vec2::ZERO;
+                        if !preserve_pan {
+                            self.pan = Vec2::ZERO;
+                        }
                         self.slideshow_at = Instant::now();
                     }
                 }
@@ -13670,6 +13678,40 @@ mod tests {
                 .as_ref()
                 .is_none_or(|transition| transition.previous.is_none())
         );
+    }
+
+    #[test]
+    fn cancelling_crop_preserves_pan_and_retries_quality_for_the_new_load() {
+        let (temp, mut viewer, commands, ready) = quality_fixture();
+        let path = temp.path().join("photo.jpg");
+        set_fixture_photo(&mut viewer, path.clone());
+        viewer.fit = false;
+        viewer.pan = egui::vec2(12.0, 18.0);
+        viewer.quality_attempted = true;
+        viewer.begin_crop();
+        assert!(matches!(
+            commands.try_recv().unwrap(),
+            media::Command::LoadOriginal(_)
+        ));
+        viewer.cancel_crop(true);
+        let media::Command::LoadFresh(request) = commands.try_recv().unwrap() else {
+            panic!("expected fresh load");
+        };
+        ready
+            .send(media::Ready {
+                authorization: privacy::authorize_worker(&viewer.policy, &path),
+                id: request.id,
+                path,
+                photo: Ok(fixture_photo(true)),
+            })
+            .unwrap();
+        viewer.drain();
+        assert_eq!(viewer.pan, egui::vec2(12.0, 18.0));
+        viewer.request_high_quality_if_needed();
+        assert!(matches!(
+            commands.try_recv().unwrap(),
+            media::Command::LoadHighQuality(_)
+        ));
     }
 
     #[test]
