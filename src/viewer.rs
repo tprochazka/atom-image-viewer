@@ -1167,6 +1167,7 @@ struct Viewer {
     planned_warning: Option<String>,
     grid_seed: Option<(Arc<crate::slideshow::PlaybackPreview>, u64)>,
     gallery_open_pending: bool,
+    pending_explicit_photo: Option<PathBuf>,
     crop_session: Option<CropSession>,
     crop_serial: u64,
     crop_notice: Option<String>,
@@ -1548,6 +1549,7 @@ impl Viewer {
             planned_warning: None,
             grid_seed: None,
             gallery_open_pending: false,
+            pending_explicit_photo: None,
             crop_session: None,
             crop_serial: 0,
             crop_notice: None,
@@ -2833,6 +2835,7 @@ impl Viewer {
         self.grid_continue = None;
         self.grid_click = None;
         self.grid_verifying = false;
+        self.library.cancel_gallery_request();
         self.gallery
             .invalidate_for_refresh(&self.ctx, preserve_removal);
         self.gallery.context = context;
@@ -2842,6 +2845,7 @@ impl Viewer {
                 self.playback_request = None;
             }
             crate::gallery::Context::Folder => {
+                self.library.track_gallery_request(self.gallery.generation);
                 let _ = self.library.tx.send((
                     self.gallery.generation,
                     Command::GalleryFolderSnapshot {
@@ -3034,7 +3038,12 @@ impl Viewer {
                 .is_some_and(|v| v.catalog || v.mixed || v.root.as_os_str().is_empty())
         {
             self.collection_active = false;
-            self.command(Command::Open(item.path, self.sort, self.descending));
+            self.command(Command::Open(
+                item.path,
+                self.sort,
+                self.descending,
+                self.config.folder_recursive,
+            ));
             return;
         }
         match self.gallery.context {
@@ -3199,7 +3208,7 @@ impl Viewer {
     }
     fn command(&mut self, c: Command) {
         match &c {
-            Command::Open(_, sort, _)
+            Command::Open(_, sort, _, _)
             | Command::OpenFolder { sort, .. }
             | Command::Sort(sort, _) => {
                 self.library
@@ -3237,6 +3246,11 @@ impl Viewer {
                 | Command::FavoritesInOrder(..)
                 | Command::Clear
         ) {
+            self.library.cancel_scans();
+            self.pending_explicit_photo = match &c {
+                Command::Open(path, ..) => Some(path.clone()),
+                _ => None,
+            };
             self.collection_session = self.collection_session.wrapping_add(1);
         }
         self.ready_wrap = None;
@@ -3317,6 +3331,9 @@ impl Viewer {
             };
             self.gallery_dirty = true;
             self.generation += 1;
+            if matches!(&c, Command::Open(..) | Command::OpenFolder { .. }) {
+                self.library.track_folder_request(self.generation);
+            }
             self.busy = true;
             if self
                 .library
@@ -4088,13 +4105,19 @@ impl Viewer {
         self.delete_capture = None;
         self.restore_feedback_path = None;
         self.cancel_crop(false);
-        self.library.cancel.store(true, Ordering::Relaxed);
+        self.library.cancel_scans();
         self.collection_active = false;
         self.playing = false;
         self.view = None;
         self.gallery.set_folder_options(
             if image_path {
-                p.parent().map(PathBuf::from)
+                p.parent().map(|parent| {
+                    if parent.as_os_str().is_empty() {
+                        std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+                    } else {
+                        parent.to_owned()
+                    }
+                })
             } else {
                 Some(p.clone())
             },
@@ -4109,29 +4132,37 @@ impl Viewer {
             }
             return;
         }
-        if self.config.folder_recursive && image_path {
-            if let Some(root) = p.parent().map(PathBuf::from) {
-                self.open_active_folder(root, Some(p));
-            }
-        } else if !image_path {
+        if image_path {
+            self.command(Command::Open(
+                p,
+                self.sort,
+                self.descending,
+                self.config.folder_recursive,
+            ));
+        } else {
             self.clear();
             self.open_active_folder(p, None);
             self.gallery.expanded = true;
             self.gallery.request_first_grid_item();
-        } else {
-            self.command(Command::Open(p, self.sort, self.descending));
         }
     }
+
     fn set_gallery_recursive(&mut self, recursive: bool) {
         self.config.folder_recursive = recursive;
         self.save();
-        if let Some(root) = self.gallery.folder_root() {
+        if let Some(path) = self.pending_explicit_photo.clone() {
+            // The initial source may still point at an alias. Let the worker
+            // resolve the target again instead of scanning the provisional parent.
+            self.gallery
+                .set_folder_options(self.gallery.folder_root(), recursive);
+            self.command(Command::Open(path, self.sort, self.descending, recursive));
+        } else if let Some(root) = self.gallery.folder_root() {
             self.open_active_folder(root, self.path.clone());
         }
     }
     fn open_active_folder(&mut self, root: PathBuf, current: Option<PathBuf>) {
         self.private_canvas = PrivateCanvas::None;
-        self.library.cancel.store(true, Ordering::Relaxed);
+        self.library.cancel_scans();
         self.ui_collection = crate::gallery::Context::Folder;
         self.collection_active = false;
         self.playing = false;
@@ -4157,7 +4188,7 @@ impl Viewer {
             .is_ok_and(|policy| policy.locked_root_for(&folder).is_some());
         if locked {
             self.clear();
-            self.library.cancel.store(true, Ordering::Relaxed);
+            self.library.cancel_scans();
             self.playing = false;
             self.view = None;
             self.collection_active = false;
@@ -4191,7 +4222,7 @@ impl Viewer {
         self.feedback = None;
         self.delete_capture = None;
         self.restore_feedback_path = None;
-        self.library.cancel.store(true, Ordering::Relaxed);
+        self.library.cancel_scans();
         self.playing = false;
         self.clear();
         self.collection_active = false;
@@ -4262,7 +4293,7 @@ impl Viewer {
             self.status = tr("select-at-least-one-enabled-folder-with-a").into();
             return;
         }
-        self.library.cancel.store(true, Ordering::Relaxed);
+        self.library.cancel_scans();
         self.collection_active = true;
         self.clear();
         self.view = None;
@@ -4839,7 +4870,7 @@ impl Viewer {
         self.media_authorizations.clear();
         self.collection_active = false;
         *self.policy.write().unwrap() = privacy::snapshot(&self.config.privacy, false);
-        self.library.cancel.store(true, Ordering::Relaxed);
+        self.library.cancel_scans();
         self.playing = false;
         self.clear();
         self.view = None;
@@ -5865,6 +5896,7 @@ impl Viewer {
             if r.id != self.generation {
                 continue;
             }
+            self.pending_explicit_photo = None;
             let mut delete_timing = self.take_delete_timing(
                 |phase| matches!(phase, DeletePhase::Selecting(id) if *id == r.id),
             );
@@ -8780,7 +8812,7 @@ impl eframe::App for Viewer {
                             ui.spinner();
                             ui.label(tr("jumping-in-the-playback-order"));
                             if ui.button(tr("cancel")).clicked() {
-                                self.library.cancel.store(true, Ordering::Relaxed);
+                                self.library.cancel_scans();
                             }
                         });
                     });
@@ -8969,7 +9001,7 @@ impl Viewer {
         if let Some(session) = &self.crop_session {
             session.cancel.store(true, Ordering::Release);
         }
-        self.library.cancel.store(true, Ordering::Relaxed);
+        self.library.cancel_scans();
         // Keep the library worker alive until deletion commits or safe error
         // recovery have propagated their final index updates.
         self.deletion.shutdown();
@@ -16269,7 +16301,7 @@ mod tests {
             Command::GalleryGuarded(inner, _) => *inner,
             command => command,
         };
-        assert!(matches!(command, Command::Open(requested, _, _) if requested == path));
+        assert!(matches!(command, Command::Open(requested, _, _, _) if requested == path));
     }
     #[test]
     fn protected_explicit_open_survives_worker_order_and_cancel() {
