@@ -1,6 +1,6 @@
 # ATomImageViewer
 
-[English](README.md) · [Produktový web](https://www.atomsoft.cz/imageviewer/) · [Sestavení na GitHubu](https://github.com/tprochazka/atom-image-viewer/actions/workflows/multiplatform.yml?query=branch%3Amain)
+[English](README.md) · [Produktový web](https://www.atomsoft.cz/imageviewer/) · [Ke stažení](https://github.com/tprochazka/atom-image-viewer/releases) · [Sestavení na GitHubu](https://github.com/tprochazka/atom-image-viewer/actions/workflows/multiplatform.yml?query=branch%3Amain)
 
 Malý, rychlý a všestranný prohlížeč obrázků pro Windows, macOS a Linux od ATomSoftu, napsaný v Rustu. Procházejte složky v galerii, otvírejte fotografie na celé obrazovce nebo spusťte prezentaci z více složek.
 
@@ -14,15 +14,15 @@ Malý, rychlý a všestranný prohlížeč obrázků pro Windows, macOS a Linux 
 - **Přizpůsobení.** Vyberte světlý nebo tmavý vzhled a barvu rozhraní, nastavte velikost písma a měřítko nebo si upravte klávesové zkratky. Rozhraní je v češtině a angličtině.
 - **Soukromé složky.** Prohlížeč může chráněné složky skrýt za PIN a použít Windows Hello nebo Touch ID, pokud je dostupné. Ochrana platí uvnitř aplikace. Soubory nešifruje ani nemění jejich systémová oprávnění. [Soukromé složky na jednotlivých platformách](docs/privacy.md)
 
-Podporované formáty zahrnují JPEG, PNG/APNG, GIF, WebP, BMP, TIFF a ICO. Možnosti úprav závisí na formátu.
+Podporované formáty zahrnují JPEG, PNG/APNG, GIF, WebP, BMP, TIFF a ICO. V nabídce nástrojové lišty otevřete **Podporované formáty**, kde uvidíte dostupné vestavěné, systémové a doplňkové kodeky. Možnosti úprav závisí na formátu.
 
 ## Začínáme
 
 | Platforma | Požadavky a sestavení |
 | --- | --- |
-| Windows x64 | Windows 10 nebo 11. Aplikace využívá systémová rozhraní zavedená ve Windows 10 verze 1607. Nejstarší vydání Windows 10, na kterém funguje celá aplikace, zatím nebylo ověřeno. [Stáhnout beta verzi pro Windows](https://www.atomsoft.cz/imageviewer/#download). |
-| macOS | macOS 15 je ověřený na Apple Silicon a Intelu. Starší verze zatím nebyly ověřeny. Nepodepsaný testovací balíček obsahuje aplikaci ve formátu `.app`. |
-| Linux x64 | Balíček DEB je určený pro Ubuntu 24.04 LTS a vyžaduje glibc 2.39 nebo novější. Po rozbalení staženého artefaktu jej nainstalujte příkazem `sudo apt install ./ATomImageViewer-linux-amd64.deb`. |
+| Windows x64 | Windows 10 nebo 11. Aplikace využívá systémová rozhraní zavedená ve Windows 10 verze 1607. Nejstarší vydání Windows 10, na kterém funguje celá aplikace, zatím nebylo ověřeno. Stažením a spuštěním EXE otevřete průvodce instalací. |
+| macOS | macOS 15 je ověřený na Apple Silicon a Intelu. Starší verze zatím nebyly ověřeny. Rozbalte ZIP pro svůj procesor a přesuňte ATomImageViewer.app do složky Aplikace. Balíček aplikace je nepodepsaný. |
+| Linux x64 | Balíček DEB je určený pro Ubuntu 24.04 LTS a vyžaduje glibc 2.39 nebo novější. Stažený soubor nainstalujte příkazem `sudo apt install ./ATomImageViewer-linux-amd64.deb`. |
 
 Veřejné balíčky vycházejí na [GitHub Releases](https://github.com/tprochazka/atom-image-viewer/releases). Po přihlášení na GitHub můžete stáhnout i testovací sestavení z úspěšného běhu v [GitHub Actions](https://github.com/tprochazka/atom-image-viewer/actions/workflows/multiplatform.yml?query=branch%3Amain). Ve Windows průvodce prvním spuštěním nabízí instalaci pro vlastní účet, pro všechny uživatele nebo přenosný režim. Na všech platformách můžete soubor otevřít z aplikace nebo do okna přetáhnout fotografii či složku.
 
@@ -37,7 +37,7 @@ Veřejné balíčky vycházejí na [GitHub Releases](https://github.com/tprochaz
 
 ## Doplňkové kodeky
 
-Doplňkové kodeky přidávají podporu formátů Targa, Netpbm, JPEG XL, JPEG XR, HEIC/HEIF, AVIF, statických SVG a JPEG 2000. Použijte sestavení prohlížeče, které na vaší platformě podporuje externí kodeky. Rozbalte odpovídající ZIP a zkopírujte celou složku `codecs` tak, aby výsledná cesta odpovídala tabulce.
+Doplňkové kodeky přidávají podporu formátů Targa, Netpbm, JPEG XL, JPEG XR, HEIC/HEIF, AVIF, statických SVG a JPEG 2000. Stáhněte ZIP s kodeky pro svou platformu ze stejného vydání na GitHubu jako prohlížeč. Rozbalte jej a zkopírujte celou složku `codecs` tak, aby výsledná cesta odpovídala tabulce.
 
 | Platforma | Archiv kodeků | Výsledné umístění složky `codecs` |
 | --- | --- | --- |
@@ -71,6 +71,7 @@ Odesláním tagu jako `0.1.46` spustíte řádné vydání, tag jako `0.1.46-bet
 ## Technická dokumentace
 
 - [Architektura aplikace](docs/architecture.md)
+- [Formáty obrázků a dekódování](docs/image-codecs.md)
 - [Konfigurace, soubory aplikace a obnova](docs/configuration.md)
 
 ## Licence

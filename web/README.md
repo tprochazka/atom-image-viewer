@@ -12,7 +12,7 @@ Language and appearance choices are stored in browser local storage. Appearance 
 
 The download section puts the detected desktop platform first and shows every platform. Its HTML links to a verified public release and displays the version and build timestamp for those exact files.
 
-Pushing a version tag runs the [release workflow](../.github/workflows/release.yml), which publishes `ATomImageViewer.exe`, `ATomImageViewer-macos-arm64.zip`, `ATomImageViewer-macos-x64.zip` and `ATomImageViewer-linux-amd64.deb` after verification. The workflow records the exact build timestamp in the release notes using an `atomviewer-build` HTML comment.
+Pushing a version tag runs the [release workflow](../.github/workflows/release.yml), which publishes `ATomImageViewer.exe`, `ATomImageViewer-macos-arm64.zip`, `ATomImageViewer-macos-x64.zip` and `ATomImageViewer-linux-amd64.deb` and four optional codec ZIPs for the same platforms after verification. The workflow records the exact build timestamp in the release notes using an `atomviewer-build` HTML comment.
 
 With `data-github-releases` enabled, the browser checks the public GitHub Releases API for a newer complete release, including prereleases. The script updates the four links, displayed version and build time together. If the API is unavailable or the release lacks any package or its build timestamp, the verified HTML links remain usable. When deploying a web update, refresh those fallback links and metadata from the verified release.
 

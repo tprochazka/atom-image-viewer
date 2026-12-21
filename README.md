@@ -1,6 +1,6 @@
 # ATomImageViewer
 
-[Čeština](README.cs.md) · [Product website](https://www.atomsoft.cz/imageviewer/) · [GitHub builds](https://github.com/tprochazka/atom-image-viewer/actions/workflows/multiplatform.yml?query=branch%3Amain)
+[Čeština](README.cs.md) · [Product website](https://www.atomsoft.cz/imageviewer/) · [Downloads](https://github.com/tprochazka/atom-image-viewer/releases) · [GitHub builds](https://github.com/tprochazka/atom-image-viewer/actions/workflows/multiplatform.yml?query=branch%3Amain)
 
 A small, fast, and versatile image viewer for Windows, macOS, and Linux, built in Rust by ATomSoft. Browse a folder in the gallery, open a photo full screen, or play a slideshow across several folders.
 
@@ -14,15 +14,15 @@ A small, fast, and versatile image viewer for Windows, macOS, and Linux, built i
 - **Make it yours.** Switch between light and dark themes, choose an accent color, adjust text size and UI scale, and customize keyboard shortcuts. The interface is available in English and Czech.
 - **Keep private folders out of view.** The app can hide protected folders behind a PIN and offer Windows Hello or Touch ID when available. This controls access inside the viewer. It does not encrypt files or change filesystem permissions. See [private folders](docs/privacy.md) for platform differences.
 
-Supported formats include JPEG, PNG/APNG, GIF, WebP, BMP, TIFF, and ICO. Editing availability depends on the format.
+Supported formats include JPEG, PNG/APNG, GIF, WebP, BMP, TIFF, and ICO. Open **Supported formats** in the toolbar menu to see the built-in, system, and optional codecs available on your machine. Editing availability depends on the format.
 
 ## Get started
 
 | Platform | Requirements and builds |
 | --- | --- |
-| Windows x64 | Windows 10 or 11. The executable requires APIs introduced in Windows 10 version 1607. The oldest Windows 10 release that runs the entire app has yet to be verified. [Download the Windows beta](https://www.atomsoft.cz/imageviewer/#download). |
-| macOS | macOS 15 is tested on Apple Silicon and Intel. Older releases have yet to be validated. The unsigned test packages contain an app bundle. |
-| Linux x64 | The Debian package targets Ubuntu 24.04 LTS and requires glibc 2.39 or newer. Install it with `sudo apt install ./ATomImageViewer-linux-amd64.deb` after extracting the artifact. |
+| Windows x64 | Windows 10 or 11. The executable requires APIs introduced in Windows 10 version 1607. The oldest Windows 10 release that runs the entire app has yet to be verified. Run the downloaded EXE to start the setup wizard. |
+| macOS | macOS 15 is tested on Apple Silicon and Intel. Older releases have yet to be validated. Extract the ZIP for your processor and move ATomImageViewer.app to Applications. The app bundle is unsigned. |
+| Linux x64 | The Debian package targets Ubuntu 24.04 LTS and requires glibc 2.39 or newer. Install it with `sudo apt install ./ATomImageViewer-linux-amd64.deb`. |
 
 Public packages are published on [GitHub Releases](https://github.com/tprochazka/atom-image-viewer/releases). You can also download test builds from a successful [GitHub Actions run](https://github.com/tprochazka/atom-image-viewer/actions/workflows/multiplatform.yml?query=branch%3Amain) with a signed-in GitHub account. On Windows, the first-run wizard offers per-user, all-users, and portable setup. On all platforms you can open a file from the app or drag a photo or folder into the window.
 
@@ -37,7 +37,7 @@ Public packages are published on [GitHub Releases](https://github.com/tprochazka
 
 ## Optional codecs
 
-Optional codecs add Targa, Netpbm, JPEG XL, JPEG XR, HEIC/HEIF, AVIF, static SVG, and JPEG 2000 support. Use a viewer build that supports external codecs on your platform. Extract the matching ZIP and copy its complete `codecs` folder so it ends up at the path shown below.
+Optional codecs add Targa, Netpbm, JPEG XL, JPEG XR, HEIC/HEIF, AVIF, static SVG, and JPEG 2000 support. Download the matching codec ZIP from the same GitHub release as the viewer. Extract it and copy its complete `codecs` folder so it ends up at the path shown below.
 
 | Platform | Codec archive | Final location of the `codecs` folder |
 | --- | --- | --- |
@@ -71,6 +71,7 @@ Push a version tag such as `0.1.46` for a full release or `0.1.46-beta.1` for a 
 ## Technical documentation
 
 - [Application architecture](docs/architecture.md)
+- [Image formats and decoding](docs/image-codecs.md)
 - [Configuration, application files, and recovery](docs/configuration.md)
 
 ## License
