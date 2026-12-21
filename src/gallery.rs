@@ -1609,23 +1609,26 @@ impl State {
         self.playback_grid
     }
     pub fn start_playback_grid(&mut self) {
-        if !self.is_playback() {
+        let Some(Source::Playback { snapshot, .. }) = &self.source else {
             return;
-        }
+        };
+        let history = snapshot.current_index as u64;
         self.generation = self.generation.wrapping_add(1);
         self.hidden_grid_indices.clear();
         self.playback_grid = true;
         // Any unrendered strip rebase belongs to the previous preview. The grid
         // has its own virtual coordinates and a later preview starts afresh.
         self.strip_shift = 0;
-        self.virtual_origin = PAGE_SIZE;
+        // Only the already visited photos in the playback snapshot precede
+        // the current one. Never reserve a virtual page before that history.
+        self.virtual_origin = history;
         self.context = Context::Playback;
         self.playback_pending = true;
         self.grid_known_end = 0;
         self.grid_backward_limit = None;
         self.grid_complete = false;
         self.grid_truncated = false;
-        self.grid_demand = Some(self.virtual_origin);
+        self.grid_demand = Some(0);
         self.playback_viewport = 0..0;
         self.page = None;
         self.selection = Some(self.virtual_origin);
@@ -1967,8 +1970,8 @@ impl State {
         self.detail_selection = None;
         self.strip_snap = true;
         if matches!(source, Source::Prepared(..)) {
-            self.virtual_origin = PAGE_SIZE;
-            self.selection = Some(self.virtual_origin);
+            self.virtual_origin = 0;
+            self.selection = Some(0);
         }
         self.source = Some(source);
         self.requested = None;
@@ -4073,54 +4076,6 @@ impl State {
     pub fn take_recursive_change(&mut self) -> Option<bool> {
         self.recursive_change.take()
     }
-    fn prepend_virtual_window(&mut self, ctx: &egui::Context) {
-        if !(self.is_prepared() || self.playback_grid) || self.page.is_none() {
-            return;
-        }
-        let step = self.grid_step.y;
-        let approaching_top = self.grid_offset < step * 2.0
-            && self.grid_rect.is_some_and(|r| {
-                ctx.input(|i| {
-                    i.pointer.hover_pos().is_some_and(|p| r.contains(p))
-                        && !i.modifiers.ctrl
-                        && i.smooth_scroll_delta.y > 0.0
-                })
-            });
-        if !approaching_top {
-            return;
-        }
-        let columns = self.columns.max(1);
-        let added = PAGE_SIZE.div_ceil(columns) * columns;
-        if self.virtual_origin > i32::MAX as u64 - added - 1024 {
-            return;
-        }
-        self.virtual_origin += added;
-        if let Some(index) = &mut self.selection {
-            *index += added;
-        }
-        if let Some(page) = &mut self.page {
-            for item in &mut page.items {
-                item.index += added;
-            }
-            page.start += added;
-            page.current = page.current.map(|n| n + added);
-            page.total += added;
-        }
-        self.hidden_grid_indices = self.hidden_grid_indices.iter().map(|n| n + added).collect();
-        let row = (self.grid_offset / step).floor();
-        self.grid_anchor = Some((
-            row as u64 * columns + added,
-            -(self.grid_offset - row * step),
-        ));
-        if let Some((true, origin)) = &mut self.selection_content_origin {
-            origin.y -= added as f32 / columns as f32 * step;
-        }
-        self.center = false;
-        self.focus_selection = false;
-        self.requested = None;
-        self.grid_demand = None;
-        ctx.request_repaint();
-    }
     fn folder_edge(
         &mut self,
         ctx: &egui::Context,
@@ -4760,7 +4715,6 @@ impl State {
         let prepared = self.is_prepared();
         if full {
             self.grid_wheel(ctx);
-            self.prepend_virtual_window(ctx);
         }
         let area = egui::Area::new(egui::Id::unique("gallery-panel"))
             .fade_in(false)
@@ -6072,7 +6026,8 @@ mod tests {
         let Work::Page(request) = requests.try_recv().unwrap() else {
             panic!("expected first page request")
         };
-        assert_eq!(request.start, PAGE_SIZE);
+        assert_eq!(request.start, 0);
+        assert_eq!(request.origin, 0);
         assert!(
             requests.try_recv().is_err(),
             "initial request was replaced before a reply"
@@ -6087,7 +6042,7 @@ mod tests {
                     generation: request.generation,
                     start: request.start,
                     total: PAGE_SIZE * 2,
-                    current: Some(PAGE_SIZE),
+                    current: Some(0),
                     items: vec![],
                     unavailable: 0,
                 }),
@@ -7131,69 +7086,6 @@ mod tests {
         assert!(!frame(&mut state, vec![]));
     }
     use rusqlite::{Connection, params};
-
-    #[test]
-    fn prepending_virtual_rows_keeps_occurrences_and_screen_position() {
-        let ctx = egui::Context::default();
-        let path = PathBuf::from("current.jpg");
-        let mut state = State {
-            expanded: true,
-            source: Some(Source::Prepared(vec![], true)),
-            virtual_origin: 128,
-            columns: 5,
-            grid_offset: 5.0,
-            grid_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(900.0, 700.0),
-            )),
-            selection: Some(128),
-            page: Some(Page {
-                groups: None,
-                generation: 0,
-                start: 128,
-                total: 384,
-                current: Some(128),
-                unavailable: 0,
-                items: vec![Item {
-                    index: 128,
-                    path: path.clone(),
-                    root: None,
-                    source_position: 0,
-                    playback: None,
-                }],
-            }),
-            ..Default::default()
-        };
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                events: vec![
-                    egui::Event::PointerMoved(egui::pos2(100.0, 100.0)),
-                    egui::Event::MouseWheel {
-                        unit: egui::MouseWheelUnit::Point,
-                        delta: egui::vec2(0.0, 40.0),
-                        modifiers: egui::Modifiers::NONE,
-                        phase: egui::TouchPhase::Move,
-                        source: egui::MouseWheelSource::Unknown,
-                    },
-                ],
-                ..Default::default()
-            },
-            |ui| state.prepend_virtual_window(ui.ctx()),
-        );
-        output.textures_delta.clear();
-        let added = state.virtual_origin - 128;
-        assert_eq!(added % 5, 0);
-        assert!(added >= 128);
-        assert_eq!(state.selection, Some(128 + added));
-        let item = &state.page.as_ref().unwrap().items[0];
-        assert_eq!(item.path, path);
-        assert_eq!(item.index, 128 + added);
-        let (anchor, y) = state.grid_anchor.unwrap();
-        let new_offset = anchor as f32 / 5.0 * 150.0 - y;
-        let before = 128 / 5 * 150;
-        let after = item.index / 5 * 150;
-        assert!((after as f32 - new_offset - (before as f32 - 5.0)).abs() < 0.01);
-    }
 
     #[test]
     fn prepared_signed_pages_extend_both_ways_without_cursor_writes() {
@@ -9411,6 +9303,77 @@ mod tests {
         assert_eq!(state.strip_shift, 0);
     }
     #[test]
+    fn playback_grid_cannot_scroll_above_the_first_photo() {
+        use crate::slideshow::{PlaybackPreview, PreviewPhoto};
+        let make_photo = |offset: i32| PreviewPhoto {
+            root: PathBuf::from(format!("source-{}", offset % 3)),
+            path: PathBuf::from(format!("{offset}.jpg")),
+            position: offset.unsigned_abs() as u64,
+            offset,
+        };
+        let ctx = egui::Context::default();
+        let policy = Arc::new(unlocked());
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0));
+        for history in [0_u64, 5] {
+            let mut state = State {
+                expanded: true,
+                ..Default::default()
+            };
+            state.replace_playback(
+                Arc::new(PlaybackPreview {
+                    photos: (-(history as i32)..16).map(make_photo).collect(),
+                    current_index: history as usize,
+                    truncated: false,
+                }),
+                1,
+            );
+            state.start_playback_grid();
+            let origin = state.virtual_origin();
+            assert_eq!(origin, history);
+            assert_eq!(state.take_grid_demand(), Some(0));
+            state.accept_grid_page(crate::library::PlaybackGridReply {
+                id: 1,
+                version: 1,
+                start: 0,
+                origin,
+                known_end: 8_000,
+                backward_limit: Some(history),
+                items: (-(history as i32)..128).map(make_photo).collect(),
+                pending: false,
+                truncated: false,
+                complete: true,
+                error: None,
+            });
+            for _ in 0..4 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(bounds),
+                        events: vec![
+                            egui::Event::PointerMoved(egui::pos2(200.0, 220.0)),
+                            egui::Event::MouseWheel {
+                                unit: egui::MouseWheelUnit::Point,
+                                delta: egui::vec2(0.0, 250.0),
+                                modifiers: egui::Modifiers::NONE,
+                                phase: egui::TouchPhase::Move,
+                                source: egui::MouseWheelSource::Unknown,
+                            },
+                        ],
+                        ..Default::default()
+                    },
+                    |ui| {
+                        state.show(ui.ctx(), &policy, None, true, false, bounds, false);
+                    },
+                );
+                output.textures_delta.clear();
+            }
+            let page = state.page.as_ref().unwrap();
+            assert_eq!(state.virtual_origin(), history);
+            assert_eq!(page.items.first().unwrap().index, 0);
+            assert!(state.grid_offset <= 1.0, "offset was {}", state.grid_offset);
+        }
+    }
+
+    #[test]
     fn tab_cycles_regions_without_changing_selected_photo() {
         let root = tempfile::tempdir().unwrap();
         let folder = root.path().canonicalize().unwrap();
@@ -10430,7 +10393,7 @@ mod tests {
                 id: 1,
                 version,
                 start,
-                origin: PAGE_SIZE,
+                origin: 0,
                 known_end,
                 backward_limit: None,
                 items,
@@ -10441,7 +10404,7 @@ mod tests {
             };
         state.replace_playback(seed, 8);
         state.start_playback_grid();
-        assert_eq!(state.take_grid_demand(), Some(PAGE_SIZE));
+        assert_eq!(state.take_grid_demand(), Some(0));
         state.accept_grid_page(reply(7, 0, 128, (0..128).map(photo).collect(), false));
         assert!(state.page.is_none());
         for start in (0..1152).step_by(128) {
@@ -10455,14 +10418,14 @@ mod tests {
         }
         let page = state.page.as_ref().unwrap();
         assert_eq!(page.items.len(), (PAGE_SIZE * MIN_PLAYBACK_PAGES) as usize);
-        assert_eq!(page.total, 1280 + PAGE_SIZE);
-        assert_eq!(page.current, Some(PAGE_SIZE));
+        assert_eq!(page.total, 1280);
+        assert_eq!(page.current, Some(0));
         let last = page.items.last().unwrap();
-        assert_eq!(last.index, 1151 + PAGE_SIZE);
+        assert_eq!(last.index, 1151);
         assert_eq!(last.playback.as_ref().unwrap().version, 8);
         assert_eq!(last.playback.as_ref().unwrap().target.offset, 1151);
         state.accept_grid_page(reply(8, 1152, 1152, vec![], true));
-        assert_eq!(state.page.as_ref().unwrap().total, 1152 + PAGE_SIZE);
+        assert_eq!(state.page.as_ref().unwrap().total, 1152);
     }
     #[test]
     #[ignore = "real read-only thumbnail probe; run alone with explicit output"]

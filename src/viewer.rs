@@ -8137,7 +8137,7 @@ impl eframe::App for Viewer {
             );
         }
         while let Ok(reply) = self.library.playback_grid_rx.try_recv() {
-            // The serial identifies the request even if the virtual viewport rebases.
+            // The serial identifies the request even if playback moves to a new anchor.
             if self.grid_inflight != Some(reply.id) {
                 continue;
             }
@@ -8723,7 +8723,6 @@ impl eframe::App for Viewer {
                     self.config.folder_recursive,
                 );
             }
-            let previous_grid_origin = self.gallery.virtual_origin();
             self.gallery
                 .set_favorite_folders(self.config.favorite_folders.clone());
             let favorites = self
@@ -8788,9 +8787,6 @@ impl eframe::App for Viewer {
             if let Some(folders) = self.gallery.take_favorite_folders_change() {
                 self.config.favorite_folders = folders;
                 self.save();
-            }
-            if self.gallery.virtual_origin() != previous_grid_origin {
-                self.cancel_grid_selection();
             }
             if let Some(recursive) = self.gallery.take_recursive_change() {
                 self.set_gallery_recursive(recursive);
@@ -15145,7 +15141,7 @@ mod tests {
         let mut seed = None;
         apply_playback_preview(&mut gallery, &mut seed, make(2), 8);
         assert!(gallery.is_playback_grid());
-        assert_eq!(gallery.take_grid_demand(), Some(crate::gallery::PAGE_SIZE));
+        assert_eq!(gallery.take_grid_demand(), Some(0));
         apply_playback_preview(&mut gallery, &mut seed, make(8), 9);
         assert!(gallery.is_playback_grid());
         assert_eq!(gallery.playback_version(), Some(8));

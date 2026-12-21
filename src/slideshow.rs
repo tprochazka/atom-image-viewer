@@ -51,15 +51,43 @@ fn cursor_path(root: &Path) -> PathBuf {
     root.hash(&mut h);
     cursor_directory().join(format!("cursor-{:016x}.json", h.finish()))
 }
-pub fn load_cursor(root: &Path) -> Option<u64> {
+// Keep numeric cursors readable. Mixed random playback also saves its weighted
+// round in the same atomic replacement as the position it just consumed.
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(untagged)]
+enum StoredCursor {
+    Mixed { position: u64, round: ResumeRound },
+    Position(u64),
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct ResumeRound {
+    configuration: u64,
+    sequence: u64,
+    positions: Vec<Option<u64>>,
+    scores: Vec<i64>,
+}
+
+fn read_cursor(root: &Path) -> Option<StoredCursor> {
     serde_json::from_slice(&std::fs::read(cursor_path(root)).ok()?).ok()
 }
+
+pub fn load_cursor(root: &Path) -> Option<u64> {
+    read_cursor(root).map(|cursor| match cursor {
+        StoredCursor::Mixed { position, .. } | StoredCursor::Position(position) => position,
+    })
+}
+
 pub fn save_cursor(root: &Path, pos: u64) -> Result<()> {
+    write_cursor(root, &StoredCursor::Position(pos))
+}
+
+fn write_cursor(root: &Path, cursor: &StoredCursor) -> Result<()> {
     let path = cursor_path(root);
     let dir = path.parent().context("Cursor needs a parent directory")?;
     std::fs::create_dir_all(dir)?;
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
-    file.write_all(&serde_json::to_vec(&pos)?)?;
+    file.write_all(&serde_json::to_vec(cursor)?)?;
     file.as_file().sync_all()?;
     persist_cursor(file, &path)
 }
@@ -891,6 +919,7 @@ impl ReversePlanner {
 }
 pub struct MixedSlideshow {
     repeat: bool,
+    resume_sequence: u64,
     sources: Vec<Source>,
     history: VecDeque<Photo>,
     index: usize,
@@ -953,6 +982,7 @@ impl MixedPreviewSnapshot {
             .transpose()?;
         Ok(MixedSlideshow {
             repeat: self.repeat,
+            resume_sequence: 0,
             sources,
             history: self.history,
             index: self.index,
@@ -961,6 +991,63 @@ impl MixedPreviewSnapshot {
     }
 }
 impl MixedSlideshow {
+    fn has_random_mix(&self) -> bool {
+        self.sources.len() > 1
+            && self
+                .sources
+                .iter()
+                .any(|source| source.order == SlideshowOrder::Random)
+    }
+
+    fn resume_configuration(&self) -> u64 {
+        let mut hash = DefaultHasher::new();
+        self.repeat.hash(&mut hash);
+        for source in &self.sources {
+            source.root.hash(&mut hash);
+            source.weight.hash(&mut hash);
+            std::mem::discriminant(&source.order).hash(&mut hash);
+            source.descending.hash(&mut hash);
+        }
+        hash.finish()
+    }
+
+    fn restore_weighted_round(&mut self) {
+        if !self.has_random_mix() {
+            return;
+        }
+        let configuration = self.resume_configuration();
+        let mut recent = None;
+        for source in &self.sources {
+            if let Some(StoredCursor::Mixed { round, .. }) = read_cursor(&source.root) {
+                self.resume_sequence = self.resume_sequence.max(round.sequence);
+                // A manual reset, reorder, rescan, or another window may have
+                // changed a source cursor. Never apply an older round to it.
+                if round.configuration == configuration
+                    && round
+                        .positions
+                        .iter()
+                        .copied()
+                        .eq(self.sources.iter().map(|s| s.last))
+                    && round.scores.len() == self.sources.len()
+                    && round
+                        .scores
+                        .iter()
+                        .all(|score| score.unsigned_abs() <= i64::MAX as u64 / 2)
+                    && recent
+                        .as_ref()
+                        .is_none_or(|old: &ResumeRound| old.sequence < round.sequence)
+                {
+                    recent = Some(round);
+                }
+            }
+        }
+        if let Some(round) = recent {
+            for (source, score) in self.sources.iter_mut().zip(round.scores) {
+                source.score = score;
+            }
+        }
+    }
+
     pub fn set_repeat(&mut self, repeat: bool) {
         self.repeat = repeat;
     }
@@ -1031,6 +1118,7 @@ impl MixedSlideshow {
     ) -> Result<Self> {
         let mut mix = Self {
             repeat,
+            resume_sequence: 0,
             sources: vec![],
             history: VecDeque::new(),
             index: 0,
@@ -1074,6 +1162,7 @@ impl MixedSlideshow {
                 descending: spec.descending,
             });
         }
+        mix.restore_weighted_round();
         mix.consume_without_save(policy)?;
         Ok(mix)
     }
@@ -1150,6 +1239,7 @@ impl MixedSlideshow {
     ) -> Result<Self> {
         let mut mix = Self {
             repeat,
+            resume_sequence: 0,
             sources: vec![],
             history: VecDeque::new(),
             index: 0,
@@ -1291,6 +1381,7 @@ impl MixedSlideshow {
         if !usable {
             bail!(tr("no-available-folder-contains-unlocked-photos"))
         }
+        let starting = self.sources.is_empty();
         self.sources
             .retain(|s| requested.iter().any(|spec| spec.root == s.root));
         self.sources.extend(added);
@@ -1318,6 +1409,9 @@ impl MixedSlideshow {
             }
             source.weight = spec.weight;
             source.score = 0;
+        }
+        if starting {
+            self.restore_weighted_round();
         }
         let current = self.history.get(self.index).cloned();
         if ordering_changed {
@@ -1420,7 +1514,31 @@ impl MixedSlideshow {
             .map(|i| self.sources[*i].weight as i64)
             .sum();
         if persist {
-            save_cursor(&self.sources[i].root, pos)?;
+            if self.has_random_mix() {
+                let mut positions = self.sources.iter().map(|s| s.last).collect::<Vec<_>>();
+                let mut scores = self.sources.iter().map(|s| s.score).collect::<Vec<_>>();
+                positions[i] = Some(pos);
+                for &index in &eligible {
+                    scores[index] += self.sources[index].weight as i64;
+                }
+                scores[i] -= sum;
+                let sequence = self.resume_sequence.saturating_add(1);
+                write_cursor(
+                    &self.sources[i].root,
+                    &StoredCursor::Mixed {
+                        position: pos,
+                        round: ResumeRound {
+                            configuration: self.resume_configuration(),
+                            sequence,
+                            positions,
+                            scores,
+                        },
+                    },
+                )?;
+                self.resume_sequence = sequence;
+            } else {
+                save_cursor(&self.sources[i].root, pos)?;
+            }
         }
         for index in eligible {
             let source = &mut self.sources[index];
@@ -2064,6 +2182,24 @@ impl MixedSlideshow {
         descending: bool,
         policy: &RwLock<PrivacySnapshot>,
     ) -> Result<()> {
+        if order == CatalogOrder::Shuffle {
+            let current = self.history.get(self.index).cloned();
+            let mut changed = false;
+            for source in &mut self.sources {
+                changed |= apply_order(
+                    &mut source.db,
+                    &source.root,
+                    &mut source.last,
+                    SlideshowOrder::Random,
+                    descending,
+                    false,
+                )?;
+            }
+            if changed {
+                self.restore_current(current, policy)?;
+            }
+            return Ok(());
+        }
         for source in &mut self.sources {
             source.db.reorder(order, descending)?;
             clear_cursor(&source.root)?;
@@ -2559,6 +2695,7 @@ mod tests {
         let cursor_before = std::fs::read(cursor_path(&root)).unwrap();
         let mix = MixedSlideshow {
             repeat: true,
+            resume_sequence: 0,
             sources: vec![Source {
                 root: root.clone(),
                 db,
@@ -3399,6 +3536,91 @@ mod tests {
         assert_eq!(snapshot(&mix.sources[0].db), shuffled);
         assert_eq!(mix.view(&policy).unwrap().position, 0);
     }
+    #[test]
+    fn random_mix_resumes_the_exact_weighted_sequence_after_reopen() {
+        let temp = tempfile::tempdir().unwrap();
+        let policy = policy();
+        let mut specs = Vec::new();
+        for (index, weight) in [5, 3, 2].into_iter().enumerate() {
+            let root = temp.path().join(format!("source-{index}"));
+            std::fs::create_dir(&root).unwrap();
+            let root = root.canonicalize().unwrap();
+            for photo in 0..400 {
+                std::fs::write(root.join(format!("{photo:03}.jpg")), []).unwrap();
+            }
+            specs.push(SlideshowSource {
+                root,
+                weight,
+                order: SlideshowOrder::Random,
+                ..Default::default()
+            });
+        }
+        let open = || {
+            MixedSlideshow::open_configured(
+                specs.clone(),
+                false,
+                &[],
+                &policy,
+                &AtomicBool::new(false),
+                |_| {},
+            )
+            .unwrap()
+        };
+        let mut playing = open();
+        for _ in 0..52 {
+            playing.step(1, &policy).unwrap();
+        }
+        let original: Vec<_> = playing
+            .sources
+            .iter()
+            .map(|source| snapshot(&source.db))
+            .collect();
+        let before = playing.view(&policy).unwrap().path;
+        playing
+            .reorder(CatalogOrder::Shuffle, false, &policy)
+            .unwrap();
+        assert_eq!(playing.view(&policy).unwrap().path, before);
+        for (index, source) in playing.sources.iter().enumerate() {
+            assert_eq!(snapshot(&source.db), original[index]);
+        }
+        let expected = playing
+            .preview_on_worker(0, 60, &policy, Default::default(), 0)
+            .unwrap()
+            .photos;
+        assert_eq!(expected.len(), 61);
+        drop(playing);
+
+        let read_only = MixedSlideshow::prepare(specs.clone(), &policy).unwrap();
+        assert_eq!(
+            read_only.view(&policy).unwrap().path.as_ref(),
+            Some(&expected[1].path)
+        );
+        drop(read_only);
+
+        let mut resumed = open();
+        for (index, source) in resumed.sources.iter().enumerate() {
+            assert_eq!(snapshot(&source.db), original[index]);
+        }
+        for photo in &expected[1..] {
+            let view = resumed.view(&policy).unwrap();
+            assert_eq!(view.path.as_ref(), Some(&photo.path));
+            assert_eq!(
+                (view.root, view.position),
+                (photo.root.clone(), photo.position)
+            );
+            resumed.step(1, &policy).unwrap();
+        }
+        resumed
+            .configure_source(&specs[0].root, SlideshowOrder::Random, false, true, &policy)
+            .unwrap();
+        let shuffled = snapshot(&resumed.sources[0].db);
+        assert_ne!(shuffled, original[0]);
+        drop(resumed);
+        let reopened = open();
+        assert_eq!(snapshot(&reopened.sources[0].db), shuffled);
+        assert_eq!(snapshot(&reopened.sources[1].db), original[1]);
+    }
+
     #[test]
     fn changing_source_sort_keeps_last_consumed_file() {
         let (_dir, roots) = fixture();

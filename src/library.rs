@@ -2511,9 +2511,16 @@ impl Worker {
                                     }
                                 }
                                 Session::Index { db, pos, root } => {
-                                    db.reorder(sort.order(), desc)?;
-                                    *pos = 0;
-                                    save_cursor(root, 0);
+                                    if sort == Sort::Shuffle {
+                                        crate::slideshow::configure_order(
+                                            db, root, SlideshowOrder::Random, desc, false,
+                                        )?;
+                                        *pos = load_cursor(root).min(db.len().saturating_sub(1));
+                                    } else {
+                                        db.reorder(sort.order(), desc)?;
+                                        *pos = 0;
+                                        save_cursor(root, 0);
+                                    }
                                 }
                                 Session::Mixed(mixed) => {
                                     mixed.reorder(sort.order(), desc, &policy)?

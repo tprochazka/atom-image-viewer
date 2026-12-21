@@ -2,7 +2,7 @@
 
 The catalog stores relative native path bytes in `.atomviewer-slideshow.sqlite` under the chosen root. Paths round-trip losslessly on the platform where the catalog was created, so the catalog can move with the photos on the same platform. Windows and Unix use different native path encodings. The scan skips symbolic links.
 
-A rebuild writes `.atomviewer-slideshow.sqlite.tmp` and publishes it only after a successful database commit. Close an open catalog before rebuilding it. The catalog reads EXIF dates on scans that request them and retains cached values where applicable. Missing dates sort as SQLite NULL. Shuffle generates fresh random keys and retains their resulting order across reopen. The catalog position API is zero-based. The app also persists per-root playback cursors in the [user profile](configuration.md#files-inside-the-profile).
+A rebuild writes `.atomviewer-slideshow.sqlite.tmp` and publishes it only after a successful database commit. Close an open catalog before rebuilding it. The catalog reads EXIF dates on scans that request them and retains cached values where applicable. Missing dates sort as SQLite NULL. The Random sort uses per-photo keys already stored in the catalog and retains their order across reopen. **Shuffle** in the source menu explicitly replaces those keys. Rescans preserve keys for photos already in the catalog and assign a key to each new photo. The catalog position API is zero-based. The app also persists per-root playback cursors in the [user profile](configuration.md#files-inside-the-profile).
 
 ## Migrating legacy companions
 
