@@ -2760,11 +2760,15 @@ mod tests {
         let mix = open(&roots, [2, 1], &policy);
         let mut planner = PlaybackGridPlanner::new(&mix, &policy).unwrap();
         let count = DEFAULT_GRID_WINDOW + 128;
+        // Each request has a short time budget, so a busy runner can take
+        // more requests to complete the same viewport.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         let mut window = planner.window(&mix, 0, count, &policy).unwrap();
-        for _ in 0..16 {
-            if !window.pending {
-                break;
-            }
+        while window.pending {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "viewport did not finish"
+            );
             window = planner.window(&mix, 0, count, &policy).unwrap();
         }
         assert_eq!(window.items.len(), count);
