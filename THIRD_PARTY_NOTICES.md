@@ -15,6 +15,9 @@ Copyright (c) 2026 ATomSoft. ATomImageViewer is distributed under GPL-3.0-or-lat
 - **[libjpeg-turbo-rs 0.10.0](https://github.com/developer0hye/libjpeg-turbo-rs/releases/tag/v0.10.0) (MIT OR Apache-2.0).** Used for scaled JPEG decoding on Linux and macOS.
 - **[jpeg-encoder 0.7.1](https://github.com/vstroebel/jpeg-encoder) by Volker Ströbel ((MIT OR Apache-2.0) AND IJG).** Used when encoding JPEG crops. This software is based in part on the work of the Independent JPEG Group.
 
+- **[ureq](https://github.com/algesten/ureq), [rustls](https://github.com/rustls/rustls) and [Minisign Verify](https://crates.io/crates/minisign-verify).** Used to check releases and verify application updates.
+- **[Sparkle](https://sparkle-project.org/).** When enabled for macOS packaging, its CLI is included with its own license in the application bundle.
+
 [Cargo.lock](Cargo.lock) records exact dependency versions and checksums. Dependencies retain their original licenses. The distribution tooling can generate a package-specific inventory and include required license texts and notices; the upstream supplements below supply texts missing from published crate archives. Any separately distributed Microsoft Visual C++ runtime has its own license terms.
 
 **Optional JPEG XR codec.** [jxrlib 1.4.8](https://github.com/mircomir/jxrlib/tree/aa6e8c51bd4c413ff6c34969dfe67011af4ab38f) (BSD-2-Clause) is bundled only in the optional module. See the [license](codecs/vendor/jxrlib/LICENSE) and [provenance](codecs/vendor/jxrlib/README.md).

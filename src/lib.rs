@@ -132,3 +132,6 @@ mod wheel_navigation;
 pub mod widgets;
 
 mod path_order;
+
+#[cfg(feature = "gui")]
+mod updates;

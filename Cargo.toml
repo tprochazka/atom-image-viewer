@@ -15,7 +15,7 @@ motion-benchmark = ["gui"]
 native-dialog-probe = ["gui"]
 native-macos-input-probe = ["gui", "objc2-app-kit/NSGraphicsContext", "objc2-app-kit/objc2-core-graphics", "dep:objc2-core-graphics"]
 startup-profiling = ["gui", "dep:profiling", "profiling/profile-with-tracing", "dep:tracing"]
-gui = ["dep:png", "dep:tiff", "dep:crc32fast", "dep:gif", "dep:eframe", "dep:egui-winit", "dep:wgpu", "dep:winreg", "dep:windows", "dep:windows-core", "dep:raw-window-handle", "dep:windows-future", "dep:pollster", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-uniform-type-identifiers", "dep:objc2-foundation", "dep:rfd", "dep:dispatch2", "dep:ashpd", "dep:arboard", "dep:gio", "dep:libloading", "dep:block2", "dep:secret-service", "dep:security-framework", "dep:core-foundation", "dep:objc2-local-authentication", "dep:objc2-quick-look-thumbnailing", "dep:mach2", "dep:libjpeg-turbo-rs", "dep:zune-core", "dep:zune-jpeg"]
+gui = ["dep:ureq", "dep:semver", "dep:minisign-verify", "dep:png", "dep:tiff", "dep:crc32fast", "dep:gif", "dep:eframe", "dep:egui-winit", "dep:wgpu", "dep:winreg", "dep:windows", "dep:windows-core", "dep:raw-window-handle", "dep:windows-future", "dep:pollster", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-uniform-type-identifiers", "dep:objc2-foundation", "dep:rfd", "dep:dispatch2", "dep:ashpd", "dep:arboard", "dep:gio", "dep:libloading", "dep:block2", "dep:secret-service", "dep:security-framework", "dep:core-foundation", "dep:objc2-local-authentication", "dep:objc2-quick-look-thumbnailing", "dep:mach2", "dep:libjpeg-turbo-rs", "dep:zune-core", "dep:zune-jpeg"]
 
 [dependencies]
 anyhow = "1"
@@ -33,6 +33,9 @@ rand = "0.10.4"
 rusqlite = { version = "0.43.0", features = ["bundled", "functions", "collation"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+ureq = { version = "3", default-features = false, features = ["rustls"], optional = true }
+semver = { version = "1", optional = true }
+minisign-verify = { version = "0.3.2", optional = true }
 tempfile = "3.27.0"
 time = { version = "0.3.55", features = ["macros", "parsing"] }
 walkdir = "2"

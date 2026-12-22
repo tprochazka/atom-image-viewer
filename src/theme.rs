@@ -145,6 +145,18 @@ pub fn accent(ctx: &egui::Context) -> Color32 {
 pub fn accent_text(ctx: &egui::Context) -> Color32 {
     current(ctx).accent_text
 }
+pub(crate) fn update_warning(ctx: &egui::Context) -> Color32 {
+    if ctx.theme() == egui::Theme::Dark {
+        Color32::from_rgb(225, 190, 116)
+    } else {
+        Color32::from_rgb(247, 204, 106)
+    }
+}
+
+pub(crate) fn on_update_warning(ctx: &egui::Context) -> Color32 {
+    foreground(update_warning(ctx))
+}
+
 pub fn on_accent(ctx: &egui::Context) -> Color32 {
     current(ctx).on_accent
 }

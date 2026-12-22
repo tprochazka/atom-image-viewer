@@ -1,5 +1,7 @@
 use crate::localization::{format as trf, text as tr};
 mod about_panel;
+mod update_panel;
+use update_panel::UpdateStatus;
 mod backdrop;
 mod chrome;
 mod crop_navigation;
@@ -217,6 +219,7 @@ enum Dialog {
     UnlockSettings,
     Help,
     About,
+    Updates,
     Browse,
 }
 impl Dialog {
@@ -1257,6 +1260,10 @@ struct Viewer {
     started: Instant,
     first_drawn: bool,
     ui_frames: u64,
+    updates: crate::updates::Updates,
+    update_status: Option<UpdateStatus>,
+    #[cfg(windows)]
+    prepared_update: Option<crate::updates::Package>,
     cursor_hidden: bool,
     cursor_hide_origin: Option<egui::Pos2>,
     cursor_hide_pending: bool,
@@ -1667,6 +1674,10 @@ impl Viewer {
             started: Instant::now(),
             first_drawn: false,
             ui_frames: 0,
+            updates: Default::default(),
+            update_status: None,
+            #[cfg(windows)]
+            prepared_update: None,
             cursor_hidden: false,
             cursor_hide_origin: None,
             cursor_hide_pending: false,
@@ -7924,6 +7935,7 @@ impl eframe::App for Viewer {
         self.update_cursor_visibility(&ctx);
         self.tick_private_session();
         self.drain();
+        self.poll_updates(&ctx);
         #[cfg(target_os = "macos")]
         if !self.busy
             && self.settings_recovery.is_none()
@@ -9127,6 +9139,13 @@ impl Viewer {
                     trf("could-not-save-settings", &[("error", (error).to_string())])
                 );
             }
+        }
+        #[cfg(windows)]
+        if let Some(package) = self.prepared_update.take()
+            && let Err(error) = crate::installation::launch_update(package)
+        {
+            eprintln!("{error}");
+            crate::installation::report_update_error();
         }
     }
 }

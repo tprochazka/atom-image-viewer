@@ -48,6 +48,8 @@ jobs:
     with:
       release_version: ${{ needs.version.outputs.version }}
       release_epoch: ${{ needs.version.outputs.epoch }}
+    secrets:
+      ATOM_SPARKLE_PRIVATE_KEY: ${{ secrets.ATOM_SPARKLE_PRIVATE_KEY }}
 
   publish:
     needs: [version, build]
@@ -64,6 +66,33 @@ jobs:
           pattern: ATomImageViewer-*
           path: release
           merge-multiple: true
+      - name: Sign update packages for Windows and Linux
+        env:
+          PUBLIC_KEY: ${{ vars.ATOM_UPDATE_PUBLIC_KEY }}
+          PRIVATE_KEY: ${{ secrets.ATOM_UPDATE_PRIVATE_KEY }}
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$PUBLIC_KEY" && -z "$PRIVATE_KEY" ]]; then
+            echo 'Update signing is not configured. This release supports manual installation.'
+            exit 0
+          fi
+          if [[ -z "$PUBLIC_KEY" || -z "$PRIVATE_KEY" ]]; then
+            echo 'Configure both update signing keys.' >&2
+            exit 1
+          fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends minisign
+          umask 077
+          key="$(mktemp "$RUNNER_TEMP/atomviewer-update.XXXXXX")"
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s\n' "$PRIVATE_KEY" > "$key"
+          unset PRIVATE_KEY
+          for name in ATomImageViewer.exe ATomImageViewer-linux-amd64.deb; do
+            minisign -S -s "$key" -m "release/$name" -t "version=$RELEASE_VERSION asset=$name"
+            minisign -V -P "$PUBLIC_KEY" -m "release/$name"
+          done
       - name: Publish all platform packages on GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
@@ -87,6 +116,12 @@ jobs:
               echo "Release asset is missing or empty: $asset" >&2
               exit 1
             fi
+          done
+          for signature in release/ATomImageViewer.exe.minisig release/ATomImageViewer-linux-amd64.deb.minisig; do
+            if [[ -s "$signature" ]]; then assets+=("$signature"); fi
+          done
+          for appcast in release/ATomImageViewer-macos-arm64.zip.xml release/ATomImageViewer-macos-x64.zip.xml; do
+            if [[ -s "$appcast" ]]; then assets+=("$appcast"); fi
           done
           flags=()
           if [[ "$PRERELEASE" == true ]]; then flags=(--prerelease); fi

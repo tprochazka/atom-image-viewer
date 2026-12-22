@@ -888,6 +888,10 @@ impl Viewer {
             self.move_panel(ctx);
             return;
         }
+        if self.dialog == Dialog::Updates {
+            self.update_panel(ctx);
+            return;
+        }
         if self.dialog == Dialog::About {
             self.about_panel(ctx);
             return;
@@ -2234,6 +2238,22 @@ impl Viewer {
             });
         }
         if category == 2 {
+            Self::settings_card(ui, |ui| {
+                Self::settings_card_heading(ui, tr("updates"));
+                let automatic = settings_checkbox(
+                    ui,
+                    &mut self.config.automatic_update_checks,
+                    tr("check-for-updates-automatically"),
+                );
+                let beta = settings_checkbox(
+                    ui,
+                    &mut self.config.allow_beta_updates,
+                    tr("offer-beta-updates"),
+                );
+                if automatic.changed() || beta.changed() {
+                    self.save();
+                }
+            });
             Self::settings_card(ui, |ui| {
                 Self::settings_card_heading(ui, tr("technical-support"));
                 let enabled_changed = settings_checkbox(

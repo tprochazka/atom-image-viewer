@@ -40,6 +40,11 @@ pub(crate) fn set_language(preference: LanguagePreference) {
     LANGUAGE.store(language as u8, Ordering::Relaxed);
 }
 
+#[cfg(feature = "gui")]
+pub(crate) fn is_czech() -> bool {
+    LANGUAGE.load(Ordering::Relaxed) == Language::Czech as u8
+}
+
 fn system_uses_czech() -> bool {
     #[cfg(all(windows, feature = "gui"))]
     {

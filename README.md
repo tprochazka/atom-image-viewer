@@ -73,6 +73,7 @@ Push a version tag such as `0.1.46` for a full release or `0.1.46-beta.1` for a 
 - [Application architecture](docs/architecture.md)
 - [Image formats and decoding](docs/image-codecs.md)
 - [Configuration, application files, and recovery](docs/configuration.md)
+- [Application updates and release signing](docs/updates.md)
 
 ## License
 

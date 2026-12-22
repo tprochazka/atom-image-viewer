@@ -4729,3 +4729,81 @@ fn render_standard_dialogs_offscreen() {
         assert_eq!(std::fs::read(&source).unwrap(), original);
     }
 }
+
+#[test]
+#[ignore = "offscreen update toolbar and dialog captures"]
+fn render_updates_offscreen() {
+    let output = PathBuf::from(".local/updates-visual");
+    std::fs::create_dir_all(&output).unwrap();
+    let config = WgpuConfiguration::default();
+    let WgpuSetup::CreateNew(setup) = config.wgpu_setup.clone() else {
+        unreachable!()
+    };
+    let instance = wgpu::Instance::new(setup.instance_descriptor);
+    let renderer = pollster::block_on(RenderState::create(
+        &config,
+        &instance,
+        None,
+        RendererOptions::default(),
+    ))
+    .unwrap();
+    for (name, theme_mode, width, height, font_size, zoom) in [
+        (
+            "dark",
+            crate::settings::ThemeMode::Dark,
+            1060,
+            620,
+            14.0,
+            1.0,
+        ),
+        (
+            "light",
+            crate::settings::ThemeMode::Light,
+            620,
+            510,
+            19.0,
+            1.15,
+        ),
+    ] {
+        let temporary = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let settings = Settings {
+            theme_mode,
+            font_size,
+            reduce_motion: true,
+            ..Default::default()
+        };
+        crate::theme::ThemeState::default().update(&ctx, &settings, false);
+        ctx.set_zoom_factor(zoom);
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&settings.privacy, false)));
+        let mut viewer = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            String::new(),
+            None,
+            false,
+            settings,
+            policy.clone(),
+            media::Worker::start(policy),
+            temporary.path().join("settings.json"),
+        );
+        viewer.overlay = true;
+        viewer.updates.release = Some(crate::updates::test_release());
+        for dialog in [false, true] {
+            let path = output.join(format!(
+                "{name}-{}.png",
+                if dialog { "dialog" } else { "toolbar" }
+            ));
+            render_visual_frame(&ctx, &renderer, width, height, &path, |ctx, ui| {
+                ui.painter()
+                    .rect_filled(ctx.content_rect(), 0.0, ui.visuals().panel_fill);
+                viewer.update_hover_panels(ctx, ctx.content_rect());
+                viewer.native_header(ctx, ctx.content_rect(), true);
+                if dialog {
+                    viewer.dialog = Dialog::Updates;
+                    viewer.update_panel(ctx);
+                }
+            });
+        }
+    }
+}

@@ -152,7 +152,7 @@ mod native {
     use super::*;
     use std::os::windows::{
         ffi::{OsStrExt, OsStringExt},
-        fs::MetadataExt,
+        fs::{MetadataExt, OpenOptionsExt},
     };
     use windows::{
         Win32::{
@@ -633,12 +633,152 @@ mod native {
         })?;
         Ok(lock)
     }
+    pub(crate) fn update_needs_elevation() -> bool {
+        static ELEVATION: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ELEVATION.get_or_init(|| {
+            current_exe()
+                .ok()
+                .zip(path(InstallMode::AllUsers).ok())
+                .is_some_and(|(exe, all_users)| same_path(&exe, &all_users))
+        })
+    }
+
+    pub(crate) fn launch_update(package: crate::updates::Package) -> anyhow::Result<()> {
+        // Keep the verified file read-only until CreateProcess has opened it.
+        let locked = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&package.path)?;
+        package.reverify(&locked)?;
+        let ready = package.directory.path().join("ready");
+        let mut child = std::process::Command::new(&package.path)
+            .arg("--internal-apply-update")
+            .arg(std::process::id().to_string())
+            .spawn()?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while !ready.is_file() {
+            if child.try_wait()?.is_some() || std::time::Instant::now() >= deadline {
+                anyhow::bail!("The update launcher did not attach to the viewer");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let _ = package.directory.keep();
+        Ok(())
+    }
+
+    fn apply_update(pid: u32) -> Result<(), String> {
+        use windows::{
+            Win32::System::Threading::{
+                OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+                PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW,
+            },
+            core::PWSTR,
+        };
+        struct Process(windows::Win32::Foundation::HANDLE);
+        impl Drop for Process {
+            fn drop(&mut self) {
+                let _ = unsafe { CloseHandle(self.0) };
+            }
+        }
+        let process = Process(unsafe {
+            OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+                false,
+                pid,
+            )
+            .map_err(|error| error.to_string())?
+        });
+        let mut buffer = vec![0u16; 32_768];
+        let mut length = buffer.len() as u32;
+        unsafe {
+            QueryFullProcessImageNameW(
+                process.0,
+                PROCESS_NAME_WIN32,
+                PWSTR(buffer.as_mut_ptr()),
+                &mut length,
+            )
+        }
+        .map_err(|error| error.to_string())?;
+        let destination = PathBuf::from(std::ffi::OsString::from_wide(&buffer[..length as usize]));
+        let all_users = same_path(&destination, &path(InstallMode::AllUsers)?);
+        if !is_managed_executable(&destination)
+            && !(destination
+                .file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case("ATomImageViewer.exe"))
+                && destination
+                    .parent()
+                    .is_some_and(|dir| dir.join("config").is_dir()))
+        {
+            return Err(tr("update-install-failed").into());
+        }
+        reject_reparse(&destination)?;
+        let original = std::fs::metadata(&destination).map_err(|error| error.to_string())?;
+        let source = current_exe()?;
+        let ready = source.with_file_name("ready");
+        std::fs::File::create_new(&ready).map_err(|error| error.to_string())?;
+        if unsafe { WaitForSingleObject(process.0, 60_000) } != WAIT_OBJECT_0 {
+            return Err(tr("update-install-failed").into());
+        }
+
+        let _target_lock = if all_users {
+            None
+        } else {
+            Some(lock_target(&destination)?)
+        };
+        let observed = std::fs::metadata(&destination).map_err(|error| error.to_string())?;
+        if observed.len() != original.len() || observed.modified().ok() != original.modified().ok()
+        {
+            return Err(tr("update-install-failed").into());
+        }
+        if all_users {
+            elevated_copy(
+                &InstallRequest {
+                    mode: InstallMode::AllUsers,
+                    start_menu_shortcut: false,
+                    desktop_shortcut: false,
+                },
+                &source,
+                &InstallControl::default(),
+            )
+        } else {
+            stage_copy(&source, &destination)?.publish()
+        }
+    }
+
+    pub(crate) fn report_update_error() {
+        let message = std::ffi::OsStr::new(tr("update-install-failed"))
+            .encode_wide()
+            .chain(Some(0))
+            .collect::<Vec<_>>();
+        unsafe {
+            use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+            MessageBoxW(
+                None,
+                PCWSTR(message.as_ptr()),
+                w!("ATomImageViewer"),
+                MB_OK | MB_ICONERROR,
+            );
+        }
+    }
+
     pub fn dispatch() -> Option<i32> {
         let mut arguments = std::env::args_os().skip(1);
-        if arguments
-            .next()
-            .is_some_and(|a| a == "--internal-install-all-users")
-        {
+        let command = arguments.next()?;
+        if command == "--internal-apply-update" {
+            let pid = arguments
+                .next()
+                .and_then(|value| value.to_str()?.parse().ok());
+            let Some(pid) = pid.filter(|_| arguments.next().is_none()) else {
+                return Some(1);
+            };
+            if let Err(error) = apply_update(pid) {
+                eprintln!("{error}");
+                report_update_error();
+                return Some(1);
+            }
+            return Some(0);
+        }
+        if command == "--internal-install-all-users" {
             let args: Vec<_> =
                 std::iter::once(std::ffi::OsString::from("--internal-install-all-users"))
                     .chain(arguments)
@@ -888,3 +1028,6 @@ pub(crate) fn perform(_: &InstallRequest, _: &InstallControl) -> Result<PathBuf,
 pub fn dispatch_internal_install() -> Option<i32> {
     None
 }
+
+#[cfg(windows)]
+pub(crate) use native::{launch_update, report_update_error, update_needs_elevation};

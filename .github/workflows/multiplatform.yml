@@ -12,6 +12,9 @@ on:
       release_epoch:
         type: string
         required: true
+    secrets:
+      ATOM_SPARKLE_PRIVATE_KEY:
+        required: false
   workflow_dispatch:
     inputs:
       codecs_only:
@@ -192,8 +195,28 @@ jobs:
           fi
           echo "ATOM_BUILD_VERSION=$RELEASE_VERSION" >> "$GITHUB_ENV"
       - name: Build native executable
+        env:
+          ATOM_UPDATE_PUBLIC_KEY: ${{ vars.ATOM_UPDATE_PUBLIC_KEY }}
         run: cargo build --locked --release --bin ATomImageViewer
+      - name: Prepare the pinned Sparkle tools
+        if: ${{ runner.os == 'macOS' && inputs.release_version && vars.ATOM_SPARKLE_PUBLIC_KEY }}
+        env:
+          TOOLS_URL: ${{ vars.ATOM_SPARKLE_TOOLS_URL }}
+          TOOLS_SHA256: ${{ vars.ATOM_SPARKLE_TOOLS_SHA256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TOOLS_SHA256" =~ ^[0-9a-fA-F]{64}$ ]]
+          scratch="$(mktemp -d "$RUNNER_TEMP/atomviewer-update-tools.XXXXXX")"
+          archive="$scratch/tools.zip"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --output "$archive" "$TOOLS_URL"
+          printf '%s  %s\n' "$TOOLS_SHA256" "$archive" | shasum -a 256 -c -
+          ditto -x -k "$archive" "$scratch"
+          echo "ATOM_SPARKLE_TOOLS=$scratch" >> "$GITHUB_ENV"
       - name: Package desktop application
+        env:
+          ATOM_SPARKLE_PUBLIC_KEY: ${{ runner.os == 'macOS' && inputs.release_version && vars.ATOM_SPARKLE_PUBLIC_KEY || '' }}
+          ATOM_SPARKLE_PRIVATE_KEY: ${{ runner.os == 'macOS' && inputs.release_version && secrets.ATOM_SPARKLE_PRIVATE_KEY || '' }}
         run: python3 scripts/package_platform.py '${{ runner.os }}' target/release/ATomImageViewer '${{ matrix.package }}'
       - name: Install, start and remove the packaged Linux viewer
         if: runner.os == 'Linux'
@@ -272,7 +295,9 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ATomImageViewer-${{ matrix.target }}
-          path: ${{ matrix.package }}
+          path: |
+            ${{ matrix.package }}
+            ${{ matrix.package }}.xml
           if-no-files-found: error
 
 
@@ -291,6 +316,7 @@ jobs:
         env:
           RELEASE_VERSION: ${{ inputs.release_version }}
           SOURCE_DATE_EPOCH: ${{ inputs.release_epoch }}
+          ATOM_UPDATE_PUBLIC_KEY: ${{ vars.ATOM_UPDATE_PUBLIC_KEY }}
         run: |
           $options = @{ Build = $true; Jobs = 3 }
           if ($env:RELEASE_VERSION) {

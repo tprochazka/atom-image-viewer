@@ -122,6 +122,9 @@ impl Viewer {
                     let _ = body;
                     crate::widgets::dialog_footer(ui, |ui| {
                         close |= ui.button(tr("close")).clicked();
+                        if ui.button(tr("check-for-updates")).clicked() {
+                            self.show_update_check(ctx);
+                        }
                     });
                 });
             },

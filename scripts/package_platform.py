@@ -1,6 +1,7 @@
 """Package an already built native viewer on the target operating system."""
 
 import argparse
+import base64
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import xml.etree.ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -98,7 +100,7 @@ def package_macos(binary, output, stage, developer_id=None, notary_profile=None)
     info = contents / "Info.plist"
     bundle_version = version().split("-", 1)[0]
     document_types = [uti for uti, _ in DOCUMENT_TYPES]
-    info.write_bytes(plistlib.dumps({
+    properties = {
         "CFBundleDisplayName": NAME,
         "CFBundleName": NAME,
         "CFBundleIdentifier": MACOS_ID,
@@ -116,7 +118,25 @@ def package_macos(binary, output, stage, developer_id=None, notary_profile=None)
             "LSHandlerRank": "Alternate",
             "LSItemContentTypes": document_types,
         }],
-    }))
+    }
+    sparkle_tools = os.environ.get("ATOM_SPARKLE_TOOLS")
+    sparkle_key = os.environ.get("ATOM_SPARKLE_PUBLIC_KEY")
+    if sparkle_tools or sparkle_key:
+        if not (sparkle_tools and sparkle_key):
+            raise ValueError("Both the verified Sparkle tool directory and public key are required")
+        if len(base64.b64decode(sparkle_key, validate=True)) != 32:
+            raise ValueError("Invalid Sparkle public key")
+        tool_dir = Path(sparkle_tools)
+        helper = tool_dir / "AtomViewerUpdate.app"
+        run("codesign", "--verify", "--deep", "--strict", helper)
+        shutil.copytree(helper, contents / "Helpers" / helper.name, symlinks=True)
+        properties.update(
+            CFBundleVersion=str(int(os.environ["SOURCE_DATE_EPOCH"])),
+            SUPublicEDKey=sparkle_key,
+            SUEnableAutomaticChecks=False,
+            SUVerifyUpdateBeforeExtraction=True,
+        )
+    info.write_bytes(plistlib.dumps(properties))
     run("plutil", "-lint", info)
     resources = contents / "Resources"
     install(ROOT / "LICENSE", resources / "LICENSE", 0o644)
@@ -131,15 +151,56 @@ def package_macos(binary, output, stage, developer_id=None, notary_profile=None)
                 "--out", iconset / f"icon_{points}x{points}{suffix}.png",
             )
     run("iconutil", "-c", "icns", iconset, "-o", resources / f"{ICON}.icns")
+    if sparkle_tools:
+        install(Path(sparkle_tools) / "LICENSE", resources / "SPARKLE-LICENSE", 0o644)
     if developer_id:
         notarize(bundle, output, stage, developer_id, notary_profile)
-        return
-    # Keep a verifiable bundle before and after creating the Finder-ready ZIP.
-    run("codesign", "--force", "--sign", "-", bundle)
-    run("codesign", "--verify", "--strict", bundle)
-    archive = stage / "application.zip"
-    run("ditto", "-c", "-k", "--keepParent", bundle, archive)
-    archive.replace(output)
+    else:
+        # Keep a verifiable bundle before and after creating the Finder-ready ZIP.
+        run("codesign", "--force", "--sign", "-", bundle)
+        run("codesign", "--verify", "--strict", bundle)
+        archive = stage / "application.zip"
+        run("ditto", "-c", "-k", "--keepParent", bundle, archive)
+        archive.replace(output)
+    if sparkle_tools:
+        write_appcast(output, Path(sparkle_tools), properties["CFBundleVersion"])
+
+
+def write_appcast(output, tools, build_number):
+    repository = "tprochazka/atom-image-viewer"
+    tag = os.environ["GITHUB_REF_NAME"]
+    current = version()
+    if tag not in (current, f"v{current}"):
+        raise ValueError("Sparkle appcasts are generated for the corresponding GitHub release tag")
+    signer = tools / "sign_update"
+    run("codesign", "--verify", "--strict", signer)
+    environment = os.environ.copy()
+    private_key = environment.pop("ATOM_SPARKLE_PRIVATE_KEY")
+    if not private_key.strip():
+        raise ValueError("The Sparkle signing key is missing")
+    signed = subprocess.run(
+        [signer, "-p", "--ed-key-file", "-", output],
+        input=private_key + "\n", capture_output=True, check=True, text=True, env=environment,
+    ).stdout.strip()
+    if len(base64.b64decode(signed, validate=True)) != 64:
+        raise ValueError("Sparkle did not produce an EdDSA signature")
+
+    namespace = "http://www.andymatuschak.org/xml-namespaces/sparkle"
+    ET.register_namespace("sparkle", namespace)
+    rss = ET.Element("rss", {"version": "2.0"})
+    channel = ET.SubElement(rss, "channel")
+    ET.SubElement(channel, "title").text = NAME
+    item = ET.SubElement(channel, "item")
+    ET.SubElement(item, "title").text = current
+    ET.SubElement(item, f"{{{namespace}}}version").text = build_number
+    ET.SubElement(item, f"{{{namespace}}}shortVersionString").text = current
+    ET.SubElement(item, "enclosure", {
+        "url": f"https://github.com/{repository}/releases/download/{tag}/{output.name}",
+        "length": str(output.stat().st_size),
+        "type": "application/octet-stream",
+        f"{{{namespace}}}edSignature": signed,
+    })
+    ET.ElementTree(rss).write(output.with_suffix(".zip.xml"), encoding="utf-8", xml_declaration=True)
 
 
 def notarize(bundle, output, stage, developer_id, notary_profile):

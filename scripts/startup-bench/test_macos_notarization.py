@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 from pathlib import Path
@@ -6,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -35,6 +37,29 @@ class MacNotarizationTest(unittest.TestCase):
                 with patch.object(packaging, "run", side_effect=run):
                     packaging.package_macos(binary, output, stage)
             self.assertEqual(output.read_bytes(), b"fixture zip")
+
+    def test_sparkle_appcast_refers_to_the_exact_archive_and_tag(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive = root / "ATomImageViewer-macos-arm64.zip"
+            archive.write_bytes(b"fixture zip")
+            sample_signature = base64.b64encode(bytes(64)).decode()
+            environment = {
+                "ATOM_BUILD_VERSION": "0.9.2-beta.2",
+                "ATOM_SPARKLE_PRIVATE_KEY": "test-key-not-for-signing",
+                "GITHUB_REF_NAME": "v0.9.2-beta.2",
+            }
+            with patch.dict(os.environ, environment), patch.object(packaging, "run"), patch.object(
+                packaging.subprocess, "run",
+                return_value=subprocess.CompletedProcess([], 0, stdout=sample_signature),
+            ) as signer:
+                packaging.write_appcast(archive, root, "1797900000")
+            self.assertNotIn("ATOM_SPARKLE_PRIVATE_KEY", signer.call_args.kwargs["env"])
+            xml = ET.parse(archive.with_suffix(".zip.xml"))
+            enclosure = xml.find("./channel/item/enclosure")
+            self.assertEqual(enclosure.attrib["length"], str(archive.stat().st_size))
+            self.assertTrue(enclosure.attrib["url"].endswith("/v0.9.2-beta.2/" + archive.name))
+            self.assertEqual(xml.findtext(".//{http://www.andymatuschak.org/xml-namespaces/sparkle}version"), "1797900000")
 
     def notary(self, status, reject_gatekeeper=False):
         with tempfile.TemporaryDirectory() as directory:

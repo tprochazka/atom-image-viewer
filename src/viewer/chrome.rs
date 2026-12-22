@@ -135,6 +135,7 @@ pub(super) enum Icon {
     Trash,
     Plus,
     Reset,
+    Update,
     Rotate { clockwise: bool },
     Crop,
     Copy,
@@ -379,7 +380,10 @@ pub(super) fn icon_button_styled(
     });
     let pressed = response.is_pointer_button_down_on();
     let hovered = response.hovered();
-    let base = if source_segment && selected {
+    let warning = matches!(icon, Icon::Update);
+    let base = if warning {
+        crate::theme::update_warning(ui.ctx())
+    } else if source_segment && selected {
         ui.visuals().widgets.active.weak_bg_fill
     } else if source_segment {
         Color32::TRANSPARENT
@@ -390,8 +394,10 @@ pub(super) fn icon_button_styled(
     } else {
         ui.visuals().widgets.inactive.weak_bg_fill
     };
-    let fill = if selected && (hovered || pressed) && response.enabled() {
-        let tint = if source_segment {
+    let fill = if (selected || warning) && (hovered || pressed) && response.enabled() {
+        let tint = if warning {
+            crate::theme::on_update_warning(ui.ctx())
+        } else if source_segment {
             ui.visuals().text_color()
         } else if matches!(icon, Icon::Star) {
             Color32::from_rgb(255, 208, 64)
@@ -416,7 +422,9 @@ pub(super) fn icon_button_styled(
             egui::StrokeKind::Inside,
         );
     }
-    let color = if source_segment {
+    let color = if warning {
+        crate::theme::on_update_warning(ui.ctx())
+    } else if source_segment {
         ui.visuals().text_color()
     } else if selected && matches!(icon, Icon::Star) {
         Color32::from_rgb(255, 208, 64)
@@ -663,7 +671,7 @@ pub(super) fn icon_button_styled(
                 stroke,
             );
         }
-        Icon::Reset | Icon::Rotate { .. } => {
+        Icon::Reset | Icon::Update | Icon::Rotate { .. } => {
             // The original arrow points counterclockwise. Mirror the entire
             // shape so the arc and its arrowhead always stay aligned.
             let x = if matches!(icon, Icon::Rotate { clockwise: true }) {
@@ -753,11 +761,12 @@ pub(super) fn icon_button_styled(
         Icon::More => crate::widgets::paint_more_icon(p, c, color, 1.0),
     }
     if !label.is_empty() {
-        p.galley(
-            egui::pos2(rect.left() + 32.0, rect.center().y - text.size().y / 2.0),
-            text,
-            color,
-        );
+        let pos = egui::pos2(rect.left() + 32.0, rect.center().y - text.size().y / 2.0);
+        if warning {
+            p.galley_with_override_text_color(pos, text, color);
+        } else {
+            p.galley(pos, text, color);
+        }
     }
     if ui.layer_id().id == egui::Id::unique("photo-dock") {
         crate::keyboard_navigation::register(
@@ -1435,7 +1444,23 @@ impl Viewer {
                             if limit < ellipsis { 0.0 } else { natural.min(limit) }
                         };
                         let title_width = if !custom_caption { 0.0 } else { 20.0 + title_text_width + 2.0 * ui.spacing().item_spacing.x + 8.0 };
-                        let (visible, show_labels) = if controls { header_visibility(ui, controls_width, title_width) } else { ([false; 6], [false; 6]) };
+                        let update_available = controls && self.updates.release.is_some();
+                        let update_title = tr("update-available");
+                        let update_space = controls_width - title_width - header_icon_width(ui, "") - 20.0;
+                        let update_label = if update_space >= header_icon_width(ui, update_title) {
+                            update_title
+                        } else {
+                            ""
+                        };
+                        let update_in_toolbar = update_available && update_space >= header_icon_width(ui, "");
+                        let update_width = if update_in_toolbar {
+                            header_icon_width(ui, update_label) + ui.spacing().item_spacing.x
+                        } else { 0.0 };
+                        let (visible, show_labels) = if controls {
+                            header_visibility(ui, controls_width - update_width, title_width)
+                        } else {
+                            ([false; 6], [false; 6])
+                        };
                         #[cfg(test)]
                         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("test-header-visibility"), (visible, show_labels)));
                         let prior_buttons = ctx.data(|d| d.get_temp::<Vec<egui::Id>>(egui::Id::unique("header-keyboard-buttons"))).unwrap_or_default();
@@ -1687,6 +1712,12 @@ impl Viewer {
                                                     self.set_pinned_controls(false); ui.close();
                                                 }
                                                 ui.separator();
+                                                if update_available && !update_in_toolbar
+                                                    && menu.item(ui.button(update_title)).clicked()
+                                                {
+                                                    self.dialog = Dialog::Updates;
+                                                    ui.close();
+                                                }
                                                 if menu.item(ui.button(tr("supported-formats"))).clicked() {
                                                     self.open_formats_panel(ctx); ui.close();
                                                 }
@@ -1696,6 +1727,21 @@ impl Viewer {
                                             },
                                         );
                                         header_buttons.push(overflow_response);
+                                        if update_in_toolbar {
+                                            if custom_caption {
+                                                let used = ui.next_widget_position().x - ui.max_rect().left();
+                                                ui.add_space((controls_width - used - header_icon_width(ui, update_label) - 2.0).max(0.0));
+                                            }
+                                            let update = stable_header_button(
+                                                ui, "update", Icon::Update, update_label, update_title, false, false,
+                                            );
+                                            if update.clicked() {
+                                                self.dialog = Dialog::Updates;
+                                            }
+                                            #[cfg(test)]
+                                            ctx.data_mut(|data| data.insert_temp(egui::Id::unique("test-update-button"), update.rect));
+                                            header_buttons.push(update);
+                                        }
                                     }
                                 });
                                 if focus_header_buttons(ctx, &header_buttons) {
@@ -1717,7 +1763,8 @@ impl Viewer {
                                     ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
                                 }
                                 if floating {
-                                    let width = content.response.rect.width() + 12.0;
+                                    // Preserve the last button's full hit area across pixel rounding.
+                                    let width = content.response.rect.width() + 12.0 + if update_in_toolbar { 2.0 } else { 0.0 };
                                     let id = egui::Id::unique("floating-header-content-width");
                                     let old = ctx.data_mut(|data| data.get_temp::<f32>(id));
                                     if old.is_none_or(|old| (old - width).abs() > 0.5) {
@@ -3238,6 +3285,53 @@ mod shortcut_hint_tests {
             path,
         );
         (ctx, app)
+    }
+
+    #[test]
+    fn update_button_fits_the_header_and_matches_its_theme() {
+        for (theme, width, scale) in [
+            (crate::settings::ThemeMode::Dark, 1200.0, 1.0),
+            (crate::settings::ThemeMode::Light, 620.0, 1.25),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let (ctx, mut app) = hint_viewer(
+                Settings {
+                    theme_mode: theme,
+                    font_size: if scale > 1.0 { 20.0 } else { 14.0 },
+                    auto_reveal_panels: false,
+                    ..Default::default()
+                },
+                temp.path().join("settings.json"),
+            );
+            ctx.set_pixels_per_point(scale);
+            app.overlay = true;
+            app.updates.release = Some(crate::updates::test_release());
+            let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 460.0));
+            for _ in 0..3 {
+                let mut frame = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(bounds),
+                        ..Default::default()
+                    },
+                    |_| app.native_header(&ctx, bounds, true),
+                );
+                frame.textures_delta.clear();
+            }
+            let button: egui::Rect = ctx
+                .data(|data| data.get_temp(egui::Id::unique("test-update-button")))
+                .unwrap();
+            let (_, viewport): (egui::Vec2, egui::Rect) = ctx.data(|data| {
+                data.get_temp(egui::Id::unique("test-header-scroll"))
+                    .unwrap()
+            });
+            assert!(
+                viewport.contains_rect(button),
+                "button {button:?}, viewport {viewport:?}"
+            );
+            let color = crate::theme::update_warning(&ctx);
+            assert!(color.r() > color.g() && color.g() > color.b());
+            assert_eq!(crate::theme::on_update_warning(&ctx), egui::Color32::BLACK);
+        }
     }
 
     #[test]
