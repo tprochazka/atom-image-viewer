@@ -63,6 +63,42 @@ impl Viewer {
         {
             self.update_status = None;
         }
+        #[cfg(windows)]
+        self.poll_automatic_updates(ctx);
+        #[cfg(windows)]
+        if self.update_restart
+            && self.prepared_update.is_some()
+            && self.crop_session.is_none()
+            && !self.busy
+            && matches!(self.dialog, Dialog::Updates | Dialog::None)
+        {
+            // Use the ordinary close path so pending settings and edits are flushed.
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    #[cfg(windows)]
+    fn poll_automatic_updates(&mut self, ctx: &egui::Context) {
+        if self.update_restart {
+            return;
+        }
+        if !(self.config.automatic_update_checks && self.config.automatic_updates) {
+            if self.prepared_update.take().is_some() {
+                self.update_status = None;
+            }
+            self.automatic_update_attempt = None;
+            return;
+        }
+        if !cfg!(test)
+            && !self.updates.downloading()
+            && let Some(release) = self.updates.release.as_ref().filter(|release| {
+                self.automatic_update_attempt.as_ref() != Some(&release.version)
+                    && release.can_install()
+            })
+        {
+            self.automatic_update_attempt = Some(release.version.clone());
+            self.updates.start_download(ctx, release.clone());
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -95,7 +131,16 @@ impl Viewer {
 
     pub(super) fn update_panel(&mut self, ctx: &egui::Context) {
         let id = egui::Id::unique("updates-dialog");
-        let width = (ctx.content_rect().width() - 24.0).clamp(1.0, 620.0);
+        let screen = ctx.content_rect();
+        let chrome_bottom = if self.uses_floating_header() {
+            ctx.memory(|memory| memory.area_rect(egui::Id::unique("native-header")))
+                .map_or(screen.top(), |rect| rect.bottom())
+        } else {
+            screen.top() + self.window_header_height(ctx)
+        };
+        let mut bounds = screen.shrink(12.0);
+        bounds.min.y = (chrome_bottom + 12.0).min((bounds.bottom() - 120.0).max(screen.top()));
+        let width = bounds.width().clamp(1.0, 930.0);
         let mut close = false;
         let release = self.updates.release.as_ref();
         let working = self.updates.downloading();
@@ -103,7 +148,7 @@ impl Viewer {
         let source = release.map(|release| (release, release.can_install()));
         let mut update = false;
         let mut check_again = false;
-        widgets::centered_floating_area(ctx, id, egui::vec2(width, 420.0)).show(ctx, |ui| {
+        widgets::centered_floating_area_in(ctx, id, egui::vec2(width, 420.0), bounds).show(ctx, |ui| {
             let frame = widgets::dialog_frame(ctx);
             frame.show(ui, |ui| {
                 ui.set_width((width - frame.total_margin().sum().x).max(1.0));
@@ -114,44 +159,56 @@ impl Viewer {
                 ).clicked();
                 ui.add_space(crate::ui_design::group_gap(ui));
 
-                if let Some((_, can_install)) = source {
+                if source.is_some() {
                     if working {
                         ui.weak(tr("update-downloading"));
                     } else if let Some(status) = self.update_status {
                         ui.weak(status.message());
                     }
                     #[cfg(windows)]
-                    if can_install && crate::installation::update_needs_elevation() {
+                    if source.is_some_and(|(_, available)| available) && crate::installation::update_needs_elevation() {
                         ui.weak(tr("update-windows-elevation"));
                     }
                 }
                 let footer = ui.spacing().interact_size.y
                     + 2.0 * crate::ui_design::group_gap(ui)
                     + 3.0 * ui.spacing().item_spacing.y;
-                let available = (ctx.content_rect().height()
+                let available = (bounds.height()
                     - frame.total_margin().sum().y
                     - ui.min_rect().height()
-                    - footer - 24.0).clamp(24.0, 385.0);
-                egui::ScrollArea::vertical().id_salt("notes").max_height(available).show(ui, |ui| {
+                    - footer - 4.0).max(24.0);
+                let notes_scroll = egui::ScrollArea::vertical().id_salt("notes").max_height(available).show(ui, |ui| {
                     if let Some((release, _)) = source {
                         ui.strong(trf("update-versions", &[
                             ("current", env!("ATOM_BUILD_VERSION").into()),
                             ("new", release.version.to_string()),
                         ]));
                         ui.add_space(crate::ui_design::group_gap(ui));
-                        ui.heading(tr("update-release-notes"));
-                        let notes = release_notes(&release.notes, crate::localization::is_czech());
-                        if notes.is_empty() {
+                        ui.weak(tr("update-release-notes"));
+                        let czech = crate::localization::is_czech();
+                        let all_notes: Vec<_> = release.notes.iter()
+                            .filter_map(|(version, body)| {
+                                let notes = release_notes(body, czech);
+                                (!notes.is_empty()).then_some((version, notes))
+                            }).collect();
+                        if all_notes.is_empty() {
                             ui.weak(tr("update-release-notes-unavailable"));
-                        } else {
+                        }
+                        let show_versions = all_notes.len() > 1
+                            || all_notes.first().is_some_and(|(version, _)| **version != release.version);
+                        for (index, (version, notes)) in all_notes.into_iter().enumerate() {
+                            if index > 0 {
+                                ui.add_space(crate::ui_design::group_gap(ui));
+                                ui.separator();
+                                ui.add_space(ui.spacing().item_spacing.y);
+                            }
+                            if show_versions {
+                                ui.heading(
+                                    egui::RichText::new(version.to_string()).color(crate::theme::accent_text(ctx))
+                                );
+                            }
                             for line in notes {
-                                if line.is_empty() {
-                                    ui.add_space(ui.spacing().item_spacing.y * 0.5);
-                                } else if let Some(heading) = line.strip_prefix("## ") {
-                                    ui.strong(heading);
-                                } else {
-                                    ui.add(egui::Label::new(line.replace("**", "")).wrap());
-                                }
+                                release_note_line(ui, line);
                             }
                         }
                         ui.add_space(crate::ui_design::group_gap(ui));
@@ -164,11 +221,15 @@ impl Viewer {
                         ui.label(tr("update-current"));
                     }
                 });
+                #[cfg(test)]
+                ctx.data_mut(|data| data.insert_temp(id.with("notes-height"), notes_scroll.inner_rect.height()));
+                #[cfg(not(test))]
+                let _ = notes_scroll;
                 widgets::dialog_footer(ui, |ui| {
                     close |= ui.button(tr("close")).clicked();
                     if matches!(source, Some((_, true))) {
                         let ready = matches!(self.update_status, Some(status) if !matches!(status, UpdateStatus::Failed));
-                        update |= ui.add_enabled(!working && !ready, egui::Button::new(tr("update-action"))).clicked();
+                        update |= ui.add_enabled(!working && (!ready || cfg!(windows)), egui::Button::new(tr("update-action"))).clicked();
                     } else if source.is_none() && !checking {
                         check_again |= ui.button(tr("check-for-updates")).clicked();
                     }
@@ -176,8 +237,25 @@ impl Viewer {
             });
         });
         if update && let Some((release, true)) = source {
-            self.update_status = None;
-            self.updates.start_download(ctx, release.clone());
+            #[cfg(windows)]
+            {
+                self.update_restart = true;
+            }
+            #[cfg(windows)]
+            let needs_download = self
+                .prepared_update
+                .as_ref()
+                .is_none_or(|package| package.version != release.version);
+            #[cfg(not(windows))]
+            let needs_download = true;
+            if needs_download {
+                #[cfg(windows)]
+                {
+                    self.prepared_update = None;
+                }
+                self.update_status = None;
+                self.updates.start_download(ctx, release.clone());
+            }
         }
         if check_again {
             self.updates.check(ctx, self.config.allow_beta_updates);
@@ -185,6 +263,56 @@ impl Viewer {
         if close {
             self.dialog = Dialog::None;
         }
+    }
+}
+
+fn release_note_line(ui: &mut egui::Ui, line: &str) {
+    if line.is_empty() {
+        ui.add_space(ui.spacing().item_spacing.y * 0.5);
+        return;
+    }
+    if line.starts_with('#')
+        && let Some((_, heading)) = line.split_once(' ')
+    {
+        ui.add_space(ui.spacing().item_spacing.y * 0.5);
+        ui.label(
+            egui::RichText::new(heading)
+                .strong()
+                .color(crate::theme::accent_text(ui.ctx())),
+        );
+        return;
+    }
+    let bullet = line.strip_prefix("- ").or_else(|| line.strip_prefix("* "));
+    let text = bullet.unwrap_or(line);
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let mut job = egui::text::LayoutJob::default();
+    for (index, segment) in text.split("**").enumerate() {
+        let color = if index % 2 == 1 {
+            ui.visuals().strong_text_color()
+        } else {
+            ui.visuals().weak_text_color()
+        };
+        job.append(
+            segment,
+            0.0,
+            egui::TextFormat {
+                font_id: font.clone(),
+                color,
+                ..Default::default()
+            },
+        );
+    }
+
+    if bullet.is_some() {
+        ui.horizontal_top(|ui| {
+            let (dot, _) =
+                ui.allocate_exact_size(egui::vec2(8.0, font.size + 2.0), egui::Sense::hover());
+            ui.painter()
+                .circle_filled(dot.center(), 2.3, crate::theme::accent_text(ui.ctx()));
+            ui.add(egui::Label::new(job).wrap());
+        });
+    } else {
+        ui.add(egui::Label::new(job).wrap());
     }
 }
 
@@ -215,7 +343,69 @@ fn release_notes(notes: &str, czech: bool) -> Vec<&str> {
 
 #[cfg(test)]
 mod tests {
-    use super::release_notes;
+    use super::*;
+
+    #[test]
+    fn update_dialog_grows_with_window_height_and_keeps_actions_in_reach() {
+        let temp = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let config = Settings {
+            fullscreen: false,
+            ..Default::default()
+        };
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
+        let mut viewer = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            String::new(),
+            None,
+            false,
+            config,
+            policy.clone(),
+            media::Worker::start(policy),
+            temp.path().join("settings.json"),
+        );
+        viewer.dialog = Dialog::Updates;
+        let mut release = crate::updates::test_release();
+        release.notes[0].1 = "- A long release note with important changes.\n".repeat(80);
+        viewer.updates.release = Some(release);
+        let id = egui::Id::unique("updates-dialog");
+        let mut body_heights = Vec::new();
+        for height in [470.0, 900.0] {
+            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, height));
+            for _ in 0..4 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(rect),
+                        ..Default::default()
+                    },
+                    |_| viewer.update_panel(&ctx),
+                );
+                output.textures_delta.clear();
+            }
+            body_heights.push(
+                ctx.data(|data| data.get_temp::<f32>(id.with("notes-height")))
+                    .unwrap(),
+            );
+            let footer = ctx
+                .data(|data| data.get_temp::<egui::Rect>(id.with("dialog-footer-test")))
+                .unwrap();
+            assert!(
+                rect.contains_rect(footer),
+                "footer {footer:?}, screen {rect:?}"
+            );
+            let panel = ctx.memory(|memory| memory.area_rect(id)).unwrap();
+            let header_bottom = rect.top() + viewer.window_header_height(&ctx);
+            assert!(
+                panel.top() >= header_bottom + 11.0,
+                "{panel:?}, header={header_bottom}"
+            );
+        }
+        assert!(
+            body_heights[1] > body_heights[0] + 350.0,
+            "{body_heights:?}"
+        );
+    }
 
     #[test]
     fn release_notes_select_the_czech_section_and_preserve_english_fallback() {

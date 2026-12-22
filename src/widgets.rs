@@ -59,6 +59,7 @@ struct FloatingPosition {
     position: Option<egui::Pos2>,
     rendered: egui::Pos2,
     size: egui::Vec2,
+    bounds: egui::Rect,
     frame: u64,
 }
 
@@ -83,8 +84,16 @@ fn reachable_position(position: egui::Pos2, size: egui::Vec2, bounds: egui::Rect
 /// Floating panels follow their recommended geometry until the user drags the
 /// title. The override is session-only and expires after the panel is closed.
 pub fn floating_area(ctx: &egui::Context, id: egui::Id, default_rect: egui::Rect) -> egui::Area {
+    floating_area_in(ctx, id, default_rect, ctx.content_rect())
+}
+
+fn floating_area_in(
+    ctx: &egui::Context,
+    id: egui::Id,
+    default_rect: egui::Rect,
+    bounds: egui::Rect,
+) -> egui::Area {
     let frame = ctx.cumulative_frame_nr();
-    let bounds = ctx.content_rect();
     let size = default_rect.size();
     let position = ctx.data_mut(|data| {
         let previous = data
@@ -98,6 +107,7 @@ pub fn floating_area(ctx: &egui::Context, id: egui::Id, default_rect: egui::Rect
                 position: dragged.map(|_| position),
                 rendered: position,
                 size,
+                bounds,
                 frame,
             },
         );
@@ -116,13 +126,24 @@ pub fn centered_floating_area(
     id: egui::Id,
     fallback_size: egui::Vec2,
 ) -> egui::Area {
+    centered_floating_area_in(ctx, id, fallback_size, ctx.content_rect())
+}
+
+pub(crate) fn centered_floating_area_in(
+    ctx: &egui::Context,
+    id: egui::Id,
+    fallback_size: egui::Vec2,
+    bounds: egui::Rect,
+) -> egui::Area {
     let size = egui::containers::AreaState::load(ctx, id)
         .and_then(|state| state.size)
-        .unwrap_or(fallback_size);
-    floating_area(
+        .unwrap_or(fallback_size)
+        .min(bounds.size());
+    floating_area_in(
         ctx,
         id,
-        egui::Rect::from_center_size(ctx.content_rect().center(), size),
+        egui::Rect::from_center_size(bounds.center(), size),
+        bounds,
     )
 }
 
@@ -133,14 +154,13 @@ pub fn header_drag(ui: &mut Ui, id: egui::Id, rect: egui::Rect) -> Response {
         .interact(rect, id.with("title-drag-handle"), egui::Sense::drag())
         .on_hover_cursor(egui::CursorIcon::Grab);
     if response.dragged() {
-        let bounds = ui.ctx().content_rect();
         let delta = response.drag_delta();
         ui.ctx().data_mut(|data| {
             if let Some(mut state) = data.get_temp::<FloatingPosition>(floating_position_id(id)) {
                 state.position = Some(reachable_position(
                     state.rendered + delta,
                     state.size,
-                    bounds,
+                    state.bounds,
                 ));
                 data.insert_temp(floating_position_id(id), state);
             }

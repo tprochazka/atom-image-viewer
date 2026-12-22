@@ -643,18 +643,30 @@ mod native {
         })
     }
 
-    pub(crate) fn launch_update(package: crate::updates::Package) -> anyhow::Result<()> {
+    pub(crate) fn launch_update(
+        package: crate::updates::Package,
+        restart: bool,
+    ) -> anyhow::Result<()> {
         // Keep the verified file read-only until CreateProcess has opened it.
         let locked = std::fs::OpenOptions::new()
             .read(true)
             .share_mode(1)
             .open(&package.path)?;
-        package.reverify(&locked)?;
+        crate::updates::verify_windows_package(&package.path, &locked, &package.version)?;
+        // Run a copy of the trusted, currently installed updater. The new
+        // payload is data until it has been verified and safely installed.
+        let helper = package.directory.path().join("AtomViewerUpdater.exe");
+        std::fs::copy(std::env::current_exe()?, &helper)?;
         let ready = package.directory.path().join("ready");
-        let mut child = std::process::Command::new(&package.path)
+        let mut command = std::process::Command::new(&helper);
+        command
             .arg("--internal-apply-update")
             .arg(std::process::id().to_string())
-            .spawn()?;
+            .arg(package.version.to_string());
+        if restart {
+            command.arg("--restart");
+        }
+        let mut child = command.spawn()?;
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
         while !ready.is_file() {
             if child.try_wait()?.is_some() || std::time::Instant::now() >= deadline {
@@ -666,7 +678,7 @@ mod native {
         Ok(())
     }
 
-    fn apply_update(pid: u32) -> Result<(), String> {
+    fn apply_update(pid: u32, version: semver::Version, restart: bool) -> Result<(), String> {
         use windows::{
             Win32::System::Threading::{
                 OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -702,19 +714,28 @@ mod native {
         let destination = PathBuf::from(std::ffi::OsString::from_wide(&buffer[..length as usize]));
         let all_users = same_path(&destination, &path(InstallMode::AllUsers)?);
         if !is_managed_executable(&destination)
-            && !(destination
-                .file_name()
-                .is_some_and(|name| name.eq_ignore_ascii_case("ATomImageViewer.exe"))
-                && destination
-                    .parent()
-                    .is_some_and(|dir| dir.join("config").is_dir()))
+            && !destination
+                .parent()
+                .is_some_and(|dir| dir.join("config").is_dir())
+            && crate::settings::config_override().is_none()
         {
             return Err(tr("update-install-failed").into());
         }
         reject_reparse(&destination)?;
+        let helper = current_exe()?;
+        if !crate::files::compare_file_contents(&helper, &destination).is_ok_and(|same| same) {
+            return Err(tr("update-install-failed").into());
+        }
+        let source = helper.with_file_name("ATomImageViewer.exe");
+        let locked = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&source)
+            .map_err(|error| error.to_string())?;
+        crate::updates::verify_windows_package(&source, &locked, &version)
+            .map_err(|error| error.to_string())?;
         let original = std::fs::metadata(&destination).map_err(|error| error.to_string())?;
-        let source = current_exe()?;
-        let ready = source.with_file_name("ready");
+        let ready = helper.with_file_name("ready");
         std::fs::File::create_new(&ready).map_err(|error| error.to_string())?;
         if unsafe { WaitForSingleObject(process.0, 60_000) } != WAIT_OBJECT_0 {
             return Err(tr("update-install-failed").into());
@@ -742,7 +763,13 @@ mod native {
             )
         } else {
             stage_copy(&source, &destination)?.publish()
+        }?;
+        if restart {
+            std::process::Command::new(&destination)
+                .spawn()
+                .map_err(|error| error.to_string())?;
         }
+        Ok(())
     }
 
     pub(crate) fn report_update_error() {
@@ -768,10 +795,18 @@ mod native {
             let pid = arguments
                 .next()
                 .and_then(|value| value.to_str()?.parse().ok());
-            let Some(pid) = pid.filter(|_| arguments.next().is_none()) else {
+            let version = arguments
+                .next()
+                .and_then(|value| value.to_str()?.parse().ok());
+            let (Some(pid), Some(version)) = (pid, version) else {
                 return Some(1);
             };
-            if let Err(error) = apply_update(pid) {
+            let restart = match arguments.next().as_deref() {
+                None => false,
+                Some(flag) if flag == "--restart" && arguments.next().is_none() => true,
+                _ => return Some(1),
+            };
+            if let Err(error) = apply_update(pid, version, restart) {
                 eprintln!("{error}");
                 report_update_error();
                 return Some(1);

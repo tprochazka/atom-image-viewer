@@ -958,3 +958,6 @@ update-view-on-github = Vydání na GitHubu
 update-install-failed = Aktualizaci se nepodařilo nainstalovat. Předchozí instalace je stále k dispozici.
 
 update-windows-elevation = Windows může při instalaci aktualizace požádat o oprávnění správce.
+
+install-updates-automatically = Instalovat aktualizace automaticky
+install-updates-automatically-description = Po stažení a ověření se aktualizace nainstaluje při běžném ukončení aplikace.

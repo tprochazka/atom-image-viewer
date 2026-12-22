@@ -1264,6 +1264,10 @@ struct Viewer {
     update_status: Option<UpdateStatus>,
     #[cfg(windows)]
     prepared_update: Option<crate::updates::Package>,
+    #[cfg(windows)]
+    update_restart: bool,
+    #[cfg(windows)]
+    automatic_update_attempt: Option<semver::Version>,
     cursor_hidden: bool,
     cursor_hide_origin: Option<egui::Pos2>,
     cursor_hide_pending: bool,
@@ -1678,6 +1682,10 @@ impl Viewer {
             update_status: None,
             #[cfg(windows)]
             prepared_update: None,
+            #[cfg(windows)]
+            update_restart: false,
+            #[cfg(windows)]
+            automatic_update_attempt: None,
             cursor_hidden: false,
             cursor_hide_origin: None,
             cursor_hide_pending: false,
@@ -9142,7 +9150,7 @@ impl Viewer {
         }
         #[cfg(windows)]
         if let Some(package) = self.prepared_update.take()
-            && let Err(error) = crate::installation::launch_update(package)
+            && let Err(error) = crate::installation::launch_update(package, self.update_restart)
         {
             eprintln!("{error}");
             crate::installation::report_update_error();

@@ -1,5 +1,5 @@
 #[cfg(not(target_os = "macos"))]
-use std::io::{Read, Write};
+use std::io::Read;
 use std::{
     sync::mpsc,
     time::{Duration, Instant},
@@ -20,7 +20,7 @@ const MAX_PACKAGE_BYTES: u64 = 128 * 1024 * 1024;
 pub(crate) struct Release {
     tag: String,
     pub version: Version,
-    pub notes: String,
+    pub notes: Vec<(Version, String)>,
     asset: &'static str,
     #[cfg(not(target_os = "macos"))]
     signed: bool,
@@ -44,6 +44,10 @@ impl Release {
         }
         #[cfg(not(target_os = "macos"))]
         {
+            #[cfg(windows)]
+            if trial_release_pin(&self.version, self.asset).is_some() {
+                return true;
+            }
             self.signed && publisher_key().is_some() && cfg!(any(windows, target_os = "linux"))
         }
     }
@@ -86,7 +90,7 @@ fn select(
     asset: &'static str,
     beta: bool,
 ) -> Option<Release> {
-    releases
+    let mut candidates: Vec<_> = releases
         .into_iter()
         .filter_map(|release| {
             let number = release
@@ -99,42 +103,54 @@ fn select(
             let is_beta = beta_number.is_some_and(|number| {
                 number.parse::<u64>().is_ok_and(|number| number > 0) && number.as_bytes()[0] != b'0'
             });
-            if release.draft
-                || release.prerelease != is_beta
-                || (!version.pre.is_empty() && (!beta || !is_beta))
-                || !version.build.is_empty()
-                || version <= *installed
-                || !release.assets.iter().any(|entry| {
-                    entry.name == asset
-                        && entry.state == "uploaded"
-                        && (1..=MAX_PACKAGE_BYTES).contains(&entry.size)
-                })
-            {
-                return None;
-            }
-
-            #[cfg(not(target_os = "macos"))]
-            let signed = release.assets.iter().any(|entry| {
-                entry.name == format!("{asset}.minisig")
-                    && entry.state == "uploaded"
-                    && (1..=8192).contains(&entry.size)
-            });
-            Some(Release {
-                tag: release.tag_name,
-                version,
-                notes: release.body.unwrap_or_default(),
-                asset,
-                #[cfg(not(target_os = "macos"))]
-                signed,
-                #[cfg(target_os = "macos")]
-                has_appcast: release.assets.iter().any(|entry| {
-                    entry.name == format!("{asset}.xml")
-                        && entry.state == "uploaded"
-                        && (1..=64 * 1024).contains(&entry.size)
-                }),
-            })
+            (!release.draft
+                && release.prerelease == is_beta
+                && (version.pre.is_empty() || (beta && is_beta))
+                && version.build.is_empty()
+                && version > *installed)
+                .then_some((version, release))
         })
-        .max_by(|a, b| a.version.cmp(&b.version))
+        .collect();
+    candidates.sort_by(|a, b| b.0.cmp(&a.0));
+    let target_index = candidates.iter().position(|(_, release)| {
+        release.assets.iter().any(|entry| {
+            entry.name == asset
+                && entry.state == "uploaded"
+                && (1..=MAX_PACKAGE_BYTES).contains(&entry.size)
+        })
+    })?;
+    let mut published = candidates.into_iter().skip(target_index);
+    let (version, target) = published.next()?;
+    let mut notes = Vec::new();
+    if let Some(body) = target.body {
+        notes.push((version.clone(), body));
+    }
+    let mut previous = version.clone();
+    for (number, intermediate) in published {
+        if number != previous {
+            previous = number.clone();
+            if let Some(body) = intermediate.body {
+                notes.push((number, body));
+            }
+        }
+    }
+
+    Some(Release {
+        tag: target.tag_name,
+        version,
+        notes,
+        asset,
+        #[cfg(not(target_os = "macos"))]
+        signed: has_small_asset(&target.assets, &format!("{asset}.minisig"), 8192),
+        #[cfg(target_os = "macos")]
+        has_appcast: has_small_asset(&target.assets, &format!("{asset}.xml"), 64 * 1024),
+    })
+}
+
+fn has_small_asset(assets: &[GitHubAsset], name: &str, max_bytes: u64) -> bool {
+    assets.iter().any(|entry| {
+        entry.name == name && entry.state == "uploaded" && (1..=max_bytes).contains(&entry.size)
+    })
 }
 
 fn agent(timeout: Duration, redirects: u32) -> ureq::Agent {
@@ -152,30 +168,32 @@ fn fetch(beta: bool) -> Result<Option<Release>> {
     };
     let installed = Version::parse(env!("ATOM_BUILD_VERSION"))?;
     let client = agent(Duration::from_secs(15), 0);
-    let endpoint = if beta {
-        format!("{API}?per_page=30")
-    } else {
-        format!("{API}/latest")
-    };
-    let response = client
-        .get(endpoint)
-        .header("Accept", "application/vnd.github+json")
-        .header("User-Agent", "ATomImageViewer")
-        .call();
-    let mut response = match response {
-        Err(ureq::Error::StatusCode(404)) if !beta => return Ok(None),
-        response => response?,
-    };
-    let json = response
-        .body_mut()
-        .with_config()
-        .limit(4 * 1024 * 1024)
-        .read_to_string()?;
-    let releases = if beta {
-        serde_json::from_str(&json)?
-    } else {
-        vec![serde_json::from_str(&json)?]
-    };
+    let mut releases = Vec::new();
+    for page in 1.. {
+        let mut response = client
+            .get(format!("{API}?per_page=30&page={page}"))
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "ATomImageViewer")
+            .call()?;
+        let has_next = response
+            .headers()
+            .get("link")
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|links| {
+                links
+                    .split(',')
+                    .any(|link| link.trim_end().ends_with("rel=\"next\""))
+            });
+        let json = response
+            .body_mut()
+            .with_config()
+            .limit(4 * 1024 * 1024)
+            .read_to_string()?;
+        releases.extend(serde_json::from_str::<Vec<GitHubRelease>>(&json)?);
+        if !has_next {
+            break;
+        }
+    }
     Ok(select(releases, &installed, asset, beta))
 }
 
@@ -184,15 +202,16 @@ fn publisher_key() -> Option<minisign_verify::PublicKey> {
     minisign_verify::PublicKey::from_base64(option_env!("ATOM_UPDATE_PUBLIC_KEY")?.trim()).ok()
 }
 
-#[cfg(not(target_os = "macos"))]
-fn validate_signature(signature: &minisign_verify::Signature, release: &Release) -> Result<()> {
-    // Bind signed bytes to their release and platform so a valid signature for
-    // an older build or another artifact cannot authorize this update.
-    let expected = format!("version={} asset={}", release.version, release.asset);
-    if signature.trusted_comment() != expected {
-        bail!("The signature identifies a different release or package");
-    }
-    Ok(())
+#[cfg(windows)]
+fn trial_release_pin(version: &Version, asset: &str) -> Option<&'static str> {
+    // The local demo uses a known historical release. Normal builds can only
+    // install packages verified with the embedded publisher key.
+    (env!("ATOM_BUILD_VERSION") == "0.8.99"
+        && *version == Version::new(0, 9, 0)
+        && asset == "ATomImageViewer.exe")
+        .then_some(option_env!("ATOM_UPDATE_TRIAL_090_SHA256"))
+        .flatten()
+        .filter(|value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -200,67 +219,121 @@ pub(crate) struct Package {
     pub directory: tempfile::TempDir,
     pub path: std::path::PathBuf,
     #[cfg(windows)]
-    signature: minisign_verify::Signature,
+    pub version: Version,
+}
+
+#[cfg(not(target_os = "macos"))]
+fn verify_package(
+    path: &std::path::Path,
+    file: &std::fs::File,
+    version: &Version,
+    asset: &str,
+) -> Result<()> {
+    #[cfg(windows)]
+    if let Some(expected) = trial_release_pin(version, asset) {
+        use sha2::{Digest, Sha256};
+        let mut digest = Sha256::new();
+        let mut file = file.take(MAX_PACKAGE_BYTES + 1);
+        let mut buffer = [0; 32 * 1024];
+        let mut size = 0;
+        while let count @ 1.. = file.read(&mut buffer)? {
+            size += count as u64;
+            digest.update(&buffer[..count]);
+        }
+        let matches = digest
+            .finalize()
+            .iter()
+            .zip(expected.as_bytes().as_chunks::<2>().0)
+            .all(|(byte, text)| {
+                std::str::from_utf8(text)
+                    .ok()
+                    .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+                    == Some(*byte)
+            });
+        if size > MAX_PACKAGE_BYTES || !matches {
+            bail!("The trial executable does not match the pinned release");
+        }
+        return Ok(());
+    }
+
+    let key = publisher_key().context("No update signing key is configured")?;
+    let signature_file = std::fs::File::open(path.with_file_name(format!("{asset}.minisig")))?;
+    let mut signature = String::new();
+    signature_file.take(8193).read_to_string(&mut signature)?;
+    if signature.len() > 8192 {
+        bail!("The update signature exceeds the size limit");
+    }
+    let signature = minisign_verify::Signature::decode(&signature)?;
+    // Bind signed bytes to their release and platform.
+    if signature.trusted_comment() != format!("version={version} asset={asset}") {
+        bail!("The signature identifies a different release or package");
+    }
+    let mut verifier = key.verify_stream(&signature)?;
+    let mut file = file.take(MAX_PACKAGE_BYTES + 1);
+    let mut buffer = [0; 32 * 1024];
+    let mut total = 0;
+    while let count @ 1.. = file.read(&mut buffer)? {
+        total += count as u64;
+        if total > MAX_PACKAGE_BYTES {
+            bail!("The update package exceeds the size limit");
+        }
+        verifier.update(&buffer[..count]);
+    }
+    verifier.finalize()?;
+    Ok(())
 }
 
 #[cfg(windows)]
-impl Package {
-    pub fn reverify(&self, file: &std::fs::File) -> Result<()> {
-        let key = publisher_key().context("No update signing key is configured")?;
-        let mut verifier = key.verify_stream(&self.signature)?;
-        let mut file = file.take(MAX_PACKAGE_BYTES + 1);
-        let mut buffer = [0; 32 * 1024];
-        while let count @ 1.. = file.read(&mut buffer)? {
-            verifier.update(&buffer[..count]);
-        }
-        verifier.finalize()?;
-        Ok(())
-    }
+pub(crate) fn verify_windows_package(
+    path: &std::path::Path,
+    file: &std::fs::File,
+    version: &Version,
+) -> Result<()> {
+    verify_package(path, file, version, "ATomImageViewer.exe")
 }
 
 #[cfg(not(target_os = "macos"))]
 fn download(release: Release) -> Result<Package> {
-    let key = publisher_key().context("No update signing key is configured")?;
     let client = agent(Duration::from_secs(180), 4);
-    let mut response = client.get(release.signature_url()).call()?;
-    let signature = response
-        .body_mut()
-        .with_config()
-        .limit(8192)
-        .read_to_string()?;
-    let signature = minisign_verify::Signature::decode(&signature)?;
-    validate_signature(&signature, &release)?;
-    let mut verifier = key.verify_stream(&signature)?;
-
     let directory = tempfile::Builder::new()
         .prefix("atomviewer-update-")
         .tempdir()?;
+    if release.signed {
+        let mut response = client.get(release.signature_url()).call()?;
+        let signature = response
+            .body_mut()
+            .with_config()
+            .limit(8192)
+            .read_to_string()?;
+        std::fs::write(
+            directory.path().join(format!("{}.minisig", release.asset)),
+            signature,
+        )?;
+    }
+
     let path = directory.path().join(release.asset);
     let mut file = std::fs::File::create_new(&path)?;
     let mut response = client.get(release.package_url()).call()?;
-    let mut reader = response.body_mut().as_reader().take(MAX_PACKAGE_BYTES + 1);
-    let mut buffer = [0; 32 * 1024];
-    let mut total = 0;
-    loop {
-        let count = reader.read(&mut buffer)?;
-        if count == 0 {
-            break;
-        }
-        total += count as u64;
-        if total > MAX_PACKAGE_BYTES {
-            bail!("The update package exceeds the download size limit");
-        }
-        verifier.update(&buffer[..count]);
-        file.write_all(&buffer[..count])?;
+    let size = std::io::copy(
+        &mut response.body_mut().as_reader().take(MAX_PACKAGE_BYTES + 1),
+        &mut file,
+    )?;
+    if size > MAX_PACKAGE_BYTES {
+        bail!("The update package exceeds the download size limit");
     }
-    verifier.finalize()?;
     file.sync_all()?;
-
+    drop(file);
+    verify_package(
+        &path,
+        &std::fs::File::open(&path)?,
+        &release.version,
+        release.asset,
+    )?;
     Ok(Package {
         directory,
         path,
         #[cfg(windows)]
-        signature,
+        version: release.version,
     })
 }
 
@@ -298,7 +371,6 @@ fn download(release: Release) -> Result<()> {
         .args([
             "--check-immediately",
             "--allow-major-upgrades",
-            "--defer-install",
             "--interactive",
         ])
         .arg("--user-agent-name")
@@ -489,6 +561,22 @@ mod tests {
         );
         let beta = select(releases(), &installed, asset, true).unwrap();
         assert_eq!(beta.tag, "v0.9.2-beta.10");
+        assert_eq!(
+            beta.notes
+                .iter()
+                .map(|(version, _)| version.to_string())
+                .collect::<Vec<_>>(),
+            ["0.9.2-beta.10", "0.9.2-beta.2", "0.9.1"],
+        );
+        let stable = select(releases(), &installed, asset, false).unwrap();
+        assert_eq!(
+            stable
+                .notes
+                .iter()
+                .map(|(version, _)| version.to_string())
+                .collect::<Vec<_>>(),
+            ["0.9.1"],
+        );
         assert_eq!(
             beta.package_url(),
             format!("{GITHUB}/download/v0.9.2-beta.10/{asset}")

@@ -2,9 +2,11 @@
 
 ATomImageViewer uses GitHub Releases. Automatic checking starts after the viewer
 has opened, is enabled by default, and repeats daily while the viewer is open.
-The Stable channel uses the latest full release. Including prereleases also
-considers beta tags with an application package for the running OS and CPU.
-The viewer downloads a package only after the user confirms an available update.
+The Stable channel considers full releases. Including prereleases also
+considers beta tags. The newest compatible release is selected for the running
+OS and CPU, and the dialog shows release notes since the installed version.
+The viewer normally downloads a package only after confirmation. Windows also has
+an opt-in setting to download updates and install them at normal shutdown.
 
 ## Release signing
 
@@ -17,7 +19,9 @@ packaging and verifies both signatures against the key that was embedded in the
 viewer. The signatures bind the bytes to the version and filename. Existing
 unsigned releases and local builds without the key link to the GitHub release.
 
-Windows installs the verified EXE once the viewer closes. The standard
+On Windows, the viewer closes normally and the updater installs the verified EXE,
+then starts it again for a manually requested update. Automatic updates leave
+it closed. The standard
 all-users installation asks for Windows consent when it needs administrator
 rights. On Linux the viewer opens the verified DEB in the desktop package
 installer. The desktop's DEB file association determines which installer opens.

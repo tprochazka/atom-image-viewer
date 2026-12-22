@@ -948,3 +948,6 @@ update-view-on-github = Release on GitHub
 update-install-failed = The update could not be installed. The previous installation is still available.
 
 update-windows-elevation = Windows may ask for administrator permission when the update installs.
+
+install-updates-automatically = Install updates automatically
+install-updates-automatically-description = Once downloaded and verified, an update installs the next time you close the viewer.

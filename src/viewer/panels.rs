@@ -2250,7 +2250,29 @@ impl Viewer {
                     &mut self.config.allow_beta_updates,
                     tr("offer-beta-updates"),
                 );
-                if automatic.changed() || beta.changed() {
+                #[cfg(windows)]
+                let auto_install_changed = ui
+                    .add_enabled_ui(self.config.automatic_update_checks, |ui| {
+                        let response = settings_checkbox(
+                            ui,
+                            &mut self.config.automatic_updates,
+                            tr("install-updates-automatically"),
+                        );
+                        settings_checkbox_description(
+                            ui,
+                            tr("install-updates-automatically-description"),
+                        );
+                        if self.config.automatic_updates
+                            && crate::installation::update_needs_elevation()
+                        {
+                            settings_checkbox_description(ui, tr("update-windows-elevation"));
+                        }
+                        response.changed()
+                    })
+                    .inner;
+                #[cfg(not(windows))]
+                let auto_install_changed = false;
+                if automatic.changed() || beta.changed() || auto_install_changed {
                     self.save();
                 }
             });
