@@ -1237,6 +1237,31 @@ impl MixedSlideshow {
         progress: impl Fn(u64),
         repeat: bool,
     ) -> Result<Self> {
+        Self::open_with_catalog_builder(
+            sources,
+            exif,
+            favorites,
+            policy,
+            cancel,
+            repeat,
+            |root, exif| {
+                Catalog::build_filtered(root, exif, &progress, cancel, |path| {
+                    allowed(policy, path)
+                })?;
+                Ok(())
+            },
+        )
+    }
+
+    pub(crate) fn open_with_catalog_builder(
+        sources: Vec<SlideshowSource>,
+        exif: bool,
+        favorites: &[PathBuf],
+        policy: &RwLock<PrivacySnapshot>,
+        cancel: &AtomicBool,
+        repeat: bool,
+        build_catalog: impl Fn(&Path, bool) -> Result<()>,
+    ) -> Result<Self> {
         let mut mix = Self {
             repeat,
             resume_sequence: 0,
@@ -1245,7 +1270,7 @@ impl MixedSlideshow {
             index: 0,
             replay: None,
         };
-        mix.update_configured(sources, exif, favorites, policy, cancel, progress)?;
+        mix.update_with_catalog_builder(sources, exif, favorites, policy, cancel, build_catalog)?;
         Ok(mix)
     }
     pub fn update_sources(
@@ -1281,6 +1306,21 @@ impl MixedSlideshow {
         policy: &RwLock<PrivacySnapshot>,
         cancel: &AtomicBool,
         progress: impl Fn(u64),
+    ) -> Result<()> {
+        self.update_with_catalog_builder(sources, exif, favorites, policy, cancel, |root, exif| {
+            Catalog::build_filtered(root, exif, &progress, cancel, |path| allowed(policy, path))?;
+            Ok(())
+        })
+    }
+
+    pub(crate) fn update_with_catalog_builder(
+        &mut self,
+        sources: Vec<SlideshowSource>,
+        exif: bool,
+        favorites: &[PathBuf],
+        policy: &RwLock<PrivacySnapshot>,
+        cancel: &AtomicBool,
+        build_catalog: impl Fn(&Path, bool) -> Result<()>,
     ) -> Result<()> {
         if !sources.iter().any(|s| s.enabled && s.weight > 0) {
             bail!(tr("no-folder-has-a-nonzero-weight"))
@@ -1324,13 +1364,7 @@ impl MixedSlideshow {
             }
             let result = (|| -> Result<Source> {
                 if !crate::catalog::has_index(root.as_ref()) {
-                    Catalog::build_filtered(
-                        root,
-                        exif || spec.order == SlideshowOrder::Exif,
-                        &progress,
-                        cancel,
-                        |p| allowed(policy, p),
-                    )?;
+                    build_catalog(root, exif || spec.order == SlideshowOrder::Exif)?;
                 }
                 let mut db = Catalog::open(root)?;
                 db.set_favorites(favorites)?;

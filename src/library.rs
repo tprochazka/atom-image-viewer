@@ -344,6 +344,26 @@ impl FolderRequests {
     }
 }
 
+struct SlideshowScan<'a> {
+    active: &'a AtomicBool,
+    ctx: &'a egui::Context,
+}
+
+impl<'a> SlideshowScan<'a> {
+    fn start(active: &'a AtomicBool, ctx: &'a egui::Context) -> Self {
+        active.store(true, Ordering::Release);
+        ctx.request_repaint();
+        Self { active, ctx }
+    }
+}
+
+impl Drop for SlideshowScan<'_> {
+    fn drop(&mut self) {
+        self.active.store(false, Ordering::Release);
+        self.ctx.request_repaint();
+    }
+}
+
 pub struct Worker {
     pub tx: mpsc::Sender<(u64, Command)>,
     pub rx: mpsc::Receiver<Reply>,
@@ -357,6 +377,7 @@ pub struct Worker {
     pub progress: Arc<std::sync::atomic::AtomicU64>,
     pub folder_exif_requested: Arc<AtomicBool>,
     pub reading_folder_exif: Arc<AtomicBool>,
+    pub(crate) scanning_slideshow: Arc<AtomicBool>,
     pub cancel: Arc<AtomicBool>,
     folder_requests: Arc<FolderRequests>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -1224,6 +1245,8 @@ impl Worker {
         let mut progress_reader: Option<ProgressReader> = None;
         let cancel = Arc::new(AtomicBool::new(false));
         let cancelled = cancel.clone();
+        let scanning_slideshow = Arc::new(AtomicBool::new(false));
+        let slideshow_scan = scanning_slideshow.clone();
         let folder_requests = Arc::new(FolderRequests::default());
         let requests = folder_requests.clone();
         let folder_exif_requested = Arc::new(AtomicBool::new(true));
@@ -1236,6 +1259,12 @@ impl Worker {
                 let progress = |count| {
                     scan_progress.store(count, Ordering::Relaxed);
                     ctx.request_repaint();
+                };
+                let build_slideshow_catalog = |root: &Path, exif| {
+                    let _scan = SlideshowScan::start(&slideshow_scan, &ctx);
+                    progress(0);
+                    Catalog::build_filtered(root, exif, progress, &cancelled, |path| allowed(&policy, path))?;
+                    Ok(())
                 };
                 let fill_exif = |entries: &mut [Entry], cancel: &dyn Fn() -> bool| {
                     let keep_reading = || exif_requested.load(Ordering::Acquire)
@@ -1805,16 +1834,7 @@ impl Worker {
                             coordinator.reconcile(&root, &policy)?;
                             if !crate::catalog::has_index(root.as_ref()) {
                                 cancelled.store(false, Ordering::Relaxed);
-                                scan_progress.store(0, Ordering::Relaxed);
-                                Catalog::build_filtered(
-                                    &root, *exif,
-                                    |n| {
-                                        scan_progress.store(n, Ordering::Relaxed);
-                                        ctx.request_repaint();
-                                    },
-                                    &cancelled,
-                                    |path| allowed(&policy, path),
-                                )?;
+                                build_slideshow_catalog(&root, *exif)?;
                             }
                             anyhow::ensure!(allowed(&policy, &root), tr("the-folder-is-locked-or-unavailable"));
                             let total = Catalog::open(&root)?.len();
@@ -2270,16 +2290,7 @@ impl Worker {
                                 cancelled.store(false, Ordering::Relaxed);
                                 scan_progress.store(0, Ordering::Relaxed);
                                 if scan || !crate::catalog::has_index(root.as_ref()) {
-                                    Catalog::build_filtered(
-                                        &root,
-                                        exif || order == SlideshowOrder::Exif,
-                                        |n| {
-                                            scan_progress.store(n, Ordering::Relaxed);
-                                            ctx.request_repaint();
-                                        },
-                                        &cancelled,
-                                        |p| allowed(&policy, p),
-                                    )?;
+                                    build_slideshow_catalog(&root, exif || order == SlideshowOrder::Exif)?;
                                 }
                                 let mut db = Catalog::open(&root)?;
                                 db.set_favorites(&favorites)?;
@@ -2328,17 +2339,13 @@ impl Worker {
                                 }
                                 cancelled.store(false, Ordering::Relaxed);
                                 scan_progress.store(0, Ordering::Relaxed);
-                                let progress = |n| {
-                                    scan_progress.store(n, Ordering::Relaxed);
-                                    ctx.request_repaint();
-                                };
                                 if let Session::Mixed(mixed) = &mut session && !fresh_mix {
-                                    mixed.update_configured(
-                                        sources, exif, &favorites, &policy, &cancelled, progress,
+                                    mixed.update_with_catalog_builder(
+                                        sources, exif, &favorites, &policy, &cancelled, build_slideshow_catalog,
                                     )?;
                                 } else {
-                                    session = Session::Mixed(MixedSlideshow::open_configured_with_repeat(
-                                        sources, exif, &favorites, &policy, &cancelled, progress, repeat.presentation,
+                                    session = Session::Mixed(MixedSlideshow::open_with_catalog_builder(
+                                        sources, exif, &favorites, &policy, &cancelled, repeat.presentation, build_slideshow_catalog,
                                     )?);
                                 }
                                 if let Some((path, root, position)) = gallery_target {
@@ -2395,17 +2402,7 @@ impl Worker {
                                 {
                                     cancelled.store(false, Ordering::Relaxed);
                                     if !crate::catalog::has_index(root.as_ref()) {
-                                        scan_progress.store(0, Ordering::Relaxed);
-                                        Catalog::build_filtered(
-                                            &root,
-                                            exif || order == SlideshowOrder::Exif,
-                                            |n| {
-                                                scan_progress.store(n, Ordering::Relaxed);
-                                                ctx.request_repaint();
-                                            },
-                                            &cancelled,
-                                            |p| allowed(&policy, p),
-                                        )?;
+                                        build_slideshow_catalog(&root, exif || order == SlideshowOrder::Exif)?;
                                     }
                                     let mut db = Catalog::open(&root)?;
                                     db.set_favorites(&favorites)?;
@@ -2601,6 +2598,7 @@ impl Worker {
             progress,
             folder_exif_requested,
             reading_folder_exif,
+            scanning_slideshow,
             cancel,
             folder_requests,
             thread: Some(thread),
@@ -2616,6 +2614,16 @@ impl Worker {
 
     pub(crate) fn cancel_gallery_request(&self) {
         self.track_gallery_request(u64::MAX);
+    }
+
+    pub(crate) fn slideshow_scan_running(&self) -> bool {
+        self.scanning_slideshow.load(Ordering::Acquire) && !self.cancel.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn cancel_slideshow_scan(&self) {
+        if self.slideshow_scan_running() {
+            self.cancel.store(true, Ordering::Release);
+        }
     }
 
     pub(crate) fn cancel_scans(&self) {

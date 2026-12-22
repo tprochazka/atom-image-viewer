@@ -3514,10 +3514,20 @@ impl Viewer {
             tr("new-scan-read-the-exif-date-taken-slower"),
         );
         panel_focus_item(ui, &include_exif, false);
-        let cancel_scan = ui.button(tr("cancel-the-current-scan"));
-        panel_focus_item(ui, &cancel_scan, false);
-        if cancel_scan.clicked() {
-            self.library.cancel.store(true, Ordering::Relaxed);
+        if self.library.slideshow_scan_running() {
+            let cancel_scan = ui.button(tr("cancel-the-current-scan"));
+            #[cfg(test)]
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(
+                    egui::Id::unique("test-slideshow-cancel-scan"),
+                    cancel_scan.rect,
+                );
+            });
+            panel_focus_item(ui, &cancel_scan, false);
+            if cancel_scan.clicked() {
+                self.library.cancel_slideshow_scan();
+                ui.ctx().request_repaint();
+            }
         }
     }
 }
@@ -3981,6 +3991,79 @@ mod panel_geometry_tests {
             serde_json::from_slice(&std::fs::read(temp.path().join("settings.json")).unwrap())
                 .unwrap();
         assert!(!stored.reduce_motion);
+    }
+
+    #[test]
+    fn slideshow_cancel_is_shown_only_during_a_cancellable_catalog_scan() {
+        let temp = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let config = Settings::default();
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
+        let media = media::Worker::start(policy.clone());
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            String::new(),
+            None,
+            false,
+            config,
+            policy,
+            media,
+            temp.path().join("settings.json"),
+        );
+        let marker = egui::Id::unique("test-slideshow-cancel-scan");
+        let frame = |app: &mut Viewer, events| {
+            ctx.data_mut(|d| d.remove::<egui::Rect>(marker));
+            let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(850.0, 1000.0));
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.slideshow_panel_body(ui),
+            );
+            output.textures_delta.clear();
+            ctx.data(|d| d.get_temp::<egui::Rect>(marker))
+        };
+        let active = app.library.scanning_slideshow.clone();
+        let cancel = app.library.cancel.clone();
+        assert!(frame(&mut app, vec![]).is_none());
+        app.library
+            .reading_folder_exif
+            .store(true, Ordering::Release);
+        assert!(
+            frame(&mut app, vec![]).is_none(),
+            "ordinary folder scans are unrelated"
+        );
+
+        active.store(true, Ordering::Release);
+        assert!(frame(&mut app, vec![]).is_some());
+        active.store(false, Ordering::Release);
+        assert!(frame(&mut app, vec![]).is_none());
+
+        active.store(true, Ordering::Release);
+        let point = frame(&mut app, vec![]).unwrap().center();
+        for pressed in [true, false] {
+            frame(
+                &mut app,
+                vec![
+                    egui::Event::PointerMoved(point),
+                    egui::Event::PointerButton {
+                        pos: point,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        assert!(cancel.load(Ordering::Acquire));
+        assert!(
+            frame(&mut app, vec![]).is_none(),
+            "cancel hides the button immediately"
+        );
+        active.store(false, Ordering::Release);
     }
 
     #[test]
