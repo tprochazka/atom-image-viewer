@@ -152,6 +152,10 @@ impl Viewer {
             let frame = widgets::dialog_frame(ctx);
             frame.show(ui, |ui| {
                 ui.set_width((width - frame.total_margin().sum().x).max(1.0));
+                ui.style_mut().text_styles.insert(
+                    egui::TextStyle::Heading,
+                    egui::FontId::proportional(crate::theme::font_size(ctx, 22.0)),
+                );
                 close |= widgets::dialog_header(
                     ui,
                     id,
@@ -179,12 +183,13 @@ impl Viewer {
                     - footer - 4.0).max(24.0);
                 let notes_scroll = egui::ScrollArea::vertical().id_salt("notes").max_height(available).show(ui, |ui| {
                     if let Some((release, _)) = source {
-                        ui.strong(trf("update-versions", &[
+                        ui.label(egui::RichText::new(trf("update-versions", &[
                             ("current", env!("ATOM_BUILD_VERSION").into()),
                             ("new", release.version.to_string()),
-                        ]));
+                        ])).size(crate::theme::font_size(ctx, 16.0)).strong());
                         ui.add_space(crate::ui_design::group_gap(ui));
-                        ui.weak(tr("update-release-notes"));
+                        ui.label(egui::RichText::new(tr("update-release-notes"))
+                            .size(crate::theme::font_size(ctx, 18.0)).strong());
                         let czech = crate::localization::is_czech();
                         let all_notes: Vec<_> = release.notes.iter()
                             .filter_map(|(version, body)| {
@@ -211,8 +216,7 @@ impl Viewer {
                                 release_note_line(ui, line);
                             }
                         }
-                        ui.add_space(crate::ui_design::group_gap(ui));
-                        ui.hyperlink_to(tr("update-view-on-github"), release.release_url());
+
                     } else if checking {
                         ui.label(tr("update-checking"));
                     } else if self.updates.check_failed {
@@ -232,6 +236,20 @@ impl Viewer {
                         update |= ui.add_enabled(!working && (!ready || cfg!(windows)), egui::Button::new(tr("update-action"))).clicked();
                     } else if source.is_none() && !checking {
                         check_again |= ui.button(tr("check-for-updates")).clicked();
+                    }
+                    if let Some((release, _)) = source {
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            let name = if ui.available_width() < 140.0 {
+                                "GitHub"
+                            } else {
+                                tr("update-view-on-github")
+                            };
+                            let link = ui.hyperlink_to(name, release.release_url());
+                            #[cfg(test)]
+                            ctx.data_mut(|data| data.insert_temp(id.with("github-link"), link.rect));
+                            #[cfg(not(test))]
+                            let _ = link;
+                        });
                     }
                 });
             });
@@ -277,6 +295,7 @@ fn release_note_line(ui: &mut egui::Ui, line: &str) {
         ui.add_space(ui.spacing().item_spacing.y * 0.5);
         ui.label(
             egui::RichText::new(heading)
+                .size(crate::theme::font_size(ui.ctx(), 19.0))
                 .strong()
                 .color(crate::theme::accent_text(ui.ctx())),
         );
@@ -284,7 +303,7 @@ fn release_note_line(ui: &mut egui::Ui, line: &str) {
     }
     let bullet = line.strip_prefix("- ").or_else(|| line.strip_prefix("* "));
     let text = bullet.unwrap_or(line);
-    let font = egui::TextStyle::Body.resolve(ui.style());
+    let font = egui::FontId::proportional(crate::theme::font_size(ui.ctx(), 16.0));
     let mut job = egui::text::LayoutJob::default();
     for (index, segment) in text.split("**").enumerate() {
         let color = if index % 2 == 1 {
@@ -298,6 +317,7 @@ fn release_note_line(ui: &mut egui::Ui, line: &str) {
             egui::TextFormat {
                 font_id: font.clone(),
                 color,
+                line_height: Some(font.size * 1.28),
                 ..Default::default()
             },
         );
@@ -393,6 +413,13 @@ mod tests {
             assert!(
                 rect.contains_rect(footer),
                 "footer {footer:?}, screen {rect:?}"
+            );
+            let github = ctx
+                .data(|data| data.get_temp::<egui::Rect>(id.with("github-link")))
+                .unwrap();
+            assert!(
+                footer.contains_rect(github),
+                "link {github:?}, footer {footer:?}"
             );
             let panel = ctx.memory(|memory| memory.area_rect(id)).unwrap();
             let header_bottom = rect.top() + viewer.window_header_height(&ctx);
