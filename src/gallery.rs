@@ -238,15 +238,17 @@ enum OpenSource {
         positions: Arc<Vec<usize>>,
     },
     Catalogs(Vec<(PathBuf, Catalog)>),
-    Prepared {
-        mix: crate::slideshow::MixedSlideshow,
-        planner: Box<crate::slideshow::PlaybackGridPlanner>,
-    },
+    Prepared(Box<PreparedGallery>),
     Playback {
         snapshot: Arc<crate::slideshow::PlaybackPreview>,
         version: u64,
     },
 }
+struct PreparedGallery {
+    mix: crate::slideshow::MixedSlideshow,
+    planner: crate::slideshow::PlaybackGridPlanner,
+}
+
 struct OpenGallery {
     groups: Option<Arc<group_layout::GroupIndex>>,
     group_root: Option<PathBuf>,
@@ -274,10 +276,10 @@ impl OpenGallery {
                     policy,
                     *repeat,
                 )?;
-                let planner = Box::new(crate::slideshow::PlaybackGridPlanner::new(&mix, policy)?);
+                let planner = crate::slideshow::PlaybackGridPlanner::new(&mix, policy)?;
                 current = Some(r.origin);
                 total = PAGE_SIZE;
-                OpenSource::Prepared { mix, planner }
+                OpenSource::Prepared(Box::new(PreparedGallery { mix, planner }))
             }
             Source::Paths(paths) | Source::Favorites(paths) | Source::VerifiedFavorites(paths) => {
                 total = paths.len() as u64;
@@ -398,7 +400,7 @@ impl OpenGallery {
         self.current = None;
         let Some(path) = path else { return Ok(()) };
         match &self.source {
-            OpenSource::Prepared { .. } => {
+            OpenSource::Prepared(_) => {
                 self.current = Some(0);
             }
             OpenSource::Paths(paths, _) => {
@@ -428,7 +430,8 @@ impl OpenGallery {
         Ok(())
     }
     fn page(&mut self, r: &Request, policy: &RwLock<PrivacySnapshot>) -> anyhow::Result<Page> {
-        if let OpenSource::Prepared { mix, planner } = &mut self.source {
+        if let OpenSource::Prepared(prepared) = &mut self.source {
+            let PreparedGallery { mix, planner } = prepared.as_mut();
             let start = r.start / PAGE_SIZE * PAGE_SIZE;
             let logical = start as i64 - r.origin as i64;
             let mut result = planner.window(
@@ -492,7 +495,7 @@ impl OpenGallery {
             unavailable: self.unavailable,
         };
         match &self.source {
-            OpenSource::Prepared { .. } => unreachable!(),
+            OpenSource::Prepared(_) => unreachable!(),
             OpenSource::FavoriteDatabase(reader) => {
                 let Source::FavoriteDatabase(query) = &r.source else {
                     unreachable!()
@@ -1530,21 +1533,42 @@ impl State {
         // generation (not just a filename, which can occur repeatedly in playback).
         let mut matched = false;
         if !was_playback_grid && let Some(page) = &self.page {
-            let matching = |item: &&Item| {
-                item.playback.as_ref().is_some_and(|pick| {
-                    pick.target.path == selected.path
-                        && pick.target.root == selected.root
-                        && pick.target.position == selected.position
-                })
+            let same_photo = |a: &crate::slideshow::PreviewPhoto,
+                              b: &crate::slideshow::PreviewPhoto| {
+                a.path == b.path && a.root == b.root && a.position == b.position
             };
             let reference = self.selection.unwrap_or(page.current.unwrap_or(0));
-            if let Some(old) = page
+            let anchor = page
                 .items
                 .iter()
-                .filter(matching)
+                .filter(|item| {
+                    item.playback
+                        .as_ref()
+                        .is_some_and(|pick| same_photo(&pick.target, &selected))
+                })
                 .min_by_key(|item| item.index.abs_diff(reference))
-            {
-                let shift = current as i64 - old.index as i64;
+                .map(|item| (item.index, current))
+                .or_else(|| {
+                    // A revised plan can introduce a current photo absent from
+                    // the previous preview. Keep any shared cards on screen
+                    // instead of jumping to the new center.
+                    page.items
+                        .iter()
+                        .filter_map(|item| {
+                            let old = &item.playback.as_ref()?.target;
+                            let expected = current as i64 + item.index as i64 - reference as i64;
+                            let (index, _) = snapshot
+                                .photos
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, photo)| same_photo(old, photo))
+                                .min_by_key(|(index, _)| (*index as i64).abs_diff(expected))?;
+                            Some((item.index, index))
+                        })
+                        .min_by_key(|(old, _)| old.abs_diff(reference))
+                });
+            if let Some((old, new)) = anchor {
+                let shift = new as i64 - old as i64;
                 self.strip_shift += shift;
                 for slot in &mut self.glow.slots {
                     if !slot.key.full {
@@ -9280,6 +9304,43 @@ mod tests {
         assert_eq!(state.strip_shift, -3);
         assert_eq!(state.selection, Some(1));
     }
+    #[test]
+    fn playback_strip_rebases_to_shared_cards_when_the_new_photo_was_not_in_the_old_preview() {
+        use crate::slideshow::{PlaybackPreview, PreviewPhoto};
+        let preview = |start: u64, current_index| {
+            Arc::new(PlaybackPreview {
+                photos: (0..5)
+                    .map(|index| {
+                        let position = start + index;
+                        let root = PathBuf::from(format!("source-{}", position % 3));
+                        PreviewPhoto {
+                            path: root.join(format!("{position}.jpg")),
+                            root,
+                            position,
+                            offset: index as i32 - current_index as i32,
+                        }
+                    })
+                    .collect(),
+                current_index,
+                truncated: false,
+            })
+        };
+        let mut state = State::default();
+        state.replace_playback(preview(0, 3), 1);
+        state.strip_snap = false;
+        state.strip_offset = 200.0;
+        state.strip_target_offset = Some(210.0);
+        state.strip_velocity = 40.0;
+
+        state.replace_playback(preview(1, 4), 2);
+
+        assert!(!state.strip_snap);
+        assert_eq!(state.strip_shift, -1);
+        assert_eq!(state.strip_offset, 200.0);
+        assert_eq!(state.strip_target_offset, Some(210.0));
+        assert_eq!(state.strip_velocity, 40.0);
+    }
+
     #[test]
     fn playback_grid_discards_unrendered_strip_rebase() {
         use crate::slideshow::{PlaybackPreview, PreviewPhoto};

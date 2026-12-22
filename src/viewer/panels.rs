@@ -3136,14 +3136,22 @@ impl Viewer {
         #[cfg(not(test))]
         let _ = playback_card;
         ui.add_space((crate::ui_design::section_gap(ui) - ui.spacing().item_spacing.y).max(0.0));
+        let live_progress = self
+            .view
+            .as_ref()
+            .filter(|view| self.collection_active && view.catalog)
+            .map_or(&[][..], |view| view.source_progress.as_slice());
         let rows: Vec<_> = self
             .config
             .slideshow_sources
             .iter()
-            .map(|s| {
-                self.source_progress
+            .map(|source| {
+                // A background index lookup can finish after the next photo
+                // is shown. Prefer the progress belonging to that photo.
+                live_progress
                     .iter()
-                    .find(|p| same_folder(&s.root, &p.root))
+                    .chain(&self.source_progress)
+                    .find(|row| same_folder(&source.root, &row.root))
                     .cloned()
             })
             .collect();
@@ -3165,15 +3173,12 @@ impl Viewer {
         if count > 0 {
             position = position.max(1);
         }
-        ui.label(
-            RichText::new(slideshow_position(
-                "slideshow-position",
-                position,
-                count,
-                remaining,
-            ))
-            .color(crate::theme::accent_text(ui.ctx())),
-        );
+        let summary = slideshow_position("slideshow-position", position, count, remaining);
+        #[cfg(test)]
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(egui::Id::unique("test-slideshow-summary"), summary.clone());
+        });
+        ui.label(RichText::new(summary).color(crate::theme::accent_text(ui.ctx())));
         if unknown > 0 {
             ui.label(
                 RichText::new(trn("slideshow-source-counts-unavailable", unknown as u64))
@@ -3991,6 +3996,71 @@ mod panel_geometry_tests {
             serde_json::from_slice(&std::fs::read(temp.path().join("settings.json")).unwrap())
                 .unwrap();
         assert!(!stored.reduce_motion);
+    }
+
+    #[test]
+    fn slideshow_panel_prefers_live_position_over_an_older_index_read() {
+        let temp = tempfile::tempdir().unwrap();
+        let roots: Vec<_> = (0..2).map(|i| temp.path().join(i.to_string())).collect();
+        let ctx = egui::Context::default();
+        let config = Settings {
+            slideshow_sources: roots
+                .iter()
+                .map(|root| SlideshowSource {
+                    root: root.clone(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
+        let media = media::Worker::start(policy.clone());
+        let mut app = Viewer::new_in_context(
+            ctx.clone(),
+            0,
+            String::new(),
+            None,
+            false,
+            config,
+            policy,
+            media,
+            temp.path().join("settings.json"),
+        );
+        let row = |index: usize, total, position| {
+            crate::slideshow::SourceProgress::new(roots[index].clone(), Some(total), Some(position))
+        };
+        app.collection_active = true;
+        app.progress_dialog_open = true;
+        app.source_progress = vec![row(0, 1000, 0), row(1, 2000, 2)];
+        app.view = Some(crate::library::View {
+            root: roots[0].clone(),
+            total: 1000,
+            collection_total: Some(3000),
+            position: 399,
+            path: None,
+            next: vec![],
+            catalog: true,
+            mixed: true,
+            backward_end: false,
+            forward_end: false,
+            playback_warning: None,
+            source_progress: vec![row(0, 1000, 399), row(1, 2000, 199)],
+        });
+        let render = |app: &mut Viewer| {
+            let mut output = ctx.run_ui(Default::default(), |ui| app.slideshow_panel_body(ui));
+            output.textures_delta.clear();
+            ctx.data(|d| d.get_temp::<String>(egui::Id::unique("test-slideshow-summary")))
+                .unwrap()
+        };
+        assert_eq!(
+            render(&mut app),
+            slideshow_position("slideshow-position", 600, 3000, 2400)
+        );
+        app.view.as_mut().unwrap().source_progress[1] = row(1, 2000, 200);
+        assert_eq!(
+            render(&mut app),
+            slideshow_position("slideshow-position", 601, 3000, 2399)
+        );
     }
 
     #[test]

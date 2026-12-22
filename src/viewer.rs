@@ -5985,7 +5985,7 @@ impl Viewer {
                         self.status = warning.clone();
                         self.planned_warning = Some(warning);
                     }
-                    self.merge_source_progress(std::mem::take(&mut v.source_progress));
+                    self.merge_source_progress(v.source_progress.clone());
                     let path = v.path.clone();
                     if let Some(timing) = &mut delete_timing {
                         timing.mark(

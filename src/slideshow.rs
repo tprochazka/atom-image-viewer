@@ -920,6 +920,7 @@ impl ReversePlanner {
 pub struct MixedSlideshow {
     repeat: bool,
     resume_sequence: u64,
+    source_aliases: Vec<(PathBuf, PathBuf)>,
     sources: Vec<Source>,
     history: VecDeque<Photo>,
     index: usize,
@@ -940,6 +941,7 @@ type PreviewSourceSnapshot = (
 );
 pub(crate) struct MixedPreviewSnapshot {
     repeat: bool,
+    source_aliases: Vec<(PathBuf, PathBuf)>,
     sources: Vec<PreviewSourceSnapshot>,
     history: VecDeque<Photo>,
     index: usize,
@@ -983,6 +985,7 @@ impl MixedPreviewSnapshot {
         Ok(MixedSlideshow {
             repeat: self.repeat,
             resume_sequence: 0,
+            source_aliases: self.source_aliases,
             sources,
             history: self.history,
             index: self.index,
@@ -1119,6 +1122,7 @@ impl MixedSlideshow {
         let mut mix = Self {
             repeat,
             resume_sequence: 0,
+            source_aliases: vec![],
             sources: vec![],
             history: VecDeque::new(),
             index: 0,
@@ -1150,6 +1154,9 @@ impl MixedSlideshow {
                     .transpose()?
                     .flatten();
             }
+            if !crate::settings::same_folder(&spec.root, &root) {
+                mix.source_aliases.push((root.clone(), spec.root));
+            }
             mix.sources.push(Source {
                 last,
                 root,
@@ -1169,6 +1176,7 @@ impl MixedSlideshow {
     pub(crate) fn preview_snapshot(&self) -> MixedPreviewSnapshot {
         MixedPreviewSnapshot {
             repeat: self.repeat,
+            source_aliases: self.source_aliases.clone(),
             sources: self
                 .sources
                 .iter()
@@ -1265,6 +1273,7 @@ impl MixedSlideshow {
         let mut mix = Self {
             repeat,
             resume_sequence: 0,
+            source_aliases: vec![],
             sources: vec![],
             history: VecDeque::new(),
             index: 0,
@@ -1326,6 +1335,7 @@ impl MixedSlideshow {
             bail!(tr("no-folder-has-a-nonzero-weight"))
         }
         let mut requested = Vec::new();
+        let mut aliases = Vec::new();
         for mut spec in sources {
             let root = spec.root.clone();
             if !spec.enabled || spec.weight == 0 || !allowed(policy, &root) {
@@ -1333,8 +1343,13 @@ impl MixedSlideshow {
             }
             // Live weight edits reuse known canonical roots and their open databases.
             // In particular, do not make an SMB metadata request for every slider tick.
-            let root = if self.sources.iter().any(|source| source.root == root) {
-                root
+            let known_root = self
+                .source_aliases
+                .iter()
+                .find(|(_, configured)| configured == &root)
+                .map_or(&root, |(resolved, _)| resolved);
+            let root = if self.sources.iter().any(|source| source.root == *known_root) {
+                known_root.clone()
             } else {
                 let Ok(root) = root.canonicalize() else {
                     continue;
@@ -1347,6 +1362,9 @@ impl MixedSlideshow {
             if !allowed(policy, &root) || requested.iter().any(|s: &SlideshowSource| s.root == root)
             {
                 continue;
+            }
+            if !crate::settings::same_folder(&spec.root, &root) {
+                aliases.push((root.clone(), spec.root));
             }
             spec.root = root;
             spec.weight = spec.weight.min(10_000);
@@ -1416,6 +1434,7 @@ impl MixedSlideshow {
             bail!(tr("no-available-folder-contains-unlocked-photos"))
         }
         let starting = self.sources.is_empty();
+        self.source_aliases = aliases;
         self.sources
             .retain(|s| requested.iter().any(|spec| spec.root == s.root));
         self.sources.extend(added);
@@ -2036,18 +2055,54 @@ impl MixedSlideshow {
         }
         Ok(handled)
     }
+    fn source_progress_row(&self, source: &Source) -> SourceProgress {
+        // Panels identify rows by the configured spelling. Catalogs continue
+        // using the resolved root for paths, permission checks, and bookmarks.
+        let root = self
+            .source_aliases
+            .iter()
+            .find(|(resolved, _)| resolved == &source.root)
+            .map_or(&source.root, |(_, configured)| configured);
+        let cursor = if self.index + 1 < self.history.len()
+            || self
+                .replay
+                .as_ref()
+                .is_some_and(|queue| queue.front < queue.back)
+        {
+            // While replaying history, the saved forward cursor can be ahead
+            // of the photo on screen. Use the position at the displayed step.
+            self.history
+                .iter()
+                .take(self.index + 1)
+                .rev()
+                .find(|photo| photo.root == source.root)
+                .map(|photo| Some(photo.position))
+                .or_else(|| {
+                    self.history
+                        .iter()
+                        .skip(self.index + 1)
+                        .find(|photo| photo.root == source.root)
+                        .map(|photo| photo.position.checked_sub(1))
+                })
+                .unwrap_or(source.last)
+        } else {
+            source.last
+        };
+        SourceProgress::new(root.clone(), Some(source.db.len()), cursor)
+    }
+
     // Capture live positions without I/O; callers must enforce privacy before exposing them.
     pub(crate) fn source_progress_snapshot(&self) -> Vec<SourceProgress> {
         self.sources
             .iter()
-            .map(|s| SourceProgress::new(s.root.clone(), Some(s.db.len()), s.last))
+            .map(|source| self.source_progress_row(source))
             .collect()
     }
     pub fn source_progress(&self, policy: &RwLock<PrivacySnapshot>) -> Vec<SourceProgress> {
         self.sources
             .iter()
-            .filter(|s| allowed(policy, &s.root))
-            .map(|s| SourceProgress::new(s.root.clone(), Some(s.db.len()), s.last))
+            .filter(|source| allowed(policy, &source.root))
+            .map(|source| self.source_progress_row(source))
             .collect()
     }
     pub fn reset_source(&mut self, root: &Path, policy: &RwLock<PrivacySnapshot>) -> Result<bool> {
@@ -2730,6 +2785,7 @@ mod tests {
         let mix = MixedSlideshow {
             repeat: true,
             resume_sequence: 0,
+            source_aliases: vec![],
             sources: vec![Source {
                 root: root.clone(),
                 db,
@@ -3653,6 +3709,64 @@ mod tests {
         let reopened = open();
         assert_eq!(snapshot(&reopened.sources[0].db), shuffled);
         assert_eq!(snapshot(&reopened.sources[1].db), original[1]);
+    }
+
+    #[test]
+    fn mixed_progress_tracks_the_view_under_the_configured_path() {
+        let (temp, roots) = fixture();
+        let policy = policy();
+        let anchor = temp.path().join("anchor");
+        std::fs::create_dir(&anchor).unwrap();
+        let configured = anchor.join("..").join(roots[0].file_name().unwrap());
+        assert_eq!(configured.canonicalize().unwrap(), roots[0]);
+        assert!(!crate::settings::same_folder(&configured, &roots[0]));
+        let sources = vec![
+            SlideshowSource {
+                root: configured.clone(),
+                ..Default::default()
+            },
+            SlideshowSource {
+                root: roots[1].clone(),
+                ..Default::default()
+            },
+        ];
+        let mut mix = MixedSlideshow::open_configured(
+            sources,
+            false,
+            &[],
+            &policy,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        let progress = |mix: &MixedSlideshow| {
+            let view = mix.view(&policy).unwrap();
+            assert!(
+                view.source_progress
+                    .iter()
+                    .any(|row| row.root == configured)
+            );
+            let position = view
+                .source_progress
+                .iter()
+                .map(|row| row.position)
+                .sum::<u64>();
+            let remaining = view
+                .source_progress
+                .iter()
+                .filter_map(SourceProgress::remaining)
+                .sum::<u64>();
+            (position, remaining)
+        };
+        assert_eq!(progress(&mix), (1, 7));
+        mix.step(1, &policy).unwrap();
+        assert_eq!(progress(&mix), (2, 6));
+        mix.step(1, &policy).unwrap();
+        assert_eq!(progress(&mix), (3, 5));
+        mix.step(-1, &policy).unwrap();
+        assert_eq!(progress(&mix), (2, 6));
+        mix.step(1, &policy).unwrap();
+        assert_eq!(progress(&mix), (3, 5));
     }
 
     #[test]
