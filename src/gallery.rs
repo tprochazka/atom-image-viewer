@@ -1529,71 +1529,16 @@ impl State {
         self.error = None;
         let current = snapshot.current_index;
         let selected = snapshot.photos[current].clone();
-        // The preview uses relative indexes. Anchor the occurrence selected in the old
-        // generation (not just a filename, which can occur repeatedly in playback).
-        let mut matched = false;
-        if !was_playback_grid && let Some(page) = &self.page {
-            let same_photo = |a: &crate::slideshow::PreviewPhoto,
-                              b: &crate::slideshow::PreviewPhoto| {
-                a.path == b.path && a.root == b.root && a.position == b.position
-            };
-            let reference = self.selection.unwrap_or(page.current.unwrap_or(0));
-            let anchor = page
-                .items
-                .iter()
-                .filter(|item| {
-                    item.playback
-                        .as_ref()
-                        .is_some_and(|pick| same_photo(&pick.target, &selected))
-                })
-                .min_by_key(|item| item.index.abs_diff(reference))
-                .map(|item| (item.index, current))
-                .or_else(|| {
-                    // A revised plan can introduce a current photo absent from
-                    // the previous preview. Keep any shared cards on screen
-                    // instead of jumping to the new center.
-                    page.items
-                        .iter()
-                        .filter_map(|item| {
-                            let old = &item.playback.as_ref()?.target;
-                            let expected = current as i64 + item.index as i64 - reference as i64;
-                            let (index, _) = snapshot
-                                .photos
-                                .iter()
-                                .enumerate()
-                                .filter(|(_, photo)| same_photo(old, photo))
-                                .min_by_key(|(index, _)| (*index as i64).abs_diff(expected))?;
-                            Some((item.index, index))
-                        })
-                        .min_by_key(|(old, _)| old.abs_diff(reference))
-                });
-            if let Some((old, new)) = anchor {
-                let shift = new as i64 - old as i64;
-                // The click may already have selected and positioned this
-                // occurrence. A new preview only changes its coordinates.
-                self.center |=
-                    self.selection.map(|index| index as i64 + shift) != Some(current as i64);
-                self.strip_shift += shift;
-                for slot in &mut self.glow.slots {
-                    if !slot.key.full {
-                        slot.key.occurrence = slot.key.occurrence.saturating_add(shift);
-                    }
-                }
-                if let Some(key) = &mut self.glow.candidate
-                    && !key.full
-                {
-                    key.occurrence = key.occurrence.saturating_add(shift);
-                }
-                matched = true;
-            }
-        }
-        if !matched {
-            // No shared occurrence means the old strip coordinates cannot be
-            // rebased onto this preview, including after a virtual grid.
-            self.strip_snap = true;
-            self.strip_shift = 0;
-            self.strip_target_offset = None;
-            self.strip_velocity = 0.0;
+        let shift = self
+            .page
+            .as_ref()
+            .filter(|_| !was_playback_grid)
+            .and_then(|page| playback_preview_shift(page, &snapshot, self.selection));
+        if let Some(shift) = shift {
+            self.rebase_strip_indices(shift);
+        } else {
+            // The replacement has no shared occurrence to anchor the strip.
+            self.reset_strip_coordinates();
             self.selection_frame = None;
             self.selection_content_origin = None;
             self.selection_velocity = [egui::Vec2::ZERO; 2];
@@ -1614,7 +1559,7 @@ impl State {
                 }),
             })
             .collect();
-        self.selection = Some(current as u64);
+        self.select_current_index(current as u64);
         self.page = Some(Page {
             groups: None,
             generation: self.generation,
@@ -1795,10 +1740,41 @@ impl State {
         );
         self.strip_snap = true;
     }
-    fn restore_collapsed_selection(&mut self, current: Option<&PathBuf>) {
-        // Grid and strip use different scroll coordinates. Opening the strip is
-        // an initial placement, never navigation from its previous offset.
+    fn reset_strip_coordinates(&mut self) {
         self.strip_snap = true;
+        self.strip_shift = 0;
+        self.strip_target_offset = None;
+        self.strip_velocity = 0.0;
+    }
+
+    fn rebase_strip_indices(&mut self, shift: i64) {
+        // Rebasing changes where the same selection lives in the list. The
+        // scroll and spring coordinates are adjusted together at render time.
+        self.selection = self
+            .selection
+            .and_then(|index| index.checked_add_signed(shift));
+        self.strip_shift += shift;
+        for slot in &mut self.glow.slots {
+            if !slot.key.full {
+                slot.key.occurrence = slot.key.occurrence.saturating_add(shift);
+            }
+        }
+        if let Some(key) = &mut self.glow.candidate
+            && !key.full
+        {
+            key.occurrence = key.occurrence.saturating_add(shift);
+        }
+    }
+
+    fn select_current_index(&mut self, index: u64) {
+        self.center |= self.expanded || self.selection != Some(index) || self.recenter_current;
+        self.selection = Some(index);
+        self.recenter_current = false;
+    }
+
+    fn restore_collapsed_selection(&mut self, current: Option<&PathBuf>) {
+        // The strip starts in new coordinates when the grid closes.
+        self.reset_strip_coordinates();
         let selected = self.detail_selection.take().or_else(|| {
             self.page.as_ref().and_then(|page| {
                 if self.is_playback() {
@@ -1814,8 +1790,7 @@ impl State {
             })
         });
         if let Some(index) = selected {
-            self.selection = Some(index);
-            self.center = true;
+            self.select_current_index(index);
             self.focus_selection = false;
         } else if !self.is_prepared() {
             self.selection = None;
@@ -1839,9 +1814,7 @@ impl State {
             .and_then(|p| p.items.iter().find(|item| Some(&item.path) == path))
             .map(|item| item.index)
         {
-            self.center |= self.expanded || self.selection != Some(index) || self.recenter_current;
-            self.selection = Some(index);
-            self.recenter_current = false;
+            self.select_current_index(index);
         } else {
             self.recenter_current = true;
         }
@@ -1995,7 +1968,7 @@ impl State {
             self.reset_search_page();
         }
         self.detail_selection = None;
-        self.strip_snap = true;
+        self.reset_strip_coordinates();
         if matches!(source, Source::Prepared(..)) {
             self.virtual_origin = 0;
             self.selection = Some(0);
@@ -5615,8 +5588,9 @@ impl State {
                                 }
                                 visible_glow.push((key, rect));
                                 if response.clicked() && !star_clicked && !self.playback_pending {
-                                    self.center |= !full && self.selection != Some(item.index);
-                                    self.selection = Some(item.index);
+                                    if full {
+                                        self.selection = Some(item.index);
+                                    }
                                     chosen = Some(item.clone());
                                 }
                                 let pixels =
@@ -5833,6 +5807,9 @@ impl State {
                     }
                 });
         });
+        if !full && let Some(item) = &chosen {
+            self.select_current_index(item.index);
+        }
         if full
             && folder_mode
             && let Some(tree) = &mut self.folder_tree
@@ -5952,6 +5929,47 @@ fn thumbnail_alpha(elapsed: std::time::Duration, reduce_motion: bool) -> f32 {
     } else {
         (elapsed.as_secs_f32() / 0.20).clamp(0.0, 1.0)
     }
+}
+
+fn playback_preview_shift(
+    page: &Page,
+    snapshot: &crate::slideshow::PlaybackPreview,
+    selection: Option<u64>,
+) -> Option<i64> {
+    let current = snapshot.current_index;
+    let selected = &snapshot.photos[current];
+    let same_photo = |a: &crate::slideshow::PreviewPhoto, b: &crate::slideshow::PreviewPhoto| {
+        a.path == b.path && a.root == b.root && a.position == b.position
+    };
+    let reference = selection.or(page.current).unwrap_or(0);
+    page.items
+        .iter()
+        .filter(|item| {
+            item.playback
+                .as_ref()
+                .is_some_and(|pick| same_photo(&pick.target, selected))
+        })
+        .min_by_key(|item| item.index.abs_diff(reference))
+        .map(|item| (item.index, current))
+        .or_else(|| {
+            // A new plan may not contain the old selection at the same
+            // occurrence. Align it to another photo shared by both windows.
+            page.items
+                .iter()
+                .filter_map(|item| {
+                    let old = &item.playback.as_ref()?.target;
+                    let expected = current as i64 + item.index as i64 - reference as i64;
+                    let (index, _) = snapshot
+                        .photos
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, photo)| same_photo(old, photo))
+                        .min_by_key(|(index, _)| (*index as i64).abs_diff(expected))?;
+                    Some((item.index, index))
+                })
+                .min_by_key(|(old, _)| old.abs_diff(reference))
+        })
+        .map(|(old, new)| new as i64 - old as i64)
 }
 
 // Recenter two seconds after leaving, unless the pointer returns first.
@@ -9332,18 +9350,25 @@ mod tests {
         };
 
         for width in [640.0, 1100.0] {
-            for playback in [false, true] {
+            for context in [Context::Folder, Context::Favorites, Context::Playback] {
+                let playback = context == Context::Playback;
                 let ctx = egui::Context::default();
                 let policy = Arc::new(unlocked());
                 let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 550.0));
                 let mut state = State::default();
                 state.replace_playback(preview(0, 20), 1);
+                state.context = context;
                 if !playback {
                     let page = state.page.as_mut().unwrap();
                     for item in &mut page.items {
                         item.playback = None;
                     }
-                    state.source = Some(Source::Paths(Arc::new((0..50).map(path).collect())));
+                    let paths = Arc::new((0..50).map(path).collect());
+                    state.source = Some(if context == Context::Favorites {
+                        Source::Favorites(paths)
+                    } else {
+                        Source::Paths(paths)
+                    });
                 }
                 let render = |state: &mut State, events| {
                     let mut chosen = None;
