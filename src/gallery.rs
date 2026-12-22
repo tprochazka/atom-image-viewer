@@ -1569,6 +1569,10 @@ impl State {
                 });
             if let Some((old, new)) = anchor {
                 let shift = new as i64 - old as i64;
+                // The click may already have selected and positioned this
+                // occurrence. A new preview only changes its coordinates.
+                self.center |=
+                    self.selection.map(|index| index as i64 + shift) != Some(current as i64);
                 self.strip_shift += shift;
                 for slot in &mut self.glow.slots {
                     if !slot.key.full {
@@ -1611,7 +1615,6 @@ impl State {
             })
             .collect();
         self.selection = Some(current as u64);
-        self.center = true;
         self.page = Some(Page {
             groups: None,
             generation: self.generation,
@@ -1836,8 +1839,8 @@ impl State {
             .and_then(|p| p.items.iter().find(|item| Some(&item.path) == path))
             .map(|item| item.index)
         {
+            self.center |= self.expanded || self.selection != Some(index) || self.recenter_current;
             self.selection = Some(index);
-            self.center = true;
             self.recenter_current = false;
         } else {
             self.recenter_current = true;
@@ -5040,7 +5043,7 @@ impl State {
                             origin.x -= rebase;
                         }
                         let shifted = self.strip_target_offset.unwrap_or(self.strip_offset);
-                        let reposition = self.center || left_strip || self.strip_shift != 0;
+                        let reposition = self.center || left_strip;
                         self.strip_shift = 0;
                         if reposition {
                             self.strip_target_offset = Some(strip_target(
@@ -5050,7 +5053,7 @@ impl State {
                                 step.x,
                                 cell.x,
                                 view_width,
-                                hovered,
+                                hovered || remaining.is_some(),
                                 true,
                             ));
                         }
@@ -5612,6 +5615,7 @@ impl State {
                                 }
                                 visible_glow.push((key, rect));
                                 if response.clicked() && !star_clicked && !self.playback_pending {
+                                    self.center |= !full && self.selection != Some(item.index);
                                     self.selection = Some(item.index);
                                     chosen = Some(item.clone());
                                 }
@@ -5999,7 +6003,9 @@ fn strip_target(
     };
     let left = index.min(total - 1) as f32 * step;
     if hovered && reposition {
-        let margin = 3.0 * step;
+        // A narrow strip still needs room to click the cards around the
+        // center without either edge starting to scroll the list.
+        let margin = (3.0 * step).min(((viewport - 3.0 * step) * 0.5).max(0.0));
         let desired = if left < offset + margin {
             left - margin
         } else if left + cell > offset + viewport - margin {
@@ -9304,6 +9310,124 @@ mod tests {
         assert_eq!(state.strip_shift, -3);
         assert_eq!(state.selection, Some(1));
     }
+    #[test]
+    fn strip_clicks_on_either_side_of_center_stay_in_place_during_a_preview_refresh() {
+        use crate::slideshow::{PlaybackPreview, PreviewPhoto};
+
+        const STEP: f32 = 122.0;
+        let path = |position| PathBuf::from(format!("photo-{position}.jpg"));
+        let preview = |first: u64, current: u64| {
+            Arc::new(PlaybackPreview {
+                photos: (first..first + 50)
+                    .map(|position| PreviewPhoto {
+                        root: PathBuf::from("root"),
+                        path: path(position),
+                        position,
+                        offset: position as i32 - current as i32,
+                    })
+                    .collect(),
+                current_index: (current - first) as usize,
+                truncated: false,
+            })
+        };
+
+        for width in [640.0, 1100.0] {
+            for playback in [false, true] {
+                let ctx = egui::Context::default();
+                let policy = Arc::new(unlocked());
+                let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 550.0));
+                let mut state = State::default();
+                state.replace_playback(preview(0, 20), 1);
+                if !playback {
+                    let page = state.page.as_mut().unwrap();
+                    for item in &mut page.items {
+                        item.playback = None;
+                    }
+                    state.source = Some(Source::Paths(Arc::new((0..50).map(path).collect())));
+                }
+                let render = |state: &mut State, events| {
+                    let mut chosen = None;
+                    let mut output = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(bounds),
+                            events,
+                            ..Default::default()
+                        },
+                        |ui| {
+                            chosen = state
+                                .show(ui.ctx(), &policy, None, false, false, bounds, false)
+                                .0;
+                        },
+                    );
+                    output.textures_delta.clear();
+                    chosen
+                };
+                for _ in 0..3 {
+                    render(&mut state, vec![]);
+                }
+                let start_offset = state.strip_offset;
+                for (round, position) in [21_u64, 19, 20].into_iter().enumerate() {
+                    let old_index = state
+                        .page
+                        .as_ref()
+                        .unwrap()
+                        .items
+                        .iter()
+                        .find(|item| item.path == path(position))
+                        .unwrap()
+                        .index;
+                    let star = ctx
+                        .data(|d| {
+                            d.get_temp::<egui::Rect>(egui::Id::unique((
+                                "gallery-star-test-rect",
+                                old_index,
+                                false,
+                            )))
+                        })
+                        .unwrap();
+                    let point = star.center() + egui::vec2(-36.0, 35.0);
+                    let previous_screen_x = old_index as f32 * STEP - state.strip_offset;
+                    let mut chosen = None;
+                    for pressed in [true, false] {
+                        chosen = render(
+                            &mut state,
+                            vec![
+                                egui::Event::PointerMoved(point),
+                                egui::Event::PointerButton {
+                                    pos: point,
+                                    button: egui::PointerButton::Primary,
+                                    pressed,
+                                    modifiers: egui::Modifiers::NONE,
+                                },
+                            ],
+                        );
+                    }
+                    assert_eq!(chosen.unwrap().path, path(position));
+                    render(&mut state, vec![]);
+                    if playback {
+                        let first = round as u64 + 1;
+                        state.begin_playback();
+                        state.replace_playback(preview(first, position), round as u64 + 2);
+                    } else {
+                        state.set_current(Some(&path(position)));
+                    }
+                    for _ in 0..4 {
+                        render(&mut state, vec![]);
+                    }
+                    let new_index = state.selection.unwrap();
+                    let new_screen_x = new_index as f32 * STEP - state.strip_offset;
+                    assert!(
+                        (new_screen_x - previous_screen_x).abs() < 1.0,
+                        "center click moved {position}: {width}px, playback={playback}, {previous_screen_x} -> {new_screen_x}",
+                    );
+                    assert!(state.strip_target_offset.is_none());
+                }
+                let expected_delta = if playback { -3.0 * STEP } else { 0.0 };
+                assert!((state.strip_offset - start_offset - expected_delta).abs() < 1.0);
+            }
+        }
+    }
+
     #[test]
     fn playback_strip_rebases_to_shared_cards_when_the_new_photo_was_not_in_the_old_preview() {
         use crate::slideshow::{PlaybackPreview, PreviewPhoto};
