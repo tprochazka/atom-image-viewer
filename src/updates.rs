@@ -831,8 +831,13 @@ mod tests {
             received: Arc::new(AtomicU64::new(0)),
             expected: Arc::new(AtomicU64::new(150_000_000)),
         };
+        // Before Sparkle starts reporting, macOS shows a working state.
+        #[cfg(target_os = "macos")]
+        assert!(matches!(meter.progress(), DownloadProgress::Working));
+        #[cfg(not(target_os = "macos"))]
+        assert!(matches!(meter.progress(), DownloadProgress::Receiving(0.0)));
+
         for (bytes, percent) in [
-            (0, 0),
             (100_000_000, 66),
             (125_000_000, 83),
             (149_999_999, 99),
