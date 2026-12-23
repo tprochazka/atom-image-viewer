@@ -1,6 +1,7 @@
 """Build one optional image codec bundle with the native target toolchain."""
 import argparse
 import ctypes
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -105,7 +106,23 @@ def smoke_test(modules):
             raise RuntimeError(f"{module.name} returned unexpected pixels")
 
 
-def build(target, jobs):
+def bundle_revision(target, developer_id=None):
+    # Compare codec inputs, independently of timestamps, signatures and ZIP bytes.
+    codec = ROOT / "codecs"
+    files = [
+        MANIFEST, codec / "Cargo.lock", codec / "build.rs",
+        ROOT / "rust-toolchain.toml", Path(__file__).resolve(),
+    ]
+    for directory in (codec / "src", codec / "vendor"):
+        files.extend(path for path in directory.rglob("*") if path.is_file())
+    digest = hashlib.sha256(f"{target}\0{developer_id or ''}".encode())
+    for file in sorted(files):
+        digest.update(file.relative_to(ROOT).as_posix().encode() + b"\0")
+        digest.update(hashlib.sha256(file.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def build(target, jobs, developer_id=None):
     platform, artifact, suffix = TARGETS[target]
     env = os.environ.copy()
     if target.endswith("windows-msvc"):
@@ -132,7 +149,11 @@ def build(target, jobs):
             module.parent.mkdir(exist_ok=True)
             shutil.copy2(TARGET_DIR / target / profile / artifact, module)
             if target.endswith("apple-darwin"):
-                subprocess.run(["codesign", "--force", "--sign", "-", str(module)], check=True)
+                options = ["--timestamp", "--options", "runtime"] if developer_id else []
+                subprocess.run(
+                    ["codesign", "--force", *options, "--sign", developer_id or "-", str(module)],
+                    check=True,
+                )
                 subprocess.run(["codesign", "--verify", "--strict", str(module)], check=True)
             modules.append(module)
         # Windows keeps loaded DLLs mapped until the verifier exits.
@@ -149,6 +170,8 @@ def build(target, jobs):
         copy_licenses(json.loads(data)["packages"], bundle / "codec-dependency-licenses")
         for file in (ROOT / "LICENSE", ROOT / "THIRD_PARTY_NOTICES.md", ROOT / "codecs" / "README.md"):
             shutil.copy2(file, bundle)
+        revision = bundle_revision(target, developer_id)
+        (bundle / "codecs" / "bundle-revision").write_text(revision + "\n", encoding="ascii")
         zip_path = bundle / "bundle.zip"
         with ZipFile(zip_path, "w", ZIP_DEFLATED, compresslevel=6, strict_timestamps=False) as output:
             for file in sorted(bundle.rglob("*")):
@@ -157,7 +180,9 @@ def build(target, jobs):
         installed = [stage / "codecs" / module.name for module in modules]
         for module, destination in zip(modules, installed, strict=True):
             shutil.copy2(module, destination)
+        shutil.copy2(bundle / "codecs" / "bundle-revision", stage / "codecs")
         zip_path.replace(archive)
+        archive.with_suffix(".zip.revision").write_text(revision + "\n", encoding="ascii")
     return {"Archive": str(archive), "Modules": list(map(str, installed))}
 
 
@@ -165,9 +190,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", choices=TARGETS, required=True)
     parser.add_argument("--jobs", type=int)
+    parser.add_argument("--developer-id", help="Sign macOS codecs with the same Developer ID as the viewer")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--smoke-directory", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.developer_id and not args.target.endswith("apple-darwin"):
+        parser.error("--developer-id is only supported for macOS")
     host = next(line[6:] for line in subprocess.check_output(["rustc", "-vV"], cwd=ROOT, text=True).splitlines()
                 if line.startswith("host: "))
     if host != args.target:
@@ -176,7 +204,7 @@ def main():
         suffix = TARGETS[args.target][2]
         smoke_test([args.smoke_directory.resolve() / f"aiv_codec_{codec}{suffix}" for codec in CODECS])
         return
-    result = build(args.target, args.jobs)
+    result = build(args.target, args.jobs, args.developer_id)
     print(json.dumps(result) if args.json else result["Archive"])
 
 

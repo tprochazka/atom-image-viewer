@@ -13,7 +13,9 @@ new files when browsing. Restart it after replacing a loaded module.
 
 The macOS codecs are separate from the signed app bundle. GitHub's test build
 uses ad-hoc signing. A hardened-runtime app with library validation enabled
-requires codecs signed by the same Apple Developer Team.
+requires codecs signed by the same Apple Developer Team. Pass the same
+`--developer-id` to the macOS codec packer and the app packer, or configure
+the tagged workflow as described in [Application updates](../docs/updates.md).
 
 | Module name stem | Additional formats |
 | --- | --- |

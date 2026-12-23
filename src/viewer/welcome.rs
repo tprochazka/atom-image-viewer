@@ -22,7 +22,7 @@ impl Viewer {
                     ui.add_space(12.0);
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new("ATomImageViewer")
+                            egui::RichText::new(crate::identity::app().display_name.as_str())
                                 .size(crate::theme::font_size(ctx, 30.0))
                                 .strong(),
                         )

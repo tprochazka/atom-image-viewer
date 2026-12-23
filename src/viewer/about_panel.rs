@@ -57,7 +57,7 @@ impl Viewer {
                                         });
                                     ui.add(egui::Image::new((texture.id(), Vec2::splat(64.0))));
                                     ui.vertical(|ui| {
-                                        ui.heading("ATomImageViewer");
+                                        ui.heading(crate::identity::app().display_name.as_str());
                                         ui.label("ATomSoft");
                                         ui.label("Tomáš Procházka");
                                     });
@@ -120,9 +120,31 @@ impl Viewer {
                     });
                     #[cfg(not(test))]
                     let _ = body;
+                    let update_label = tr("check-for-updates");
+                    let button_font = egui::TextStyle::Button.resolve(ui.style());
+                    let actions_width = [tr("close"), update_label]
+                        .into_iter()
+                        .map(|label| {
+                            ui.painter()
+                                .layout_no_wrap(
+                                    label.to_owned(),
+                                    button_font.clone(),
+                                    ui.visuals().text_color(),
+                                )
+                                .size()
+                                .x
+                                + 2.0 * ui.spacing().button_padding.x
+                        })
+                        .sum::<f32>()
+                        + 8.0;
+                    let update_label = if actions_width <= ui.available_width() {
+                        update_label
+                    } else {
+                        tr("updates")
+                    };
                     crate::widgets::dialog_footer(ui, |ui| {
                         close |= ui.button(tr("close")).clicked();
-                        if ui.button(tr("check-for-updates")).clicked() {
+                        if ui.button(update_label).clicked() {
                             self.show_update_check(ctx);
                         }
                     });

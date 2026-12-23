@@ -52,7 +52,7 @@ Set-Content -LiteralPath $output -Value 'new-codec'
     if ($manifest.version -ne '1.2.3' -or $manifest.codec_sha256.'aiv_codec_jxl.dll' -ne (Get-FileHash -LiteralPath $codec).Hash) { throw 'Manifest missing or codec hash mismatch' }
     $shell = New-Object -ComObject WScript.Shell
     $target = Join-Path $installed 'ATomImageViewer.exe'
-    $shortcut = $shell.CreateShortcut((Join-Path $programs 'ATomSoft\Atom Image Viewer.lnk'))
+    $shortcut = $shell.CreateShortcut((Join-Path $programs 'ATomSoft\ATom Image Viewer.lnk'))
     if ($shortcut.TargetPath -ne $target) { throw 'Start shortcut target is incorrect' }
     [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($shortcut)
     $legacy = Join-Path $programs 'ATomSoft\ATomImageViewer.lnk'
@@ -66,7 +66,7 @@ Set-Content -LiteralPath $output -Value 'new-codec'
     [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell)
     # A normal update exercises replacing an existing .lnk, not just creating it.
     & (Join-Path $root 'Build-Release.ps1') -SkipBuild -NoStart
-    if (!(Test-Path -LiteralPath (Join-Path $programs 'ATomSoft\Atom Image Viewer.lnk'))) {
+    if (!(Test-Path -LiteralPath (Join-Path $programs 'ATomSoft\ATom Image Viewer.lnk'))) {
         throw 'Updating the existing Start shortcut failed.'
     }
     if (Test-Path -LiteralPath $legacy) { throw 'Old shortcut to this application was not removed.' }

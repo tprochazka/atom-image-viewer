@@ -1,5 +1,6 @@
 use crate::localization::{format as trf, text as tr};
 mod about_panel;
+mod missing_codec;
 mod update_panel;
 use update_panel::UpdateStatus;
 mod backdrop;
@@ -680,6 +681,9 @@ pub fn run() -> eframe::Result {
         settings_recovery == Some(crate::settings::SettingsRecovery::Unreadable);
     let path = path.filter(|_| !discard_startup_open);
     let slide = slide && !discard_startup_open;
+    if !discard_startup_open {
+        crate::updates::apply_pending_codecs();
+    }
     let renderer_preference = config.renderer;
     let policy = {
         let _s = crate::startup_profile::span("privacy_snapshot");
@@ -950,7 +954,7 @@ fn run_setup(
     if let Err(error) = &result {
         use windows::{
             Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW},
-            core::{PCWSTR, w},
+            core::PCWSTR,
         };
         let text: Vec<_> = trf(
             "could-not-start-the-setup-wizard-n",
@@ -959,12 +963,17 @@ fn run_setup(
         .encode_utf16()
         .chain(Some(0))
         .collect();
+        let title: Vec<_> = crate::identity::app()
+            .display_name
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
         // Graphics initialization can fail before egui can show any controls.
         unsafe {
             MessageBoxW(
                 None,
                 PCWSTR(text.as_ptr()),
-                w!("ATomImageViewer"),
+                PCWSTR(title.as_ptr()),
                 MB_OK | MB_ICONERROR,
             )
         };
@@ -8534,7 +8543,13 @@ impl eframe::App for Viewer {
             && self.photo_load_error.is_some()
             && self.photo_load_error == self.path
         {
-            crate::widgets::paint_empty_message(ui, photo_viewport, tr("could-not-display-photo"));
+            if !self.show_missing_codec(ui, photo_viewport) {
+                crate::widgets::paint_empty_message(
+                    ui,
+                    photo_viewport,
+                    tr("could-not-display-photo"),
+                );
+            }
         } else if !self.gallery.expanded
             && empty_canvas_state(self.content_requested, self.busy, self.photo_in_flight)
                 == EmptyCanvas::Welcome

@@ -4789,6 +4789,41 @@ fn render_updates_offscreen() {
         );
         viewer.overlay = true;
         viewer.updates.release = Some(crate::updates::test_release());
+        render_visual_frame(
+            &ctx,
+            &renderer,
+            420,
+            160,
+            &output.join(format!("{name}-download.png")),
+            |ctx, ui| {
+                ui.painter()
+                    .rect_filled(ctx.content_rect(), 0.0, ui.visuals().panel_fill);
+                ui.vertical_centered(|ui| {
+                    ui.add_space(44.0);
+                    update_panel::download_action_button(
+                        ui,
+                        tr("update-action"),
+                        Some(crate::updates::DownloadProgress::Receiving(0.47)),
+                        false,
+                    );
+                });
+            },
+        );
+        viewer.path = Some(temporary.path().join("demo.svg"));
+        viewer.updates.codec_release = Some(crate::updates::test_codec_release());
+        render_visual_frame(
+            &ctx,
+            &renderer,
+            width,
+            height,
+            &output.join(format!("{name}-codec-offer.png")),
+            |ctx, ui| {
+                ui.painter()
+                    .rect_filled(ctx.content_rect(), 0.0, ui.visuals().panel_fill);
+                assert!(viewer.show_missing_codec(ui, ctx.content_rect()));
+            },
+        );
+        viewer.path = None;
         for dialog in [false, true] {
             let path = output.join(format!(
                 "{name}-{}.png",

@@ -1,4 +1,4 @@
-## ATomImageViewer interface and user-visible diagnostics
+## ATom Image Viewer interface and user-visible diagnostics
 
 a-destination-edit-file-appeared-during-the-operation = Cílový soubor úprav vznikl během operace
 a-different-shortcut-already-exists-at-the-destination = V cíli už je jiný zástupce: { $a }
@@ -53,7 +53,7 @@ apply = Použít
 arrow-keys = Šipky
 ascending = Vzestupně
 ascending-switch-to-descending = Vzestupně — změnit na sestupně
-atomimageviewer-atomsoft-no-warranty = ATomImageViewer · ATomSoft · bez záruky
+atomimageviewer-atomsoft-no-warranty = ATom Image Viewer · ATomSoft · bez záruky
 automatic = Automaticky
 automatic-uses-about-96-512-mib-depending-on = Automaticky obvykle 96–512 MiB podle dostupné RAM a grafické paměti. Vlastní limit je strop; při nedostatku paměti se může snížit. Paměť se plní až při prohlížení.
 available-ram-of-gib = Volná RAM: { $a } z { $b } GiB
@@ -388,7 +388,7 @@ open-folder = Otevřít složku
 open-folder-2 = Otevřít složku…
 open-image = Otevřít obrázek
 open-image-2 = Otevřít obrázek…
-open-images-in-atomimageviewer = Otevírejte obrázky v ATomImageVieweru
+open-images-in-atomimageviewer = Otevírejte obrázky v aplikaci ATom Image Viewer
 open-log-folder = Otevřít složku protokolů
 open-original-with = Otevřít originál v…
 open-with = Otevřít v
@@ -455,7 +455,7 @@ private-mode-is-locked = Soukromý režim je zamčený.
 protected-folders = Chráněné složky
 protected-folders-locked = Soukromé složky zamčeny
 protected-folders-unlocked = Soukromé složky odemčeny
-protection-applies-within-atomimageviewer-it-does-not-encrypt = Ochrana platí uvnitř ATomImageViewer. Nešifruje soubory ani nenahrazuje oprávnění Windows.
+protection-applies-within-atomimageviewer-it-does-not-encrypt = Ochrana platí v aplikaci ATom Image Viewer. Nešifruje soubory ani nenahrazuje oprávnění Windows.
 random = Náhodně
 ready = Připraveno
 recent = Nedávné
@@ -922,13 +922,13 @@ images = Obrázky
 the-application-could-not-open-the-image = Obrázek se nepodařilo otevřít ve vybrané aplikaci.
 
 default-image-app = Výchozí prohlížeč obrázků
-set-default-image-app-description = Používejte ATomImageViewer pro podporované formáty obrázků ve svém uživatelském účtu.
+set-default-image-app-description = Používejte ATom Image Viewer pro podporované formáty obrázků ve svém uživatelském účtu.
 default-image-app-updating = Mění se výchozí prohlížeč obrázků…
-default-image-app-updated = ATomImageViewer je výchozí pro podporované formáty obrázků.
+default-image-app-updated = ATom Image Viewer je výchozí pro podporované formáty obrázků.
 default-image-app-partial = Výchozí prohlížeč se změnil u { $changed } z { $total } typů souborů.
 default-image-app-failed = Výchozí prohlížeč obrázků se nepodařilo změnit.
-default-image-app-install-first = Před změnou přiřazení souborů nainstalujte ATomImageViewer.
-default-image-app-use-finder = Ve Finderu vyberte ATomImageViewer přes Informace > Otevřít v aplikaci > Změnit vše.
+default-image-app-install-first = Před změnou přiřazení souborů nainstalujte ATom Image Viewer.
+default-image-app-use-finder = Ve Finderu vyberte ATom Image Viewer přes Informace > Otevřít v aplikaci > Změnit vše.
 
 the-image-cannot-be-rewritten-in-its-original-format = Obrázek nelze znovu uložit v původním formátu
 photo-editing = Úpravy fotografií
@@ -961,3 +961,18 @@ update-windows-elevation = Windows může při instalaci aktualizace požádat o
 
 install-updates-automatically = Instalovat aktualizace automaticky
 install-updates-automatically-description = Po stažení a ověření se aktualizace nainstaluje při běžném ukončení aplikace.
+
+update-download-percent = Stahuji { $percent } %
+update-verifying-package = Ověřuji…
+
+codec-grid-missing = Chybí kodek
+codec-missing-title = Chybí kodek { $format }
+codec-missing-description = Pro otevření obrázku si nainstalujte volitelný balíček kodeků. Balíček podporuje tyto formáty.
+codec-package-size = Velikost ke stažení · { $size }
+codec-download = Stáhnout a nainstalovat kodeky
+codec-checking = Vyhledávám balíček kodeků…
+codec-package-unavailable = Balíček kodeků teď není dostupný.
+codec-retry = Zkusit znovu
+update-preparing-codecs = Připravuji balíček kodeků…
+codec-download-failed = Kodeky se nepodařilo nainstalovat. Zkuste to znovu.
+codec-package-unverified = Tento balíček nelze ověřit pro instalaci.

@@ -102,7 +102,7 @@ def main(destination):
     if len(selected) + 1 != len(package_ids):
         raise ValueError("Cargo's dependency list did not match its package metadata")
     chunks = [
-        "ATomImageViewer · Third-party notices",
+        "ATom Image Viewer · Third-party notices",
         "This software is based in part on the work of the Independent JPEG Group.",
         "SQLite is in the public domain. https://sqlite.org/copyright.html",
         "Google Material Symbols Outlined, first_page and last_page, adapted to egui vectors. "

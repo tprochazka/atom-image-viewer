@@ -1,4 +1,4 @@
-ATomImageViewer · Testovací licence / Test licence
+ATom Image Viewer · Testovací licence / Test licence
 Copyright © 2026 ATomSoft
 
 ATomSoft uděluje účastníkům veřejného testování nevýhradní oprávnění tento build

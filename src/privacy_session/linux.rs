@@ -25,7 +25,7 @@ pub(super) fn write(account: &str, data: &[u8]) -> anyhow::Result<()> {
     let collection = service.get_default_collection()?;
     anyhow::ensure!(!collection.is_locked()?, "The credential store is locked");
     collection.create_item(
-        "ATomImageViewer remembered access",
+        "ATom Image Viewer remembered access",
         attributes(account),
         data,
         true,

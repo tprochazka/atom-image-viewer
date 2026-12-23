@@ -1,12 +1,16 @@
 /target/
 /target-*/
 .*/
-# Expose the tag-triggered workflow while keeping other hidden files ignored.
+# Expose selected GitHub automation while keeping other hidden files ignored.
 !/.github/
 /.github/*
 !/.github/workflows/
 /.github/workflows/*
 !/.github/workflows/release.yml
+!/.github/workflows/codec-install-smoke.yml
+!/.github/actions/
+/.github/actions/*
+!/.github/actions/macos-signing/
 !/.github/release-notes/
 /dist/
 /screenshot-sources.json

@@ -41,6 +41,16 @@ jobs:
             echo "epoch=$(date -u +%s)"
             echo "prerelease=$prerelease"
           } >> "$GITHUB_OUTPUT"
+      - name: Require update signing credentials
+        env:
+          PUBLIC_KEY: ${{ vars.ATOM_UPDATE_PUBLIC_KEY }}
+          PRIVATE_KEY: ${{ secrets.ATOM_UPDATE_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          if [[ -z "$PUBLIC_KEY" || -z "$PRIVATE_KEY" ]]; then
+            echo 'Configure ATOM_UPDATE_PUBLIC_KEY and ATOM_UPDATE_PRIVATE_KEY before publishing a release.' >&2
+            exit 1
+          fi
 
   build:
     needs: version
@@ -50,6 +60,9 @@ jobs:
       release_epoch: ${{ needs.version.outputs.epoch }}
     secrets:
       ATOM_SPARKLE_PRIVATE_KEY: ${{ secrets.ATOM_SPARKLE_PRIVATE_KEY }}
+      ATOM_MACOS_SIGNING_CERTIFICATE: ${{ secrets.ATOM_MACOS_SIGNING_CERTIFICATE }}
+      ATOM_MACOS_SIGNING_PASSWORD: ${{ secrets.ATOM_MACOS_SIGNING_PASSWORD }}
+      ATOM_MACOS_NOTARY_CREDENTIALS: ${{ secrets.ATOM_MACOS_NOTARY_CREDENTIALS }}
 
   publish:
     needs: [version, build]
@@ -66,7 +79,7 @@ jobs:
           pattern: ATomImageViewer-*
           path: release
           merge-multiple: true
-      - name: Sign update packages for Windows and Linux
+      - name: Sign application and codec update packages
         env:
           PUBLIC_KEY: ${{ vars.ATOM_UPDATE_PUBLIC_KEY }}
           PRIVATE_KEY: ${{ secrets.ATOM_UPDATE_PRIVATE_KEY }}
@@ -74,10 +87,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ -z "$PUBLIC_KEY" && -z "$PRIVATE_KEY" ]]; then
-            echo 'Update signing is not configured. This release supports manual installation.'
-            exit 0
-          fi
           if [[ -z "$PUBLIC_KEY" || -z "$PRIVATE_KEY" ]]; then
             echo 'Configure both update signing keys.' >&2
             exit 1
@@ -89,9 +98,18 @@ jobs:
           trap 'rm -f -- "$key"' EXIT
           printf '%s\n' "$PRIVATE_KEY" > "$key"
           unset PRIVATE_KEY
-          for name in ATomImageViewer.exe ATomImageViewer-linux-amd64.deb; do
-            minisign -S -s "$key" -m "release/$name" -t "version=$RELEASE_VERSION asset=$name"
-            minisign -V -P "$PUBLIC_KEY" -m "release/$name"
+          packages=(
+            release/ATomImageViewer.exe
+            release/ATomImageViewer-linux-amd64.deb
+            release/ATomImageViewer-codecs-win-x64.zip
+            release/ATomImageViewer-codecs-linux-amd64.zip
+            release/ATomImageViewer-codecs-macos-arm64.zip
+            release/ATomImageViewer-codecs-macos-x64.zip
+          )
+          for package in "${packages[@]}"; do
+            name="${package##*/}"
+            minisign -S -s "$key" -m "$package" -t "version=$RELEASE_VERSION asset=$name"
+            minisign -V -P "$PUBLIC_KEY" -m "$package"
           done
       - name: Publish all platform packages on GitHub Releases
         env:
@@ -117,7 +135,7 @@ jobs:
               exit 1
             fi
           done
-          for signature in release/ATomImageViewer.exe.minisig release/ATomImageViewer-linux-amd64.deb.minisig; do
+          for signature in release/*.minisig; do
             if [[ -s "$signature" ]]; then assets+=("$signature"); fi
           done
           for appcast in release/ATomImageViewer-macos-arm64.zip.xml release/ATomImageViewer-macos-x64.zip.xml; do
@@ -131,6 +149,11 @@ jobs:
           tag_files_url="$repository_url/blob/$GITHUB_REF_NAME"
           notes="$(printf '<!-- atomviewer-build: %s -->\n\n[Corresponding source code for this release](%s)\n\n[LICENSE](%s/LICENSE) · [THIRD_PARTY_NOTICES.md](%s/THIRD_PARTY_NOTICES.md)\n' \
             "$build_time" "$source_url" "$tag_files_url" "$tag_files_url")"
+          for archive in release/ATomImageViewer-codecs-*.zip; do
+            revision="$(cat "$archive.revision")"
+            [[ "$revision" =~ ^[0-9a-f]{64}$ ]]
+            notes+=$'\n'"<!-- atomviewer-codecs: ${archive##*/} $revision -->"
+          done
           curated=".github/release-notes/${RELEASE_VERSION}.md"
           if [[ -s "$curated" ]]; then
             notes_file="$RUNNER_TEMP/atomviewer-release-notes.md"

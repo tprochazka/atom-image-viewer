@@ -5,6 +5,6 @@
   "executable_name": "ATomImageViewer.exe",
   "cargo_binary": "ATomImageViewer",
   "install_folder": "ImageViewer",
-  "display_name": "ATomImageViewer",
+  "display_name": "ATom Image Viewer",
   "description": "GPU photo viewer and persistent slideshows"
 }

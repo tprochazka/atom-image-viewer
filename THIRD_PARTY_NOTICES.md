@@ -16,6 +16,7 @@ Copyright (c) 2026 ATomSoft. ATomImageViewer is distributed under GPL-3.0-or-lat
 - **[jpeg-encoder 0.7.1](https://github.com/vstroebel/jpeg-encoder) by Volker Ströbel ((MIT OR Apache-2.0) AND IJG).** Used when encoding JPEG crops. This software is based in part on the work of the Independent JPEG Group.
 
 - **[ureq](https://github.com/algesten/ureq), [rustls](https://github.com/rustls/rustls) and [Minisign Verify](https://crates.io/crates/minisign-verify).** Used to check releases and verify application updates.
+- **[zip 9.10.1](https://crates.io/crates/zip/9.10.1) (MIT).** Reads verified optional codec archives.
 - **[Sparkle](https://sparkle-project.org/).** When enabled for macOS packaging, its CLI is included with its own license in the application bundle.
 
 [Cargo.lock](Cargo.lock) records exact dependency versions and checksums. Dependencies retain their original licenses. The distribution tooling can generate a package-specific inventory and include required license texts and notices; the upstream supplements below supply texts missing from published crate archives. Any separately distributed Microsoft Visual C++ runtime has its own license terms.

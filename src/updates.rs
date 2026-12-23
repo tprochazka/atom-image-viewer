@@ -1,7 +1,10 @@
-#[cfg(not(target_os = "macos"))]
-use std::io::Read;
+use std::io::{Read, Write};
 use std::{
-    sync::mpsc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
@@ -13,8 +16,16 @@ use serde::Deserialize;
 const GITHUB: &str = "https://github.com/tprochazka/atom-image-viewer/releases";
 const API: &str = "https://api.github.com/repos/tprochazka/atom-image-viewer/releases";
 const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
-const CHECK_DELAY: Duration = Duration::from_secs(10);
+const CHECK_DELAY: Duration = Duration::from_secs(1);
 const MAX_PACKAGE_BYTES: u64 = 128 * 1024 * 1024;
+const VERIFYING_PACKAGE: u64 = u64::MAX;
+const PREPARING_CODECS: u64 = u64::MAX - 1;
+
+#[path = "updates/codecs.rs"]
+mod codecs;
+#[cfg(test)]
+pub(crate) use codecs::test_codec_release;
+pub(crate) use codecs::{CodecRelease, apply_pending_codecs};
 
 #[derive(Clone, Debug)]
 pub(crate) struct Release {
@@ -22,6 +33,8 @@ pub(crate) struct Release {
     pub version: Version,
     pub notes: Vec<(Version, String)>,
     asset: &'static str,
+    asset_size: u64,
+    codecs: Option<CodecRelease>,
     #[cfg(not(target_os = "macos"))]
     signed: bool,
     #[cfg(target_os = "macos")]
@@ -84,6 +97,27 @@ fn platform_asset() -> Option<&'static str> {
     }
 }
 
+fn eligible_version(release: &GitHubRelease, beta: bool) -> Option<Version> {
+    let number = release
+        .tag_name
+        .strip_prefix('v')
+        .unwrap_or(&release.tag_name);
+    let version = Version::parse(number).ok()?;
+    // Accept the same version vocabulary as the tagged release workflow.
+    let is_beta = version
+        .pre
+        .as_str()
+        .strip_prefix("beta.")
+        .is_some_and(|number| {
+            !number.starts_with('0') && number.parse::<u64>().is_ok_and(|number| number > 0)
+        });
+    (!release.draft
+        && release.prerelease == is_beta
+        && (version.pre.is_empty() || (beta && is_beta))
+        && version.build.is_empty())
+    .then_some(version)
+}
+
 fn select(
     releases: Vec<GitHubRelease>,
     installed: &Version,
@@ -93,22 +127,8 @@ fn select(
     let mut candidates: Vec<_> = releases
         .into_iter()
         .filter_map(|release| {
-            let number = release
-                .tag_name
-                .strip_prefix('v')
-                .unwrap_or(&release.tag_name);
-            let version = Version::parse(number).ok()?;
-            // Accept the same version vocabulary as the tagged release workflow.
-            let beta_number = version.pre.as_str().strip_prefix("beta.");
-            let is_beta = beta_number.is_some_and(|number| {
-                number.parse::<u64>().is_ok_and(|number| number > 0) && number.as_bytes()[0] != b'0'
-            });
-            (!release.draft
-                && release.prerelease == is_beta
-                && (version.pre.is_empty() || (beta && is_beta))
-                && version.build.is_empty()
-                && version > *installed)
-                .then_some((version, release))
+            let version = eligible_version(&release, beta)?;
+            (version > *installed).then_some((version, release))
         })
         .collect();
     candidates.sort_by(|a, b| b.0.cmp(&a.0));
@@ -121,6 +141,18 @@ fn select(
     })?;
     let mut published = candidates.into_iter().skip(target_index);
     let (version, target) = published.next()?;
+    let asset_size = target
+        .assets
+        .iter()
+        .find(|entry| entry.name == asset && entry.state == "uploaded")
+        .map(|entry| entry.size)?;
+
+    let codecs = codecs::release_for(
+        &target.tag_name,
+        &version,
+        &target.assets,
+        target.body.as_deref(),
+    );
     let mut notes = Vec::new();
     if let Some(body) = target.body {
         notes.push((version.clone(), body));
@@ -140,6 +172,8 @@ fn select(
         version,
         notes,
         asset,
+        asset_size,
+        codecs,
         #[cfg(not(target_os = "macos"))]
         signed: has_small_asset(&target.assets, &format!("{asset}.minisig"), 8192),
         #[cfg(target_os = "macos")]
@@ -162,11 +196,7 @@ fn agent(timeout: Duration, redirects: u32) -> ureq::Agent {
         .into()
 }
 
-fn fetch(beta: bool) -> Result<Option<Release>> {
-    let Some(asset) = platform_asset() else {
-        return Ok(None);
-    };
-    let installed = Version::parse(env!("ATOM_BUILD_VERSION"))?;
+fn fetch_releases() -> Result<Vec<GitHubRelease>> {
     let client = agent(Duration::from_secs(15), 0);
     let mut releases = Vec::new();
     for page in 1.. {
@@ -194,24 +224,47 @@ fn fetch(beta: bool) -> Result<Option<Release>> {
             break;
         }
     }
-    Ok(select(releases, &installed, asset, beta))
+    Ok(releases)
 }
 
-#[cfg(not(target_os = "macos"))]
+fn fetch(beta: bool) -> CheckResult {
+    let Some(asset) = platform_asset() else {
+        return Ok((None, None));
+    };
+    let installed = Version::parse(env!("ATOM_BUILD_VERSION"))?;
+    let releases = fetch_releases()?;
+    let codec = releases
+        .iter()
+        .filter_map(|release| {
+            let version = eligible_version(release, beta)?;
+            codecs::release_for(
+                &release.tag_name,
+                &version,
+                &release.assets,
+                release.body.as_deref(),
+            )
+        })
+        .max_by(|a, b| a.version.cmp(&b.version));
+    Ok((select(releases, &installed, asset, beta), codec))
+}
+
 fn publisher_key() -> Option<minisign_verify::PublicKey> {
     minisign_verify::PublicKey::from_base64(option_env!("ATOM_UPDATE_PUBLIC_KEY")?.trim()).ok()
 }
 
-#[cfg(windows)]
 fn trial_release_pin(version: &Version, asset: &str) -> Option<&'static str> {
     // The local demo uses a known historical release. Normal builds can only
     // install packages verified with the embedded publisher key.
-    (env!("ATOM_BUILD_VERSION") == "0.8.99"
-        && *version == Version::new(0, 9, 0)
-        && asset == "ATomImageViewer.exe")
-        .then_some(option_env!("ATOM_UPDATE_TRIAL_090_SHA256"))
-        .flatten()
-        .filter(|value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    if env!("ATOM_BUILD_VERSION") != "0.8.99" || *version != Version::new(0, 9, 0) {
+        return None;
+    }
+    match asset {
+        #[cfg(windows)]
+        "ATomImageViewer.exe" => option_env!("ATOM_UPDATE_TRIAL_090_SHA256"),
+        asset if codecs::asset_name() == Some(asset) => option_env!("ATOM_CODEC_TRIAL_090_SHA256"),
+        _ => None,
+    }
+    .filter(|value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -222,14 +275,12 @@ pub(crate) struct Package {
     pub version: Version,
 }
 
-#[cfg(not(target_os = "macos"))]
 fn verify_package(
     path: &std::path::Path,
     file: &std::fs::File,
     version: &Version,
     asset: &str,
 ) -> Result<()> {
-    #[cfg(windows)]
     if let Some(expected) = trial_release_pin(version, asset) {
         use sha2::{Digest, Sha256};
         let mut digest = Sha256::new();
@@ -251,7 +302,7 @@ fn verify_package(
                     == Some(*byte)
             });
         if size > MAX_PACKAGE_BYTES || !matches {
-            bail!("The trial executable does not match the pinned release");
+            bail!("The trial package does not match the pinned release");
         }
         return Ok(());
     }
@@ -293,7 +344,7 @@ pub(crate) fn verify_windows_package(
 }
 
 #[cfg(not(target_os = "macos"))]
-fn download(release: Release) -> Result<Package> {
+fn download(release: Release, publish: impl FnMut(u64)) -> Result<Package> {
     let client = agent(Duration::from_secs(180), 4);
     let directory = tempfile::Builder::new()
         .prefix("atomviewer-update-")
@@ -314,13 +365,17 @@ fn download(release: Release) -> Result<Package> {
     let path = directory.path().join(release.asset);
     let mut file = std::fs::File::create_new(&path)?;
     let mut response = client.get(release.package_url()).call()?;
-    let size = std::io::copy(
+    let mut publish = publish;
+    let received = copy_package(
         &mut response.body_mut().as_reader().take(MAX_PACKAGE_BYTES + 1),
         &mut file,
+        &mut publish,
     )?;
-    if size > MAX_PACKAGE_BYTES {
-        bail!("The update package exceeds the download size limit");
-    }
+    anyhow::ensure!(
+        received == release.asset_size,
+        "The update package size differs from the release"
+    );
+    publish(VERIFYING_PACKAGE);
     file.sync_all()?;
     drop(file);
     verify_package(
@@ -337,12 +392,66 @@ fn download(release: Release) -> Result<Package> {
     })
 }
 
-pub(crate) type CheckResult = Result<Option<Release>>;
+fn copy_package(
+    reader: &mut impl Read,
+    file: &mut impl Write,
+    mut publish: impl FnMut(u64),
+) -> Result<u64> {
+    let mut buffer = [0; 32 * 1024];
+    let mut total = 0;
+    while let count @ 1.. = reader.read(&mut buffer)? {
+        total += count as u64;
+        if total > MAX_PACKAGE_BYTES {
+            bail!("The update package exceeds the download size limit");
+        }
+        file.write_all(&buffer[..count])?;
+        publish(total);
+    }
+    Ok(total)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum DownloadProgress {
+    Receiving(f64),
+    Verifying,
+    PreparingCodecs,
+    #[cfg(target_os = "macos")]
+    Working,
+}
+
+struct PendingDownload<T> {
+    receiver: mpsc::Receiver<Result<T>>,
+    received: Arc<AtomicU64>,
+    expected: Arc<AtomicU64>,
+}
+
+impl<T> PendingDownload<T> {
+    fn progress(&self) -> DownloadProgress {
+        let received = self.received.load(Ordering::Acquire);
+        if received == VERIFYING_PACKAGE {
+            DownloadProgress::Verifying
+        } else if received == PREPARING_CODECS {
+            DownloadProgress::PreparingCodecs
+        } else {
+            // Sparkle owns the download on macOS and shows its native progress.
+            #[cfg(target_os = "macos")]
+            if received == 0 {
+                return DownloadProgress::Working;
+            }
+            DownloadProgress::Receiving(
+                (received as f64 / self.expected.load(Ordering::Relaxed).max(1) as f64).min(1.0),
+            )
+        }
+    }
+}
+
+type CheckResult = Result<(Option<Release>, Option<CodecRelease>)>;
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) type DownloadResult = Result<Package>;
+type DownloadedUpdate = Package;
 #[cfg(target_os = "macos")]
-pub(crate) type DownloadResult = Result<()>;
+type DownloadedUpdate = ();
+type DownloadResult = Result<DownloadedUpdate>;
 
 #[cfg(target_os = "macos")]
 fn sparkle() -> Result<(std::path::PathBuf, std::path::PathBuf)> {
@@ -362,7 +471,7 @@ fn sparkle() -> Result<(std::path::PathBuf, std::path::PathBuf)> {
 }
 
 #[cfg(target_os = "macos")]
-fn download(release: Release) -> Result<()> {
+fn download(release: Release, _publish: impl FnMut(u64)) -> Result<()> {
     let (bundle, helper) = sparkle()?;
     // The app checks GitHub itself. On confirmation, Sparkle gets the appcast
     // for the exact release and architecture the user just selected.
@@ -374,7 +483,7 @@ fn download(release: Release) -> Result<()> {
             "--interactive",
         ])
         .arg("--user-agent-name")
-        .arg("ATomImageViewer")
+        .arg(&crate::identity::app().display_name)
         .arg("--feed-url")
         .arg(format!("{}.xml", release.package_url()))
         .status()?;
@@ -387,9 +496,13 @@ fn download(release: Release) -> Result<()> {
 pub(crate) struct Updates {
     next_check: Instant,
     pending: Option<(bool, mpsc::Receiver<CheckResult>)>,
-    pending_download: Option<mpsc::Receiver<DownloadResult>>,
+    pending_download: Option<PendingDownload<DownloadedUpdate>>,
+    codec_download: Option<(Version, PendingDownload<()>)>,
+    codec_download_result: Option<(Version, bool)>,
+    codecs_installed: bool,
     channel: Option<bool>,
     pub release: Option<Release>,
+    pub codec_release: Option<CodecRelease>,
     pub check_failed: bool,
     pub completed_check: bool,
 }
@@ -400,8 +513,12 @@ impl Default for Updates {
             next_check: Instant::now() + CHECK_DELAY,
             pending: None,
             pending_download: None,
+            codec_download: None,
+            codec_download_result: None,
+            codecs_installed: false,
             channel: None,
             release: None,
+            codec_release: None,
             check_failed: false,
             completed_check: false,
         }
@@ -415,6 +532,62 @@ impl Updates {
 
     pub fn downloading(&self) -> bool {
         self.pending_download.is_some()
+    }
+
+    pub fn download_progress(&self) -> Option<DownloadProgress> {
+        self.pending_download
+            .as_ref()
+            .map(PendingDownload::progress)
+    }
+
+    pub fn codec_download_progress(&self) -> Option<DownloadProgress> {
+        self.codec_download
+            .as_ref()
+            .map(|(_, task)| task.progress())
+    }
+
+    pub fn codec_install_failed(&self, version: &Version) -> bool {
+        self.codec_download_result
+            .as_ref()
+            .is_some_and(|(installed_version, success)| installed_version == version && !success)
+    }
+
+    pub fn take_codecs_installed(&mut self) -> bool {
+        std::mem::take(&mut self.codecs_installed)
+    }
+
+    pub fn start_codec_download(&mut self, ctx: &egui::Context, release: CodecRelease) {
+        if self.codec_download.is_some() {
+            return;
+        }
+        let (send, receiver) = mpsc::channel();
+        let received = Arc::new(AtomicU64::new(0));
+        self.codec_download_result = None;
+        self.codec_download = Some((
+            release.version.clone(),
+            PendingDownload {
+                receiver,
+                received: received.clone(),
+                expected: Arc::new(AtomicU64::new(release.size)),
+            },
+        ));
+        let ctx = ctx.clone();
+        let _ = std::thread::Builder::new()
+            .name("codec-download".into())
+            .spawn(move || {
+                let mut last_repaint = Instant::now();
+                let result = codecs::download_and_install(&release, |bytes| {
+                    received.store(bytes, Ordering::Relaxed);
+                    if matches!(bytes, VERIFYING_PACKAGE | PREPARING_CODECS)
+                        || last_repaint.elapsed() >= Duration::from_millis(50)
+                    {
+                        last_repaint = Instant::now();
+                        ctx.request_repaint();
+                    }
+                });
+                let _ = send.send(result);
+                ctx.request_repaint();
+            });
     }
 
     pub fn check(&mut self, ctx: &egui::Context, beta: bool) {
@@ -441,12 +614,65 @@ impl Updates {
             return;
         }
         let (send, receive) = mpsc::channel();
-        self.pending_download = Some(receive);
+        let received = Arc::new(AtomicU64::new(0));
+        let expected = Arc::new(AtomicU64::new(release.asset_size));
+        self.pending_download = Some(PendingDownload {
+            receiver: receive,
+            received: received.clone(),
+            expected: expected.clone(),
+        });
         let ctx = ctx.clone();
         let _ = std::thread::Builder::new()
             .name("update-download".into())
             .spawn(move || {
-                let _ = send.send(download(release));
+                let mut last_repaint = Instant::now();
+                let mut publish = |bytes| {
+                    received.store(bytes, Ordering::Release);
+                    if bytes == VERIFYING_PACKAGE
+                        || last_repaint.elapsed() >= Duration::from_millis(50)
+                    {
+                        last_repaint = Instant::now();
+                        ctx.request_repaint();
+                    }
+                };
+                let codecs = release.codecs.clone().and_then(|codecs| {
+                    let pending = codecs::pending_update(&codecs)?;
+                    Some((codecs, pending))
+                });
+                #[cfg(not(target_os = "macos"))]
+                let app_size = release.asset_size;
+                // Sparkle reports the application download separately on macOS.
+                #[cfg(target_os = "macos")]
+                let app_size = 0;
+                let codec_size = codecs.as_ref().map_or(0, |(codecs, _)| codecs.size);
+                expected.store(app_size + codec_size, Ordering::Relaxed);
+
+                #[cfg(target_os = "macos")]
+                if let Some((codecs, pending)) = &codecs {
+                    queue_codec_update(codecs, pending, &mut publish);
+                    publish(0);
+                    ctx.request_repaint();
+                }
+                let result = download(release, |bytes| {
+                    // Verification between the two downloads leaves the bar at
+                    // the last byte received. Only the final phase fills it.
+                    if bytes != VERIFYING_PACKAGE || codec_size == 0 {
+                        publish(bytes);
+                    }
+                });
+                #[cfg(not(target_os = "macos"))]
+                if result.is_ok()
+                    && let Some((codecs, pending)) = &codecs
+                {
+                    queue_codec_update(codecs, pending, |bytes| {
+                        publish(if bytes == VERIFYING_PACKAGE {
+                            bytes
+                        } else {
+                            app_size + bytes
+                        });
+                    });
+                }
+                let _ = send.send(result);
                 ctx.request_repaint();
             });
     }
@@ -461,6 +687,7 @@ impl Updates {
         if self.channel.is_some_and(|channel| channel != beta) {
             self.channel = Some(beta);
             self.release = None;
+            self.codec_release = None;
             self.completed_check = false;
             self.next_check = now;
         }
@@ -470,8 +697,9 @@ impl Updates {
             if *channel == beta {
                 self.completed_check = true;
                 self.check_failed = result.is_err();
-                if let Ok(release) = result {
+                if let Ok((release, codec_release)) = result {
                     self.release = release;
+                    self.codec_release = codec_release;
                 }
             }
             self.pending = None;
@@ -483,11 +711,34 @@ impl Updates {
                 ctx.request_repaint_after(self.next_check - now);
             }
         }
-        let package = self.pending_download.as_ref().and_then(receive);
+        if let Some((version, task)) = &self.codec_download
+            && let Some(result) = receive(&task.receiver)
+        {
+            if let Err(error) = &result {
+                crate::support_log::record(crate::support_log::Level::Warn, "Updates", || {
+                    format!("Codec pack download: {error:#}")
+                });
+            }
+            self.codecs_installed = result.is_ok();
+            self.codec_download_result = Some((version.clone(), self.codecs_installed));
+            self.codec_download = None;
+        }
+        let package = self
+            .pending_download
+            .as_ref()
+            .and_then(|task| receive(&task.receiver));
         if package.is_some() {
             self.pending_download = None;
         }
         package
+    }
+}
+
+fn queue_codec_update(release: &CodecRelease, pending: &std::path::Path, publish: impl FnMut(u64)) {
+    if let Err(error) = codecs::queue_update(release, pending, publish) {
+        crate::support_log::record(crate::support_log::Level::Warn, "Updates", || {
+            format!("Codec pack update: {error:#}")
+        });
     }
 }
 
@@ -536,6 +787,62 @@ mod tests {
                 state: "uploaded".into(),
                 size: 100,
             }],
+        }
+    }
+
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn download_meter_counts_written_bytes_and_separates_verification() {
+        let input = vec![0x42; 80_000];
+        let (sender, receiver) = mpsc::channel();
+        let meter = PendingDownload::<()> {
+            receiver,
+            received: Arc::new(AtomicU64::new(0)),
+            expected: Arc::new(AtomicU64::new(input.len() as u64)),
+        };
+        let mut copy = Vec::new();
+        let mut fractions = Vec::new();
+        copy_package(&mut input.as_slice(), &mut copy, |bytes| {
+            meter.received.store(bytes, Ordering::Relaxed);
+            if let DownloadProgress::Receiving(fraction) = meter.progress() {
+                fractions.push(fraction);
+            }
+        })
+        .unwrap();
+        drop(sender);
+
+        assert_eq!(copy, input);
+        assert!(
+            fractions
+                .first()
+                .is_some_and(|first| (0.0..1.0).contains(first))
+        );
+        assert!(fractions.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(fractions.last(), Some(&1.0));
+        meter.received.store(VERIFYING_PACKAGE, Ordering::Relaxed);
+        assert!(matches!(meter.progress(), DownloadProgress::Verifying));
+    }
+
+    #[test]
+    fn download_meter_reserves_codec_bytes_until_both_transfers_finish() {
+        let (_sender, receiver) = mpsc::channel();
+        let meter = PendingDownload::<()> {
+            receiver,
+            received: Arc::new(AtomicU64::new(0)),
+            expected: Arc::new(AtomicU64::new(150_000_000)),
+        };
+        for (bytes, percent) in [
+            (0, 0),
+            (100_000_000, 66),
+            (125_000_000, 83),
+            (149_999_999, 99),
+            (150_000_000, 100),
+        ] {
+            meter.received.store(bytes, Ordering::Relaxed);
+            let DownloadProgress::Receiving(fraction) = meter.progress() else {
+                panic!("expected byte progress");
+            };
+            assert_eq!((fraction * 100.0).floor() as u32, percent);
         }
     }
 

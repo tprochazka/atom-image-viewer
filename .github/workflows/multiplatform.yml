@@ -15,6 +15,12 @@ on:
     secrets:
       ATOM_SPARKLE_PRIVATE_KEY:
         required: false
+      ATOM_MACOS_SIGNING_CERTIFICATE:
+        required: false
+      ATOM_MACOS_SIGNING_PASSWORD:
+        required: false
+      ATOM_MACOS_NOTARY_CREDENTIALS:
+        required: false
   workflow_dispatch:
     inputs:
       codecs_only:
@@ -213,11 +219,26 @@ jobs:
           printf '%s  %s\n' "$TOOLS_SHA256" "$archive" | shasum -a 256 -c -
           ditto -x -k "$archive" "$scratch"
           echo "ATOM_SPARKLE_TOOLS=$scratch" >> "$GITHUB_ENV"
+      - name: Prepare Developer ID and notarization
+        if: ${{ runner.os == 'macOS' && inputs.release_version && vars.ATOM_MACOS_DEVELOPER_ID }}
+        uses: ./.github/actions/macos-signing
+        with:
+          certificate: ${{ secrets.ATOM_MACOS_SIGNING_CERTIFICATE }}
+          password: ${{ secrets.ATOM_MACOS_SIGNING_PASSWORD }}
+          notary_credentials: ${{ secrets.ATOM_MACOS_NOTARY_CREDENTIALS }}
       - name: Package desktop application
         env:
           ATOM_SPARKLE_PUBLIC_KEY: ${{ runner.os == 'macOS' && inputs.release_version && vars.ATOM_SPARKLE_PUBLIC_KEY || '' }}
           ATOM_SPARKLE_PRIVATE_KEY: ${{ runner.os == 'macOS' && inputs.release_version && secrets.ATOM_SPARKLE_PRIVATE_KEY || '' }}
-        run: python3 scripts/package_platform.py '${{ runner.os }}' target/release/ATomImageViewer '${{ matrix.package }}'
+          DEVELOPER_ID: ${{ runner.os == 'macOS' && inputs.release_version && vars.ATOM_MACOS_DEVELOPER_ID || '' }}
+        shell: bash
+        run: |
+          signing=()
+          if [[ -n "$DEVELOPER_ID" ]]; then
+            test -n "${ATOM_MACOS_NOTARY_KEYCHAIN:-}"
+            signing=(--developer-id "$DEVELOPER_ID" --notary-profile atomviewer-notary)
+          fi
+          python3 scripts/package_platform.py '${{ runner.os }}' target/release/ATomImageViewer '${{ matrix.package }}' "${signing[@]}"
       - name: Install, start and remove the packaged Linux viewer
         if: runner.os == 'Linux'
         env:
@@ -266,6 +287,7 @@ jobs:
           ditto -x -k "$PACKAGE" "$scratch"
           bundle="$scratch/ATomImageViewer.app"
           codesign --verify --strict "$bundle"
+          test "$(plutil -extract CFBundleDisplayName raw -o - "$bundle/Contents/Info.plist")" = "ATom Image Viewer"
           test "$(lipo -archs "$bundle/Contents/MacOS/ATomImageViewer")" = "$(uname -m)"
           test "$(plutil -extract CFBundleShortVersionString raw -o - "$bundle/Contents/Info.plist")" = "${ATOM_BUILD_VERSION%%-*}"
           swiftc -parse-as-library scripts/smoke_macos_bundle.swift -o "$scratch/smoke"
@@ -362,9 +384,21 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Prepare the same Developer ID for optional codecs
+        if: ${{ runner.os == 'macOS' && inputs.release_version && vars.ATOM_MACOS_DEVELOPER_ID }}
+        uses: ./.github/actions/macos-signing
+        with:
+          certificate: ${{ secrets.ATOM_MACOS_SIGNING_CERTIFICATE }}
+          password: ${{ secrets.ATOM_MACOS_SIGNING_PASSWORD }}
       - name: Build and verify optional codecs
-        run: python3 scripts/build_codec_bundle.py --target ${{ matrix.target }} --jobs 3
         if: runner.os != 'Windows'
+        env:
+          DEVELOPER_ID: ${{ runner.os == 'macOS' && inputs.release_version && vars.ATOM_MACOS_DEVELOPER_ID || '' }}
+        shell: bash
+        run: |
+          signing=()
+          if [[ -n "$DEVELOPER_ID" ]]; then signing=(--developer-id "$DEVELOPER_ID"); fi
+          python3 scripts/build_codec_bundle.py --target ${{ matrix.target }} --jobs 3 "${signing[@]}"
       - name: Build and verify Windows optional codecs
         run: python scripts/build_codec_bundle.py --target ${{ matrix.target }} --jobs 3
         if: runner.os == 'Windows'
@@ -379,7 +413,9 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.package }}
-          path: dist/${{ matrix.package }}
+          path: |
+            dist/${{ matrix.package }}
+            dist/${{ matrix.package }}.revision
           if-no-files-found: error
           compression-level: 0
 

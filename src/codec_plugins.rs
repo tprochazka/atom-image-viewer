@@ -118,6 +118,12 @@ pub(crate) fn plugin_for_extension(extension: &str) -> Option<&'static Plugin> {
     })
 }
 
+pub(crate) fn missing_for(path: &Path) -> Option<&'static Plugin> {
+    let extension = path.extension()?.to_str()?;
+    let plugin = plugin_for_extension(extension)?;
+    (!installed_plugins().any(|installed| installed.module == plugin.module)).then_some(plugin)
+}
+
 pub(crate) fn executable_directory() -> Result<&'static Path> {
     static DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
     if let Some(directory) = DIRECTORY.get() {
@@ -131,7 +137,7 @@ pub(crate) fn executable_directory() -> Result<&'static Path> {
     Ok(DIRECTORY.get_or_init(|| directory))
 }
 
-fn codec_directories() -> Vec<PathBuf> {
+pub(crate) fn codec_directories() -> Vec<PathBuf> {
     let mut directories = Vec::new();
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if let Some(base) = directories::BaseDirs::new() {
@@ -157,7 +163,7 @@ fn codec_directories() -> Vec<PathBuf> {
     directories
 }
 
-fn plugin_path(directory: &Path, name: &str) -> Result<PathBuf> {
+pub(crate) fn plugin_path(directory: &Path, name: &str) -> Result<PathBuf> {
     ensure!(directory.is_absolute(), "decoder directory is not absolute");
     let codecs = directory.join("codecs");
     let path = codecs.join(format!("aiv_codec_{name}{}", std::env::consts::DLL_SUFFIX));
@@ -204,9 +210,14 @@ pub(crate) fn prefers_plugin(path: &Path) -> bool {
     installed_plugins().any(|installed| installed.module == module)
 }
 
+static INVENTORY: Mutex<Option<(std::time::Instant, u64)>> = Mutex::new(None);
+
+pub(crate) fn invalidate_inventory() {
+    *INVENTORY.lock().unwrap() = None;
+}
+
 pub(crate) fn installed_plugins() -> impl Iterator<Item = &'static Plugin> {
     use std::time::{Duration, Instant};
-    static INVENTORY: Mutex<Option<(Instant, u64)>> = Mutex::new(None);
     let mut inventory = INVENTORY.lock().unwrap();
     // Scans can check thousands of extensions. Refresh the directory once per
     // burst; the loader still validates a module before its first load.

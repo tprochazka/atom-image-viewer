@@ -99,7 +99,15 @@ pub(crate) fn is_additional_extension(extension: &str) -> bool {
 
 #[cfg(any(not(windows), test))]
 pub(crate) fn extensions() -> BTreeSet<String> {
-    available_extensions(system_formats())
+    let mut extensions = available_extensions(system_formats());
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    extensions.extend(crate::codec_plugins::PLUGINS.iter().flat_map(|plugin| {
+        plugin
+            .extensions
+            .iter()
+            .map(|extension| (*extension).to_owned())
+    }));
+    extensions
 }
 
 #[cfg(windows)]

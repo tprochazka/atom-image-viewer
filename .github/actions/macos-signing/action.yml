@@ -1,0 +1,21 @@
+name: Prepare the macOS signing keychain
+description: Import the Developer ID used to sign the application and its optional codecs
+inputs:
+  certificate:
+    description: Base64-encoded Developer ID Application PKCS#12 certificate
+    required: true
+  password:
+    description: PKCS#12 password
+    required: true
+  notary_credentials:
+    description: JSON with apple_id, team_id and password for application notarization
+    required: false
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        MACOS_SIGNING_CERTIFICATE: ${{ inputs.certificate }}
+        MACOS_SIGNING_PASSWORD: ${{ inputs.password }}
+        MACOS_NOTARY_CREDENTIALS: ${{ inputs.notary_credentials }}
+      run: bash scripts/configure_macos_signing.sh

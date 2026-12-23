@@ -337,7 +337,7 @@ mod native {
         }
         Ok(())
     }
-    const START_SHORTCUT: &str = "Atom Image Viewer.lnk";
+    const VIEWER_SHORTCUT: &str = "ATom Image Viewer.lnk";
     const LEGACY_SHORTCUT: &str = "ATomImageViewer.lnk";
 
     fn stage_shortcut(destination: PathBuf, target: &Path) -> Result<StagedFile, String> {
@@ -370,7 +370,12 @@ mod native {
                 .map_err(|e| e.to_string())?;
             link.SetIconLocation(PCWSTR(exe.as_ptr()), 0)
                 .map_err(|e| e.to_string())?;
-            link.SetDescription(w!("ATomImageViewer - ATomSoft"))
+            let id = crate::identity::app();
+            let description = format!("{} - {}", id.display_name, id.manufacturer)
+                .encode_utf16()
+                .chain(Some(0))
+                .collect::<Vec<_>>();
+            link.SetDescription(PCWSTR(description.as_ptr()))
                 .map_err(|e| e.to_string())?;
             let persist: IPersistFile = link
                 .cast()
@@ -544,14 +549,14 @@ mod native {
             .transpose()?;
         let start = programs
             .map(|base| {
-                stage_shortcut(base.join("ATomSoft").join(START_SHORTCUT), target)
+                stage_shortcut(base.join("ATomSoft").join(VIEWER_SHORTCUT), target)
                     .map(|staged| (staged, base))
                     .map_err(|e| preparing(trf("start-menu-shortcut", &[("e", (e).to_string())])))
             })
             .transpose()?;
         let desktop = desktop
             .map(|base| {
-                stage_shortcut(base.join(LEGACY_SHORTCUT), target)
+                stage_shortcut(base.join(VIEWER_SHORTCUT), target)
                     .map_err(|e| preparing(trf("desktop-shortcut", &[("e", (e).to_string())])))
             })
             .transpose()?;
@@ -773,6 +778,11 @@ mod native {
     }
 
     pub(crate) fn report_update_error() {
+        let title: Vec<_> = crate::identity::app()
+            .display_name
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
         let message = std::ffi::OsStr::new(tr("update-install-failed"))
             .encode_wide()
             .chain(Some(0))
@@ -782,7 +792,7 @@ mod native {
             MessageBoxW(
                 None,
                 PCWSTR(message.as_ptr()),
-                w!("ATomImageViewer"),
+                PCWSTR(title.as_ptr()),
                 MB_OK | MB_ICONERROR,
             );
         }
@@ -900,7 +910,7 @@ mod native {
             std::fs::write(&foreign, b"test").unwrap();
             let owned = dir.path().join(LEGACY_SHORTCUT);
             let unrelated = dir.path().join("ATomSoft").join(LEGACY_SHORTCUT);
-            let destination = dir.path().join("ATomSoft").join(START_SHORTCUT);
+            let destination = dir.path().join("ATomSoft").join(VIEWER_SHORTCUT);
             publish_shortcut(stage_shortcut(owned.clone(), &target).unwrap(), &target).unwrap();
             publish_shortcut(
                 stage_shortcut(unrelated.clone(), &foreign).unwrap(),
@@ -924,7 +934,7 @@ mod native {
         fn shortcut_published_by_someone_else_after_staging_is_preserved() {
             let dir = tempfile::tempdir().unwrap();
             let target = std::env::current_exe().unwrap();
-            let destination = dir.path().join(START_SHORTCUT);
+            let destination = dir.path().join(VIEWER_SHORTCUT);
             let staged = stage_shortcut(destination.clone(), &target).unwrap();
             std::fs::write(&destination, b"unrelated").unwrap();
             assert!(publish_shortcut(staged, &target).is_err());
@@ -936,7 +946,7 @@ mod native {
             let dir = tempfile::tempdir().unwrap();
             let source = dir.path().join("source.exe");
             let target = dir.path().join("app.exe");
-            let destination = dir.path().join("ATomSoft").join(START_SHORTCUT);
+            let destination = dir.path().join("ATomSoft").join(VIEWER_SHORTCUT);
             std::fs::write(&source, b"new").unwrap();
             std::fs::write(&target, b"old").unwrap();
             let executable = stage_copy(&source, &target).unwrap();

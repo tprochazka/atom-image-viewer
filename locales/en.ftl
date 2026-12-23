@@ -1,4 +1,4 @@
-## ATomImageViewer interface and user-visible diagnostics
+## ATom Image Viewer interface and user-visible diagnostics
 
 a-destination-edit-file-appeared-during-the-operation = A destination edit file appeared during the operation
 a-different-shortcut-already-exists-at-the-destination = A different shortcut already exists at the destination: { $a }
@@ -53,7 +53,7 @@ apply = Apply
 arrow-keys = Arrow keys
 ascending = Ascending
 ascending-switch-to-descending = Ascending — switch to descending
-atomimageviewer-atomsoft-no-warranty = ATomImageViewer · ATomSoft · no warranty
+atomimageviewer-atomsoft-no-warranty = ATom Image Viewer · ATomSoft · no warranty
 automatic = Automatic
 automatic-uses-about-96-512-mib-depending-on = Automatic uses about 96–512 MiB depending on available RAM and video memory. A custom limit is a ceiling and may decrease when memory is low. The cache fills as you browse.
 available-ram-of-gib = Available RAM: { $a } of { $b } GiB
@@ -388,7 +388,7 @@ open-folder = Open folder
 open-folder-2 = Open folder…
 open-image = Open image
 open-image-2 = Open image…
-open-images-in-atomimageviewer = Open images in ATomImageViewer
+open-images-in-atomimageviewer = Open images in ATom Image Viewer
 open-log-folder = Open log folder
 open-original-with = Open original with…
 open-with = Open with
@@ -455,7 +455,7 @@ private-mode-is-locked = Private mode is locked.
 protected-folders = Protected folders
 protected-folders-locked = Protected folders locked
 protected-folders-unlocked = Protected folders unlocked
-protection-applies-within-atomimageviewer-it-does-not-encrypt = Protection applies within ATomImageViewer. It does not encrypt files or replace Windows permissions.
+protection-applies-within-atomimageviewer-it-does-not-encrypt = Protection applies within ATom Image Viewer. It does not encrypt files or replace Windows permissions.
 random = Random
 ready = Ready
 recent = Recent
@@ -912,13 +912,13 @@ images = Images
 the-application-could-not-open-the-image = The selected application could not open the image.
 
 default-image-app = Default image viewer
-set-default-image-app-description = Use ATomImageViewer for supported image formats in your user account.
+set-default-image-app-description = Use ATom Image Viewer for supported image formats in your user account.
 default-image-app-updating = Changing the default image viewer…
-default-image-app-updated = ATomImageViewer is the default for supported image formats.
+default-image-app-updated = ATom Image Viewer is the default for supported image formats.
 default-image-app-partial = The default viewer changed for { $changed } of { $total } file types.
 default-image-app-failed = The default image viewer could not be changed.
-default-image-app-install-first = Install ATomImageViewer before changing file associations.
-default-image-app-use-finder = Choose ATomImageViewer in Finder using Get Info > Open with > Change All.
+default-image-app-install-first = Install ATom Image Viewer before changing file associations.
+default-image-app-use-finder = Choose ATom Image Viewer in Finder using Get Info > Open with > Change All.
 
 the-image-cannot-be-rewritten-in-its-original-format = The image cannot be saved again in its original format
 photo-editing = Photo editing
@@ -951,3 +951,18 @@ update-windows-elevation = Windows may ask for administrator permission when the
 
 install-updates-automatically = Install updates automatically
 install-updates-automatically-description = Once downloaded and verified, an update installs the next time you close the viewer.
+
+update-download-percent = Downloading { $percent }%
+update-verifying-package = Verifying…
+
+codec-grid-missing = Codec required
+codec-missing-title = { $format } codec required
+codec-missing-description = Install the optional codec pack to open this image. The pack supports these formats.
+codec-package-size = Download size · { $size }
+codec-download = Download and install codecs
+codec-checking = Looking up the codec pack…
+codec-package-unavailable = The codec pack is currently unavailable.
+codec-retry = Try again
+update-preparing-codecs = Preparing codec pack…
+codec-download-failed = Could not install the codecs. Try again.
+codec-package-unverified = This package could not be verified for installation.

@@ -171,15 +171,19 @@ fn header_menu_item(
     ui.add(egui::Button::new(label).shortcut_text(shortcuts))
 }
 
-fn header_icon_width(ui: &egui::Ui, label: &str) -> f32 {
+fn header_label_width(ui: &egui::Ui, label: &str) -> f32 {
     let font = egui::FontId::proportional(crate::theme::font_size(ui.ctx(), 13.0));
-    let text = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), font, ui.visuals().text_color());
-    34.0 + if label.is_empty() {
-        0.0
+    ui.painter()
+        .layout_no_wrap(label.to_owned(), font, ui.visuals().text_color())
+        .size()
+        .x
+}
+
+fn header_icon_width(ui: &egui::Ui, label: &str) -> f32 {
+    if label.is_empty() {
+        34.0
     } else {
-        text.size().x + 5.0
+        39.0 + header_label_width(ui, label)
     }
 }
 
@@ -361,12 +365,14 @@ pub(super) fn icon_button_styled(
     let text =
         ui.painter()
             .layout_no_wrap(label.to_owned(), font.clone(), ui.visuals().text_color());
-    let width = 34.0
-        + if label.is_empty() {
-            0.0
-        } else {
-            text.size().x + 5.0
-        };
+    let warning = matches!(icon, Icon::Update);
+    let width = if warning {
+        text.size().x + 20.0
+    } else if label.is_empty() {
+        34.0
+    } else {
+        39.0 + text.size().x
+    };
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(width, (font.size + 8.0).max(32.0)),
         egui::Sense::click(),
@@ -380,7 +386,6 @@ pub(super) fn icon_button_styled(
     });
     let pressed = response.is_pointer_button_down_on();
     let hovered = response.hovered();
-    let warning = matches!(icon, Icon::Update);
     let base = if warning {
         crate::theme::update_warning(ui.ctx())
     } else if source_segment && selected {
@@ -671,7 +676,8 @@ pub(super) fn icon_button_styled(
                 stroke,
             );
         }
-        Icon::Reset | Icon::Update | Icon::Rotate { .. } => {
+        Icon::Update => {}
+        Icon::Reset | Icon::Rotate { .. } => {
             // The original arrow points counterclockwise. Mirror the entire
             // shape so the arc and its arrowhead always stay aligned.
             let x = if matches!(icon, Icon::Rotate { clockwise: true }) {
@@ -761,7 +767,12 @@ pub(super) fn icon_button_styled(
         Icon::More => crate::widgets::paint_more_icon(p, c, color, 1.0),
     }
     if !label.is_empty() {
-        let pos = egui::pos2(rect.left() + 32.0, rect.center().y - text.size().y / 2.0);
+        let left = if warning {
+            rect.center().x - text.size().x / 2.0
+        } else {
+            rect.left() + 32.0
+        };
+        let pos = egui::pos2(left, rect.center().y - text.size().y / 2.0);
         if warning {
             p.galley_with_override_text_color(pos, text, color);
         } else {
@@ -1438,7 +1449,7 @@ impl Viewer {
                         };
                         let title_text_width = if !custom_caption { 0.0 } else {
                             let font = egui::FontId::proportional(crate::theme::font_size(ctx, 12.0));
-                            let natural = ui.painter().layout_no_wrap("ATomImageViewer".into(), font.clone(), ui.visuals().text_color()).size().x;
+                            let natural = ui.painter().layout_no_wrap(crate::identity::app().display_name.as_str().into(), font.clone(), ui.visuals().text_color()).size().x;
                             let limit = if controls { (controls_width - 20.0 - 34.0 - 3.0 * ui.spacing().item_spacing.x - 8.0).max(0.0) } else { natural };
                             let ellipsis = ui.painter().layout_no_wrap("…".into(), font, ui.visuals().text_color()).size().x;
                             if limit < ellipsis { 0.0 } else { natural.min(limit) }
@@ -1447,14 +1458,10 @@ impl Viewer {
                         let update_available = controls && self.updates.release.is_some();
                         let update_title = tr("update-available");
                         let update_space = controls_width - title_width - header_icon_width(ui, "") - 20.0;
-                        let update_label = if update_space >= header_icon_width(ui, update_title) {
-                            update_title
-                        } else {
-                            ""
-                        };
-                        let update_in_toolbar = update_available && update_space >= header_icon_width(ui, "");
+                        let update_button_width = header_label_width(ui, update_title) + 20.0;
+                        let update_in_toolbar = update_available && update_space >= update_button_width;
                         let update_width = if update_in_toolbar {
-                            header_icon_width(ui, update_label) + ui.spacing().item_spacing.x
+                            update_button_width + ui.spacing().item_spacing.x
                         } else { 0.0 };
                         let (visible, show_labels) = if controls {
                             header_visibility(ui, controls_width - update_width, title_width)
@@ -1479,7 +1486,7 @@ impl Viewer {
                                         app_icon(ui);
                                         if title_text_width > 0.0 {
                                             let title = ui.add_sized(egui::vec2(title_text_width, ui.spacing().interact_size.y), egui::Label::new(
-                                                RichText::new("ATomImageViewer")
+                                                RichText::new(crate::identity::app().display_name.as_str())
                                                     .size(crate::theme::font_size(ui.ctx(), 12.0)),
                                             ).truncate().selectable(false).sense(egui::Sense::DRAG | egui::Sense::CLICK));
                                             drag_window(&title);
@@ -1730,10 +1737,10 @@ impl Viewer {
                                         if update_in_toolbar {
                                             if custom_caption {
                                                 let used = ui.next_widget_position().x - ui.max_rect().left();
-                                                ui.add_space((controls_width - used - header_icon_width(ui, update_label) - 2.0).max(0.0));
+                                                ui.add_space((controls_width - used - update_button_width - 2.0).max(0.0));
                                             }
                                             let update = stable_header_button(
-                                                ui, "update", Icon::Update, update_label, update_title, false, false,
+                                                ui, "update", Icon::Update, update_title, update_title, false, false,
                                             );
                                             if update.clicked() {
                                                 self.dialog = Dialog::Updates;

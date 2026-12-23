@@ -94,7 +94,7 @@ def package_linux(binary, output, stage):
 
 
 def package_macos(binary, output, stage, developer_id=None, notary_profile=None):
-    bundle = stage / f"{NAME}.app"
+    bundle = stage / f"{BINARY}.app"
     contents = bundle / "Contents"
     install(binary, contents / "MacOS" / BINARY, 0o755)
     info = contents / "Info.plist"
@@ -208,10 +208,12 @@ def notarize(bundle, output, stage, developer_id, notary_profile):
     run("codesign", "--verify", "--strict", bundle)
     submission = stage / "submission.zip"
     run("ditto", "-c", "-k", "--keepParent", bundle, submission)
+    keychain = os.environ.get("ATOM_MACOS_NOTARY_KEYCHAIN")
+    keychain_option = ["--keychain", keychain] if keychain else []
     result = subprocess.run(
         [
             "xcrun", "notarytool", "submit", submission,
-            "--keychain-profile", notary_profile, "--wait", "--output-format", "json",
+            "--keychain-profile", notary_profile, *keychain_option, "--wait", "--output-format", "json",
         ],
         check=True, capture_output=True, text=True, timeout=1200,
     )

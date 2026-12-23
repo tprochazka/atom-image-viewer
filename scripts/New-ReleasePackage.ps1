@@ -53,7 +53,7 @@ try {
         }
     }
     $instructions = @'
-ATomImageViewer {version} · ATomSoft — Windows x64
+ATom Image Viewer {version} · ATomSoft — Windows x64
 
 Spusťte ATomImageViewer.exe, otevřete fotografii nebo ji přetáhněte do okna.
 

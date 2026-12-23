@@ -1365,6 +1365,13 @@ impl State {
         self.thumb_batch.retain(|(p, _)| p != path);
         self.active_thumbnails.remove(path);
     }
+    pub(crate) fn retry_thumbnails_after_codec_install(&mut self) {
+        self.clear_thumb_batch();
+        if let Some(worker) = &mut self.thumbnails {
+            worker.request(self.generation, vec![]);
+        }
+    }
+
     pub(crate) fn invalidate_photo_thumbnail(&mut self, path: &PathBuf) {
         self.remove_texture(path);
         self.loading_since.remove(path);
@@ -5443,15 +5450,7 @@ impl State {
                                         ))
                                         .paint_at(ui, image_rect);
                                 } else if self.failed_thumbnails.contains(&item.path) {
-                                    let painter = ui.painter().with_clip_rect(image_card);
-                                    let galley = painter.layout(
-                                        tr("thumbnail-unavailable").to_owned(),
-                                        egui::TextStyle::Body.resolve(ui.style()),
-                                        egui::Color32::from_gray(215),
-                                        (image_card.width() - 12.0).max(1.0),
-                                    );
-                                    let origin = image_card.center() - galley.size() * 0.5;
-                                    painter.galley(origin, galley, egui::Color32::from_gray(215));
+                                    paint_failed_thumbnail(ui, image_card, &item.path);
                                 } else {
                                     let started = *self
                                         .loading_since
@@ -5854,6 +5853,44 @@ impl State {
         }
         (chosen, context_change)
     }
+}
+
+fn paint_failed_thumbnail(ui: &egui::Ui, card: egui::Rect, path: &std::path::Path) {
+    let painter = ui.painter().with_clip_rect(card);
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let color = egui::Color32::from_gray(215);
+    let max_width = (card.width() - 12.0).max(1.0);
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    if let Some(plugin) = crate::codec_plugins::missing_for(path) {
+        let single_line = |text, color| {
+            let mut job = egui::text::LayoutJob::simple(text, font.clone(), color, max_width);
+            job.wrap.max_rows = 1;
+            painter.layout_job(job)
+        };
+        let label = single_line(tr("codec-grid-missing").to_owned(), color);
+        let name = single_line(plugin.name.to_owned(), egui::Color32::WHITE);
+        let gap = 2.0;
+        let y = card.center().y - (label.size().y + name.size().y + gap) * 0.5;
+        let label_pos = egui::pos2(card.center().x - label.size().x * 0.5, y);
+        let name_pos = egui::pos2(
+            card.center().x - name.size().x * 0.5,
+            y + label.size().y + gap,
+        );
+        painter.galley(label_pos, label, color);
+        // The default proportional font has no bold face. Thicken only this
+        // short title while keeping the same font and matching the theme scale.
+        let offset = egui::vec2(0.35, 0.0);
+        painter.galley(name_pos - offset, name.clone(), egui::Color32::WHITE);
+        painter.galley(name_pos + offset, name, egui::Color32::WHITE);
+        return;
+    }
+    let label = painter.layout(
+        tr("thumbnail-unavailable").to_owned(),
+        font,
+        color,
+        max_width,
+    );
+    painter.galley(card.center() - label.size() * 0.5, label, color);
 }
 
 fn frame_in_content_position(

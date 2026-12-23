@@ -10,7 +10,7 @@ New-Item -ItemType Directory -Path $directory -Force | Out-Null
 $shell = New-Object -ComObject WScript.Shell
 $shortcut = $null
 $target = [IO.Path]::GetFullPath($ExecutablePath)
-$destination = Join-Path $directory 'Atom Image Viewer.lnk'
+$destination = Join-Path $directory 'ATom Image Viewer.lnk'
 $staged = Join-Path $directory ('.atomviewer-' + [Guid]::NewGuid().ToString('N') + '.lnk')
 
 function Get-ShortcutTarget([string]$Path) {
@@ -26,7 +26,7 @@ try {
     $shortcut.TargetPath = $target
     $shortcut.WorkingDirectory = [IO.Path]::GetDirectoryName($shortcut.TargetPath)
     $shortcut.IconLocation = $shortcut.TargetPath + ',0'
-    $shortcut.Description = 'ATomImageViewer - ATomSoft'
+    $shortcut.Description = 'ATom Image Viewer - ATomSoft'
     $shortcut.Save()
     [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($shortcut)
     $shortcut = $null
@@ -35,7 +35,7 @@ try {
     }
     if (Test-Path -LiteralPath $destination -PathType Leaf) {
         if ((Get-ShortcutTarget $destination) -ne $target) {
-            throw 'An unrelated Start menu shortcut already uses the name Atom Image Viewer.'
+            throw 'An unrelated Start menu shortcut already uses the name ATom Image Viewer.'
         }
         [IO.File]::Replace($staged, $destination, [NullString]::Value)
     } else {

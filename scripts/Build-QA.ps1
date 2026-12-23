@@ -33,7 +33,7 @@ try {
     & python scripts/verify_static_crt.py $built
     if ($LASTEXITCODE -ne 0) { throw 'QA executable failed static CRT validation.' }
     $info = (Get-Item -LiteralPath $built).VersionInfo
-    if ($info.ProductName -ne 'ATomImageViewer' -or ($Version -and $info.ProductVersion -ne $Version)) {
+    if ($info.ProductName -ne 'ATom Image Viewer' -or ($Version -and $info.ProductVersion -ne $Version)) {
         throw 'Unexpected product name or version.'
     }
     $exe = Join-Path $output 'ATomImageViewer.exe'

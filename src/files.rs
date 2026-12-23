@@ -97,6 +97,13 @@ pub fn is_image(path: &Path) -> bool {
     if is_builtin_extension(extension) {
         return true;
     }
+    #[cfg(all(
+        feature = "gui",
+        any(windows, target_os = "linux", target_os = "macos")
+    ))]
+    if crate::codec_plugins::plugin_for_extension(extension).is_some() {
+        return true;
+    }
     #[cfg(feature = "gui")]
     return crate::image_formats::is_additional_extension(extension);
     #[cfg(not(feature = "gui"))]
@@ -2119,4 +2126,22 @@ mod tests {
         assert_eq!(fs::read(companion_path(&src).unwrap()).unwrap(), bytes);
         assert_eq!(fs::read(companion_path(&dest).unwrap()).unwrap(), bytes);
     }
+}
+
+#[cfg(all(
+    test,
+    feature = "gui",
+    any(windows, target_os = "linux", target_os = "macos")
+))]
+#[test]
+fn discovery_keeps_formats_from_uninstalled_optional_codecs() {
+    for plugin in crate::codec_plugins::PLUGINS {
+        for extension in plugin.extensions {
+            assert!(is_image(Path::new(&format!(
+                "sample.{}",
+                extension.to_ascii_uppercase()
+            ))));
+        }
+    }
+    assert!(!is_image(Path::new("not-a-photo.atomviewer")));
 }

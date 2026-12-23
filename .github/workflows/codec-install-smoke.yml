@@ -1,0 +1,49 @@
+name: Optional codec installation smoke tests
+
+on:
+  push:
+    branches: [main, 'codex/codec-install-validation*']
+    paths:
+      - '.github/workflows/codec-install-smoke.yml'
+      - 'scripts/test_codec_install.py'
+      - 'src/**'
+      - 'codecs/**'
+      - 'Cargo.*'
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/codec-install-smoke.yml'
+      - 'scripts/test_codec_install.py'
+      - 'src/**'
+      - 'codecs/**'
+      - 'Cargo.*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codec-install-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install-and-reload:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libglib2.0-dev libxkbcommon-dev libwayland-dev libx11-dev
+      - name: Install codecs and decode again in the same process
+        env:
+          CARGO_BUILD_JOBS: '3'
+        run: python3 scripts/test_codec_install.py

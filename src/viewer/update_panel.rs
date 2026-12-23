@@ -1,7 +1,7 @@
 use super::*;
 #[cfg(not(target_os = "macos"))]
 use crate::updates::Package;
-use crate::{localization::text as tr, widgets};
+use crate::{localization::text as tr, updates::DownloadProgress, widgets};
 
 #[derive(Clone, Copy)]
 pub(super) enum UpdateStatus {
@@ -62,6 +62,16 @@ impl Viewer {
             != previous.as_ref()
         {
             self.update_status = None;
+        }
+        if self.updates.take_codecs_installed() {
+            self.gallery.retry_thumbnails_after_codec_install();
+            if !self.gallery.expanded
+                && !self.busy
+                && self.photo_load_error == self.path
+                && let Some(path) = self.path.clone().filter(|path| self.allowed(path))
+            {
+                self.request(path, Vec::new());
+            }
         }
         #[cfg(windows)]
         self.poll_automatic_updates(ctx);
@@ -143,7 +153,7 @@ impl Viewer {
         let width = bounds.width().clamp(1.0, 930.0);
         let mut close = false;
         let release = self.updates.release.as_ref();
-        let working = self.updates.downloading();
+        let progress = self.updates.download_progress();
         let checking = self.updates.checking();
         let source = release.map(|release| (release, release.can_install()));
         let mut update = false;
@@ -164,9 +174,7 @@ impl Viewer {
                 ui.add_space(crate::ui_design::group_gap(ui));
 
                 if source.is_some() {
-                    if working {
-                        ui.weak(tr("update-downloading"));
-                    } else if let Some(status) = self.update_status {
+                    if progress.is_none() && let Some(status) = self.update_status {
                         ui.weak(status.message());
                     }
                     #[cfg(windows)]
@@ -231,9 +239,9 @@ impl Viewer {
                 let _ = notes_scroll;
                 widgets::dialog_footer(ui, |ui| {
                     close |= ui.button(tr("close")).clicked();
-                    if matches!(source, Some((_, true))) {
+                    if matches!(source, Some((_, true))) || progress.is_some() {
                         let ready = matches!(self.update_status, Some(status) if !matches!(status, UpdateStatus::Failed));
-                        update |= ui.add_enabled(!working && (!ready || cfg!(windows)), egui::Button::new(tr("update-action"))).clicked();
+                        update |= download_action_button(ui, tr("update-action"), progress, !ready || cfg!(windows));
                     } else if source.is_none() && !checking {
                         check_again |= ui.button(tr("check-for-updates")).clicked();
                     }
@@ -282,6 +290,70 @@ impl Viewer {
             self.dialog = Dialog::None;
         }
     }
+}
+
+pub(super) fn download_action_button(
+    ui: &mut egui::Ui,
+    action: &str,
+    progress: Option<DownloadProgress>,
+    enabled: bool,
+) -> bool {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let padding = ui.spacing().button_padding * 2.0;
+    let widest = [
+        action.to_owned(),
+        trf("update-download-percent", &[("percent", "100".into())]),
+        tr("update-verifying-package").to_owned(),
+        tr("update-preparing-codecs").to_owned(),
+    ];
+    let width = widest
+        .iter()
+        .map(|label| {
+            ui.painter()
+                .layout_no_wrap(label.clone(), font.clone(), egui::Color32::PLACEHOLDER)
+                .size()
+                .x
+        })
+        .fold(0.0, f32::max);
+    let size = (egui::vec2(width, ui.text_style_height(&egui::TextStyle::Button)) + padding)
+        .max(ui.spacing().interact_size);
+    let Some(progress) = progress else {
+        return ui
+            .add_enabled(enabled, egui::Button::new(action).min_size(size))
+            .clicked();
+    };
+    let (label, fraction) = match progress {
+        DownloadProgress::Receiving(fraction) => (
+            trf(
+                "update-download-percent",
+                &[("percent", ((fraction * 100.0).floor() as u32).to_string())],
+            ),
+            fraction as f32,
+        ),
+        DownloadProgress::Verifying => (tr("update-verifying-package").into(), 1.0),
+        DownloadProgress::PreparingCodecs => (tr("update-preparing-codecs").into(), 1.0),
+        #[cfg(target_os = "macos")]
+        DownloadProgress::Working => (tr("update-downloading").into(), 0.0),
+    };
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, false, &label));
+    let painter = ui.painter();
+    let visuals = ui.visuals();
+    let radius = visuals.widgets.inactive.corner_radius;
+    let galley = painter.layout_no_wrap(label, font, egui::Color32::PLACEHOLDER);
+    let origin = rect.center() - galley.size() * 0.5;
+    painter.rect_filled(rect, radius, visuals.widgets.inactive.weak_bg_fill);
+    painter.galley(origin, galley.clone(), visuals.text_color());
+    if fraction > 0.0 {
+        let fill = egui::Rect::from_min_max(
+            rect.min,
+            egui::pos2(rect.left() + fraction * rect.width(), rect.bottom()),
+        );
+        let painter = painter.with_clip_rect(fill);
+        painter.rect_filled(rect, radius, crate::theme::accent(ui.ctx()));
+        painter.galley(origin, galley, crate::theme::on_accent(ui.ctx()));
+    }
+    false
 }
 
 fn release_note_line(ui: &mut egui::Ui, line: &str) {
