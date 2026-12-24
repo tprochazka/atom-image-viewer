@@ -64,21 +64,62 @@ pub(super) struct HoverPanels {
     strip_alpha: f32,
 }
 
+struct TopRevealZones {
+    toolbar: egui::Rect,
+    bubble_left: f32,
+    bubble: Option<egui::Rect>,
+    floating: bool,
+}
+
+impl TopRevealZones {
+    fn at(
+        &self,
+        rect: egui::Rect,
+        p: egui::Pos2,
+        toolbar_open: bool,
+        info_open: bool,
+    ) -> (bool, bool) {
+        if (!self.floating || toolbar_open) && self.toolbar.contains(p) {
+            return (true, false);
+        }
+        if info_open && self.bubble.is_some_and(|bubble| bubble.contains(p)) {
+            return (false, true);
+        }
+        if !self.floating {
+            let below_header = p.y >= self.toolbar.bottom();
+            let reveal_bottom = self.toolbar.bottom() + if info_open { 84.0 } else { 48.0 };
+            return (
+                false,
+                below_header && p.y <= reveal_bottom && p.x >= self.bubble_left,
+            );
+        }
+
+        // If both panels fit, split the free space between their facing edges.
+        let boundary = (self.toolbar.right() + self.bubble_left) * 0.5;
+        let top = p.x < boundary && p.y <= rect.top() + if toolbar_open { 84.0 } else { 32.0 };
+        let narrow_window = self.toolbar.right() > self.bubble_left;
+        let info_bottom = if narrow_window && toolbar_open {
+            self.toolbar.bottom() + 32.0
+        } else {
+            rect.top() + if info_open { 84.0 } else { 32.0 }
+        };
+        (top, !top && p.x >= boundary && p.y <= info_bottom)
+    }
+}
+
 impl HoverPanels {
     fn update(
         &mut self,
         rect: egui::Rect,
         pointer: Option<egui::Pos2>,
         dock_height: f32,
+        top_zones: Option<&TopRevealZones>,
         keep_focused: bool,
         now: f64,
     ) {
         let inside = pointer.filter(|p| rect.contains(*p));
-        let top = inside.is_some_and(|p| {
-            p.x < rect.center().x && p.y <= rect.top() + if self.top { 84.0 } else { 32.0 }
-        });
-        let info = inside.is_some_and(|p| {
-            p.x >= rect.center().x && p.y <= rect.top() + if self.info { 84.0 } else { 32.0 }
+        let (top, info) = inside.zip(top_zones).map_or((false, false), |(p, zones)| {
+            zones.at(rect, p, self.top, self.info)
         });
         let strip_top = (rect.bottom() - crate::gallery::STRIP_HEIGHT).max(rect.top());
         let dock_top = (strip_top - dock_height - 5.0).max(rect.top());
@@ -1266,8 +1307,40 @@ impl Viewer {
             });
             let keep_focused =
                 self.dialog == Dialog::None && !modal_open && (focused || popup_open);
-            self.hover_panels
-                .update(rect, pointer, dock_height, keep_focused, now);
+            let zones = pointer.and_then(|p| {
+                let bubble = if self.hover_panels.info {
+                    let pass = ctx.cumulative_pass_nr();
+                    ctx.data(|d| {
+                        d.get_temp::<(u64, egui::Rect)>(egui::Id::unique("settings-metadata-rect"))
+                    })
+                    .filter(|(paint_pass, _)| pass.saturating_sub(*paint_pass) <= 1)
+                    .map(|(_, rect)| rect)
+                } else {
+                    None
+                };
+                if p.y > rect.top() + 160.0 && !bubble.is_some_and(|bubble| bubble.contains(p)) {
+                    return None;
+                }
+                // The bubble can be hidden when determining its reveal zone.
+                let bubble_left = self.displayed_path.as_deref().map_or(rect.right(), |path| {
+                    let (_, _, width) = self.photo_bubble_content(ctx, rect, path);
+                    rect.right() - 18.0 - (width + 20.0)
+                });
+                Some(TopRevealZones {
+                    toolbar: self.header_bounds(ctx, rect),
+                    bubble_left,
+                    bubble,
+                    floating: self.uses_floating_header(),
+                })
+            });
+            self.hover_panels.update(
+                rect,
+                pointer,
+                dock_height,
+                zones.as_ref(),
+                keep_focused,
+                now,
+            );
             if !self.config.controls_hint_learned
                 && !self.photo_in_flight
                 && self.dialog == Dialog::None
@@ -1382,14 +1455,9 @@ impl Viewer {
             || self.bottom_controls_alpha() > 0.0
             || self.strip_controls_alpha() > 0.0
     }
-    pub(super) fn native_header(&mut self, ctx: &egui::Context, rect: egui::Rect, controls: bool) {
+    fn header_bounds(&self, ctx: &egui::Context, rect: egui::Rect) -> egui::Rect {
         let floating = self.uses_floating_header();
-        if floating && !controls {
-            return;
-        }
-        let full = self.config.fullscreen;
-        let custom_caption = !floating;
-        let header = egui::Rect::from_min_size(
+        egui::Rect::from_min_size(
             rect.min
                 + if floating {
                     egui::vec2(12.0, 12.0)
@@ -1408,7 +1476,16 @@ impl Viewer {
                     self.window_header_height(ctx)
                 },
             ),
-        );
+        )
+    }
+    pub(super) fn native_header(&mut self, ctx: &egui::Context, rect: egui::Rect, controls: bool) {
+        let floating = self.uses_floating_header();
+        if floating && !controls {
+            return;
+        }
+        let full = self.config.fullscreen;
+        let custom_caption = !floating;
+        let header = self.header_bounds(ctx, rect);
         let alpha = if floating {
             self.top_controls_alpha()
         } else {
@@ -1908,6 +1985,47 @@ impl Viewer {
         );
     }
 
+    fn photo_bubble_content(
+        &self,
+        ctx: &egui::Context,
+        rect: egui::Rect,
+        path: &std::path::Path,
+    ) -> (String, Option<String>, f32) {
+        let max_text_width = ((rect.width() * 0.55).max(160.0) - 20.0).max(1.0);
+        let painter = ctx.debug_painter();
+        let path_text = display_path(path);
+        let path_width = painter
+            .layout(
+                path_text.clone(),
+                egui::FontId::proportional(crate::theme::font_size(ctx, 15.0)),
+                Color32::WHITE,
+                max_text_width,
+            )
+            .size()
+            .x;
+        let details = self.photo.as_ref().map(|photo| {
+            detail_metadata_line(photo, self.view.as_ref(), self.displayed_path.as_deref())
+        });
+        let details_width = details.as_ref().map_or(0.0, |text| {
+            painter
+                .layout_no_wrap(
+                    text.clone(),
+                    egui::FontId::proportional(crate::theme::font_size(ctx, 12.0)),
+                    Color32::WHITE,
+                )
+                .size()
+                .x
+        });
+        // Keep the path compact, while letting the metadata stay on one
+        // line when there is enough free width in the window.
+        let detail_width_limit = rect.width() - 2.0 * 18.0 - 20.0;
+        let content_width = path_width
+            .min(max_text_width)
+            .max(details_width.min(detail_width_limit))
+            .max(1.0);
+        (path_text, details, content_width)
+    }
+
     pub(super) fn toolbar(
         &mut self,
         ctx: &egui::Context,
@@ -1919,38 +2037,8 @@ impl Viewer {
             if self.hover_panels.info_alpha > 0.0
                 && let Some(path) = self.displayed_path.clone().filter(|p| self.allowed(p))
             {
-                let max_text_width = ((rect.width() * 0.55).max(160.0) - 20.0).max(1.0);
-                let painter = ctx.debug_painter();
-                let path_text = display_path(&path);
-                let path_width = painter
-                    .layout(
-                        path_text.clone(),
-                        egui::FontId::proportional(crate::theme::font_size(ctx, 15.0)),
-                        Color32::WHITE,
-                        max_text_width,
-                    )
-                    .size()
-                    .x;
-                let details = self.photo.as_ref().map(|photo| {
-                    detail_metadata_line(photo, self.view.as_ref(), self.displayed_path.as_deref())
-                });
-                let details_width = details.as_ref().map_or(0.0, |text| {
-                    painter
-                        .layout_no_wrap(
-                            text.clone(),
-                            egui::FontId::proportional(crate::theme::font_size(ctx, 12.0)),
-                            Color32::WHITE,
-                        )
-                        .size()
-                        .x
-                });
-                // Keep the path compact, while letting the metadata stay on one
-                // line when there is enough free width in the window.
-                let detail_width_limit = rect.width() - 2.0 * 18.0 - 20.0;
-                let content_width = path_width
-                    .min(max_text_width)
-                    .max(details_width.min(detail_width_limit))
-                    .max(1.0);
+                let (path_text, details, content_width) =
+                    self.photo_bubble_content(ctx, rect, &path);
                 let metadata_width = content_width + 20.0;
                 let metadata_clear =
                     floating_header_width(ctx, rect) + metadata_width + 30.0 <= rect.width();
@@ -2815,12 +2903,100 @@ mod shortcut_hint_tests {
     fn top_edge_halves_have_independent_deadlines() {
         let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
         let mut panels = HoverPanels::default();
-        panels.update(rect, Some(egui::pos2(100.0, 10.0)), 40.0, false, 1.0);
+        panels.update(
+            rect,
+            Some(egui::pos2(100.0, 10.0)),
+            40.0,
+            Some(&test_floating_zones(rect)),
+            false,
+            1.0,
+        );
         assert!(panels.top && !panels.info);
-        panels.update(rect, Some(egui::pos2(900.0, 10.0)), 40.0, false, 1.1);
+        panels.update(
+            rect,
+            Some(egui::pos2(900.0, 10.0)),
+            40.0,
+            Some(&test_floating_zones(rect)),
+            false,
+            1.1,
+        );
         assert!(!panels.top && panels.info);
-        panels.update(rect, None, 40.0, false, 2.0);
+        panels.update(
+            rect,
+            None,
+            40.0,
+            Some(&test_floating_zones(rect)),
+            false,
+            2.0,
+        );
         assert!(!panels.top && !panels.info);
+    }
+
+    fn test_floating_zones(rect: egui::Rect) -> TopRevealZones {
+        TopRevealZones {
+            toolbar: egui::Rect::from_min_max(rect.min, egui::pos2(300.0, HEADER)),
+            bubble_left: rect.right() - 300.0,
+            bubble: None,
+            floating: true,
+        }
+    }
+
+    #[test]
+    fn window_toolbar_and_photo_info_use_separate_vertical_regions() {
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
+        let zones = TopRevealZones {
+            toolbar: egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), HEADER)),
+            bubble_left: 760.0,
+            bubble: None,
+            floating: false,
+        };
+        let mut panels = HoverPanels::default();
+        let over_settings = Some(egui::pos2(820.0, HEADER - 4.0));
+        panels.update(rect, over_settings, 40.0, Some(&zones), false, 1.0);
+        panels.update(rect, over_settings, 40.0, Some(&zones), false, 2.0);
+        assert!(panels.top && !panels.info);
+
+        panels.update(
+            rect,
+            Some(egui::pos2(820.0, HEADER + 25.0)),
+            40.0,
+            Some(&zones),
+            false,
+            2.1,
+        );
+        assert!(!panels.top && panels.info);
+
+        panels.update(
+            rect,
+            Some(egui::pos2(820.0, 220.0)),
+            40.0,
+            Some(&zones),
+            false,
+            2.8,
+        );
+        assert!(!panels.top && !panels.info);
+    }
+
+    #[test]
+    fn floating_reveal_boundary_is_centered_in_the_gap_between_panels() {
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 700.0));
+        let mut zones = test_floating_zones(rect);
+        zones.toolbar.max.x = 690.0;
+        zones.bubble_left = 950.0;
+        assert_eq!(
+            zones.at(rect, egui::pos2(800.0, 10.0), false, false),
+            (true, false)
+        );
+        assert_eq!(
+            zones.at(rect, egui::pos2(840.0, 10.0), false, false),
+            (false, true)
+        );
+
+        zones.bubble_left = 770.0;
+        assert_eq!(
+            zones.at(rect, egui::pos2(800.0, 10.0), false, false),
+            (false, true)
+        );
     }
 
     #[test]
@@ -3705,30 +3881,86 @@ mod shortcut_hint_tests {
     fn hover_edges_reveal_independent_panels_with_exit_grace() {
         let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
         let mut hover = HoverPanels::default();
-        hover.update(rect, Some(egui::pos2(400.0, 350.0)), 64.0, false, 1.0);
+        hover.update(
+            rect,
+            Some(egui::pos2(400.0, 350.0)),
+            64.0,
+            Some(&test_floating_zones(rect)),
+            false,
+            1.0,
+        );
         assert!(!hover.top && !hover.bottom);
-        hover.update(rect, Some(egui::pos2(400.0, 12.0)), 64.0, false, 2.0);
+        hover.update(
+            rect,
+            Some(egui::pos2(400.0, 12.0)),
+            64.0,
+            Some(&test_floating_zones(rect)),
+            false,
+            2.0,
+        );
         assert!(hover.top && !hover.bottom);
-        hover.update(rect, Some(egui::pos2(400.0, 60.0)), 64.0, false, 2.5);
+        hover.update(
+            rect,
+            Some(egui::pos2(400.0, 60.0)),
+            64.0,
+            Some(&test_floating_zones(rect)),
+            false,
+            2.5,
+        );
         assert!(
             hover.top && !hover.bottom,
             "header remains usable after edge entry"
         );
-        hover.update(rect, None, 64.0, false, 3.2);
+        hover.update(
+            rect,
+            None,
+            64.0,
+            Some(&test_floating_zones(rect)),
+            false,
+            3.2,
+        );
         assert!(!hover.top && !hover.bottom);
-        hover.update(rect, Some(egui::pos2(400.0, 550.0)), 64.0, false, 4.0);
+        hover.update(
+            rect,
+            Some(egui::pos2(400.0, 550.0)),
+            64.0,
+            Some(&test_floating_zones(rect)),
+            false,
+            4.0,
+        );
         assert!(!hover.top && hover.bottom);
-        hover.update(rect, Some(egui::pos2(400.0, 550.0)), 64.0, false, 4.4);
+        hover.update(
+            rect,
+            Some(egui::pos2(400.0, 550.0)),
+            64.0,
+            Some(&test_floating_zones(rect)),
+            false,
+            4.4,
+        );
         assert!(
             hover.bottom,
             "moving into filmstrip/dock must keep it usable"
         );
-        hover.update(rect, None, 64.0, true, 5.2);
+        hover.update(
+            rect,
+            None,
+            64.0,
+            Some(&test_floating_zones(rect)),
+            true,
+            5.2,
+        );
         assert!(
             hover.bottom,
             "an open popup keeps its originating panel alive"
         );
-        hover.update(rect, None, 64.0, false, 6.0);
+        hover.update(
+            rect,
+            None,
+            64.0,
+            Some(&test_floating_zones(rect)),
+            false,
+            6.0,
+        );
         assert!(!hover.top && !hover.bottom);
     }
 
@@ -3736,23 +3968,79 @@ mod shortcut_hint_tests {
     fn dock_and_strip_reveal_independently_and_keep_focus() {
         let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
         let mut hover = HoverPanels::default();
-        hover.update(rect, Some(egui::pos2(500.0, 550.0)), 64.0, false, 1.0);
+        hover.update(
+            rect,
+            Some(egui::pos2(500.0, 550.0)),
+            64.0,
+            Some(&test_floating_zones(rect)),
+            false,
+            1.0,
+        );
         assert!(hover.bottom && !hover.strip);
-        hover.update(rect, Some(egui::pos2(500.0, 620.0)), 64.0, false, 1.1);
+        hover.update(
+            rect,
+            Some(egui::pos2(500.0, 620.0)),
+            64.0,
+            Some(&test_floating_zones(rect)),
+            false,
+            1.1,
+        );
         assert!(!hover.bottom && hover.strip);
-        hover.update(rect, Some(egui::pos2(500.0, 350.0)), 64.0, false, 1.4);
+        hover.update(
+            rect,
+            Some(egui::pos2(500.0, 350.0)),
+            64.0,
+            Some(&test_floating_zones(rect)),
+            false,
+            1.4,
+        );
         assert!(hover.strip, "exit grace retains the last panel");
-        hover.update(rect, Some(egui::pos2(500.0, 350.0)), 64.0, false, 1.9);
+        hover.update(
+            rect,
+            Some(egui::pos2(500.0, 350.0)),
+            64.0,
+            Some(&test_floating_zones(rect)),
+            false,
+            1.9,
+        );
         assert!(!hover.bottom && !hover.strip);
-        hover.update(rect, Some(egui::pos2(500.0, 550.0)), 64.0, false, 2.0);
-        hover.update(rect, Some(egui::pos2(500.0, 620.0)), 64.0, true, 2.8);
+        hover.update(
+            rect,
+            Some(egui::pos2(500.0, 550.0)),
+            64.0,
+            Some(&test_floating_zones(rect)),
+            false,
+            2.0,
+        );
+        hover.update(
+            rect,
+            Some(egui::pos2(500.0, 620.0)),
+            64.0,
+            Some(&test_floating_zones(rect)),
+            true,
+            2.8,
+        );
         assert!(
             hover.bottom && hover.strip,
             "focused control or popup keeps its panel usable"
         );
-        hover.update(rect, None, 64.0, true, 4.0);
+        hover.update(
+            rect,
+            None,
+            64.0,
+            Some(&test_floating_zones(rect)),
+            true,
+            4.0,
+        );
         assert!(hover.bottom && hover.strip);
-        hover.update(rect, None, 64.0, false, 5.0);
+        hover.update(
+            rect,
+            None,
+            64.0,
+            Some(&test_floating_zones(rect)),
+            false,
+            5.0,
+        );
         assert!(!hover.bottom && !hover.strip);
     }
 

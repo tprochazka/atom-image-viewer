@@ -146,6 +146,8 @@ pub struct Settings {
     #[cfg(all(windows, feature = "gui"))]
     pub(crate) renderer_history: crate::gpu_options::RendererHistory,
     pub fullscreen: bool,
+    pub window_maximized: bool,
+    pub pinned_controls: bool,
     pub ui_zoom: f32,
     pub grid_thumbnail_scale: f32,
     pub grid_show_names: bool,
@@ -211,6 +213,8 @@ impl Default for Settings {
             #[cfg(all(windows, feature = "gui"))]
             renderer_history: Default::default(),
             fullscreen: true,
+            window_maximized: false,
+            pinned_controls: false,
             ui_zoom: 1.0,
             grid_thumbnail_scale: 1.0,
             grid_show_names: false,
@@ -641,7 +645,15 @@ fn load_with_source(path: &Path) -> (Settings, SettingsSource) {
     };
     if let Ok(entries) = backup_entries(path) {
         if primary_missing && entries.is_empty() {
-            return (Settings::default(), SettingsSource::New);
+            return (
+                Settings {
+                    fullscreen: false,
+                    window_maximized: true,
+                    pinned_controls: true,
+                    ..Settings::default()
+                },
+                SettingsSource::New,
+            );
         }
         for entry in entries.iter().rev() {
             if let Ok(bytes) = std::fs::read(entry)
@@ -652,6 +664,30 @@ fn load_with_source(path: &Path) -> (Settings, SettingsSource) {
         }
     }
     (Settings::default(), SettingsSource::Unreadable)
+}
+
+#[test]
+fn first_run_uses_maximized_window_and_pinned_controls_but_saved_settings_win() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let (fresh, source) = load_with_source(&path);
+    assert!(matches!(source, SettingsSource::New));
+    assert!(!fresh.fullscreen && fresh.window_maximized && fresh.pinned_controls);
+
+    std::fs::write(&path, br#"{"fullscreen":true}"#).unwrap();
+    let (legacy, source) = load_with_source(&path);
+    assert!(matches!(source, SettingsSource::Primary));
+    assert!(legacy.fullscreen && !legacy.window_maximized && !legacy.pinned_controls);
+
+    let last = Settings {
+        fullscreen: false,
+        window_maximized: false,
+        pinned_controls: false,
+        ..fresh
+    };
+    std::fs::write(&path, serde_json::to_vec(&last).unwrap()).unwrap();
+    let (saved, _) = load_with_source(&path);
+    assert!(!saved.fullscreen && !saved.window_maximized && !saved.pinned_controls);
 }
 
 #[test]

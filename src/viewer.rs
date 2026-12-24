@@ -712,6 +712,7 @@ pub fn run() -> eframe::Result {
         .with_icon(crate::icons::app_icon())
         .with_decorations(!cfg!(windows))
         .with_fullscreen(config.fullscreen)
+        .with_maximized(!config.fullscreen && config.window_maximized)
         .with_title(&crate::identity::app().display_name)
         .with_min_inner_size([760.0, 520.0]);
     if !config.fullscreen {
@@ -1541,6 +1542,7 @@ impl Viewer {
         let (send, events) = mpsc::channel();
         let privacy_session =
             crate::privacy_session::Manager::new(&settings_path, &config.privacy, &ctx);
+        let overlay = config.pinned_controls;
         let initial_scale = config.initial_scale_mode();
         let association_prompt_active = cfg!(windows) && !config.association_prompt_seen;
         let (favorite_store, favorites, initial_status) = match config
@@ -1697,7 +1699,7 @@ impl Viewer {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             default_app_result: None,
             busy: false,
-            overlay: false,
+            overlay,
             dialog: Dialog::None,
             rename: String::new(),
             move_target: String::new(),
@@ -2481,6 +2483,10 @@ impl Viewer {
             self.begin_scale_animation();
         }
         self.overlay = visible;
+        if self.config.pinned_controls != visible {
+            self.config.pinned_controls = visible;
+            self.save();
+        }
     }
 
     fn effective_fit_between_panels(&self) -> bool {
@@ -8021,6 +8027,18 @@ impl eframe::App for Viewer {
         self.ui_frames = self.ui_frames.saturating_add(1);
         let ctx = ui.ctx().clone();
         self.update_cursor_visibility(&ctx);
+        if !self.config.fullscreen
+            && let Some(maximized) = ctx.input(|i| {
+                let viewport = i.viewport();
+                (viewport.fullscreen == Some(false))
+                    .then_some(viewport.maximized)
+                    .flatten()
+            })
+            && self.config.window_maximized != maximized
+        {
+            self.config.window_maximized = maximized;
+            self.save();
+        }
         self.tick_private_session();
         self.drain();
         self.poll_updates(&ctx);
