@@ -151,7 +151,11 @@ jobs:
             "$build_time" "$source_url" "$tag_files_url" "$tag_files_url")"
           for archive in release/ATomImageViewer-codecs-*.zip; do
             revision="$(cat "$archive.revision")"
-            [[ "$revision" =~ ^[0-9a-f]{64}$ ]]
+            revision="${revision%$'\r'}"
+            if [[ ! "$revision" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "Invalid codec revision for ${archive##*/}" >&2
+              exit 1
+            fi
             notes+=$'\n'"<!-- atomviewer-codecs: ${archive##*/} $revision -->"
           done
           curated=".github/release-notes/${RELEASE_VERSION}.md"
