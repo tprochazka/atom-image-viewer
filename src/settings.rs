@@ -58,7 +58,6 @@ impl RendererPreference {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Auto if cfg!(windows) => tr("automatic-opengl"),
             Self::Auto => tr("automatic"),
             Self::OpenGL => "OpenGL",
             Self::DirectX12 => "DirectX 12",
@@ -141,6 +140,8 @@ pub struct Settings {
     #[serde(default = "legacy_association_prompt_seen")]
     pub association_prompt_seen: bool,
     pub renderer: RendererPreference,
+    #[cfg(all(windows, feature = "gui"))]
+    pub(crate) renderer_history: crate::gpu_options::RendererHistory,
     pub fullscreen: bool,
     pub ui_zoom: f32,
     pub grid_thumbnail_scale: f32,
@@ -204,6 +205,8 @@ impl Default for Settings {
             language: Default::default(),
             association_prompt_seen: false,
             renderer: RendererPreference::Auto,
+            #[cfg(all(windows, feature = "gui"))]
+            renderer_history: Default::default(),
             fullscreen: true,
             ui_zoom: 1.0,
             grid_thumbnail_scale: 1.0,

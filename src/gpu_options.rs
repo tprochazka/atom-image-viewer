@@ -18,6 +18,100 @@ fn configure_limits(
 }
 
 #[cfg(windows)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub(crate) struct RendererHistory {
+    version: String,
+    gl: Option<RendererSample>,
+    dx12: Option<RendererSample>,
+}
+
+#[cfg(windows)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+struct RendererSample {
+    adapter: String,
+    millis: u64,
+    count: u8,
+}
+
+#[cfg(windows)]
+impl RendererHistory {
+    pub(crate) fn prefers_directx(&self) -> bool {
+        self.version == env!("ATOM_BUILD_VERSION")
+            && self
+                .gl
+                .as_ref()
+                .zip(self.dx12.as_ref())
+                .is_some_and(|(gl, dx)| {
+                    gl.count >= 2 && dx.count >= 2 && dx.millis.saturating_add(40) < gl.millis
+                })
+    }
+
+    pub(crate) fn observe(
+        &mut self,
+        info: &wgpu::AdapterInfo,
+        elapsed: std::time::Duration,
+    ) -> bool {
+        if !matches!(info.backend, wgpu::Backend::Gl | wgpu::Backend::Dx12) {
+            return false;
+        }
+        let directx = info.backend == wgpu::Backend::Dx12;
+        if uses_software_renderer(info) {
+            // Software DirectX can open a window quickly while using CPU to render it.
+            // Remove an obsolete hardware measurement if the selected adapter changed.
+            return directx && self.dx12.take().is_some();
+        }
+        let adapter = format!(
+            "{:x}:{:x}:{}:{}:{}",
+            info.vendor, info.device, info.name, info.driver, info.driver_info
+        );
+        let sample = if directx { &self.dx12 } else { &self.gl };
+        if self.version != env!("ATOM_BUILD_VERSION")
+            || sample
+                .as_ref()
+                .is_some_and(|sample| sample.adapter != adapter)
+        {
+            *self = Self {
+                version: env!("ATOM_BUILD_VERSION").into(),
+                ..Self::default()
+            };
+        }
+        let millis = elapsed.as_millis().min(u128::from(u64::MAX)) as u64;
+        let sample = if directx {
+            &mut self.dx12
+        } else {
+            &mut self.gl
+        };
+        match sample {
+            Some(sample) if sample.count < 3 => {
+                // Three observations suffice. Keep the fastest to limit interference
+                // from cold caches and other processes without writing on every launch.
+                sample.millis = sample.millis.min(millis);
+                sample.count += 1;
+                true
+            }
+            Some(_) => false,
+            None => {
+                *sample = Some(RendererSample {
+                    adapter,
+                    millis,
+                    count: 1,
+                });
+                true
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn uses_software_renderer(info: &wgpu::AdapterInfo) -> bool {
+    info.device_type == wgpu::DeviceType::Cpu
+        || info
+            .name
+            .eq_ignore_ascii_case("Microsoft Basic Render Driver")
+}
+
+#[cfg(windows)]
 pub fn selected_backend(
     preference: crate::settings::RendererPreference,
     env: Option<&str>,
@@ -78,25 +172,60 @@ pub fn should_fallback(
 pub fn fallback_command(
     executable: &std::path::Path,
     args: &[std::ffi::OsString],
+    primary_directx: bool,
 ) -> std::process::Command {
     let mut command = std::process::Command::new(executable);
     command
         .args(args)
         .env(
             "ATOMIMAGEVIEWER_RENDERER",
-            if cfg!(windows) { "dx12" } else { "auto" },
+            if cfg!(windows) {
+                if primary_directx { "gl" } else { "dx12" }
+            } else {
+                "auto"
+            },
         )
         .env("ATOMIMAGEVIEWER_RENDERER_FALLBACK", "1");
     command
 }
 
-pub fn configuration(preference: crate::settings::RendererPreference) -> WgpuConfiguration {
+pub fn configuration(
+    preference: crate::settings::RendererPreference,
+    auto_directx: bool,
+) -> WgpuConfiguration {
     let mut configuration = WgpuConfiguration::default();
     if let WgpuSetup::CreateNew(setup) = &mut configuration.wgpu_setup {
+        let override_backend = std::env::var("ATOMIMAGEVIEWER_RENDERER").ok();
+        let learned_directx = cfg!(windows)
+            && auto_directx
+            && preference == crate::settings::RendererPreference::Auto
+            && override_backend.is_none();
         setup.instance_descriptor.backends = selected_backend(
             preference,
-            std::env::var("ATOMIMAGEVIEWER_RENDERER").ok().as_deref(),
+            if learned_directx {
+                Some("dx12")
+            } else {
+                override_backend.as_deref()
+            },
         );
+        #[cfg(windows)]
+        if learned_directx {
+            setup.native_adapter_selector = Some(Arc::new(|adapters, surface| {
+                adapters
+                    .iter()
+                    .filter(|adapter| {
+                        !uses_software_renderer(&adapter.get_info())
+                            && surface.is_none_or(|surface| adapter.is_surface_supported(surface))
+                    })
+                    .max_by_key(|adapter| match adapter.get_info().device_type {
+                        wgpu::DeviceType::DiscreteGpu => 2,
+                        wgpu::DeviceType::IntegratedGpu => 1,
+                        _ => 0,
+                    })
+                    .cloned()
+                    .ok_or_else(|| "No hardware DirectX adapter is available".to_owned())
+            }));
+        }
         #[cfg(feature = "benchmark-backends")]
         configure_benchmark_backend(setup);
         let original = setup.device_descriptor.clone();
@@ -165,6 +294,29 @@ fn binding_budget() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn auto_prefers_faster_hardware_and_discards_software_directx() {
+        use std::time::Duration;
+        let gl = wgpu::AdapterInfo::new(wgpu::DeviceType::DiscreteGpu, wgpu::Backend::Gl);
+        let mut dx = wgpu::AdapterInfo::new(wgpu::DeviceType::DiscreteGpu, wgpu::Backend::Dx12);
+        let mut history = RendererHistory::default();
+        let gl_time = Duration::from_millis(240);
+        let dx_time = Duration::from_millis(150);
+        for _ in 0..2 {
+            assert!(history.observe(&gl, gl_time));
+        }
+        assert!(history.observe(&dx, dx_time));
+        assert!(!history.prefers_directx());
+        assert!(history.observe(&dx, dx_time));
+        assert!(history.prefers_directx());
+
+        dx.name = "Microsoft Basic Render Driver".into();
+        assert!(history.observe(&dx, Duration::ZERO));
+        assert!(!history.prefers_directx());
+        assert!(!history.observe(&dx, Duration::ZERO));
+    }
 
     #[cfg(feature = "benchmark-backends")]
     #[test]
@@ -242,7 +394,7 @@ mod tests {
             std::ffi::OsString::from("--slideshow"),
             std::ffi::OsString::from(r"C:\my photos\image.jpg"),
         ];
-        let command = fallback_command(std::path::Path::new("viewer.exe"), &args);
+        let command = fallback_command(std::path::Path::new("viewer.exe"), &args, false);
         assert_eq!(
             command.get_args().collect::<Vec<_>>(),
             args.iter().map(|a| a.as_os_str()).collect::<Vec<_>>()
@@ -253,6 +405,10 @@ mod tests {
                 .any(|(key, value)| *key == "ATOMIMAGEVIEWER_RENDERER"
                     && *value == Some(std::ffi::OsStr::new("dx12")))
         );
+        let command = fallback_command(std::path::Path::new("viewer.exe"), &args, true);
+        assert!(command.get_envs().any(|(key, value)| {
+            key == "ATOMIMAGEVIEWER_RENDERER" && value == Some(std::ffi::OsStr::new("gl"))
+        }));
     }
 
     #[cfg(not(windows))]

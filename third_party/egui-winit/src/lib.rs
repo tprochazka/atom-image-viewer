@@ -40,6 +40,30 @@ use winit::{
     window::{CursorGrabMode, CustomCursor, Window, WindowButtons, WindowLevel},
 };
 
+#[cfg(target_os = "windows")]
+fn software_pointer_pacing_id() -> egui::Id {
+    egui::Id::unique("egui-winit::software-pointer-pacing")
+}
+
+/// Limit repaint requests caused by pointer motion on a CPU renderer.
+#[cfg(target_os = "windows")]
+pub fn pace_software_pointer_repaints(context: &egui::Context) {
+    context.data_mut(|data| data.insert_temp(software_pointer_pacing_id(), true));
+}
+
+#[cfg(target_os = "windows")]
+const SOFTWARE_POINTER_INTERVAL: web_time::Duration = web_time::Duration::from_millis(50);
+
+#[cfg(target_os = "windows")]
+fn pointer_repaint_delay(
+    last_frame: Option<web_time::Instant>,
+    now: web_time::Instant,
+) -> web_time::Duration {
+    last_frame.map_or(web_time::Duration::ZERO, |last| {
+        SOFTWARE_POINTER_INTERVAL.saturating_sub(now.saturating_duration_since(last))
+    })
+}
+
 fn numpad_multiply_id(viewport: ViewportId) -> egui::Id {
     egui::Id::unique(("egui-winit::numpad-multiply", viewport))
 }
@@ -167,6 +191,10 @@ pub struct State {
     modifiers: egui::Modifiers,
 
     pointer_pos_in_points: Option<egui::Pos2>,
+    #[cfg(target_os = "windows")]
+    last_software_pointer_frame: Option<web_time::Instant>,
+    #[cfg(target_os = "windows")]
+    software_pointer_wake_scheduled: bool,
     any_pointer_button_down: bool,
     current_cursor_icon: Option<egui::CursorIcon>,
 
@@ -246,6 +274,10 @@ impl State {
             egui_input,
             modifiers: egui::Modifiers::default(),
             pointer_pos_in_points: None,
+            #[cfg(target_os = "windows")]
+            last_software_pointer_frame: None,
+            #[cfg(target_os = "windows")]
+            software_pointer_wake_scheduled: false,
             any_pointer_button_down: false,
             current_cursor_icon: None,
             current_custom_cursor: None,
@@ -381,6 +413,11 @@ impl State {
     /// Use [`update_viewport_info`] to update the info for each
     /// viewport.
     pub fn take_egui_input(&mut self, window: &Window) -> egui::RawInput {
+        #[cfg(target_os = "windows")]
+        if self.software_pointer_pacing() {
+            self.last_software_pointer_frame = Some(web_time::Instant::now());
+            self.software_pointer_wake_scheduled = false;
+        }
         profiling::function_scope!();
 
         #[cfg(all(target_os = "linux", feature = "smithay-clipboard"))]
@@ -483,7 +520,7 @@ impl State {
             WindowEvent::CursorMoved { position, .. } => {
                 self.on_cursor_moved(window, *position);
                 EventResponse {
-                    repaint: true,
+                    repaint: self.pointer_movement_repaint(),
                     consumed: self.egui_ctx.egui_is_using_pointer(),
                 }
             }
@@ -919,7 +956,7 @@ impl State {
             x: delta.0 as f32,
             y: delta.1 as f32,
         }));
-        true
+        self.pointer_movement_repaint()
     }
 
     /// Returns `true` when the pointer is currently inside the window.
@@ -996,6 +1033,33 @@ impl State {
                 }
             }
         }
+    }
+
+    #[cfg(target_os = "windows")]
+    fn software_pointer_pacing(&self) -> bool {
+        self.egui_ctx.data(|data| {
+            data.get_temp::<bool>(software_pointer_pacing_id())
+                .unwrap_or_default()
+        })
+    }
+
+    fn pointer_movement_repaint(&mut self) -> bool {
+        #[cfg(target_os = "windows")]
+        if self.software_pointer_pacing() {
+            let delay =
+                pointer_repaint_delay(self.last_software_pointer_frame, web_time::Instant::now());
+            if !delay.is_zero() {
+                // Keep the queued input and ensure the last hover/drag position
+                // is shown even when there are no further mouse events.
+                if !self.software_pointer_wake_scheduled {
+                    self.software_pointer_wake_scheduled = true;
+                    self.egui_ctx
+                        .request_repaint_after_for(delay, self.viewport_id);
+                }
+                return false;
+            }
+        }
+        true
     }
 
     fn on_cursor_moved(

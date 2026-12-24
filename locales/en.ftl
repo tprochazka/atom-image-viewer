@@ -878,7 +878,6 @@ slideshow-index-position = Index position: { $position }/{ $total } · { $remain
 
 aperture = Aperture
 author = Author
-automatic-opengl = Automatic (OpenGL)
 captured = Captured: { $a }
 could-not-determine-the-application-path = Could not determine the application path
 gallery-g = Gallery · G

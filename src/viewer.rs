@@ -685,6 +685,10 @@ pub fn run() -> eframe::Result {
         crate::updates::apply_pending_codecs();
     }
     let renderer_preference = config.renderer;
+    #[cfg(windows)]
+    let auto_directx = config.renderer_history.prefers_directx();
+    #[cfg(not(windows))]
+    let auto_directx = false;
     let policy = {
         let _s = crate::startup_profile::span("privacy_snapshot");
         Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)))
@@ -716,11 +720,13 @@ pub fn run() -> eframe::Result {
     }
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
-        wgpu_options: crate::gpu_options::configuration(renderer_preference),
+        wgpu_options: crate::gpu_options::configuration(renderer_preference, auto_directx),
         viewport,
         ..Default::default()
     };
     drop(_options_span);
+    #[cfg(windows)]
+    let renderer_started = Instant::now();
     crate::startup_profile::mark("framework_run_begin");
     record(Level::Info, "Renderer", || {
         "Initializing native window and renderer".into()
@@ -733,12 +739,14 @@ pub fn run() -> eframe::Result {
         options,
         Box::new(move |cc| {
             record(Level::Info, "Renderer", || {
-                let backend = cc
+                let adapter = cc
                     .wgpu_render_state
                     .as_ref()
-                    .map(|state| state.adapter.get_info().backend);
+                    .map(|state| state.adapter.get_info());
+                let backend = adapter.as_ref().map(|info| info.backend);
+                let name = adapter.as_ref().map_or("", |info| info.name.as_str());
                 format!(
-                    "Renderer ready ({backend:?}) in {} ms",
+                    "Renderer ready ({backend:?}, {name}) in {} ms",
                     started.elapsed().as_millis()
                 )
             });
@@ -752,9 +760,22 @@ pub fn run() -> eframe::Result {
                     crate::macos_open_files::take().or(path)
                 }
             };
+            #[cfg(windows)]
+            let renderer_elapsed = renderer_started.elapsed();
             let mut app = Viewer::new(cc, path, slide, config, policy, media, settings_recovery);
             if !discard_startup_open {
                 app.start_profile_services();
+                #[cfg(windows)]
+                if std::env::var_os("ATOMIMAGEVIEWER_RENDERER").is_none()
+                    && std::env::var_os("ATOMIMAGEVIEWER_BENCH_BACKEND").is_none()
+                    && let Some(state) = &cc.wgpu_render_state
+                    && app
+                        .config
+                        .renderer_history
+                        .observe(&state.adapter.get_info(), renderer_elapsed)
+                {
+                    app.save();
+                }
             }
             crate::startup_profile::mark("viewer_construct_end_closure");
             app.started = started;
@@ -770,6 +791,9 @@ fn run_with_renderer_fallback(
     create: eframe::AppCreator<'_>,
 ) -> eframe::Result {
     use crate::support_log::{Level, record};
+    let primary_directx = matches!(&options.wgpu_options.wgpu_setup,
+        eframe::egui_wgpu::WgpuSetup::CreateNew(setup)
+            if setup.instance_descriptor.backends == wgpu::Backends::DX12);
     let renderer_override = std::env::var_os("ATOMIMAGEVIEWER_RENDERER").is_some();
     let fallback_marker = std::env::var_os("ATOMIMAGEVIEWER_RENDERER_FALLBACK").is_some();
     let benchmark_override = cfg!(feature = "benchmark-backends")
@@ -797,7 +821,7 @@ fn run_with_renderer_fallback(
         created.load(Ordering::Acquire),
         result.is_err(),
     ) && let Ok(executable) = std::env::current_exe()
-        && crate::gpu_options::fallback_command(&executable, args)
+        && crate::gpu_options::fallback_command(&executable, args, primary_directx)
             .spawn()
             .is_ok()
     {
@@ -877,11 +901,7 @@ impl eframe::App for SetupApp {
                 if !discard_open {
                     viewer.start_profile_services();
                 }
-                viewer.backdrop.set_state(self.render_state.clone());
-                if let Some(state) = &self.render_state {
-                    let info = state.adapter.get_info();
-                    crate::gallery::State::set_cache_adapter(ui.ctx(), info.vendor, info.device);
-                }
+                viewer.set_render_state(ui.ctx(), self.render_state.clone());
                 viewer.started = self.started;
                 self.viewer = Some(viewer);
                 ui.ctx().request_repaint();
@@ -903,7 +923,7 @@ fn run_setup(
     };
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
-        wgpu_options: crate::gpu_options::configuration(preference),
+        wgpu_options: crate::gpu_options::configuration(preference, false),
         persist_window: preview.is_none(),
         viewport: egui::ViewportBuilder::default()
             .with_icon(crate::icons::app_icon())
@@ -1110,6 +1130,7 @@ struct Viewer {
     privacy_session: crate::privacy_session::Manager,
     settings_writer: crate::settings_writer::Writer,
     renderer_info: String,
+    software_renderer: bool,
     unlocked: bool,
     pending_private_open: Option<PathBuf>,
     pending_private_folder: Option<crate::folder_tree::FolderChoice>,
@@ -1260,6 +1281,7 @@ struct Viewer {
     descending: bool,
     playing: bool,
     slideshow_at: Instant,
+    slideshow_wait_blocked: bool,
     fit: bool,
     zoom: f32,
     pan: Vec2,
@@ -1345,12 +1367,25 @@ impl Viewer {
                 window.clone() as std::sync::Arc<dyn crate::native_dialog::PlatformWindow>
             });
         }
-        viewer.backdrop.set_state(cc.wgpu_render_state.clone());
-        if let Some(state) = &cc.wgpu_render_state {
-            let info = state.adapter.get_info();
-            crate::gallery::State::set_cache_adapter(&cc.egui_ctx, info.vendor, info.device);
-        }
+        viewer.set_render_state(&cc.egui_ctx, cc.wgpu_render_state.clone());
         viewer
+    }
+
+    fn set_render_state(
+        &mut self,
+        ctx: &egui::Context,
+        render_state: Option<eframe::egui_wgpu::RenderState>,
+    ) {
+        if let Some(state) = &render_state {
+            let info = state.adapter.get_info();
+            crate::gallery::State::set_cache_adapter(ctx, info.vendor, info.device);
+            #[cfg(windows)]
+            if crate::gpu_options::uses_software_renderer(&info) {
+                self.software_renderer = true;
+                egui_winit::pace_software_pointer_repaints(ctx);
+            }
+        }
+        self.backdrop.set_state(render_state);
     }
 
     fn start_profile_services(&mut self) {
@@ -1526,6 +1561,7 @@ impl Viewer {
             settings_path,
             privacy_session,
             renderer_info,
+            software_renderer: false,
             unlocked: false,
             pending_private_open: None,
             pending_private_folder: None,
@@ -1678,6 +1714,7 @@ impl Viewer {
             descending: false,
             playing: false,
             slideshow_at: Instant::now(),
+            slideshow_wait_blocked: false,
             fit: initial_scale != crate::settings::InitialScaleMode::ActualSize,
             zoom: 1.0,
             pan: Vec2::ZERO,
@@ -9006,23 +9043,30 @@ impl eframe::App for Viewer {
                 egui::Id::unique("delete-snackbar"),
             ));
         }
-        if self.playing
-            && (self.busy
+        if self.playing {
+            let blocked = self.busy
                 || self.delete_pending
                 || self.transition.is_some()
-                || (self.dialog != Dialog::None && self.dialog != Dialog::Slideshow))
-        {
-            self.slideshow_at = Instant::now();
-        }
-        if self.playing
-            && !self.busy
-            && !self.delete_pending
-            && self.transition.is_none()
-            && (self.dialog == Dialog::None || self.dialog == Dialog::Slideshow)
-            && self.slideshow_at.elapsed().as_secs_f32() >= self.config.slideshow_seconds
-        {
-            self.navigate(1);
-            self.slideshow_at = Instant::now();
+                || (self.dialog != Dialog::None && self.dialog != Dialog::Slideshow);
+            if blocked {
+                self.slideshow_wait_blocked = true;
+            } else {
+                if std::mem::take(&mut self.slideshow_wait_blocked) {
+                    self.slideshow_at = Instant::now();
+                }
+                // Settings from disk can contain values outside the UI's range.
+                let seconds = self.config.slideshow_seconds.clamp(0.5, 60.0);
+                let interval = Duration::from_secs_f32(seconds);
+                if self.slideshow_at.elapsed() >= interval {
+                    self.navigate(1);
+                    self.slideshow_at = Instant::now();
+                }
+                if self.playing {
+                    ctx.request_repaint_after(interval.saturating_sub(self.slideshow_at.elapsed()));
+                }
+            }
+        } else {
+            self.slideshow_wait_blocked = false;
         }
         if self.pending_views > 0 {
             let delay = Duration::from_millis(250);
@@ -9035,8 +9079,14 @@ impl eframe::App for Viewer {
                 ctx.request_repaint_after(delay.saturating_sub(elapsed));
             }
         }
-        if self.playing || self.busy {
-            ctx.request_repaint_after(Duration::from_millis(30));
+        if self.busy {
+            // Workers request a repaint when results arrive. Keep a slower
+            // safety poll on a software renderer for paths without a wakeup.
+            ctx.request_repaint_after(Duration::from_millis(if self.software_renderer {
+                100
+            } else {
+                30
+            }));
         }
         #[cfg(feature = "motion-benchmark")]
         if let (Some(probe), Some((started, elapsed, phase, unix_us, qpc_ticks))) =

@@ -888,7 +888,6 @@ slideshow-index-position = Pozice v indexu: { $position }/{ $total } · { $remai
 
 aperture = Clona
 author = Autor
-automatic-opengl = Automaticky (OpenGL)
 captured = Zachyceno: { $a }
 could-not-determine-the-application-path = Cestu aplikace nelze zjistit
 gallery-g = Galerie · G
