@@ -403,6 +403,7 @@ dependencies = [
  "directories",
  "dispatch2",
  "eframe",
+ "egui-directx11",
  "egui-winit",
  "fluent-bundle",
  "gif",
@@ -446,6 +447,7 @@ dependencies = [
  "windows",
  "windows-core",
  "windows-future",
+ "winit",
  "winreg",
  "winresource",
  "zip",
@@ -1142,6 +1144,15 @@ dependencies = [
  "smallvec",
  "unicode-segmentation",
  "web-sys",
+]
+
+[[package]]
+name = "egui-directx11"
+version = "0.13.0+egui-0.35.0"
+dependencies = [
+ "egui",
+ "log",
+ "windows",
 ]
 
 [[package]]

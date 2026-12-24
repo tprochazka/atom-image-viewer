@@ -35,6 +35,10 @@ Public packages are published on [GitHub Releases](https://github.com/tprochazka
 | `F11` or `Alt+Enter` | Toggle full screen |
 | `F1` | Open keyboard help |
 
+## Optional Windows renderer
+
+On Windows, **Settings → Performance** offers **DirectX 11**. Automatic can choose DirectX 11 on a single hardware adapter with an older Windows driver and a maximum Direct3D feature level of 11.0. Restart the viewer after changing the renderer. Panel translucency is available in this mode without background blur.
+
 ## Optional codecs
 
 Optional codecs add Targa, Netpbm, JPEG XL, JPEG XR, HEIC/HEIF, AVIF, static SVG, and JPEG 2000 support. Download the matching codec ZIP from the same GitHub release as the viewer. Extract it and copy its complete `codecs` folder so it ends up at the path shown below.

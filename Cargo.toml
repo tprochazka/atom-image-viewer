@@ -15,7 +15,7 @@ motion-benchmark = ["gui"]
 native-dialog-probe = ["gui"]
 native-macos-input-probe = ["gui", "objc2-app-kit/NSGraphicsContext", "objc2-app-kit/objc2-core-graphics", "dep:objc2-core-graphics"]
 startup-profiling = ["gui", "dep:profiling", "profiling/profile-with-tracing", "dep:tracing"]
-gui = ["dep:ureq", "dep:semver", "dep:minisign-verify", "dep:sha2", "dep:zip", "dep:png", "dep:tiff", "dep:crc32fast", "dep:gif", "dep:eframe", "dep:egui-winit", "dep:wgpu", "dep:winreg", "dep:windows", "dep:windows-core", "dep:raw-window-handle", "dep:windows-future", "dep:pollster", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-uniform-type-identifiers", "dep:objc2-foundation", "dep:rfd", "dep:dispatch2", "dep:ashpd", "dep:arboard", "dep:gio", "dep:libloading", "dep:block2", "dep:secret-service", "dep:security-framework", "dep:core-foundation", "dep:objc2-local-authentication", "dep:objc2-quick-look-thumbnailing", "dep:mach2", "dep:libjpeg-turbo-rs", "dep:zune-core", "dep:zune-jpeg"]
+gui = ["dep:egui-directx11", "dep:winit", "dep:ureq", "dep:semver", "dep:minisign-verify", "dep:sha2", "dep:zip", "dep:png", "dep:tiff", "dep:crc32fast", "dep:gif", "dep:eframe", "dep:egui-winit", "dep:wgpu", "dep:winreg", "dep:windows", "dep:windows-core", "dep:raw-window-handle", "dep:windows-future", "dep:pollster", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-uniform-type-identifiers", "dep:objc2-foundation", "dep:rfd", "dep:dispatch2", "dep:ashpd", "dep:arboard", "dep:gio", "dep:libloading", "dep:block2", "dep:secret-service", "dep:security-framework", "dep:core-foundation", "dep:objc2-local-authentication", "dep:objc2-quick-look-thumbnailing", "dep:mach2", "dep:libjpeg-turbo-rs", "dep:zune-core", "dep:zune-jpeg"]
 
 [dependencies]
 anyhow = "1"
@@ -88,11 +88,13 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 wgpu = { version = "30.0.2", default-features = false, features = ["metal"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
+egui-directx11 = { path = "third_party/egui-directx11", optional = true }
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06"], optional = true }
 wgpu = { version = "30.0.2", default-features = false, features = ["dx12", "gles"], optional = true }
 # The COM callback's #[implement] macro expands references to ::windows_core.
 windows-core = { version = "0.62.2", optional = true }
 winreg = { version = "0.56.0", optional = true }
-windows = { version = "0.62.2", features = ["Foundation", "UI_ViewManagement", "Security_Credentials_UI", "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Imaging", "Win32_Storage_FileSystem", "Win32_System_WinRT", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_System_Time", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"], optional = true }
+windows = { version = "0.62.2", features = ["Foundation", "UI_ViewManagement", "Security_Credentials_UI", "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Imaging", "Win32_Storage_FileSystem", "Win32_System_WinRT", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_System_Time", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"], optional = true }
 windows-future = { version = "0.3.2", optional = true }
 
 [[bin]]

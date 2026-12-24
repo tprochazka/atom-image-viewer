@@ -263,6 +263,7 @@ gallery-up = Galerie nahoru
 go = Přejít
 gpu-budget-unavailable-a-conservative-limit-of-at = Rozpočet GPU není dostupný; používá se opatrnější strop nejvýše 256 MiB.
 graphics-api = Grafické rozhraní
+directx11-panel-appearance = V režimu DirectX 11 se průhledné panely zobrazují bez rozostření pozadí.
 graphics-rendering = Grafické vykreslování
 help = Nápověda
 hide = Skrýt

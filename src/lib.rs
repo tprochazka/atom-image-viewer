@@ -15,6 +15,8 @@ pub mod crop_edges;
 pub mod crop_edits;
 #[cfg(feature = "gui")]
 pub mod crop_ui;
+#[cfg(all(windows, feature = "gui"))]
+mod d3d11_renderer;
 #[cfg(feature = "gui")]
 mod date_format;
 #[cfg(all(feature = "gui", any(target_os = "linux", target_os = "macos")))]

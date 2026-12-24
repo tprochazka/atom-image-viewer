@@ -263,6 +263,7 @@ gallery-up = Gallery up
 go = Go
 gpu-budget-unavailable-a-conservative-limit-of-at = GPU budget unavailable. A conservative limit of at most 256 MiB applies.
 graphics-api = Graphics API
+directx11-panel-appearance = Translucent panels are displayed without background blur in DirectX 11 mode.
 graphics-rendering = Graphics rendering
 help = Help
 hide = Hide

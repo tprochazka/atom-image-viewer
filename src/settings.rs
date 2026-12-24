@@ -43,12 +43,14 @@ pub enum RendererPreference {
     Auto,
     OpenGL,
     DirectX12,
+    #[serde(alias = "Angle")]
+    DirectX11,
     Vulkan,
 }
 impl RendererPreference {
     pub fn selectable_options() -> &'static [Self] {
         if cfg!(windows) {
-            &[Self::Auto, Self::OpenGL, Self::DirectX12]
+            &[Self::Auto, Self::OpenGL, Self::DirectX12, Self::DirectX11]
         } else if cfg!(target_os = "linux") {
             &[Self::Auto, Self::Vulkan, Self::OpenGL]
         } else {
@@ -61,6 +63,7 @@ impl RendererPreference {
             Self::Auto => tr("automatic"),
             Self::OpenGL => "OpenGL",
             Self::DirectX12 => "DirectX 12",
+            Self::DirectX11 => "DirectX 11",
             Self::Vulkan => "Vulkan",
         }
     }

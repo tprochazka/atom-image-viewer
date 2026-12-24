@@ -454,10 +454,17 @@ mod tests {
         let settings: crate::settings::Settings =
             serde_json::from_str(r#"{"fullscreen":false}"#).unwrap();
         assert_eq!(settings.renderer, crate::settings::RendererPreference::Auto);
+        let migrated: crate::settings::Settings =
+            serde_json::from_str(r#"{"fullscreen":false,"renderer":"Angle"}"#).unwrap();
+        assert_eq!(
+            migrated.renderer,
+            crate::settings::RendererPreference::DirectX11
+        );
         for value in [
             crate::settings::RendererPreference::Auto,
             crate::settings::RendererPreference::OpenGL,
             crate::settings::RendererPreference::DirectX12,
+            crate::settings::RendererPreference::DirectX11,
             crate::settings::RendererPreference::Vulkan,
         ] {
             let json = serde_json::to_string(&value).unwrap();

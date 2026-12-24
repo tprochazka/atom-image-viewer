@@ -1994,6 +1994,13 @@ impl Viewer {
                         self.save();
                     }
                     ui.label(tr("takes-effect-after-restarting-the-app"));
+                    #[cfg(windows)]
+                    if self.renderer_info.starts_with("Direct3D 11") {
+                        ui.colored_label(
+                            ui.visuals().weak_text_color(),
+                            tr("directx11-panel-appearance"),
+                        );
+                    }
                 }
                 ui.label(trf(
                     "active-renderer",

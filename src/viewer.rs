@@ -719,7 +719,6 @@ pub fn run() -> eframe::Result {
         viewport = viewport.with_inner_size([1280.0, 820.0]);
     }
     let options = eframe::NativeOptions {
-        renderer: eframe::Renderer::Wgpu,
         wgpu_options: crate::gpu_options::configuration(renderer_preference, auto_directx),
         viewport,
         ..Default::default()
@@ -790,6 +789,30 @@ fn run_with_renderer_fallback(
     options: eframe::NativeOptions,
     create: eframe::AppCreator<'_>,
 ) -> eframe::Result {
+    #[cfg(windows)]
+    if std::env::var_os("ATOMIMAGEVIEWER_RENDERER").is_none()
+        && std::env::var_os("ATOMIMAGEVIEWER_BENCH_BACKEND").is_none()
+        && (preference == crate::settings::RendererPreference::DirectX11
+            || (preference == crate::settings::RendererPreference::Auto
+                && crate::d3d11_renderer::auto_prefers_d3d11()))
+    {
+        let result = crate::d3d11_renderer::run(options, create);
+        if let Err(error) = &result {
+            use crate::support_log::{Level, record};
+            record(Level::Error, "Renderer", || {
+                format!("Direct3D 11 failed: {error:#}")
+            });
+            if crate::d3d11_renderer::active_renderer().is_none()
+                && let Ok(executable) = std::env::current_exe()
+                && crate::gpu_options::fallback_command(&executable, args, true)
+                    .spawn()
+                    .is_ok()
+            {
+                return Ok(());
+            }
+        }
+        return result.map_err(|error| eframe::Error::AppCreation(error.into()));
+    }
     use crate::support_log::{Level, record};
     let primary_directx = matches!(&options.wgpu_options.wgpu_setup,
         eframe::egui_wgpu::WgpuSetup::CreateNew(setup)
@@ -804,8 +827,9 @@ fn run_with_renderer_fallback(
         &crate::identity::app().app_id,
         options,
         Box::new(move |context| {
-            created_in_closure.store(true, Ordering::Release);
-            create(context)
+            let app = create(context);
+            created_in_closure.store(app.is_ok(), Ordering::Release);
+            app
         }),
     );
     if result.is_err() {
@@ -829,6 +853,21 @@ fn run_with_renderer_fallback(
     }
     result
 }
+fn active_renderer_info(context: &eframe::CreationContext<'_>) -> String {
+    #[cfg(windows)]
+    if let Some(name) = crate::d3d11_renderer::active_renderer() {
+        return name.to_owned();
+    }
+    context
+        .wgpu_render_state
+        .as_ref()
+        .map(|state| {
+            let info = state.adapter.get_info();
+            format!("{} ({:?})", info.name, info.backend)
+        })
+        .unwrap_or_else(|| tr("unavailable").to_owned())
+}
+
 struct SetupApp {
     setup: crate::install_ui::Setup,
     theme: crate::theme::ThemeState,
@@ -836,6 +875,7 @@ struct SetupApp {
     args: Vec<std::ffi::OsString>,
     hwnd: isize,
     render_state: Option<eframe::egui_wgpu::RenderState>,
+    renderer_info: String,
     started: Instant,
 }
 impl eframe::App for SetupApp {
@@ -874,14 +914,7 @@ impl eframe::App for SetupApp {
                 let slide = slide && !discard_open;
                 let policy = Arc::new(RwLock::new(privacy::snapshot(&config.privacy, false)));
                 let media = media::Worker::start(policy.clone());
-                let renderer_info = self
-                    .render_state
-                    .as_ref()
-                    .map(|state| {
-                        let info = state.adapter.get_info();
-                        format!("{} ({:?})", info.name, info.backend)
-                    })
-                    .unwrap_or_else(|| tr("unavailable").to_owned());
+                let renderer_info = self.renderer_info.clone();
                 ui.ctx()
                     .send_viewport_cmd(egui::ViewportCommand::Decorations(false));
                 ui.ctx()
@@ -922,7 +955,6 @@ fn run_setup(
         name.clone()
     };
     let options = eframe::NativeOptions {
-        renderer: eframe::Renderer::Wgpu,
         wgpu_options: crate::gpu_options::configuration(preference, false),
         persist_window: preview.is_none(),
         viewport: egui::ViewportBuilder::default()
@@ -951,6 +983,8 @@ fn run_setup(
                     _ => None,
                 })
                 .unwrap_or(0);
+            #[cfg(windows)]
+            let hwnd = crate::d3d11_renderer::window_handle().unwrap_or(hwnd);
             let mut theme = crate::theme::ThemeState::default();
             theme.update(&cc.egui_ctx, &Settings::default(), true);
             if preview == Some(true) {
@@ -966,6 +1000,7 @@ fn run_setup(
                 args: launch_args,
                 hwnd,
                 render_state: cc.wgpu_render_state.clone(),
+                renderer_info: active_renderer_info(cc),
                 started,
             }))
         }),
@@ -1332,14 +1367,7 @@ impl Viewer {
             let info = state.adapter.get_info();
             let _=std::fs::write(path,serde_json::json!({"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type)}).to_string());
         }
-        let renderer_info = cc
-            .wgpu_render_state
-            .as_ref()
-            .map(|state| {
-                let info = state.adapter.get_info();
-                format!("{} ({:?})", info.name, info.backend)
-            })
-            .unwrap_or_else(|| tr("unavailable").to_owned());
+        let renderer_info = active_renderer_info(cc);
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         let hwnd = cc
             .window_handle()
@@ -1349,6 +1377,8 @@ impl Viewer {
                 _ => None,
             })
             .unwrap_or(0);
+        #[cfg(windows)]
+        let hwnd = crate::d3d11_renderer::window_handle().unwrap_or(hwnd);
         let mut viewer = Self::new_with_recovery(
             cc.egui_ctx.clone(),
             hwnd,

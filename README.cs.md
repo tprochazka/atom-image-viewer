@@ -35,6 +35,10 @@ Veřejné balíčky vycházejí na [GitHub Releases](https://github.com/tprochaz
 | `F11` nebo `Alt+Enter` | Přepnout celou obrazovku |
 | `F1` | Otevřít nápovědu ke klávesám |
 
+## Volitelný renderer ve Windows
+
+Ve Windows je v části **Nastavení → Výkon** volba **DirectX 11**. Automatika může vybrat DirectX 11 pro jediný hardwarový adaptér se starším ovladačem a nejvyšší úrovní Direct3D 11.0. Po změně režimu aplikaci restartujte. Průhledné panely v tomto režimu používají pozadí bez rozostření.
+
 ## Doplňkové kodeky
 
 Doplňkové kodeky přidávají podporu formátů Targa, Netpbm, JPEG XL, JPEG XR, HEIC/HEIF, AVIF, statických SVG a JPEG 2000. Stáhněte ZIP s kodeky pro svou platformu ze stejného vydání na GitHubu jako prohlížeč. Rozbalte jej a zkopírujte celou složku `codecs` tak, aby výsledná cesta odpovídala tabulce.

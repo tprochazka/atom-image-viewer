@@ -8,6 +8,7 @@ Copyright (c) 2026 ATomSoft. ATomImageViewer is distributed under GPL-3.0-or-lat
 
 - **arboard 3.7.0 (MIT OR Apache-2.0).** The [upstream revision](https://github.com/1Password/arboard/tree/5f5c8637911ba219edee619105a19b4f74e66a9f) was patched to copy an image and a reference to its original file together on Linux. See `third_party/arboard/` for the license texts and checksum.
 - **winit 0.30.13 (Apache-2.0).** Based on the [upstream release](https://github.com/rust-windowing/winit/releases/tag/v0.30.13). See `third_party/winit/` for its license and source provenance.
+- **egui-directx11 0.13.0 (MIT or Apache-2.0).** [Upstream source](https://github.com/NekomaruQwQ/egui-directx11). Adapted for egui 0.37 in this project. See the [MIT license](third_party/egui-directx11/LICENSE-MIT) or [Apache license](third_party/egui-directx11/LICENSE-APACHE).
 - **egui-winit.** See `third_party/egui-winit/` for its license texts, source provenance and local changes.
 - **Smithay Clipboard 0.7.3 (MIT).** The local changes share the Wayland clipboard connection with file drag-and-drop and allow publishing PNG data alongside a reference to the original file. See `third_party/smithay-clipboard/` for the upstream source, local changes and license.
 - **ashpd 0.13.13 (MIT).** Used by the Linux file chooser.
