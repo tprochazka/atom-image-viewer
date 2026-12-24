@@ -1378,11 +1378,15 @@ impl Viewer {
     ) {
         if let Some(state) = &render_state {
             let info = state.adapter.get_info();
-            crate::gallery::State::set_cache_adapter(ctx, info.vendor, info.device);
             #[cfg(windows)]
             if crate::gpu_options::uses_software_renderer(&info) {
                 self.software_renderer = true;
                 egui_winit::pace_software_pointer_repaints(ctx);
+            }
+            // CPU-rendered textures share system RAM, so leave the video
+            // memory query disabled for a software adapter.
+            if !self.software_renderer {
+                crate::gallery::State::set_cache_adapter(ctx, info.vendor, info.device);
             }
         }
         self.backdrop.set_state(render_state);

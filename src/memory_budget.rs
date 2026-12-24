@@ -92,7 +92,8 @@ impl Monitor {
         {
             self.last_requested = Some(Instant::now());
         }
-        ctx.request_repaint_after(SAMPLE_INTERVAL);
+        // Use the redraws that already happen while browsing. An idle canvas
+        // should not wake just to sample an unchanged thumbnail cache.
         self.budget
     }
 }
@@ -243,6 +244,29 @@ fn query_gpu(key: AdapterKeyOption) -> Option<GpuMemory> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sampling_does_not_schedule_a_periodic_redraw() {
+        let ctx = eframe::egui::Context::default();
+        let (repaint_tx, repaint_rx) = mpsc::channel();
+        ctx.set_request_repaint_callback(move |request| {
+            repaint_tx.send(request.delay).unwrap();
+        });
+        let (requests, requests_rx) = mpsc::sync_channel(1);
+        let (_responses_tx, responses) = mpsc::sync_channel(1);
+        let mut monitor = Monitor {
+            worker: Some(Worker {
+                requests,
+                responses,
+            }),
+            ..Monitor::default()
+        };
+
+        assert_eq!(monitor.update(&ctx, None, 100, None), BASE_BUDGET);
+        assert_eq!(requests_rx.try_recv(), Ok(None));
+        assert!(repaint_rx.try_recv().is_err());
+    }
+
     fn snap(available: usize, load: u32, gpu: Option<GpuMemory>) -> Option<Snapshot> {
         Some(Snapshot {
             total_ram: 32 * 1024 * MIB as u64,
