@@ -930,14 +930,17 @@ fn copy_staged_file_exclusively(staged: &Path, destination: &Path) -> std::io::R
         .create_new(true)
         .mode(0o600)
         .open(destination)?;
-    let created = target.metadata()?;
-    let our_target = |metadata: &fs::Metadata| {
+    let mut created = target.metadata()?;
+    let our_target = |metadata: &fs::Metadata, created: &fs::Metadata| {
         metadata.is_file() && (metadata.dev(), metadata.ino()) == (created.dev(), created.ino())
     };
     let result = (|| {
         if io::copy(&mut source, &mut target)? != source_metadata.len() {
             return Err(io::Error::other("staged file length changed"));
         }
+        // exFAT can assign a different inode when the first write allocates
+        // storage. Record the identity through the original exclusive handle.
+        created = target.metadata()?;
         // SMB may update mtime when the data-writing handle closes. Set it
         // through a separate handle and verify the actual published entry.
         drop(target);
@@ -945,14 +948,14 @@ fn copy_staged_file_exclusively(staged: &Path, destination: &Path) -> std::io::R
             .write(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(destination)?;
-        if !our_target(&target.metadata()?) {
+        if !our_target(&target.metadata()?, &created) {
             return Err(io::Error::other("the published copy was replaced"));
         }
         target.set_times(fs::FileTimes::new().set_modified(modified))?;
         sync_photo_copy(&target)?;
         drop(target);
         let current = fs::symlink_metadata(destination)?;
-        if !our_target(&current)
+        if !our_target(&current, &created)
             || current.len() != source_metadata.len()
             || current.modified()? != modified
         {
@@ -962,7 +965,9 @@ fn copy_staged_file_exclusively(staged: &Path, destination: &Path) -> std::io::R
         }
         Ok(())
     })();
-    if result.is_err() && fs::symlink_metadata(destination).is_ok_and(|meta| our_target(&meta)) {
+    if result.is_err()
+        && fs::symlink_metadata(destination).is_ok_and(|meta| our_target(&meta, &created))
+    {
         let _ = fs::remove_file(destination);
     }
     result
