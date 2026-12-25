@@ -91,6 +91,28 @@ pub enum InitialScaleMode {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StartupWindowMode {
+    #[default]
+    LastUsed,
+    Windowed,
+    Fullscreen,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StartupPanelVisibility {
+    #[default]
+    LastUsed,
+    Pinned,
+    Hidden,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+pub struct WindowPosition {
+    pub logical: [f32; 2],
+    pub scale: f32,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ExifRotation {
     #[default]
     LossyOnly,
@@ -148,6 +170,11 @@ pub struct Settings {
     pub fullscreen: bool,
     pub window_maximized: bool,
     pub pinned_controls: bool,
+    pub startup_window_mode: StartupWindowMode,
+    pub startup_panel_visibility: StartupPanelVisibility,
+    pub remember_window_position: bool,
+    pub window_position: Option<WindowPosition>,
+    pub window_inner_size: Option<[f32; 2]>,
     pub ui_zoom: f32,
     pub grid_thumbnail_scale: f32,
     pub grid_show_names: bool,
@@ -215,6 +242,11 @@ impl Default for Settings {
             fullscreen: true,
             window_maximized: false,
             pinned_controls: false,
+            startup_window_mode: StartupWindowMode::LastUsed,
+            startup_panel_visibility: StartupPanelVisibility::LastUsed,
+            remember_window_position: false,
+            window_position: None,
+            window_inner_size: None,
             ui_zoom: 1.0,
             grid_thumbnail_scale: 1.0,
             grid_show_names: false,
@@ -265,6 +297,26 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    pub fn startup_fullscreen(&self) -> bool {
+        match self.startup_window_mode {
+            StartupWindowMode::LastUsed => self.fullscreen,
+            StartupWindowMode::Windowed => false,
+            StartupWindowMode::Fullscreen => true,
+        }
+    }
+
+    pub fn startup_window_maximized(&self) -> bool {
+        !self.remember_window_position || self.window_maximized
+    }
+
+    pub fn startup_panels_visible(&self) -> bool {
+        match self.startup_panel_visibility {
+            StartupPanelVisibility::LastUsed => self.pinned_controls,
+            StartupPanelVisibility::Pinned => true,
+            StartupPanelVisibility::Hidden => false,
+        }
+    }
+
     pub fn initial_scale_mode(&self) -> InitialScaleMode {
         self.initial_scale_mode
             .unwrap_or(if self.fit_between_panels {
@@ -678,6 +730,7 @@ fn first_run_uses_maximized_window_and_pinned_controls_but_saved_settings_win() 
     let (legacy, source) = load_with_source(&path);
     assert!(matches!(source, SettingsSource::Primary));
     assert!(legacy.fullscreen && !legacy.window_maximized && !legacy.pinned_controls);
+    assert!(legacy.window_inner_size.is_none());
 
     let last = Settings {
         fullscreen: false,
@@ -688,6 +741,55 @@ fn first_run_uses_maximized_window_and_pinned_controls_but_saved_settings_win() 
     std::fs::write(&path, serde_json::to_vec(&last).unwrap()).unwrap();
     let (saved, _) = load_with_source(&path);
     assert!(!saved.fullscreen && !saved.window_maximized && !saved.pinned_controls);
+}
+
+#[test]
+fn startup_window_maximizes_unless_a_normal_window_was_saved() {
+    let mut settings = Settings {
+        window_maximized: false,
+        remember_window_position: false,
+        ..Settings::default()
+    };
+    assert!(settings.startup_window_maximized());
+
+    settings.remember_window_position = true;
+    assert!(!settings.startup_window_maximized());
+
+    settings.window_maximized = true;
+    assert!(settings.startup_window_maximized());
+}
+
+#[test]
+fn startup_choices_override_launch_without_changing_last_panel_state() {
+    let mut settings = Settings {
+        fullscreen: true,
+        pinned_controls: true,
+        ..Settings::default()
+    };
+    assert!(settings.startup_fullscreen() && settings.startup_panels_visible());
+
+    settings.startup_window_mode = StartupWindowMode::Windowed;
+    settings.startup_panel_visibility = StartupPanelVisibility::Hidden;
+    assert!(!settings.startup_fullscreen() && !settings.startup_panels_visible());
+    assert!(settings.fullscreen && settings.pinned_controls);
+
+    settings.fullscreen = false;
+    settings.pinned_controls = false;
+    settings.startup_window_mode = StartupWindowMode::Fullscreen;
+    settings.startup_panel_visibility = StartupPanelVisibility::Pinned;
+    settings.remember_window_position = true;
+    settings.window_inner_size = Some([940.0, 680.0]);
+    settings.window_position = Some(WindowPosition {
+        logical: [-320.0, 60.0],
+        scale: 1.25,
+    });
+    let restored: Settings =
+        serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
+    assert!(restored.startup_fullscreen() && restored.startup_panels_visible());
+    assert!(!restored.fullscreen && !restored.pinned_controls);
+    assert!(restored.remember_window_position);
+    assert_eq!(restored.window_position, settings.window_position);
+    assert_eq!(restored.window_inner_size, settings.window_inner_size);
 }
 
 #[test]

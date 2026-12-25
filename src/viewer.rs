@@ -658,6 +658,7 @@ pub fn run() -> eframe::Result {
         let _s = crate::startup_profile::span("settings_load");
         Settings::load_with_warning()
     };
+    let startup_fullscreen = config.startup_fullscreen();
     crate::localization::set_language(config.language);
     if let Err(error) =
         crate::support_log::configure(config.support_logging, config.support_log_photo_names)
@@ -711,16 +712,21 @@ pub fn run() -> eframe::Result {
     let mut viewport = egui::ViewportBuilder::default()
         .with_icon(crate::icons::app_icon())
         .with_decorations(!cfg!(windows))
-        .with_fullscreen(config.fullscreen)
-        .with_maximized(!config.fullscreen && config.window_maximized)
+        .with_fullscreen(startup_fullscreen)
+        .with_maximized(!startup_fullscreen && config.startup_window_maximized())
         .with_title(&crate::identity::app().display_name)
-        .with_min_inner_size([760.0, 520.0]);
-    if !config.fullscreen {
+        .with_min_inner_size(MIN_VIEWER_SIZE);
+    if !startup_fullscreen {
         // On Windows, applying the normal size can override initial fullscreen.
-        viewport = viewport.with_inner_size([1280.0, 820.0]);
+        viewport = viewport
+            .with_inner_size(startup_window_size(&config).unwrap_or(egui::vec2(1280.0, 820.0)));
+        if let Some(position) = startup_window_position(&config) {
+            viewport = viewport.with_position(position);
+        }
     }
     let options = eframe::NativeOptions {
         wgpu_options: crate::gpu_options::configuration(renderer_preference, auto_directx),
+        persist_window: false,
         viewport,
         ..Default::default()
     };
@@ -901,6 +907,7 @@ impl eframe::App for SetupApp {
             }
             crate::install_ui::Outcome::Portable => {
                 let (config, recovery) = Settings::load_with_warning();
+                let startup_fullscreen = config.startup_fullscreen();
                 crate::localization::set_language(config.language);
                 if let Err(error) = crate::support_log::configure(
                     config.support_logging,
@@ -919,7 +926,20 @@ impl eframe::App for SetupApp {
                 ui.ctx()
                     .send_viewport_cmd(egui::ViewportCommand::Decorations(false));
                 ui.ctx()
-                    .send_viewport_cmd(egui::ViewportCommand::Fullscreen(config.fullscreen));
+                    .send_viewport_cmd(egui::ViewportCommand::Fullscreen(startup_fullscreen));
+                if !startup_fullscreen {
+                    if let Some(size) = startup_window_size(&config) {
+                        ui.ctx()
+                            .send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+                    }
+                    if let Some(position) = startup_window_position(&config) {
+                        ui.ctx()
+                            .send_viewport_cmd(egui::ViewportCommand::OuterPosition(position));
+                    }
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(
+                        config.startup_window_maximized(),
+                    ));
+                }
                 let mut viewer = Viewer::new_with_recovery(
                     ui.ctx().clone(),
                     self.hwnd,
@@ -1542,7 +1562,12 @@ impl Viewer {
         let (send, events) = mpsc::channel();
         let privacy_session =
             crate::privacy_session::Manager::new(&settings_path, &config.privacy, &ctx);
-        let overlay = config.pinned_controls;
+        // Keep the loaded values as the merge baseline so the layout actually
+        // used in this session becomes the last layout when settings are saved.
+        let settings_writer = crate::settings_writer::Writer::for_viewer(config.clone());
+        config.fullscreen = config.startup_fullscreen();
+        let overlay = config.startup_panels_visible();
+        config.pinned_controls = overlay;
         let initial_scale = config.initial_scale_mode();
         let association_prompt_active = cfg!(windows) && !config.association_prompt_seen;
         let (favorite_store, favorites, initial_status) = match config
@@ -1590,7 +1615,7 @@ impl Viewer {
             ui_keyboard_focus: false,
             dock_rect: None,
             settings_recovery: recovery,
-            settings_writer: crate::settings_writer::Writer::for_viewer(config.clone()),
+            settings_writer,
             shutdown_started: false,
             config,
             theme,
@@ -7125,6 +7150,48 @@ impl Viewer {
         });
         self.dialog = Dialog::Move;
     }
+    // A changed maximized state is saved immediately. Position and size edits
+    // are collected here and included in the final settings write.
+    fn update_window_geometry(&mut self, ctx: &egui::Context) -> bool {
+        if self.config.fullscreen || !self.config.remember_window_position {
+            return false;
+        }
+        let (maximized, position, inner_rect) = ctx.input(|i| {
+            let viewport = i.viewport();
+            if viewport.fullscreen != Some(false) || viewport.minimized == Some(true) {
+                return (None, None, None);
+            }
+            (
+                viewport.maximized,
+                viewport.outer_rect.zip(viewport.native_pixels_per_point),
+                viewport.inner_rect,
+            )
+        });
+        let Some(maximized) = maximized else {
+            return false;
+        };
+        if !maximized {
+            // egui points include interface zoom; the OS uses its own logical points.
+            // Keep the last normal geometry while maximized or fullscreen.
+            let zoom = ctx.zoom_factor();
+            // Some compositors expose the drawable size but no global window coordinates.
+            let size = inner_rect.unwrap_or_else(|| ctx.viewport_rect()).size() * zoom;
+            if size.x.is_finite() && size.y.is_finite() && size.x > 0.0 && size.y > 0.0 {
+                self.config.window_inner_size = Some([size.x, size.y]);
+            }
+            if let Some((rect, scale)) = position {
+                let origin = rect.min * zoom;
+                self.config.window_position = Some(crate::settings::WindowPosition {
+                    logical: [origin.x, origin.y],
+                    scale,
+                });
+            }
+        }
+        let changed = self.config.window_maximized != maximized;
+        self.config.window_maximized = maximized;
+        changed
+    }
+
     fn set_fullscreen(&mut self, ctx: &egui::Context, fullscreen: bool) {
         self.config.fullscreen = fullscreen;
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(fullscreen));
@@ -8002,6 +8069,42 @@ impl Viewer {
         });
     }
 }
+const MIN_VIEWER_SIZE: egui::Vec2 = egui::vec2(760.0, 520.0);
+
+fn startup_window_size(config: &Settings) -> Option<egui::Vec2> {
+    let [width, height] = config
+        .window_inner_size
+        .filter(|_| config.remember_window_position)?;
+    (width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0)
+        .then(|| egui::vec2(width, height).max(MIN_VIEWER_SIZE))
+}
+
+fn startup_window_position(config: &Settings) -> Option<egui::Pos2> {
+    let saved = config
+        .window_position
+        .filter(|_| config.remember_window_position)?;
+    let [x, y] = saved.logical;
+    if !x.is_finite() || !y.is_finite() || !saved.scale.is_finite() || saved.scale <= 0.0 {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::{
+            Foundation::POINT,
+            Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromPoint},
+        };
+        // Restore only if the saved title bar is still on a connected screen.
+        let title = POINT {
+            x: ((x + 120.0) * saved.scale).round() as i32,
+            y: ((y + 16.0) * saved.scale).round() as i32,
+        };
+        if unsafe { MonitorFromPoint(title, MONITOR_DEFAULTTONULL) }.is_invalid() {
+            return None;
+        }
+    }
+    Some(egui::pos2(x, y))
+}
+
 impl eframe::App for Viewer {
     #[cfg(target_os = "macos")]
     fn on_exit(&mut self) {
@@ -8027,16 +8130,7 @@ impl eframe::App for Viewer {
         self.ui_frames = self.ui_frames.saturating_add(1);
         let ctx = ui.ctx().clone();
         self.update_cursor_visibility(&ctx);
-        if !self.config.fullscreen
-            && let Some(maximized) = ctx.input(|i| {
-                let viewport = i.viewport();
-                (viewport.fullscreen == Some(false))
-                    .then_some(viewport.maximized)
-                    .flatten()
-            })
-            && self.config.window_maximized != maximized
-        {
-            self.config.window_maximized = maximized;
+        if self.update_window_geometry(&ctx) {
             self.save();
         }
         self.tick_private_session();

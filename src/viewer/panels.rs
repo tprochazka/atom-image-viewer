@@ -698,14 +698,8 @@ fn settings_checkbox(ui: &mut egui::Ui, value: &mut bool, label: &str) -> egui::
     panel_focus_item(ui, &response, false);
     response
 }
-fn settings_segments<T: Copy + PartialEq>(
-    ui: &mut egui::Ui,
-    value: &mut T,
-    options: &[(T, &str)],
-) -> bool {
-    let mut changed = false;
-    let font = egui::TextStyle::Button.resolve(ui.style());
-    let width = options
+fn settings_segment_width<T>(ui: &egui::Ui, font: &egui::FontId, options: &[(T, &str)]) -> f32 {
+    options
         .iter()
         .map(|(_, label)| {
             ui.painter()
@@ -714,7 +708,17 @@ fn settings_segments<T: Copy + PartialEq>(
                 .x
         })
         .fold(0.0_f32, f32::max)
-        + ui.spacing().button_padding.x * 2.0;
+        + ui.spacing().button_padding.x * 2.0
+}
+
+fn settings_segments<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    value: &mut T,
+    options: &[(T, &str)],
+) -> bool {
+    let mut changed = false;
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let width = settings_segment_width(ui, &font, options);
     let height = (font.size + ui.spacing().button_padding.y * 2.0).max(32.0);
     let width = width.min(((ui.available_width() - 8.0) / options.len() as f32).max(1.0));
     let track = crate::theme::surface(ui.ctx());
@@ -763,6 +767,40 @@ fn settings_segments<T: Copy + PartialEq>(
             });
         });
     changed
+}
+
+// Long translated labels stay legible in a narrow pane or at high UI zoom.
+fn startup_choice<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    key: &str,
+    value: &mut T,
+    options: &[(T, &str)],
+) -> bool {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    if settings_segment_width(ui, &font, options) * options.len() as f32 + 8.0
+        <= ui.available_width()
+    {
+        return settings_segments(ui, value, options);
+    }
+    let old = *value;
+    let selected = options
+        .iter()
+        .find(|(option, _)| *option == old)
+        .map(|(_, label)| *label);
+    let response = crate::menu_navigation::combo(
+        ui,
+        key,
+        egui::ComboBox::from_id_salt(key)
+            .width(ui.available_width())
+            .selected_text(selected.unwrap_or_default()),
+        |ui, menu| {
+            for &(option, label) in options {
+                menu.item(ui.selectable_value(value, option, label));
+            }
+        },
+    );
+    panel_focus_item(ui, &response.response, false);
+    *value != old
 }
 
 fn settings_vertical_band(
@@ -1525,7 +1563,8 @@ impl Viewer {
                                                         (5, tr("browsing")),
                                                         (1, tr("animations")),
                                                         (6, tr("performance")),
-                                                        (2, tr("files")),
+                                                        (2, tr("editing")),
+                                                        (7, tr("application")),
                                                         (3, tr("privacy")),
                                                         (4, tr("shortcuts-2")),
                                                     ] {
@@ -1856,20 +1895,62 @@ impl Viewer {
         }
         if category == 5 {
             Self::settings_card(ui, |ui| {
-                Self::settings_card_heading(ui, tr("repeat-browsing"));
-                if settings_checkbox(
+                use crate::settings::{StartupPanelVisibility, StartupWindowMode};
+                Self::settings_card_heading(ui, tr("startup-settings"));
+                ui.label(tr("startup-window-mode"));
+                let mut changed = startup_choice(
                     ui,
-                    &mut self.config.folder_repeat,
-                    tr("start-over-after-the-last-photo"),
-                )
-                .changed()
-                {
-                    self.update_repeat_policy();
-                }
-                settings_checkbox_description(
-                    ui,
-                    tr("browsing-returns-to-the-beginning-after-the-last"),
+                    "startup-window-mode",
+                    &mut self.config.startup_window_mode,
+                    &[
+                        (StartupWindowMode::LastUsed, tr("startup-last-window-mode")),
+                        (StartupWindowMode::Windowed, tr("startup-windowed")),
+                        (StartupWindowMode::Fullscreen, tr("full-screen")),
+                    ],
                 );
+                ui.add_space(
+                    (crate::ui_design::group_gap(ui) - ui.spacing().item_spacing.y).max(0.0),
+                );
+                ui.label(tr("startup-panel-visibility"));
+                changed |= startup_choice(
+                    ui,
+                    "startup-panel-visibility",
+                    &mut self.config.startup_panel_visibility,
+                    &[
+                        (
+                            StartupPanelVisibility::LastUsed,
+                            tr("startup-last-panel-state"),
+                        ),
+                        (StartupPanelVisibility::Pinned, tr("startup-panels-pinned")),
+                        (StartupPanelVisibility::Hidden, tr("startup-panels-hidden")),
+                    ],
+                );
+                ui.add_space(
+                    (crate::ui_design::group_gap(ui) - ui.spacing().item_spacing.y).max(0.0),
+                );
+                let remember_position = settings_checkbox(
+                    ui,
+                    &mut self.config.remember_window_position,
+                    tr("startup-remember-window-position"),
+                );
+                if remember_position.changed() {
+                    if self.config.remember_window_position {
+                        self.update_window_geometry(ui.ctx());
+                    } else {
+                        self.config.window_maximized = true;
+                        self.config.window_position = None;
+                        self.config.window_inner_size = None;
+                    }
+                    changed = true;
+                }
+                settings_checkbox_description(ui, tr("startup-remember-window-layout-description"));
+                #[cfg(target_os = "linux")]
+                if ui.ctx().input(|i| i.viewport().outer_rect.is_none()) {
+                    settings_checkbox_description(ui, tr("startup-position-unavailable"));
+                }
+                if changed {
+                    self.save();
+                }
             });
             Self::settings_card(ui, |ui| {
                 Self::settings_card_heading(ui, tr("photos-and-panels"));
@@ -1958,6 +2039,22 @@ impl Viewer {
                 settings_checkbox_description(
                     ui,
                     tr("applies-to-the-grid-and-filmstrip-cropping-only"),
+                );
+            });
+            Self::settings_card(ui, |ui| {
+                Self::settings_card_heading(ui, tr("repeat-browsing"));
+                if settings_checkbox(
+                    ui,
+                    &mut self.config.folder_repeat,
+                    tr("start-over-after-the-last-photo"),
+                )
+                .changed()
+                {
+                    self.update_repeat_policy();
+                }
+                settings_checkbox_description(
+                    ui,
+                    tr("browsing-returns-to-the-beginning-after-the-last"),
                 );
             });
         }
@@ -2124,22 +2221,6 @@ impl Viewer {
             });
         }
         if category == 2 {
-            #[cfg(windows)]
-            Self::settings_card(ui, |ui| {
-                Self::settings_card_heading(ui, tr("default-windows-app"));
-                ui.label(tr("register-the-supported-formats-then-choose-the-default"));
-                let defaults = ui.button(tr("set-as-the-default-image-viewer"));
-                panel_focus_item(ui, &defaults, false);
-                #[cfg(not(test))]
-                if defaults.clicked() {
-                    self.status = match crate::windows::register()
-                        .and_then(|()| crate::windows::open_default_apps())
-                    {
-                        Ok(()) => tr("choose-the-default-app-in-windows-settings").into(),
-                        Err(e) => e.to_string(),
-                    };
-                }
-            });
             Self::settings_card(ui, |ui| {
                 Self::settings_card_heading(ui, tr("photo-editing"));
                 ui.label(tr("exif-rotation"));
@@ -2167,6 +2248,84 @@ impl Viewer {
                 );
                 if self.config.exif_rotation != old {
                     self.save();
+                }
+            });
+            Self::settings_card(ui, |ui| {
+                Self::settings_card_heading(ui, tr("photo-deletion"));
+                let delete_checkbox = settings_checkbox(
+                    ui,
+                    &mut self.config.delete_permanently,
+                    tr("delete-permanently-skip-the-recycle-bin"),
+                );
+                #[cfg(test)]
+                ui.ctx().data_mut(|data| {
+                    data.insert_temp(
+                        egui::Id::unique("delete-permanently-checkbox"),
+                        delete_checkbox.id,
+                    );
+                });
+                if delete_checkbox.changed() {
+                    self.save();
+                }
+                ui.add(
+                    egui::Label::new(tr("deletion-removes-the-photo-without-asking-you-have"))
+                        .wrap(),
+                );
+            });
+        }
+        if category == 7 {
+            Self::settings_card(ui, |ui| {
+                Self::settings_card_heading(ui, tr("updates"));
+                let automatic = settings_checkbox(
+                    ui,
+                    &mut self.config.automatic_update_checks,
+                    tr("check-for-updates-automatically"),
+                );
+                let beta = settings_checkbox(
+                    ui,
+                    &mut self.config.allow_beta_updates,
+                    tr("offer-beta-updates"),
+                );
+                #[cfg(windows)]
+                let auto_install_changed = ui
+                    .add_enabled_ui(self.config.automatic_update_checks, |ui| {
+                        let response = settings_checkbox(
+                            ui,
+                            &mut self.config.automatic_updates,
+                            tr("install-updates-automatically"),
+                        );
+                        settings_checkbox_description(
+                            ui,
+                            tr("install-updates-automatically-description"),
+                        );
+                        if self.config.automatic_updates
+                            && crate::installation::update_needs_elevation()
+                        {
+                            settings_checkbox_description(ui, tr("update-windows-elevation"));
+                        }
+                        response.changed()
+                    })
+                    .inner;
+                #[cfg(not(windows))]
+                let auto_install_changed = false;
+                if automatic.changed() || beta.changed() || auto_install_changed {
+                    self.save();
+                }
+            });
+            #[cfg(windows)]
+            Self::settings_card(ui, |ui| {
+                Self::settings_card_heading(ui, tr("default-windows-app"));
+                ui.label(tr("register-the-supported-formats-then-choose-the-default"));
+                let defaults = ui.button(tr("set-as-the-default-image-viewer"));
+                panel_focus_item(ui, &defaults, false);
+                #[cfg(not(test))]
+                if defaults.clicked() {
+                    self.status = match crate::windows::register()
+                        .and_then(|()| crate::windows::open_default_apps())
+                    {
+                        Ok(()) => tr("choose-the-default-app-in-windows-settings").into(),
+                        Err(e) => e.to_string(),
+                    };
                 }
             });
             #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -2219,68 +2378,6 @@ impl Viewer {
                             ui.label(tr(key));
                         }
                     };
-                }
-            });
-            Self::settings_card(ui, |ui| {
-                Self::settings_card_heading(ui, tr("photo-deletion"));
-                let delete_checkbox = settings_checkbox(
-                    ui,
-                    &mut self.config.delete_permanently,
-                    tr("delete-permanently-skip-the-recycle-bin"),
-                );
-                #[cfg(test)]
-                ui.ctx().data_mut(|data| {
-                    data.insert_temp(
-                        egui::Id::unique("delete-permanently-checkbox"),
-                        delete_checkbox.id,
-                    );
-                });
-                if delete_checkbox.changed() {
-                    self.save();
-                }
-                ui.add(
-                    egui::Label::new(tr("deletion-removes-the-photo-without-asking-you-have"))
-                        .wrap(),
-                );
-            });
-        }
-        if category == 2 {
-            Self::settings_card(ui, |ui| {
-                Self::settings_card_heading(ui, tr("updates"));
-                let automatic = settings_checkbox(
-                    ui,
-                    &mut self.config.automatic_update_checks,
-                    tr("check-for-updates-automatically"),
-                );
-                let beta = settings_checkbox(
-                    ui,
-                    &mut self.config.allow_beta_updates,
-                    tr("offer-beta-updates"),
-                );
-                #[cfg(windows)]
-                let auto_install_changed = ui
-                    .add_enabled_ui(self.config.automatic_update_checks, |ui| {
-                        let response = settings_checkbox(
-                            ui,
-                            &mut self.config.automatic_updates,
-                            tr("install-updates-automatically"),
-                        );
-                        settings_checkbox_description(
-                            ui,
-                            tr("install-updates-automatically-description"),
-                        );
-                        if self.config.automatic_updates
-                            && crate::installation::update_needs_elevation()
-                        {
-                            settings_checkbox_description(ui, tr("update-windows-elevation"));
-                        }
-                        response.changed()
-                    })
-                    .inner;
-                #[cfg(not(windows))]
-                let auto_install_changed = false;
-                if automatic.changed() || beta.changed() || auto_install_changed {
-                    self.save();
                 }
             });
             Self::settings_card(ui, |ui| {
@@ -3782,42 +3879,42 @@ fn panel_footer(ui: &mut egui::Ui, status: &str, settings: bool, playing: bool) 
 
 fn slideshow_play_button(ui: &mut egui::Ui, playing: bool) -> egui::Response {
     let label = tr(if playing { "pause" } else { "start-slideshow" });
-    let response = ui.add_sized(
-        [128.0, 36.0],
-        egui::Button::new(
-            RichText::new(format!("     {label}"))
-                .strong()
-                .color(crate::theme::on_accent(ui.ctx())),
-        )
-        .fill(crate::theme::accent(ui.ctx())),
-    );
-    let response = if playing {
+    let color = crate::theme::on_accent(ui.ctx());
+    let icon = egui::Atom::paint(egui::vec2(11.0, 14.0), move |ui, args| {
+        let painter = ui.painter();
+        if playing {
+            for x in [args.rect.left(), args.rect.right() - 3.0] {
+                painter.rect_filled(
+                    egui::Rect::from_center_size(
+                        egui::pos2(x + 1.5, args.rect.center().y),
+                        egui::vec2(3.0, 12.0),
+                    ),
+                    1.0,
+                    color,
+                );
+            }
+        } else {
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    args.rect.left_top(),
+                    args.rect.right_center(),
+                    args.rect.left_bottom(),
+                ],
+                color,
+                egui::Stroke::NONE,
+            ));
+        }
+    });
+    let button = egui::Button::new((icon, RichText::new(label).strong().color(color)))
+        .gap(ui.spacing().item_spacing.x)
+        .min_size(egui::vec2(128.0, 36.0))
+        .fill(crate::theme::accent(ui.ctx()));
+    let response = ui.add(button);
+    if playing {
         response
     } else {
         response.on_hover_text(tr("play-selected-sources"))
-    };
-    let center = egui::pos2(response.rect.left() + 19.0, response.rect.center().y);
-    let color = crate::theme::on_accent(ui.ctx());
-    if playing {
-        for x in [-3.0, 3.0] {
-            ui.painter().rect_filled(
-                egui::Rect::from_center_size(center + egui::vec2(x, 0.0), egui::vec2(3.0, 12.0)),
-                1.0,
-                color,
-            );
-        }
-    } else {
-        ui.painter().add(egui::Shape::convex_polygon(
-            vec![
-                center + egui::vec2(-4.0, -7.0),
-                center + egui::vec2(7.0, 0.0),
-                center + egui::vec2(-4.0, 7.0),
-            ],
-            color,
-            egui::Stroke::NONE,
-        ));
     }
-    response
 }
 
 fn source_direction_button(ui: &mut egui::Ui, descending: bool) -> egui::Response {
@@ -4583,7 +4680,7 @@ mod panel_geometry_tests {
         };
         app.dialog = Dialog::Settings;
         let expected = frame(&mut app);
-        for category in 0..7 {
+        for category in 0..8 {
             ctx.data_mut(|d| d.insert_temp(egui::Id::unique("settings-category"), category));
             assert_eq!(frame(&mut app), expected, "category {category}");
         }
