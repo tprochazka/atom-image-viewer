@@ -117,3 +117,16 @@ body.dark .theme-moon { opacity: 1; transform: rotate(0) scale(1); }
 .download [hidden] {
   display: none;
 }
+
+footer a[href="https://www.atomsoft.cz/"] {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: .18em;
+}
+footer a[href="https://www.atomsoft.cz/"]:hover {
+  text-decoration-thickness: .14em;
+}
+footer a[href="https://www.atomsoft.cz/"]:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
