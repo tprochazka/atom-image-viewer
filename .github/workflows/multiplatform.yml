@@ -375,7 +375,7 @@ jobs:
           - runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             package: ATomImageViewer-codecs-linux-amd64.zip
-          - runner: macos-15
+          - runner: macos-26
             target: aarch64-apple-darwin
             package: ATomImageViewer-codecs-macos-arm64.zip
           - runner: macos-15-intel
