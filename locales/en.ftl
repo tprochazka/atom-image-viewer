@@ -457,6 +457,7 @@ protected-folders = Protected folders
 protected-folders-locked = Protected folders locked
 protected-folders-unlocked = Protected folders unlocked
 protection-applies-within-atomimageviewer-it-does-not-encrypt = Protection applies within ATom Image Viewer. It does not encrypt files or replace Windows permissions.
+quit = Exit
 random = Random
 ready = Ready
 recent = Recent

@@ -489,6 +489,7 @@ pub fn reset_action(map: &mut Overrides, action: Action) -> Result<(), String> {
 impl Binding {
     pub fn display(&self) -> String {
         let key = match self.key.as_str() {
+            "Escape" => "Esc",
             "NumMultiply" => "Num *",
             "Comma" => ",",
             "Plus" => "+",

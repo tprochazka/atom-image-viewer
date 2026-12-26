@@ -178,33 +178,7 @@ fn destination_button(
         },
     );
     if matches!(icon, DestinationIcon::Move) {
-        ui.painter().rect_stroke(
-            egui::Rect::from_min_size(center + egui::vec2(-8.0, -4.0), egui::vec2(12.0, 11.0)),
-            1.0,
-            stroke,
-            egui::StrokeKind::Inside,
-        );
-        ui.painter().line_segment(
-            [
-                center + egui::vec2(-2.0, -2.0),
-                center + egui::vec2(7.0, -2.0),
-            ],
-            stroke,
-        );
-        ui.painter().line_segment(
-            [
-                center + egui::vec2(7.0, -2.0),
-                center + egui::vec2(4.0, -5.0),
-            ],
-            stroke,
-        );
-        ui.painter().line_segment(
-            [
-                center + egui::vec2(7.0, -2.0),
-                center + egui::vec2(4.0, 1.0),
-            ],
-            stroke,
-        );
+        crate::widgets::paint_move_photo_icon(ui.painter(), center, stroke);
     } else {
         ui.painter().add(egui::Shape::closed_line(
             vec![

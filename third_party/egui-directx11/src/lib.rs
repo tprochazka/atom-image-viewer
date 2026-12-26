@@ -420,11 +420,12 @@ impl Renderer {
 
     const SAMPLER_DESC: D3D11_SAMPLER_DESC = D3D11_SAMPLER_DESC {
         Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
-        AddressU: D3D11_TEXTURE_ADDRESS_BORDER,
-        AddressV: D3D11_TEXTURE_ADDRESS_BORDER,
-        AddressW: D3D11_TEXTURE_ADDRESS_BORDER,
+        // The font atlas puts small antialiased discs on its top edge.
+        // Linear filtering must extend the edge texels, as in egui's default sampler.
+        AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
+        AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
+        AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
         ComparisonFunc: D3D11_COMPARISON_ALWAYS,
-        BorderColor: [1., 1., 1., 1.],
         ..zeroed()
     };
 

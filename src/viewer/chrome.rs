@@ -671,25 +671,25 @@ pub(super) fn icon_button_styled(
                 stroke,
             );
         }
-        Icon::Move | Icon::OpenWith => {
-            p.rect_stroke(
-                egui::Rect::from_min_size(c + egui::vec2(-8.0, -4.0), egui::vec2(12.0, 11.0)),
-                1.0,
+        Icon::Move => crate::widgets::paint_move_photo_icon(p, c, stroke),
+        Icon::OpenWith => {
+            let point = |x, y| c + egui::vec2(x, y);
+            p.add(egui::Shape::line(
+                vec![
+                    point(-2.0, -6.0),
+                    point(-7.0, -6.0),
+                    point(-7.0, 7.0),
+                    point(6.0, 7.0),
+                    point(6.0, 2.0),
+                ],
                 stroke,
-                egui::StrokeKind::Inside,
-            );
-            p.line_segment(
-                [c + egui::vec2(-2.0, -2.0), c + egui::vec2(7.0, -2.0)],
+            ));
+            let tip = point(7.0, -7.0);
+            p.add(egui::Shape::line(
+                vec![point(1.0, -7.0), tip, point(7.0, -1.0)],
                 stroke,
-            );
-            p.line_segment(
-                [c + egui::vec2(7.0, -2.0), c + egui::vec2(4.0, -5.0)],
-                stroke,
-            );
-            p.line_segment(
-                [c + egui::vec2(7.0, -2.0), c + egui::vec2(4.0, 1.0)],
-                stroke,
-            );
+            ));
+            p.add(egui::Shape::line(vec![point(-1.0, 1.0), tip], stroke));
         }
         Icon::Delete | Icon::Trash => {
             p.rect_stroke(
@@ -1807,6 +1807,14 @@ impl Viewer {
                                                 }
                                                 if menu.item(ui.button(tr("about"))).clicked() {
                                                     self.dialog = Dialog::About; ui.close();
+                                                }
+                                                ui.separator();
+                                                let quit = menu.item(header_menu_item(ui, tr("quit"), crate::shortcuts::Action::Close));
+                                                #[cfg(test)]
+                                                ctx.data_mut(|data| data.insert_temp(egui::Id::unique("test-overflow-quit-item"), quit.id));
+                                                if quit.clicked() {
+                                                    ui.close();
+                                                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                                                 }
                                             },
                                         );
@@ -3265,6 +3273,24 @@ mod shortcut_hint_tests {
             ctx.memory(|memory| memory.focused()),
             Some(anchor),
             "Escape must restore the mouse-opened menu anchor"
+        );
+        frame(&mut app, &ctx, Some(egui::Key::Enter));
+        frame(&mut app, &ctx, None);
+        assert_eq!(ctx.memory(|memory| memory.focused()), Some(first));
+        assert!(!frame(&mut app, &ctx, Some(egui::Key::ArrowUp)));
+        frame(&mut app, &ctx, None);
+        let quit = ctx.data(|data| {
+            data.get_temp(egui::Id::unique("test-overflow-quit-item"))
+                .unwrap()
+        });
+        assert_eq!(
+            ctx.memory(|memory| memory.focused()),
+            Some(quit),
+            "Quit must be the last menu item"
+        );
+        assert!(
+            frame(&mut app, &ctx, Some(egui::Key::Enter)),
+            "activating Quit must close the viewer"
         );
     }
 

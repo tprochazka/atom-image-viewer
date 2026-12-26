@@ -457,6 +457,7 @@ protected-folders = Chráněné složky
 protected-folders-locked = Soukromé složky zamčeny
 protected-folders-unlocked = Soukromé složky odemčeny
 protection-applies-within-atomimageviewer-it-does-not-encrypt = Ochrana platí v aplikaci ATom Image Viewer. Nešifruje soubory ani nenahrazuje oprávnění Windows.
+quit = Ukončit
 random = Náhodně
 ready = Připraveno
 recent = Nedávné

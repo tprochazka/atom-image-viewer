@@ -402,6 +402,33 @@ fn styled<'a>(
     .inner
 }
 
+pub(crate) fn paint_move_photo_icon(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    stroke: egui::Stroke,
+) {
+    let point = |x, y| center + egui::vec2(x, y);
+    painter.add(egui::Shape::line(
+        vec![
+            point(3.0, -2.5),
+            point(3.0, -4.0),
+            point(-1.5, -4.0),
+            point(-3.5, -6.0),
+            point(-8.0, -6.0),
+            point(-8.0, 6.0),
+            point(3.0, 6.0),
+            point(3.0, 3.5),
+        ],
+        stroke,
+    ));
+    let tip = point(8.0, 0.5);
+    painter.add(egui::Shape::line(
+        vec![point(4.5, -3.0), tip, point(4.5, 4.0)],
+        stroke,
+    ));
+    painter.add(egui::Shape::line(vec![point(-3.0, 0.5), tip], stroke));
+}
+
 pub(crate) fn paint_more_icon(
     painter: &egui::Painter,
     center: egui::Pos2,
