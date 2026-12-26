@@ -15,6 +15,8 @@ const translations = {
     heroButton: "Objevit aplikaci",
     heroExplore: "Prohlédnout možnosti ↓",
     heroNote: "WINDOWS · MACOS · LINUX",
+    heroOpenSource: "Open source pod licencí GPL 3.0 nebo novější.",
+    heroSourceLink: "Zdrojový kód na GitHubu",
     heroCaption: "UKÁZKA ROZHRANÍ ATOMIMAGEVIEWER",
     introLabel: "POHLED ZBLÍZKA",
     introTitle: "Složky, náhledy<br><em>a oblíbené fotografie.</em>",
@@ -105,6 +107,8 @@ const translations = {
     heroButton: "Discover the app",
     heroExplore: "Explore features ↓",
     heroNote: "WINDOWS · MACOS · LINUX",
+    heroOpenSource: "Open source under GPL 3.0 or later.",
+    heroSourceLink: "Source code on GitHub",
     heroCaption: "ATOMIMAGEVIEWER INTERFACE",
     introLabel: "A CLOSER LOOK",
     introTitle: "Folders, thumbnails<br><em>and favourites.</em>",
@@ -254,11 +258,10 @@ async function configureDownloads() {
     document.querySelector('.release-version').textContent = version;
     time.dateTime = release.buildTime;
     renderBuildTime(time);
-    if (!release.beta) {
-      for (const label of document.querySelectorAll('[data-i18n="betaDownload"]')) {
-        label.dataset.i18n = 'downloadRelease';
-        label.textContent = tr('downloadRelease');
-      }
+    const downloadLabel = release.beta ? 'betaDownload' : 'downloadRelease';
+    for (const label of document.querySelectorAll('[data-release-label]')) {
+      label.dataset.i18n = downloadLabel;
+      label.textContent = tr(downloadLabel);
     }
   } catch {
     // The verified release links and metadata in the HTML remain usable offline.
