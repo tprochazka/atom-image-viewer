@@ -9,7 +9,7 @@ try {
     Set-Content -LiteralPath (Join-Path $root 'Build-Release.ps1') -Value $script -Encoding UTF8
     '{"manufacturer":"ATomSoft","app_id":"ATomSoft.ATomImageViewer","prog_id":"ATomSoft.ATomImageViewer.Image","executable_name":"ATomImageViewer.exe","install_folder":"ImageViewer","cargo_binary":"ATomImageViewer"}' | Set-Content (Join-Path $root 'app-identity.json')
     'version = "1.2.0"' | Set-Content (Join-Path $root 'Cargo.toml')
-    'param([switch]$LocalInstall, [int]$Jobs); if (!$LocalInstall) { throw "Local install must not build the distribution archive" }' | Set-Content (Join-Path $root 'scripts\New-ReleasePackage.ps1')
+    'param([switch]$LocalInstall, [switch]$AllowDirty, [int]$Jobs); if (!$LocalInstall) { throw "Local install must not build the distribution archive" }; $global:packageAllowsDirty = [bool]$AllowDirty' | Set-Content (Join-Path $root 'scripts\New-ReleasePackage.ps1')
     @'
 param([switch]$PassThru)
 $output = Join-Path (Split-Path -Parent $PSScriptRoot) 'dist\aiv_codec_jxl.dll'
@@ -17,6 +17,7 @@ Set-Content -LiteralPath $output -Value 'new-codec'
 [pscustomobject]@{ Modules = @($output) }
 '@ | Set-Content (Join-Path $root 'scripts\Build-CodecBundle.ps1')
     'param($Jobs); if ($global:atomReleaseQualityFailure) { throw "Simulated quality failure" }' | Set-Content (Join-Path $root 'scripts\Test.ps1')
+    'param([switch]$AllowDirty, [int]$Jobs); $global:buildAllowsDirty = [bool]$AllowDirty' | Set-Content (Join-Path $root 'scripts/Build-ReleaseBinary.ps1')
     $shortcutScript = Join-Path $root 'scripts\Install-Shortcut.ps1'
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\scripts\Install-Shortcut.ps1') -Destination $shortcutScript
     $programs = Join-Path $base 'Start Menu'
@@ -112,7 +113,17 @@ Set-Content -LiteralPath $output -Value 'new-codec'
         $blocked = $true
     }
     if (-not $blocked -or $global:registrationCalls -ne 0) { throw 'Stale performance result accepted' }
-    Write-Host 'Release deployment success and registration rollback tests passed.'
+    $global:failRegistration = $false
+    $global:buildAllowsDirty = $false
+    $global:packageAllowsDirty = $false
+    @{ commit = '0123456789012345678901234567890123456789'; version = '1.2.3-dev'; working_tree = $true; exe_sha256 = (Get-FileHash (Join-Path $bundle 'ATomImageViewer.exe')).Hash } |
+        ConvertTo-Json | Set-Content (Join-Path $bundle 'build-provenance.json')
+    & (Join-Path $root 'Build-Release.ps1') -AllowDirty -NoStart
+    $manifest = Get-Content (Join-Path $installed 'deployment.json') -Raw | ConvertFrom-Json
+    if (!$global:buildAllowsDirty -or !$global:packageAllowsDirty -or !$manifest.working_tree -or $manifest.version -ne '1.2.3-dev') {
+        throw 'Local development flag or provenance did not reach deployment.'
+    }
+    Write-Host 'Release deployment, registration rollback, and local development tests passed.'
 } finally {
     if (([IO.Path]::GetDirectoryName($base) -eq [IO.Path]::GetTempPath().TrimEnd('\')) -and ([IO.Path]::GetFileName($base) -like 'release test ž *')) { Remove-Item -LiteralPath $base -Recurse -Force }
 }

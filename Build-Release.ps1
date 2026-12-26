@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [switch]$SkipBuild,
+    [switch]$AllowDirty,
     [switch]$NoStart,
     [switch]$OpenDefaultApps,
     [switch]$StopRunning,
@@ -46,7 +47,7 @@ $performanceStatus = 'unmeasured'
 Push-Location $root
 try {
     if (-not $SkipBuild) {
-        & (Join-Path $root "scripts\Build-ReleaseBinary.ps1") -Jobs $Jobs
+        & (Join-Path $root "scripts\Build-ReleaseBinary.ps1") -Jobs $Jobs -AllowDirty:$AllowDirty
     }
     # A measured comparison may approve only this exact executable. Never reuse
     # a passing result from another build, or publish a known measured regression.
@@ -68,7 +69,7 @@ try {
         }
         if ($matchesCurrent) { $performanceStatus = 'pass' }
     }
-    & (Join-Path $root 'scripts\New-ReleasePackage.ps1') -LocalInstall -Jobs $Jobs
+    & (Join-Path $root 'scripts\New-ReleasePackage.ps1') -LocalInstall -Jobs $Jobs -AllowDirty:$AllowDirty
     $codecBundle = & (Join-Path $root 'scripts\Build-CodecBundle.ps1') -PassThru
 } finally { Pop-Location }
 
@@ -85,6 +86,7 @@ foreach ($module in $codecBundle.Modules) {
 }
 $names = @($sources.Keys) + @('deployment.json')
 $proof = Get-Content -LiteralPath (Join-Path $bundle 'build-provenance.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$workingTree = [bool]($proof.PSObject.Properties['working_tree'] -and $proof.working_tree)
 $version = $proof.version
 if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-dev|-beta\.[1-9][0-9]*)?$') { throw 'Could not determine the packaged build version.' }
 $commit = $proof.commit
@@ -122,7 +124,7 @@ try {
         }
     }
     $sourceHash = $sourceHashes[$identity.executable_name].ToLowerInvariant()
-    [ordered]@{ version = $version; commit = $commit; source_sha256 = $sourceHash; app_id = $identity.app_id; prog_id = $identity.prog_id; executable_name = $identity.executable_name; performance_status = $performanceStatus; codec_sha256 = $codecHashes } |
+    [ordered]@{ version = $version; commit = $commit; working_tree = $workingTree; source_sha256 = $sourceHash; app_id = $identity.app_id; prog_id = $identity.prog_id; executable_name = $identity.executable_name; performance_status = $performanceStatus; codec_sha256 = $codecHashes } |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stage 'deployment.json') -Encoding UTF8
     Assert-NoRunningInstances
     foreach ($name in $names) {

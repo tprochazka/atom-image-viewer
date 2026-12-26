@@ -1,14 +1,22 @@
 [CmdletBinding()]
 param(
     [ValidateRange(1,64)][int]$Jobs = 1,
+    [switch]$AllowDirty,
     [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[1-9][0-9]*)?$')][string]$ReleaseVersion
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $revision = (& git -C $root rev-parse HEAD | Out-String).Trim()
 if ($LASTEXITCODE -ne 0 -or $revision -notmatch '^[0-9a-fA-F]{40}$') { throw 'Cannot determine the build commit.' }
-& git -C $root diff --quiet HEAD --
-if ($LASTEXITCODE -ne 0) { throw 'Commit tracked source changes before building a release.' }
+if ($AllowDirty -and $ReleaseVersion) { throw '-AllowDirty cannot build a tagged release.' }
+$sourceRef = $revision
+if ($AllowDirty) {
+    . (Join-Path $PSScriptRoot 'Get-WorkingTreeSnapshot.ps1')
+    $sourceRef = Get-WorkingTreeSnapshot -Root $root -Revision $revision
+} else {
+    & git -C $root diff --quiet HEAD --
+    if ($LASTEXITCODE -ne 0) { throw 'Commit tracked source changes or use -AllowDirty for a local build.' }
+}
 $target = 'x86_64-pc-windows-msvc'
 $previousFlags = $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS
 $previousTarget = $env:CARGO_TARGET_DIR
@@ -25,10 +33,10 @@ if ((Split-Path -Leaf $stage) -ne $stageName -or [IO.Path]::GetDirectoryName($st
 }
 New-Item -ItemType Directory -Path $stage | Out-Null
 try {
-    # The tree used by Cargo is an export of this commit, isolated from editor
-    # writes in the main checkout and from untracked project files.
+    # Cargo uses an archive of the selected source tree, isolated from editor
+    # writes during compilation. Only development snapshots include untracked files.
     $archive = Join-Path $stage 'source.zip'
-    & git -C $root archive --format=zip ("--output=$archive") $revision
+    & git -C $root archive --format=zip ("--output=$archive") $sourceRef
     if ($LASTEXITCODE -ne 0) { throw 'Release source archive failed.' }
     $sourceDigest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
     $source = Join-Path $stage 'source'
@@ -44,7 +52,9 @@ try {
         $resolver = Join-Path $stage 'resolve-build-version.exe'
         & rustc --edition 2024 (Join-Path $source 'scripts\resolve_build_version.rs') -o $resolver
         if ($LASTEXITCODE -ne 0) { throw 'Could not compile the build version resolver.' }
-        $resolvedVersion = (& $resolver $root | Out-String).Trim()
+        $versionArgs = @($root)
+        if ($AllowDirty) { $versionArgs += @('--development', (Join-Path $source 'Cargo.toml')) }
+        $resolvedVersion = (& $resolver @versionArgs | Out-String).Trim()
         if ($LASTEXITCODE -ne 0 -or !$resolvedVersion) { throw 'Could not resolve the build version.' }
         $resolvedVersion
     }
@@ -64,9 +74,11 @@ try {
         # still matches the commit that Cargo compiled.
         $current = (& git -C $root rev-parse HEAD | Out-String).Trim()
         if ($LASTEXITCODE -ne 0 -or $current -ne $revision) { throw 'The source commit changed during the build.' }
-        & git -C $root diff --quiet HEAD --
-        if ($LASTEXITCODE -ne 0) { throw 'Tracked source changes appeared during the build.' }
-        @{ commit = $revision; version = $env:ATOM_BUILD_VERSION; exe_sha256 = (Get-FileHash -LiteralPath $canonical).Hash; source_archive_sha256 = $sourceDigest } |
+        if (!$AllowDirty) {
+            & git -C $root diff --quiet HEAD --
+            if ($LASTEXITCODE -ne 0) { throw 'Tracked source changes appeared during the build.' }
+        }
+        @{ commit = $revision; working_tree = [bool]$AllowDirty; source_tree = $sourceRef; version = $env:ATOM_BUILD_VERSION; exe_sha256 = (Get-FileHash -LiteralPath $canonical).Hash; source_archive_sha256 = $sourceDigest } |
             ConvertTo-Json | Set-Content -LiteralPath "$canonical.build.json" -Encoding UTF8
     } finally { Pop-Location }
 } finally {

@@ -63,14 +63,18 @@ pub fn git(root: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-pub fn resolve(root: &Path, baseline: &str) -> Result<String, String> {
+pub fn resolve(root: &Path, baseline: &str, use_exact_tag: bool) -> Result<String, String> {
     // Exported sources can build independently of Git. Release builders pin
     // the resolved version before exporting the source tree.
     if git(root, &["rev-parse", "--verify", "HEAD"]).is_none() {
         return resolve_from_tags(baseline, "", "");
     }
-    let exact = git(root, &["tag", "--points-at", "HEAD"])
-        .ok_or_else(|| "Could not read Git tags on HEAD.".to_owned())?;
+    let exact = if use_exact_tag {
+        git(root, &["tag", "--points-at", "HEAD"])
+            .ok_or_else(|| "Could not read Git tags on HEAD.".to_owned())?
+    } else {
+        String::new()
+    };
     let reachable = git(root, &["tag", "--merged", "HEAD"])
         .ok_or_else(|| "Could not read Git tags reachable from HEAD.".to_owned())?;
     resolve_from_tags(baseline, &exact, &reachable)

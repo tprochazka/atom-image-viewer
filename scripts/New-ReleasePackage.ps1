@@ -1,17 +1,19 @@
 param(
     [switch]$Build,
     [switch]$LocalInstall,
+    [switch]$AllowDirty,
     [ValidateRange(1, 64)][int]$Jobs = 1,
     [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[1-9][0-9]*)?$')][string]$ReleaseVersion
 )
 $ErrorActionPreference = 'Stop'
+if ($AllowDirty -and (!$LocalInstall -or $ReleaseVersion)) { throw '-AllowDirty is only for local development packages.' }
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $identity = Get-Content -LiteralPath (Join-Path $projectRoot 'app-identity.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 Push-Location $projectRoot
 try {
     & (Join-Path $PSScriptRoot 'Test.ps1') -Jobs $Jobs
     if ($Build) {
-        $buildOptions = @{ Jobs = $Jobs }
+        $buildOptions = @{ Jobs = $Jobs; AllowDirty = $AllowDirty }
         if ($ReleaseVersion) { $buildOptions.ReleaseVersion = $ReleaseVersion }
         & (Join-Path $PSScriptRoot 'Build-ReleaseBinary.ps1') @buildOptions
     }
@@ -23,8 +25,17 @@ try {
     if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-fA-F]{40}$' -or $proof.commit -ne $commit) {
         throw 'Candidate was built from a different commit. Run a release build.'
     }
-    & git -C $projectRoot diff --quiet HEAD --
-    if ($LASTEXITCODE -ne 0) { throw 'Tracked working tree changes differ from the packaged source.' }
+    if ($proof.PSObject.Properties['working_tree'] -and $proof.working_tree) {
+        if (!$AllowDirty) { throw 'A working-tree build can only be packaged with -LocalInstall -AllowDirty.' }
+        if ($proof.version -notlike '*-dev') { throw 'A working-tree build must use a development version.' }
+        . (Join-Path $PSScriptRoot 'Get-WorkingTreeSnapshot.ps1')
+        if ((Get-WorkingTreeSnapshot -Root $projectRoot -Revision $commit) -ne $proof.source_tree) {
+            throw 'Working files changed after the build. Rebuild before packaging.'
+        }
+    } else {
+        & git -C $projectRoot diff --quiet HEAD --
+        if ($LASTEXITCODE -ne 0) { throw 'Tracked working tree changes differ from the packaged source.' }
+    }
     if ($proof.exe_sha256 -ne (Get-FileHash -LiteralPath $candidate).Hash) { throw 'Candidate does not match its build provenance.' }
     if ($proof.version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-dev|-beta\.[1-9][0-9]*)?$' -or (Get-Item -LiteralPath $candidate).VersionInfo.ProductVersion -ne $proof.version) {
         throw 'Candidate production version does not match its build provenance.'

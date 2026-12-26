@@ -28,7 +28,7 @@ fn main() {
                     println!("cargo:rerun-if-changed={path}");
                 }
             }
-            build_version::resolve(root, env!("CARGO_PKG_VERSION"))
+            build_version::resolve(root, env!("CARGO_PKG_VERSION"), true)
                 .expect("Could not resolve the application version")
         });
     println!("cargo:rustc-env=ATOM_BUILD_VERSION={version}");
