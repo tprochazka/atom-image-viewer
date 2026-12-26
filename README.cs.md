@@ -12,6 +12,7 @@ Malý, rychlý a všestranný prohlížeč obrázků pro Windows, macOS a Linux 
 - **Prezentace.** Kombinujte snímky z více složek, nastavte jim váhu a pokračujte od uložených pozic. Přehrávání může být ruční nebo automatické.
 - **Informace a úpravy.** Prohlížejte EXIF a informace o souboru, ořezávejte a otáčejte snímky v podporovaných formátech, přejmenovávejte, přesouvejte a mažte. Pokud v cíli už soubor existuje, můžete obě fotografie porovnat vedle sebe se synchronizovaným přiblížením.
 - **Přizpůsobení.** Vyberte světlý nebo tmavý vzhled a barvu rozhraní, nastavte velikost písma a měřítko nebo si upravte klávesové zkratky. Rozhraní je v češtině a angličtině.
+- **Volby při spuštění.** V části **Nastavení → Prohlížení** vyberte režim okna nebo celou obrazovku a určete, zda mají být panely vidět. Aplikace může obnovit poslední rozložení a volitelně si zapamatovat polohu a velikost okna i jeho maximalizaci.
 - **Soukromé složky.** Prohlížeč může chráněné složky skrýt za PIN a použít Windows Hello nebo Touch ID, pokud je dostupné. Ochrana platí uvnitř aplikace. Soubory nešifruje ani nemění jejich systémová oprávnění. [Soukromé složky na jednotlivých platformách](docs/privacy.md)
 
 Podporované formáty zahrnují JPEG, PNG/APNG, GIF, WebP, BMP, TIFF a ICO. V nabídce nástrojové lišty otevřete **Podporované formáty**, kde uvidíte dostupné vestavěné, systémové a doplňkové kodeky. Možnosti úprav závisí na formátu.
@@ -21,7 +22,7 @@ Podporované formáty zahrnují JPEG, PNG/APNG, GIF, WebP, BMP, TIFF a ICO. V na
 | Platforma | Požadavky a sestavení |
 | --- | --- |
 | Windows x64 | Windows 10 nebo 11. Aplikace využívá systémová rozhraní zavedená ve Windows 10 verze 1607. Nejstarší vydání Windows 10, na kterém funguje celá aplikace, zatím nebylo ověřeno. Stažením a spuštěním EXE otevřete průvodce instalací. |
-| macOS | macOS 15 je ověřený na Apple Silicon a Intelu. Starší verze zatím nebyly ověřeny. Rozbalte ZIP pro svůj procesor a přesuňte ATomImageViewer.app do složky Aplikace. Balíček aplikace je nepodepsaný. |
+| macOS | macOS 15 je ověřený na Apple Silicon a Intelu. Starší verze zatím nebyly ověřeny. Rozbalte ZIP pro svůj procesor a přesuňte ATomImageViewer.app do složky Aplikace. Balíček má podpis ad hoc, pokud se při sestavení nepoužije Apple Developer ID a notarizace. |
 | Linux x64 | Balíček DEB je určený pro Ubuntu 24.04 LTS a vyžaduje glibc 2.39 nebo novější. Stažený soubor nainstalujte příkazem `sudo apt install ./ATomImageViewer-linux-amd64.deb`. |
 
 Veřejné balíčky vycházejí na [GitHub Releases](https://github.com/tprochazka/atom-image-viewer/releases). Po přihlášení na GitHub můžete stáhnout i testovací sestavení z úspěšného běhu v [GitHub Actions](https://github.com/tprochazka/atom-image-viewer/actions/workflows/multiplatform.yml?query=branch%3Amain). Ve Windows průvodce prvním spuštěním nabízí instalaci pro vlastní účet, pro všechny uživatele nebo přenosný režim. Na všech platformách můžete soubor otevřít z aplikace nebo do okna přetáhnout fotografii či složku.
@@ -41,7 +42,7 @@ Ve Windows je v části **Nastavení → Výkon** volba **DirectX 11**. Automati
 
 ## Doplňkové kodeky
 
-Doplňkové kodeky přidávají podporu formátů Targa, Netpbm, JPEG XL, JPEG XR, HEIC/HEIF, AVIF, statických SVG a JPEG 2000. Stáhněte ZIP s kodeky pro svou platformu ze stejného vydání na GitHubu jako prohlížeč. Rozbalte jej a zkopírujte celou složku `codecs` tak, aby výsledná cesta odpovídala tabulce.
+Doplňkové kodeky přidávají podporu formátů Targa, Netpbm, JPEG XL, JPEG XR, HEIC/HEIF, AVIF, statických SVG a JPEG 2000. Když fotka potřebuje některý z těchto kodeků, aplikace nabídne stažení balíčku a poté fotku znovu otevře. Pro ruční instalaci stáhněte ZIP s kodeky pro svou platformu ze stejného vydání na GitHubu jako prohlížeč a celou složku `codecs` rozbalte podle tabulky.
 
 | Platforma | Archiv kodeků | Výsledné umístění složky `codecs` |
 | --- | --- | --- |

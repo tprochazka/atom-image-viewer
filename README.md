@@ -12,6 +12,7 @@ A small, fast, and versatile image viewer for Windows, macOS, and Linux, built i
 - **Play slideshows.** Combine folders with adjustable weights and resume from saved positions. Choose manual or timed playback.
 - **Inspect and edit.** View EXIF and file details, crop or rotate supported images, and rename, move, or delete files. When a move encounters an existing file, compare the two images side by side with synchronized zoom.
 - **Make it yours.** Switch between light and dark themes, choose an accent color, adjust text size and UI scale, and customize keyboard shortcuts. The interface is available in English and Czech.
+- **Choose how the viewer starts.** Under **Settings → Browsing**, choose windowed or full-screen mode and whether the controls stay visible. You can also restore the last layout and optionally remember the window size, position, and maximized state.
 - **Keep private folders out of view.** The app can hide protected folders behind a PIN and offer Windows Hello or Touch ID when available. This controls access inside the viewer. It does not encrypt files or change filesystem permissions. See [private folders](docs/privacy.md) for platform differences.
 
 Supported formats include JPEG, PNG/APNG, GIF, WebP, BMP, TIFF, and ICO. Open **Supported formats** in the toolbar menu to see the built-in, system, and optional codecs available on your machine. Editing availability depends on the format.
@@ -21,7 +22,7 @@ Supported formats include JPEG, PNG/APNG, GIF, WebP, BMP, TIFF, and ICO. Open **
 | Platform | Requirements and builds |
 | --- | --- |
 | Windows x64 | Windows 10 or 11. The executable requires APIs introduced in Windows 10 version 1607. The oldest Windows 10 release that runs the entire app has yet to be verified. Run the downloaded EXE to start the setup wizard. |
-| macOS | macOS 15 is tested on Apple Silicon and Intel. Older releases have yet to be validated. Extract the ZIP for your processor and move ATomImageViewer.app to Applications. The app bundle is unsigned. |
+| macOS | macOS 15 is tested on Apple Silicon and Intel. Older releases have yet to be validated. Extract the ZIP for your processor and move ATomImageViewer.app to Applications. The app bundle uses an ad hoc signature unless built with an Apple Developer ID and notarization. |
 | Linux x64 | The Debian package targets Ubuntu 24.04 LTS and requires glibc 2.39 or newer. Install it with `sudo apt install ./ATomImageViewer-linux-amd64.deb`. |
 
 Public packages are published on [GitHub Releases](https://github.com/tprochazka/atom-image-viewer/releases). You can also download test builds from a successful [GitHub Actions run](https://github.com/tprochazka/atom-image-viewer/actions/workflows/multiplatform.yml?query=branch%3Amain) with a signed-in GitHub account. On Windows, the first-run wizard offers per-user, all-users, and portable setup. On all platforms you can open a file from the app or drag a photo or folder into the window.
@@ -41,7 +42,7 @@ On Windows, **Settings → Performance** offers **DirectX 11**. Automatic can ch
 
 ## Optional codecs
 
-Optional codecs add Targa, Netpbm, JPEG XL, JPEG XR, HEIC/HEIF, AVIF, static SVG, and JPEG 2000 support. Download the matching codec ZIP from the same GitHub release as the viewer. Extract it and copy its complete `codecs` folder so it ends up at the path shown below.
+Optional codecs add Targa, Netpbm, JPEG XL, JPEG XR, HEIC/HEIF, AVIF, static SVG, and JPEG 2000 support. When a photo needs one of these codecs, the viewer can download the pack and reopen the photo. For manual installation, download the matching codec ZIP from the same GitHub release as the viewer and extract its complete `codecs` folder to the location below.
 
 | Platform | Codec archive | Final location of the `codecs` folder |
 | --- | --- | --- |

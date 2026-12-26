@@ -210,6 +210,9 @@ def smoke(root, run_dir):
         def photo_width():
             return sum(r > 170 for r, _, _ in horizontal_rgb(window, (i / 50 for i in range(1, 50))))
 
+        # A fresh profile pins the controls, which adds the Between Panels scale mode.
+        # Hide the controls to verify the two-mode shortcut cycle below.
+        subprocess.run(["xdotool", "key", "h"], check=True, timeout=5)
         time.sleep(0.35)
         fit_width = photo_width()
         subprocess.run(["xdotool", "key", "asterisk"], check=True, timeout=5)
