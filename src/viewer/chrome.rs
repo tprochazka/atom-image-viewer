@@ -1781,19 +1781,18 @@ impl Viewer {
                                                     }
                                                 }
                                                 ui.separator();
-                                                let help = menu.item(header_menu_item(ui, tr("controls"), crate::shortcuts::Action::Help));
-                                                #[cfg(test)]
-                                                ctx.data_mut(|data| data.insert_temp(egui::Id::unique("test-overflow-help-item"), help.id));
-                                                if help.clicked() { self.dialog = Dialog::Help; ui.close(); }
-                                                let lock = if self.unlocked {
-                                                    header_menu_item(ui, tr("lock"), crate::shortcuts::Action::Lock)
-                                                } else { ui.button(tr("unlock-2")) };
-                                                if menu.item(lock).clicked() {
-                                                    if self.unlocked { self.lock(); } else { self.dialog = Dialog::Unlock; }
-                                                    ui.close();
+                                                if self.config.privacy.pin_hash.is_some() {
+                                                    let lock = if self.unlocked {
+                                                        header_menu_item(ui, tr("lock"), crate::shortcuts::Action::Lock)
+                                                    } else { ui.button(tr("unlock-2")) };
+                                                    if menu.item(lock).clicked() {
+                                                        if self.unlocked { self.lock(); } else { self.dialog = Dialog::Unlock; }
+                                                        ui.close();
+                                                    }
                                                 }
-                                                if menu.item(header_menu_item(ui, tr("hide-controls"), crate::shortcuts::Action::Overlay)).clicked() {
-                                                    self.set_pinned_controls(false); ui.close();
+                                                let controls_label = tr(if self.overlay { "hide-controls" } else { "show-controls" });
+                                                if menu.item(header_menu_item(ui, controls_label, crate::shortcuts::Action::Overlay)).clicked() {
+                                                    self.set_pinned_controls(!self.overlay); ui.close();
                                                 }
                                                 ui.separator();
                                                 if update_available && !update_in_toolbar
@@ -1802,6 +1801,10 @@ impl Viewer {
                                                     self.dialog = Dialog::Updates;
                                                     ui.close();
                                                 }
+                                                let help = menu.item(header_menu_item(ui, tr("keyboard-shortcuts"), crate::shortcuts::Action::Help));
+                                                #[cfg(test)]
+                                                ctx.data_mut(|data| data.insert_temp(egui::Id::unique("test-overflow-help-item"), help.id));
+                                                if help.clicked() { self.dialog = Dialog::Help; ui.close(); }
                                                 if menu.item(ui.button(tr("supported-formats"))).clicked() {
                                                     self.open_formats_panel(ctx); ui.close();
                                                 }
@@ -3152,7 +3155,7 @@ mod shortcut_hint_tests {
         frame(&mut app, &ctx, Some(egui::Key::ArrowUp));
         frame(&mut app, &ctx, None);
         assert_eq!(ctx.memory(|memory| memory.focused()), Some(first));
-        for _ in 0..2 {
+        for _ in 0..3 {
             frame(&mut app, &ctx, Some(egui::Key::ArrowDown));
             frame(&mut app, &ctx, None);
         }
@@ -3177,7 +3180,37 @@ mod shortcut_hint_tests {
         assert!(!closed_window, "Escape in popup must not close the viewer");
         assert!(!egui::Popup::is_any_open(&ctx));
         assert_eq!(ctx.memory(|memory| memory.focused()), Some(anchor));
+
+        app.config.privacy.pin_hash = Some("synthetic-pin-hash".into());
+        app.unlocked = false;
+        frame(&mut app, &ctx, Some(egui::Key::Enter));
+        frame(&mut app, &ctx, None);
+        for _ in 0..2 {
+            frame(&mut app, &ctx, Some(egui::Key::ArrowDown));
+            frame(&mut app, &ctx, None);
+        }
+        frame(&mut app, &ctx, Some(egui::Key::Enter));
+        assert!(app.dialog == Dialog::Unlock);
+        app.config.privacy.pin_hash = None;
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| app.dialogs(ui.ctx()));
         assert!(app.dialog == Dialog::None);
+        ctx.memory_mut(|memory| memory.request_focus(anchor));
+        frame(&mut app, &ctx, None);
+
+        assert!(app.dialog == Dialog::None);
+        for visible in [false, true] {
+            frame(&mut app, &ctx, Some(egui::Key::Enter));
+            frame(&mut app, &ctx, None);
+            for _ in 0..2 {
+                frame(&mut app, &ctx, Some(egui::Key::ArrowDown));
+                frame(&mut app, &ctx, None);
+            }
+            frame(&mut app, &ctx, Some(egui::Key::Enter));
+            assert_eq!(app.overlay, visible);
+            frame(&mut app, &ctx, None);
+            ctx.memory_mut(|memory| memory.request_focus(anchor));
+            frame(&mut app, &ctx, None);
+        }
         for (key, expected) in [
             (egui::Key::ArrowLeft, ids[ids.len() - 2]),
             (egui::Key::ArrowRight, ids[0]),
@@ -3204,7 +3237,7 @@ mod shortcut_hint_tests {
             egui::Popup::is_any_open(&ctx) && app.dialog == Dialog::None && !app.playing,
             "Space opens menu without starting slideshow"
         );
-        for _ in 0..2 {
+        for _ in 0..3 {
             frame(&mut app, &ctx, Some(egui::Key::ArrowDown));
             frame(&mut app, &ctx, None);
         }

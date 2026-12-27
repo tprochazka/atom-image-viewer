@@ -240,7 +240,7 @@ impl Dialog {
     }
 
     fn reveals_photo_controls(self) -> bool {
-        !matches!(self, Self::None | Self::Move) && !self.has_side_panel()
+        !matches!(self, Self::None | Self::Move | Self::Help) && !self.has_side_panel()
     }
 }
 struct BrowseEntry {
@@ -7582,7 +7582,7 @@ impl Viewer {
                 self.adjust_playback_interval(0.5);
             }
         }
-        if key!(Lock) {
+        if self.config.privacy.pin_hash.is_some() && key!(Lock) {
             self.lock();
             return;
         }

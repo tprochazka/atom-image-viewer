@@ -911,9 +911,15 @@ pub(super) fn stable_panel_metadata_anchor(
     })
 }
 
+const SHORTCUTS_CATEGORY: usize = 4;
+
 impl Viewer {
     pub(super) fn dialogs(&mut self, ctx: &egui::Context) {
         if self.dialog == Dialog::None {
+            return;
+        }
+        if self.dialog.is_unlock() && self.config.privacy.pin_hash.is_none() {
+            self.finish_unlock_dialog();
             return;
         }
         if self.dialog.has_side_panel() {
@@ -934,6 +940,10 @@ impl Viewer {
             self.about_panel(ctx);
             return;
         }
+        if self.dialog == Dialog::Help {
+            self.keyboard_shortcuts_panel(ctx);
+            return;
+        }
         if self.dialog == Dialog::Rename {
             self.rename_panel(ctx);
             return;
@@ -941,7 +951,6 @@ impl Viewer {
         let id = egui::Id::unique("viewer-auxiliary-dialog");
         let title = match self.dialog {
             Dialog::Unlock | Dialog::UnlockSettings => tr("private-mode"),
-            Dialog::Help => tr("controls"),
             Dialog::Browse => tr("open"),
             _ => return,
         };
@@ -972,7 +981,6 @@ impl Viewer {
         let mut close = false;
         let mut unlock = false;
         let mut system_unlock = false;
-        let mut open_settings = false;
         let mut open_folder = None;
         let unlock_frame_key = egui::Id::unique("unlock-dialog-last-frame");
         let frame = ctx.cumulative_frame_nr();
@@ -1002,141 +1010,78 @@ impl Viewer {
                         ui.ctx().request_repaint_after(Duration::from_millis(100));
                     }
                     Dialog::Unlock | Dialog::UnlockSettings => {
-                        if self.config.privacy.pin_hash.is_none() {
-                            ui.label(tr("private-mode-has-not-been-set-up"));
-                            crate::widgets::dialog_footer(ui, |ui| {
-                                if ui.button(tr("cancel")).clicked() {
-                                    close = true;
-                                }
-                                if ui.button(tr("set")).clicked() {
-                                    open_settings = true;
-                                }
+                        ui.label("PIN");
+                        let input = ui.add(crate::widgets::text_input(
+                            egui::TextEdit::singleline(&mut self.pin)
+                                .id(id.with("pin"))
+                                .password(true)
+                                .desired_width(ui.available_width())
+                                .hint_text("PIN"),
+                        ));
+                        if unlock_first {
+                            input.request_focus();
+                        }
+                        if input.changed() {
+                            ctx.data_mut(|d| {
+                                d.remove::<String>(egui::Id::unique("unlock-dialog-error"))
                             });
-                        } else {
-                            ui.label("PIN");
-                            let input = ui.add(crate::widgets::text_input(
-                                egui::TextEdit::singleline(&mut self.pin)
-                                    .id(id.with("pin"))
-                                    .password(true)
-                                    .desired_width(ui.available_width())
-                                    .hint_text("PIN"),
-                            ));
-                            if unlock_first {
-                                input.request_focus();
+                        }
+                        let error = ctx.data(|d| {
+                            d.get_temp::<String>(egui::Id::unique("unlock-dialog-error"))
+                        });
+                        unlock_error_space(ui, &input, error, Instant::now() < self.retry_at);
+                        if (input.has_focus() || input.lost_focus())
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                            && !self.busy
+                            && Instant::now() >= self.retry_at
+                        {
+                            unlock = true;
+                        }
+                        crate::widgets::dialog_footer(ui, |ui| {
+                            if ui.button(tr("cancel")).clicked() {
+                                close = true;
                             }
-                            if input.changed() {
-                                ctx.data_mut(|d| {
-                                    d.remove::<String>(egui::Id::unique("unlock-dialog-error"))
-                                });
-                            }
-                            let error = ctx.data(|d| {
-                                d.get_temp::<String>(egui::Id::unique("unlock-dialog-error"))
-                            });
-                            unlock_error_space(ui, &input, error, Instant::now() < self.retry_at);
-                            if (input.has_focus() || input.lost_focus())
-                                && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                                && !self.busy
-                                && Instant::now() >= self.retry_at
+                            if ui
+                                .add_enabled(
+                                    !self.busy && Instant::now() >= self.retry_at,
+                                    egui::Button::new(tr("unlock")),
+                                )
+                                .clicked()
                             {
                                 unlock = true;
                             }
-                            crate::widgets::dialog_footer(ui, |ui| {
-                                if ui.button(tr("cancel")).clicked() {
-                                    close = true;
-                                }
-                                if ui
+                            if self.can_use_system_unlock()
+                                && ui
                                     .add_enabled(
-                                        !self.busy && Instant::now() >= self.retry_at,
-                                        egui::Button::new(tr("unlock")),
+                                        !self.busy,
+                                        egui::Button::new(if cfg!(target_os = "macos") {
+                                            "Touch ID"
+                                        } else {
+                                            "Windows Hello"
+                                        }),
                                     )
                                     .clicked()
-                                {
-                                    unlock = true;
-                                }
-                                if self.can_use_system_unlock()
-                                    && ui
-                                        .add_enabled(
-                                            !self.busy,
-                                            egui::Button::new(if cfg!(target_os = "macos") {
-                                                "Touch ID"
-                                            } else {
-                                                "Windows Hello"
-                                            }),
-                                        )
-                                        .clicked()
-                                {
-                                    system_unlock = true;
-                                }
-                                ui.with_layout(
-                                    egui::Layout::left_to_right(egui::Align::Center),
-                                    |ui| {
-                                        ui.add(
-                                            egui::Label::new(
-                                                egui::RichText::new(
-                                                    if self.config.privacy.session_minutes > 0 {
-                                                        tr("access-is-remembered-after-closing")
-                                                    } else {
-                                                        tr("this-session-only")
-                                                    },
-                                                )
-                                                .color(ui.visuals().weak_text_color()),
-                                            )
-                                            .wrap(),
-                                        );
-                                    },
-                                );
-                            });
-                        }
-                    }
-                    Dialog::Help => {
-                        egui::ScrollArea::vertical()
-                            .max_height((ctx.content_rect().height() - 200.0).max(80.0))
-                            .show(ui, |ui| {
-                                ui.label(
-                                    RichText::new(tr("f6-shift-f6-next-previous-window-region"))
-                                        .color(ui.visuals().weak_text_color()),
-                                );
-                                ui.label(
-                                    RichText::new(tr("tab-shift-tab-next-previous-control"))
-                                        .color(ui.visuals().weak_text_color()),
-                                );
-                                ui.add_space(crate::ui_design::group_gap(ui));
-                                egui::Grid::new("shortcuts").striped(true).show(ui, |ui| {
-                                    for action in Action::ALL {
-                                        let names =
-                                            shortcuts::bindings(&self.config.shortcuts, &action)
-                                                .iter()
-                                                .map(Binding::display)
-                                                .collect::<Vec<_>>()
-                                                .join(" / ");
-                                        ui.label(
-                                            RichText::new(if names.is_empty() {
-                                                "—"
-                                            } else {
-                                                &names
-                                            })
-                                            .color(crate::theme::accent_text(ui.ctx())),
-                                        );
-                                        ui.label(action.label());
-                                        ui.end_row();
-                                    }
-                                });
-                                ui.label(tr("mouse-left-and-right-buttons-go-to-the"));
-                                ui.label(tr("atomimageviewer-atomsoft-no-warranty"));
-                                if cfg!(feature = "qa-distribution") {
-                                    ui.label(tr("test-release-license-available-in-about"));
-                                } else {
-                                    ui.hyperlink_to(
-                                        "GPL-3.0-or-later",
-                                        "https://www.gnu.org/licenses/gpl-3.0.html",
-                                    );
-                                    ui.label(tr("source-files-and-build-scripts-source-zip-next"));
-                                }
-                            });
-                        crate::widgets::dialog_footer(ui, |ui| {
-                            if ui.button(tr("close")).clicked() {
-                                close = true;
+                            {
+                                system_unlock = true;
                             }
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(
+                                                if self.config.privacy.session_minutes > 0 {
+                                                    tr("access-is-remembered-after-closing")
+                                                } else {
+                                                    tr("this-session-only")
+                                                },
+                                            )
+                                            .color(ui.visuals().weak_text_color()),
+                                        )
+                                        .wrap(),
+                                    );
+                                },
+                            );
                         });
                     }
                     Dialog::Browse => {
@@ -1228,9 +1173,7 @@ impl Viewer {
             ctx.data_mut(|d| d.remove::<String>(egui::Id::unique("unlock-dialog-error")));
             self.start_system_unlock();
         }
-        if open_settings {
-            self.dialog = Dialog::Settings;
-        } else if let Some(path) = open_folder {
+        if let Some(path) = open_folder {
             let catalog = self.browse_catalog;
             self.close_browse();
             if catalog {
@@ -1252,6 +1195,116 @@ impl Viewer {
             self.reset_privacy_form();
             ctx.data_mut(|d| d.remove::<String>(egui::Id::unique("unlock-dialog-error")));
             self.save();
+        }
+    }
+    fn keyboard_shortcuts_panel(&mut self, ctx: &egui::Context) {
+        let window = ctx.content_rect();
+        let margin = 12.0;
+        let mut area = window.shrink(margin);
+        let title_bottom = window.top() + self.window_header_height(ctx);
+        let floating_header = (self.uses_floating_header() && self.top_controls_alpha() > 0.0)
+            .then(|| ctx.memory(|m| m.area_rect(egui::Id::unique("native-header"))))
+            .flatten();
+        for upper in [
+            floating_header,
+            current_panel_anchor(ctx, "settings-metadata-rect"),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            area.min.y = area.min.y.max(upper.bottom() + margin);
+        }
+        if title_bottom > window.top() {
+            area.min.y = area.min.y.max(title_bottom + margin);
+        }
+        for lower in [
+            self.dock_rect,
+            current_panel_anchor(ctx, "settings-filmstrip-rect"),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            area.max.y = area.max.y.min(lower.top() - margin);
+        }
+        // On very short windows the scroll body needs at least one visible row.
+        if area.height() < 170.0 * (crate::theme::font_size(ctx, 14.0) / 14.0).max(1.0) {
+            area.min.y = title_bottom.max(window.top() + margin);
+            area.max.y = window.bottom() - margin;
+        }
+        let width = area.width().clamp(1.0, 640.0);
+        let id = egui::Id::unique("keyboard-shortcuts-panel");
+        let frame = crate::widgets::dialog_frame(ctx);
+        let mut close = false;
+        let mut edit = false;
+        egui::Modal::new(id)
+            .area(
+                crate::widgets::centered_floating_area_in(
+                    ctx,
+                    id,
+                    egui::vec2(width, area.height().max(1.0)),
+                    area,
+                )
+                .order(egui::Order::Foreground),
+            )
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.set_width((width - frame.total_margin().sum().x).max(1.0));
+                close = crate::widgets::dialog_header(ui, id, tr("keyboard-shortcuts")).clicked();
+                ui.add_space(ui.spacing().item_spacing.y);
+                let spacing = ui.spacing();
+                let footer_row = (ui.text_style_height(&egui::TextStyle::Button)
+                    + 2.0 * spacing.button_padding.y)
+                    .max(spacing.interact_size.y);
+                let footer_height = footer_row
+                    + 2.0 * crate::ui_design::group_gap(ui)
+                    + 4.0 * spacing.item_spacing.y
+                    + 2.0;
+                let body_height = (area.height()
+                    - frame.total_margin().sum().y
+                    - ui.min_rect().height()
+                    - footer_height)
+                    .max(1.0);
+                egui::ScrollArea::vertical()
+                    .max_height(body_height)
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(tr("f6-shift-f6-next-previous-window-region"))
+                                .color(ui.visuals().weak_text_color()),
+                        );
+                        ui.label(
+                            RichText::new(tr("tab-shift-tab-next-previous-control"))
+                                .color(ui.visuals().weak_text_color()),
+                        );
+                        ui.add_space(crate::ui_design::group_gap(ui));
+                        egui::Grid::new("shortcuts").striped(true).show(ui, |ui| {
+                            for action in Action::ALL {
+                                let names = shortcuts::bindings(&self.config.shortcuts, &action)
+                                    .iter()
+                                    .map(Binding::display)
+                                    .collect::<Vec<_>>()
+                                    .join(" / ");
+                                ui.label(
+                                    RichText::new(if names.is_empty() { "—" } else { &names })
+                                        .color(crate::theme::accent_text(ui.ctx())),
+                                );
+                                ui.label(action.label());
+                                ui.end_row();
+                            }
+                        });
+                        ui.label(tr("mouse-left-and-right-buttons-go-to-the"));
+                    });
+                crate::widgets::dialog_footer_with_row_height(ui, footer_row, |ui| {
+                    edit = ui.button(tr("edit-keyboard-shortcuts")).clicked();
+                    close |= ui.button(tr("close")).clicked();
+                });
+            });
+        if edit {
+            ctx.data_mut(|d| {
+                d.insert_temp(egui::Id::unique("settings-category"), SHORTCUTS_CATEGORY)
+            });
+            self.dialog = Dialog::Settings;
+        } else if close {
+            self.dialog = Dialog::None;
         }
     }
     fn rename_panel(&mut self, ctx: &egui::Context) {
@@ -1566,7 +1619,7 @@ impl Viewer {
                                                         (2, tr("editing")),
                                                         (7, tr("application")),
                                                         (3, tr("privacy")),
-                                                        (4, tr("shortcuts-2")),
+                                                        (SHORTCUTS_CATEGORY, tr("shortcuts-2")),
                                                     ] {
                                                         if navigation_button(
                                                             ui,
@@ -2444,7 +2497,7 @@ impl Viewer {
                 }
             });
         }
-        if category == 4 {
+        if category == SHORTCUTS_CATEGORY {
             self.shortcut_settings(ui);
         }
         if category == 3 {
