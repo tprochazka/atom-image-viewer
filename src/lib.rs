@@ -85,6 +85,8 @@ pub mod path_display;
 mod photo_favorites;
 #[cfg(feature = "gui")]
 mod photo_info;
+#[cfg(all(windows, feature = "gui"))]
+mod photo_share;
 pub mod privacy;
 #[cfg(feature = "gui")]
 mod privacy_session;

@@ -177,10 +177,14 @@ pub(super) enum Icon {
     Plus,
     Reset,
     Update,
-    Rotate { clockwise: bool },
+    Rotate {
+        clockwise: bool,
+    },
     Crop,
     Copy,
     OpenWith,
+    #[cfg(windows)]
+    Share,
     Sort,
     Ascending,
     Descending,
@@ -672,6 +676,25 @@ pub(super) fn icon_button_styled(
             );
         }
         Icon::Move => crate::widgets::paint_move_photo_icon(p, c, stroke),
+        #[cfg(windows)]
+        Icon::Share => {
+            let point = |x, y| c + egui::vec2(x, y);
+            let top = point(0.0, -7.0);
+            p.line_segment([top, point(0.0, 3.0)], stroke);
+            p.add(egui::Shape::line(
+                vec![point(-3.5, -3.5), top, point(3.5, -3.5)],
+                stroke,
+            ));
+            p.add(egui::Shape::line(
+                vec![
+                    point(-6.0, 0.0),
+                    point(-6.0, 7.0),
+                    point(6.0, 7.0),
+                    point(6.0, 0.0),
+                ],
+                stroke,
+            ));
+        }
         Icon::OpenWith => {
             let point = |x, y| c + egui::vec2(x, y);
             p.add(egui::Shape::line(
@@ -2454,6 +2477,8 @@ impl Viewer {
                                         },
                                     );
                                     self.open_with_menu(ui);
+                                    #[cfg(windows)]
+                                    self.share_button(ui, labels);
                                     ui.add_space(4.0);
                                     ui.separator();
                                     ui.add_space(4.0);
@@ -2548,6 +2573,45 @@ impl Viewer {
             });
         self.dock_rect = Some(dock.response.rect);
     }
+    #[cfg(windows)]
+    fn share_button(&mut self, ui: &mut egui::Ui, labels: bool) {
+        if self.path.is_none()
+            || self
+                .share_sheet
+                .get_or_init(|| crate::photo_share::ShareSheet::for_window(self.hwnd))
+                .is_none()
+        {
+            return;
+        }
+        let label = if self
+            .photo
+            .as_ref()
+            .is_some_and(|photo| photo.applied_crop.is_some())
+        {
+            tr("share-original-photo")
+        } else {
+            tr("share-photo")
+        };
+        let clicked = ui
+            .add_enabled_ui(
+                self.shareable_photo().is_some() && !self.share_pending,
+                |ui| {
+                    icon_button(
+                        ui,
+                        Icon::Share,
+                        if labels { label } else { "" },
+                        label,
+                        false,
+                    )
+                    .clicked()
+                },
+            )
+            .inner;
+        if clicked {
+            self.share_photo();
+        }
+    }
+
     fn open_with_menu(&mut self, ui: &mut egui::Ui) {
         let open_path = self
             .path

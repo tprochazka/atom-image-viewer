@@ -445,6 +445,7 @@ dependencies = [
  "walkdir",
  "wgpu",
  "windows",
+ "windows-collections",
  "windows-core",
  "windows-future",
  "winit",

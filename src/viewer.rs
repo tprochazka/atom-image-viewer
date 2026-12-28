@@ -569,6 +569,8 @@ enum Event {
     OpenWithListed(PathBuf, Result<Vec<crate::open_with::Handler>, String>),
     OpenWithInvoked(String, Result<(), String>),
     Copied(Result<(), String>),
+    #[cfg(windows)]
+    SharePrepared(PathBuf, anyhow::Result<crate::photo_share::PreparedFile>),
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     LogFolderOpenFailed(String),
     SourceOrders(Vec<(PathBuf, SlideshowOrder, bool)>),
@@ -1218,6 +1220,10 @@ struct Viewer {
     restore_feedback_path: Option<PathBuf>,
     undo_generation: Option<u64>,
     copy_pending: bool,
+    #[cfg(windows)]
+    share_sheet: std::cell::OnceCell<Option<crate::photo_share::ShareSheet>>,
+    #[cfg(windows)]
+    share_pending: bool,
     open_with_path: Option<PathBuf>,
     open_with_loading: bool,
     open_with_entries: Vec<OpenWithEntry>,
@@ -1654,6 +1660,10 @@ impl Viewer {
             restore_feedback_path: None,
             undo_generation: None,
             copy_pending: false,
+            #[cfg(windows)]
+            share_sheet: Default::default(),
+            #[cfg(windows)]
+            share_pending: false,
             open_with_path: None,
             open_with_loading: false,
             open_with_entries: Vec::new(),
@@ -5561,6 +5571,27 @@ impl Viewer {
                     self.open_with_path = None;
                     self.save();
                 }
+                #[cfg(windows)]
+                Event::SharePrepared(path, result) => {
+                    self.share_pending = false;
+                    if self.shareable_photo() != Some(&path) || !self.allowed(&path) {
+                        continue;
+                    }
+                    if let Some(Some(sheet)) = self.share_sheet.get_mut()
+                        && result
+                            .and_then(|file| {
+                                sheet.show(file, self.policy.clone()).map_err(Into::into)
+                            })
+                            .is_err()
+                    {
+                        crate::support_log::record(
+                            crate::support_log::Level::Warn,
+                            "Files",
+                            || "The Windows Share dialog failed".into(),
+                        );
+                        self.status = tr("share-photo-failed").into();
+                    }
+                }
                 Event::Copied(result) => {
                     self.copy_pending = false;
                     self.status = match result {
@@ -6801,6 +6832,37 @@ impl Viewer {
         self.delete_timing = crate::support_log::DeleteTiming::start(origin)
             .map(|timing| (timing, DeletePhase::Staging(source.to_owned())));
     }
+    #[cfg(windows)]
+    fn shareable_photo(&self) -> Option<&PathBuf> {
+        (can_target_displayed(self.busy, self.path.as_ref(), self.displayed_path.as_ref())
+            && !self.gallery.expanded
+            && self.transition.is_none()
+            && !self.delete_pending)
+            .then_some(self.displayed_path.as_ref())
+            .flatten()
+    }
+
+    #[cfg(windows)]
+    fn share_photo(&mut self) {
+        if self.share_pending {
+            return;
+        }
+        let Some(path) = self
+            .shareable_photo()
+            .filter(|path| self.allowed(path))
+            .cloned()
+        else {
+            return;
+        };
+        self.share_pending = true;
+        let (send, ctx, policy) = (self.send.clone(), self.ctx.clone(), self.policy.clone());
+        std::thread::spawn(move || {
+            let result = crate::photo_share::prepare(&path, &policy);
+            let _ = send.send(Event::SharePrepared(path, result));
+            ctx.request_repaint();
+        });
+    }
+
     fn copy_photo(&mut self) {
         if self.copy_pending
             || !can_target_displayed(self.busy, self.path.as_ref(), self.displayed_path.as_ref())
