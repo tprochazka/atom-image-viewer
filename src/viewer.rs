@@ -212,6 +212,7 @@ enum Dialog {
     None,
     Settings,
     Rename,
+    ConfirmPermanentDelete,
     Move,
     Slideshow,
     PhotoInfo,
@@ -240,7 +241,10 @@ impl Dialog {
     }
 
     fn reveals_photo_controls(self) -> bool {
-        !matches!(self, Self::None | Self::Move | Self::Help) && !self.has_side_panel()
+        !matches!(
+            self,
+            Self::None | Self::Move | Self::Help | Self::ConfirmPermanentDelete
+        ) && !self.has_side_panel()
     }
 }
 struct BrowseEntry {
@@ -1199,6 +1203,8 @@ struct Viewer {
     deletion: crate::deletion::Worker,
     shutdown_started: bool,
     delete_pending: bool,
+    delete_confirmations: std::collections::VecDeque<crate::deletion::FallbackRequest>,
+    remember_delete_source: bool,
     delete_timing: Option<(crate::support_log::DeleteTiming, DeletePhase)>,
     delete_capture: Option<PreviousFrame>,
     delete_direction: i64,
@@ -1357,7 +1363,6 @@ struct Viewer {
     automatic_update_attempt: Option<semver::Version>,
     cursor_hidden: bool,
     cursor_hide_origin: Option<egui::Pos2>,
-    cursor_hide_pending: bool,
     restore_marked: bool,
     first_photo_at: Option<Instant>,
     animation: Option<crate::animation::Stream>,
@@ -1634,6 +1639,8 @@ impl Viewer {
             library,
             deletion,
             delete_pending: false,
+            delete_confirmations: Default::default(),
+            remember_delete_source: false,
             delete_timing: None,
             delete_capture: None,
             delete_direction: 1,
@@ -1795,7 +1802,6 @@ impl Viewer {
             automatic_update_attempt: None,
             cursor_hidden: false,
             cursor_hide_origin: None,
-            cursor_hide_pending: false,
             restore_marked: false,
             first_photo_at: None,
             animation: None,
@@ -3622,13 +3628,52 @@ impl Viewer {
             );
         }
         let help_width = (help_content_width + 20.0).min((viewport.width() - 24.0).max(1.0));
-        let toolbar_width = available_width;
-        let width_id = egui::Id::unique("crop-controls-content-width");
-        let panel_width = ui
-            .ctx()
-            .data(|data| data.get_temp::<f32>(width_id))
-            .unwrap_or(toolbar_width)
-            .min(toolbar_width);
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let status_width = |text: &str| {
+            ui.painter()
+                .layout_no_wrap(text.to_owned(), font.clone(), ui.visuals().text_color())
+                .size()
+                .x
+                .ceil()
+        };
+        let gap = 20.0;
+        let mut compact = false;
+        let mut aspect_in_menu = false;
+        let mut coordinates = None;
+        let mut coordinates_width = 0.0;
+        let mut panel_width = available_width;
+        if let Some(state) = &session.state {
+            let available = (available_width - 12.0).max(1.0);
+            let full_status = state.coordinates(session.original);
+            let wide = state.controls_width(ui, false, false);
+            compact = wide + gap + status_width(&full_status) > available;
+            let controls = if compact {
+                state.controls_width(ui, true, false)
+            } else {
+                wide
+            };
+            aspect_in_menu = compact && controls > available;
+            let controls = if aspect_in_menu {
+                state.controls_width(ui, true, true)
+            } else {
+                controls
+            };
+            let status = if compact {
+                state.dimensions_label(session.original)
+            } else {
+                full_status.clone()
+            };
+            let measured_status = status_width(&status);
+            if controls + gap + measured_status <= available {
+                coordinates_width = measured_status;
+                coordinates = Some((status, full_status));
+            }
+            panel_width = (controls
+                + 12.0
+                + coordinates_width
+                + if coordinates.is_some() { gap } else { 0.0 })
+            .min(available_width);
+        }
         let panel = egui::Rect::from_min_size(
             title_slot.map_or(viewport.min + egui::vec2(12.0, 12.0), |slot| slot.min),
             egui::vec2(panel_width, panel_height),
@@ -3646,74 +3691,57 @@ impl Viewer {
                 }
                 egui::Frame::new().inner_margin(6).show(ui, |ui| {
                     ui.set_min_size(panel.size() - egui::vec2(12.0, 12.0));
-                    let coordinates = session
-                        .state
-                        .as_ref()
-                        .map(|state| state.coordinates(session.original));
-                    let font = egui::TextStyle::Button.resolve(ui.style());
-                    let coordinates_width = coordinates
-                        .as_ref()
-                        .map_or(0.0, |text| {
-                            ui.painter()
-                                .layout_no_wrap(text.clone(), font.clone(), Color32::LIGHT_GRAY)
-                                .size()
-                                .x
-                        })
-                        .min(((panel.width() - 12.0).max(0.0) * 0.45).max(1.0));
-                    let gap = if coordinates.is_some() { 20.0 } else { 0.0 };
-                    let controls_width = (panel.width() - 12.0 - coordinates_width - gap).max(1.0);
-                    let content_width = ui
-                        .horizontal(|ui| {
-                            let standard_spacing = ui.spacing().item_spacing.x;
-                            ui.spacing_mut().item_spacing.x = 0.0;
-                            let controls = egui::ScrollArea::horizontal()
-                                .id_salt("crop-controls-scroll")
-                                .max_width(controls_width)
-                                .max_height(panel_height - 12.0)
-                                .show(ui, |ui| {
-                                    ui.spacing_mut().item_spacing.x = standard_spacing;
-                                    if let Some(state) = &mut session.state {
-                                        action =
-                                            state.controls(ui, session.original, session.saving);
-                                    } else {
-                                        ui.horizontal(|ui| {
-                                            ui.spinner();
-                                            ui.label(tr("loading-uncropped-original"));
-                                            if ui.button(tr("cancel")).clicked() {
-                                                action = crate::crop_ui::Action::Cancel;
-                                            }
-                                        });
-                                    }
-                                });
-                            if let Some(text) = coordinates {
-                                ui.add_space(gap);
-                                let coordinates_response = ui
-                                    .add_sized(
-                                        egui::vec2(coordinates_width, panel_height - 12.0),
-                                        egui::Label::new(RichText::new(&text).font(font))
-                                            .truncate()
-                                            .selectable(false),
-                                    )
-                                    .on_hover_text(text);
-                                #[cfg(test)]
-                                ui.ctx().data_mut(|data| {
-                                    data.insert_temp(
-                                        egui::Id::unique("test-crop-coordinates"),
-                                        coordinates_response.rect,
-                                    )
-                                });
-                                #[cfg(not(test))]
-                                let _ = coordinates_response;
-                            }
-                            controls.content_size.x + coordinates_width + gap
-                        })
-                        .inner;
-                    let desired = (content_width + 12.0).min(toolbar_width).max(1.0);
-                    if (desired - panel_width).abs() > 0.5 {
-                        ui.ctx()
-                            .data_mut(|data| data.insert_temp(width_id, desired));
-                        ui.ctx().request_repaint();
-                    }
+                    let status_gap = if coordinates.is_some() { gap } else { 0.0 };
+                    let controls_width =
+                        (panel.width() - 12.0 - coordinates_width - status_gap).max(1.0);
+                    ui.horizontal(|ui| {
+                        let standard_spacing = ui.spacing().item_spacing.x;
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        egui::ScrollArea::horizontal()
+                            .id_salt("crop-controls-scroll")
+                            .max_width(controls_width)
+                            .max_height(panel_height - 12.0)
+                            .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.x = standard_spacing;
+                                if let Some(state) = &mut session.state {
+                                    action = state.controls(
+                                        ui,
+                                        session.original,
+                                        session.saving,
+                                        compact,
+                                        aspect_in_menu,
+                                    );
+                                } else {
+                                    ui.horizontal(|ui| {
+                                        ui.spinner();
+                                        ui.label(tr("loading-uncropped-original"));
+                                        if ui.button(tr("cancel")).clicked() {
+                                            action = crate::crop_ui::Action::Cancel;
+                                        }
+                                    });
+                                }
+                            });
+                        if let Some((text, tooltip)) = coordinates {
+                            ui.add_space(status_gap);
+                            let coordinates_response = ui
+                                .add_sized(
+                                    egui::vec2(coordinates_width, panel_height - 12.0),
+                                    egui::Label::new(RichText::new(&text).font(font))
+                                        .truncate()
+                                        .selectable(false),
+                                )
+                                .on_hover_text(tooltip);
+                            #[cfg(test)]
+                            ui.ctx().data_mut(|data| {
+                                data.insert_temp(
+                                    egui::Id::unique("test-crop-coordinates"),
+                                    coordinates_response.rect,
+                                )
+                            });
+                            #[cfg(not(test))]
+                            let _ = coordinates_response;
+                        }
+                    });
                 });
             });
         if session.help_visible {
@@ -4468,8 +4496,6 @@ impl Viewer {
         self.collection_active = true;
         self.clear();
         self.view = None;
-        self.playing = self.config.slideshow_mode == SlideshowMode::Automatic;
-        self.slideshow_at = Instant::now();
         self.status = tr("opening-indexes").into();
         self.command(Command::Mix {
             fresh: true,
@@ -4674,11 +4700,7 @@ impl Viewer {
 
     fn set_playing(&mut self, playing: bool) {
         self.playing = playing;
-        if playing {
-            self.config.slideshow_mode = SlideshowMode::Automatic;
-        }
         self.slideshow_at = Instant::now();
-        self.save();
     }
     fn playback_feedback_for_change(&mut self, previous: bool) {
         if previous == self.playing {
@@ -4716,17 +4738,6 @@ impl Viewer {
         }
     }
     fn update_cursor_visibility(&mut self, ctx: &egui::Context) {
-        if ctx.input(|input| {
-            !input.focused
-                || input.events.iter().any(|event| {
-                    matches!(
-                        event,
-                        egui::Event::PointerGone | egui::Event::WindowFocused(false)
-                    )
-                })
-        }) {
-            self.cursor_hide_pending = false;
-        }
         if self.cursor_hidden {
             let restore = self.dialog != Dialog::None
                 || self.gallery.expanded
@@ -4745,23 +4756,19 @@ impl Viewer {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CursorVisible(true));
             }
         }
-        if self.cursor_hide_pending
-            && self.dialog == Dialog::None
-            && !self.gallery.expanded
-            && self.crop_session.is_none()
-        {
-            self.cursor_hide_pending = false;
-            self.hide_cursor_for_detail();
-        }
     }
     fn user_set_playing(&mut self, playing: bool) {
         if self.playing == playing {
             return;
         }
         let previous = self.playing;
-        self.set_playing(playing);
-        if playing {
-            self.hide_cursor_for_detail();
+        if playing && self.ui_collection == crate::gallery::Context::Slideshow {
+            self.start_selected_slideshow(true);
+        } else {
+            self.set_playing(playing);
+            if playing {
+                self.hide_cursor_for_detail();
+            }
         }
         self.playback_feedback_for_change(previous);
     }
@@ -4782,18 +4789,14 @@ impl Viewer {
             MediaCommand::TogglePlayback if self.playing => self.user_set_playing(false),
             MediaCommand::Play | MediaCommand::TogglePlayback => {
                 self.cancel_grid_selection();
-                if self.ui_collection == crate::gallery::Context::Slideshow {
-                    let previous = self.playing;
-                    self.start_selected_slideshow();
-                    self.playback_feedback_for_change(previous);
-                } else {
+                if self.ui_collection != crate::gallery::Context::Slideshow {
                     self.gallery.expanded = false;
-                    self.user_set_playing(true);
                 }
+                self.user_set_playing(true);
             }
         }
     }
-    fn start_selected_slideshow(&mut self) {
+    fn start_selected_slideshow(&mut self, playing: bool) {
         if crate::slideshow::all_sources_locked(&self.mix_sources(), &self.policy) {
             self.playing = false;
             self.collection_active = false;
@@ -4801,7 +4804,6 @@ impl Viewer {
             self.gallery_reset(crate::gallery::Context::Slideshow);
             return;
         }
-        self.gallery.expanded = false;
         if !self.collection_active || !self.view.as_ref().is_some_and(|v| v.mixed) {
             if self.mix_sources().is_empty() {
                 self.playing = false;
@@ -4810,10 +4812,12 @@ impl Viewer {
             }
             self.open_mixed();
         }
-        self.set_playing(true);
+        self.gallery.expanded = false;
         if self.dialog == Dialog::Slideshow {
-            self.cursor_hide_pending = true;
-        } else {
+            self.dialog = Dialog::None;
+        }
+        self.set_playing(playing);
+        if playing {
             self.hide_cursor_for_detail();
         }
     }
@@ -5188,6 +5192,41 @@ impl Viewer {
         use crate::deletion::Event as DeleteEvent;
         while let Ok(event) = self.deletion.rx.try_recv() {
             match event {
+                DeleteEvent::ConfirmPermanent {
+                    request,
+                    restored_id,
+                } => {
+                    let path = &request.path;
+                    if let Some(id) = restored_id {
+                        self.delete_notices.retain(|notice| notice.id != id);
+                        self.gallery.restore_deleted(path);
+                        if self.allowed(path) {
+                            self.command(Command::UndoDeleteKeepingSelection(
+                                path.clone(),
+                                self.deletion_roots(),
+                            ));
+                            self.refresh_source_progress();
+                        } else {
+                            self.deferred_restores.push(path.clone());
+                        }
+                    } else {
+                        self.delete_pending = false;
+                        self.busy = false;
+                        self.delete_capture = None;
+                        self.end_delete_timing("permanent_confirmation_required");
+                        if self.displayed_path.as_ref() == Some(path) && self.animation.is_none() {
+                            self.animation = Some(crate::animation::Stream::start(
+                                path.clone(),
+                                self.policy.clone(),
+                                self.ctx.clone(),
+                            ));
+                            self.animation_due = Instant::now();
+                        }
+                    }
+                    if self.allowed(path) {
+                        self.delete_confirmations.push_back(request);
+                    }
+                }
                 DeleteEvent::Staged {
                     id,
                     path,
@@ -6675,6 +6714,67 @@ impl Viewer {
         }
     }
 
+    fn process_delete_confirmation(&mut self) {
+        if self.dialog != Dialog::None
+            || self.crop_session.is_some()
+            || self.busy
+            || self.delete_pending
+        {
+            return;
+        }
+        while let Some(request) = self.delete_confirmations.front() {
+            if !self.allowed(&request.path) {
+                self.delete_confirmations.pop_front();
+                continue;
+            }
+            if self.config.delete_permanently
+                || request
+                    .source
+                    .as_ref()
+                    .is_some_and(|source| self.config.permanent_delete_sources.contains(source))
+            {
+                self.finish_delete_confirmation(true);
+            } else {
+                self.dialog = Dialog::ConfirmPermanentDelete;
+                self.remember_delete_source = false;
+            }
+            break;
+        }
+    }
+
+    fn finish_delete_confirmation(&mut self, delete: bool) {
+        let remember = std::mem::take(&mut self.remember_delete_source);
+        if self.dialog == Dialog::ConfirmPermanentDelete {
+            self.dialog = Dialog::None;
+        }
+        let Some(request) = self.delete_confirmations.pop_front() else {
+            return;
+        };
+        if !delete || !self.allowed(&request.path) {
+            return;
+        }
+        let source = remember.then(|| request.source.clone()).flatten();
+        self.begin_delete_timing(&request.path, "confirmed_permanent");
+        if self
+            .deletion
+            .tx
+            .send(crate::deletion::Command::ConfirmPermanent(request))
+            .is_err()
+        {
+            self.end_delete_timing("staging_queue_failed");
+            return;
+        }
+        if let Some(source) = source
+            && !self.config.permanent_delete_sources.contains(&source)
+        {
+            self.config.permanent_delete_sources.push(source);
+            self.save();
+        }
+        self.delete_direction = i64::from(self.navigation_direction);
+        self.delete_pending = true;
+        self.busy = true;
+    }
+
     fn take_delete_timing(
         &mut self,
         matches_phase: impl FnOnce(&DeletePhase) -> bool,
@@ -6731,6 +6831,8 @@ impl Viewer {
         });
     }
     fn delete_snackbar(&mut self, ctx: &egui::Context) -> Option<egui::Rect> {
+        use crate::shortcuts;
+
         let now = Instant::now();
         let layer =
             egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("delete-snackbar"));
@@ -6783,6 +6885,22 @@ impl Viewer {
         }
         let hiding = visual.hiding;
         let notice = visual.notice.clone();
+        let message = if let UndoNotice::Move { destination, .. } = &notice
+            && let Some(file) = destination.file_name()
+        {
+            trf(
+                "photo-moved-with-name",
+                &[("name", file.to_string_lossy().into_owned())],
+            )
+        } else {
+            notice.label().to_owned()
+        };
+        let undo_shortcut =
+            shortcuts::bindings(&self.config.shortcuts, &shortcuts::Action::UndoDelete)
+                .iter()
+                .map(shortcuts::Binding::display)
+                .collect::<Vec<_>>()
+                .join(" / ");
         let seconds = notice
             .expires()
             .saturating_duration_since(now)
@@ -6816,13 +6934,18 @@ impl Viewer {
                                         - ui.spacing().item_spacing.x)
                                         .max(40.0),
                                 );
-                                ui.add(egui::Label::new(notice.label()).wrap()).rect
+                                ui.add(egui::Label::new(&message).wrap()).rect
                             })
                             .inner;
                         let button = ui.add_enabled(
                             !self.delete_pending && self.move_undo_worker.is_none() && !hiding,
                             egui::Button::new(undo_text),
                         );
+                        let button = if undo_shortcut.is_empty() {
+                            button
+                        } else {
+                            button.on_hover_text(&undo_shortcut)
+                        };
                         undo = button.clicked();
                         #[cfg(test)]
                         ctx.data_mut(|data| {
@@ -7434,6 +7557,14 @@ impl Viewer {
         }
         // An open popup owns Escape and its other input until it has closed.
         if egui::Popup::is_any_open(ctx) {
+            return;
+        }
+        if self.dialog == Dialog::ConfirmPermanentDelete {
+            if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+                || shortcuts::consume(ctx, &self.config.shortcuts, Action::Close, false)
+            {
+                self.finish_delete_confirmation(false);
+            }
             return;
         }
         if self.dialog.is_unlock() {
@@ -8708,7 +8839,9 @@ impl eframe::App for Viewer {
             && self.ui_collection == crate::gallery::Context::Favorites
             && self.favorites.is_empty()
         {
-            crate::widgets::paint_empty_message(ui, rect, tr("no-favorite-photos"));
+            if crate::widgets::empty_favorites(ui, rect).clicked() {
+                self.pick(true, false);
+            }
         } else if !self.gallery.expanded && self.private_canvas == PrivateCanvas::Hidden {
             crate::widgets::paint_empty_message(ui, rect, tr("private-content"));
         } else if !self.gallery.expanded
@@ -8924,6 +9057,7 @@ impl eframe::App for Viewer {
                     | Dialog::UnlockSettings
                     | Dialog::PhotoInfo
                     | Dialog::Move
+                    | Dialog::ConfirmPermanentDelete
             )
             && (self.gallery.expanded
                 || !self.gallery_dirty
@@ -8988,6 +9122,9 @@ impl eframe::App for Viewer {
             );
             if std::mem::take(&mut self.gallery.slideshow_unlock_requested) {
                 self.dialog = Dialog::Unlock;
+            }
+            if std::mem::take(&mut self.gallery.favorites_open_folder_requested) {
+                self.pick(true, false);
             }
             self.process_grid_actions(&ctx);
             if let Some((sort, descending)) = self.gallery.take_sort_change() {
@@ -9308,6 +9445,12 @@ impl Viewer {
                     restored: true,
                     ..
                 } if self.allowed(&path) => Some(Command::UndoDelete(path, roots.clone())),
+                D::ConfirmPermanent {
+                    request,
+                    restored_id: Some(_),
+                } if self.allowed(&request.path) => {
+                    Some(Command::UndoDelete(request.path, roots.clone()))
+                }
                 D::Committed { path, .. } => {
                     self.remove_deleted_favorite(&path);
                     self.allowed(&path)
@@ -14286,7 +14429,7 @@ mod tests {
             temp.path().join("settings.json"),
         );
         viewer.ui_collection = crate::gallery::Context::Slideshow;
-        viewer.start_selected_slideshow();
+        viewer.start_selected_slideshow(false);
         assert!(viewer.gallery.expanded && viewer.gallery.slideshow_locked(&policy));
         assert!(!viewer.playing && !viewer.busy);
         assert!(privacy::allows_worker(&policy, &public));
@@ -14411,9 +14554,20 @@ mod tests {
         let first = prepared.preview(0, 0, &policy).unwrap().photos[0]
             .path
             .clone();
-        viewer.start_selected_slideshow();
+        viewer.config.slideshow_mode = SlideshowMode::Manual;
+        viewer.dialog = Dialog::Slideshow;
+        viewer.start_selected_slideshow(false);
         wait(&mut viewer);
         assert_eq!(viewer.view.as_ref().unwrap().path.as_ref(), Some(&first));
+        assert!(viewer.dialog == Dialog::None && !viewer.gallery.expanded && !viewer.playing);
+        viewer.user_set_playing(true);
+        assert!(viewer.playing && viewer.config.slideshow_mode == SlideshowMode::Manual);
+        viewer.user_set_playing(false);
+        assert!(!viewer.playing && viewer.config.slideshow_mode == SlideshowMode::Manual);
+        viewer.config.slideshow_mode = SlideshowMode::Automatic;
+        viewer.dialog = Dialog::Slideshow;
+        viewer.start_selected_slideshow(true);
+        assert!(viewer.dialog == Dialog::None && viewer.playing);
     }
 
     #[test]

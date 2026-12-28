@@ -1,5 +1,6 @@
 use super::*;
 use crate::localization::{count as trn, format as trf, text as tr};
+use crate::widgets::middle_ellipsize_path;
 
 use crate::shortcuts::{self, Action, Binding};
 
@@ -915,6 +916,11 @@ const SHORTCUTS_CATEGORY: usize = 4;
 
 impl Viewer {
     pub(super) fn dialogs(&mut self, ctx: &egui::Context) {
+        self.process_delete_confirmation();
+        if self.dialog == Dialog::ConfirmPermanentDelete {
+            self.permanent_delete_panel(ctx);
+            return;
+        }
         if self.dialog == Dialog::None {
             return;
         }
@@ -1197,6 +1203,61 @@ impl Viewer {
             self.save();
         }
     }
+    fn permanent_delete_panel(&mut self, ctx: &egui::Context) {
+        let Some(request) = self.delete_confirmations.front() else {
+            self.dialog = Dialog::None;
+            return;
+        };
+        if !self.allowed(&request.path) {
+            self.finish_delete_confirmation(false);
+            return;
+        }
+        let id = egui::Id::unique("permanent-delete-confirmation");
+        let width = (ctx.content_rect().width() - 24.0).clamp(1.0, 520.0);
+        let frame = crate::widgets::dialog_frame(ctx);
+        let mut answer = None;
+        let modal = egui::Modal::new(id)
+            .area(crate::widgets::centered_floating_area(
+                ctx,
+                id,
+                egui::vec2(width, 210.0),
+            ))
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.set_width((width - frame.total_margin().sum().x).max(1.0));
+                if crate::widgets::dialog_header(ui, id, tr("permanent-delete-question-title"))
+                    .clicked()
+                {
+                    answer = Some(false);
+                }
+                ui.add_space(ui.spacing().item_spacing.y);
+                ui.label(tr("permanent-delete-no-trash-question"));
+                let path = crate::path_display::display_path(&request.path);
+                let font = egui::TextStyle::Body.resolve(ui.style());
+                let label = middle_ellipsize_path(ui, &path, ui.available_width(), &font);
+                ui.weak(label).on_hover_text(path);
+                if request.source.is_some() {
+                    ui.add_space(crate::ui_design::group_gap(ui));
+                    crate::widgets::checkbox(
+                        ui,
+                        &mut self.remember_delete_source,
+                        tr("remember-permanent-delete-source"),
+                    );
+                }
+                crate::widgets::dialog_footer(ui, |ui| {
+                    if ui.button(tr("confirm-permanent-delete-no")).clicked() {
+                        answer = Some(false);
+                    }
+                    if ui.button(tr("confirm-permanent-delete-yes")).clicked() {
+                        answer = Some(true);
+                    }
+                });
+            });
+        if let Some(answer) = answer.or_else(|| modal.should_close().then_some(false)) {
+            self.finish_delete_confirmation(answer);
+        }
+    }
+
     fn keyboard_shortcuts_panel(&mut self, ctx: &egui::Context) {
         let window = ctx.content_rect();
         let margin = 12.0;
@@ -1287,7 +1348,15 @@ impl Viewer {
                                     RichText::new(if names.is_empty() { "—" } else { &names })
                                         .color(crate::theme::accent_text(ui.ctx())),
                                 );
-                                ui.label(action.label());
+                                if action == Action::Lock && self.config.privacy.pin_hash.is_none()
+                                {
+                                    ui.vertical(|ui| {
+                                        ui.label(action.label());
+                                        ui.weak(tr("shortcut-lock-requires-pin"));
+                                    });
+                                } else {
+                                    ui.label(action.label());
+                                }
                                 ui.end_row();
                             }
                         });
@@ -1554,8 +1623,8 @@ impl Viewer {
                         } else if playing {
                             self.user_set_playing(false);
                         } else {
-                            self.gallery.expanded = false;
-                            self.start_selected_slideshow();
+                            let automatic = self.config.slideshow_mode == SlideshowMode::Automatic;
+                            self.start_selected_slideshow(automatic);
                         }
                     }
                     footer.separator();
@@ -3791,49 +3860,6 @@ fn panel_card_fill(ctx: &egui::Context) -> egui::Color32 {
 // Allocate exactly one header row and paint independently of parent alignment.
 fn source_header_height(ui: &egui::Ui) -> f32 {
     (egui::TextStyle::Button.resolve(ui.style()).size + 6.0).max(26.0)
-}
-
-fn middle_ellipsize_path(ui: &egui::Ui, path: &str, width: f32, font: &egui::FontId) -> String {
-    let fits = |text: &str| {
-        ui.painter()
-            .layout_no_wrap(text.to_owned(), font.clone(), ui.visuals().text_color())
-            .size()
-            .x
-            <= width
-    };
-    if fits(path) {
-        return path.to_owned();
-    }
-    let chars: Vec<char> = path.chars().collect();
-    let minimum_prefix = if chars.get(1) == Some(&':') {
-        3.min(chars.len())
-    } else if path.starts_with(r"\\") || path.starts_with("//") {
-        path[2..]
-            .find(['/', '\\'])
-            .map_or(2, |i| path[..i + 2].chars().count())
-    } else {
-        1.min(chars.len())
-    };
-    let leaf = path
-        .rfind(['/', '\\'])
-        .map(|i| path[i..].chars().count())
-        .unwrap_or(0);
-    let mut suffix = leaf.min(chars.len().saturating_sub(minimum_prefix));
-    let mut prefix = minimum_prefix;
-    let make = |prefix: usize, suffix: usize| -> String {
-        chars[..prefix]
-            .iter()
-            .chain(std::iter::once(&'…'))
-            .chain(chars[chars.len() - suffix..].iter())
-            .collect()
-    };
-    while suffix > 0 && !fits(&make(prefix, suffix)) {
-        suffix -= 1;
-    }
-    while prefix + suffix < chars.len() && fits(&make(prefix + 1, suffix)) {
-        prefix += 1;
-    }
-    make(prefix, suffix)
 }
 
 fn source_title(ui: &mut egui::Ui, full_path: &str, width: f32, height: f32) -> egui::Response {

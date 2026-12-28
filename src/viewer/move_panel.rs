@@ -919,7 +919,7 @@ impl Viewer {
             strip
         };
         let comfort = 260.0 * (crate::theme::font_size(ctx, 14.0) / 14.0).max(1.0);
-        let (top, bottom) = super::panels::panel_vertical_band(
+        let (mut top, mut bottom) = super::panels::panel_vertical_band(
             bounds,
             true,
             self.config.fullscreen,
@@ -933,6 +933,11 @@ impl Viewer {
             .as_ref()
             .and_then(|s| s.collision.as_ref())
             .is_some_and(|c| c.rename);
+        let comparison_height = 420.0 * (crate::theme::font_size(ctx, 14.0) / 14.0).max(1.0);
+        if !is_rename && bottom - top < comparison_height {
+            top = bounds.top() + self.window_header_height(ctx);
+            bottom = bounds.bottom();
+        }
         let width =
             (if is_rename { 540.0_f32 } else { 1400.0_f32 }).min((bounds.width() - 32.0).max(1.0));
         let available_height = (bottom - top - 16.0).max(1.0);
@@ -1061,12 +1066,11 @@ impl Viewer {
                             });
                             ui.add(egui::Label::new(&collision.originals_status).truncate());
                             let body = ui.text_style_height(&egui::TextStyle::Body);
-                            let heading = ui.text_style_height(&egui::TextStyle::Heading);
-                            let preview_height = (height
-                                - heading
-                                - body * 5.0
-                                - if width < 500.0 { 168.0 } else { 95.0 })
-                            .max(20.0);
+                            let preview_height = (body_height
+                                - (ui.min_rect().height())
+                                - 3.0 * body
+                                - 6.0 * ui.spacing().item_spacing.y)
+                                .max(20.0);
                             let mut zoom_delta = 0.0;
                             let mut drag_delta = egui::Vec2::ZERO;
                             ui.columns(2, |columns| {
@@ -1207,24 +1211,6 @@ impl Viewer {
                             action = 3;
                         }
                     } else {
-                        let rename = ui.add(egui::Button::new(label(tr("rename"))));
-                        #[cfg(test)]
-                        ui.ctx().data_mut(|d| {
-                            d.insert_temp(
-                                egui::Id::unique("test-move-collision-rename"),
-                                rename.rect,
-                            )
-                        });
-                        crate::keyboard_navigation::register(
-                            ui.ctx(),
-                            crate::keyboard_navigation::MOVE,
-                            3,
-                            false,
-                            &rename,
-                        );
-                        if rename.clicked() {
-                            action = 2;
-                        }
                         let overwrite = ui.add(egui::Button::new(label(tr("overwrite"))));
                         #[cfg(test)]
                         ui.ctx().data_mut(|d| {
@@ -1243,6 +1229,24 @@ impl Viewer {
                         if overwrite.clicked() {
                             action = 4;
                         }
+                        let rename = ui.add(egui::Button::new(label(tr("keep-both-photos"))));
+                        #[cfg(test)]
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(
+                                egui::Id::unique("test-move-collision-rename"),
+                                rename.rect,
+                            )
+                        });
+                        crate::keyboard_navigation::register(
+                            ui.ctx(),
+                            crate::keyboard_navigation::MOVE,
+                            3,
+                            false,
+                            &rename,
+                        );
+                        if rename.clicked() {
+                            action = 2;
+                        }
                     }
                 });
             });
@@ -1253,8 +1257,7 @@ impl Viewer {
                 modal.response.rect,
             )
         });
-        #[cfg(not(test))]
-        let _ = modal;
+        ctx.move_to_top(modal.response.layer_id);
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             action = 1;
         }

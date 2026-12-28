@@ -16,19 +16,36 @@ enum MountKind {
 pub(crate) struct Mounts {
     mounts: HashMap<PathBuf, MountKind>,
     has_network_mounts: bool,
+    origins: HashMap<PathBuf, OsString>,
     // Reuse parent lookups within this batch, but recheck links in a later batch.
     local_paths: HashMap<PathBuf, Option<PathBuf>>,
 }
 
 impl Mounts {
     pub(crate) fn read() -> Self {
-        Self::new(platform_mounts())
+        Self::from_records(platform_mounts())
+    }
+
+    fn from_records(records: Vec<(PathBuf, MountKind, OsString)>) -> Self {
+        let mut origins = HashMap::new();
+        let mounts = records
+            .into_iter()
+            .map(|(root, kind, origin)| {
+                origins.insert(root.clone(), origin);
+                (root, kind)
+            })
+            .collect();
+        Self {
+            origins,
+            ..Self::new(mounts)
+        }
     }
 
     fn new(mounts: Vec<(PathBuf, MountKind)>) -> Self {
         Self {
             has_network_mounts: mounts.iter().any(|(_, kind)| *kind == MountKind::Network),
             mounts: mounts.into_iter().collect(),
+            origins: HashMap::new(),
             local_paths: HashMap::new(),
         }
     }
@@ -48,6 +65,19 @@ impl Mounts {
         // reconnecting, even if its own inode numbers are stable.
         self.mount_for(canonical_path)
             .is_none_or(|(root, kind)| root != Path::new("/") || kind != MountKind::Local)
+    }
+
+    pub(crate) fn deletion_source(&self, path: &Path) -> Option<String> {
+        let (root, kind) = self.mount_for(path)?;
+        if kind == MountKind::Network {
+            let origin = self.origins.get(root)?.to_str()?;
+            // Unidentified FUSE mounts can report a generic filesystem name.
+            if origin.starts_with("//") || origin.contains(':') {
+                return Some(format!("share:{origin}"));
+            }
+            return None;
+        }
+        local_deletion_source(root, self.origins.get(root)?)
     }
 
     pub(crate) fn is_network(&mut self, path: &Path) -> bool {
@@ -96,7 +126,7 @@ impl Mounts {
 }
 
 #[cfg(target_os = "linux")]
-fn platform_mounts() -> Vec<(PathBuf, MountKind)> {
+fn platform_mounts() -> Vec<(PathBuf, MountKind, OsString)> {
     // The kernel publishes a snapshot without contacting the target mounts.
     std::fs::read("/proc/self/mountinfo")
         .map(|data| parse_mountinfo(&data))
@@ -104,12 +134,14 @@ fn platform_mounts() -> Vec<(PathBuf, MountKind)> {
 }
 
 #[cfg(target_os = "linux")]
-fn parse_mountinfo(data: &[u8]) -> Vec<(PathBuf, MountKind)> {
+fn parse_mountinfo(data: &[u8]) -> Vec<(PathBuf, MountKind, OsString)> {
     data.split(|byte| *byte == b'\n')
         .filter_map(|line| {
             let separator = line.windows(3).position(|bytes| bytes == b" - ")?;
             let mount = line[..separator].split(|byte| *byte == b' ').nth(4)?;
-            let fs_type = line[separator + 3..].split(|byte| *byte == b' ').next()?;
+            let mut filesystem = line[separator + 3..].split(|byte| *byte == b' ');
+            let fs_type = filesystem.next()?;
+            let origin = mount_field(filesystem.next()?)?;
             let remote = matches!(
                 fs_type,
                 b"nfs"
@@ -125,13 +157,19 @@ fn parse_mountinfo(data: &[u8]) -> Vec<(PathBuf, MountKind)> {
                     | b"davfs"
                     | b"sshfs"
             ) || fs_type.starts_with(b"fuse.");
-            Some((mount_path(mount)?, mount_kind(remote, fs_type)))
+            Some((mount_path(mount)?, mount_kind(remote, fs_type), origin))
         })
         .collect()
 }
 
 #[cfg(target_os = "linux")]
 fn mount_path(field: &[u8]) -> Option<PathBuf> {
+    let path = PathBuf::from(mount_field(field)?);
+    path.is_absolute().then_some(path)
+}
+
+#[cfg(target_os = "linux")]
+fn mount_field(field: &[u8]) -> Option<OsString> {
     let mut name = Vec::with_capacity(field.len());
     let mut bytes = field.iter().copied();
     while let Some(byte) = bytes.next() {
@@ -148,12 +186,11 @@ fn mount_path(field: &[u8]) -> Option<PathBuf> {
         };
         name.push(decoded);
     }
-    let path = PathBuf::from(OsString::from_vec(name));
-    path.is_absolute().then_some(path)
+    Some(OsString::from_vec(name))
 }
 
 #[cfg(target_os = "macos")]
-fn platform_mounts() -> Vec<(PathBuf, MountKind)> {
+fn platform_mounts() -> Vec<(PathBuf, MountKind, OsString)> {
     use std::{
         mem::{MaybeUninit, size_of},
         ptr,
@@ -191,10 +228,48 @@ fn platform_mounts() -> Vec<(PathBuf, MountKind)> {
                 .map(|byte| byte as u8)
                 .collect();
             let remote = entry.f_flags & libc::MNT_LOCAL as u32 == 0;
+            let origin = OsString::from_vec(
+                entry
+                    .f_mntfromname
+                    .into_iter()
+                    .take_while(|byte| *byte != 0)
+                    .map(|byte| byte as u8)
+                    .collect(),
+            );
             root.is_absolute()
-                .then_some((root, mount_kind(remote, &fs_type)))
+                .then_some((root, mount_kind(remote, &fs_type), origin))
         })
         .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn local_deletion_source(_root: &Path, origin: &std::ffi::OsStr) -> Option<String> {
+    let origin = Path::new(origin);
+    if !origin.starts_with("/dev") {
+        return None;
+    }
+    let device = origin.canonicalize().ok()?;
+    std::fs::read_dir("/dev/disk/by-uuid")
+        .ok()?
+        .filter_map(Result::ok)
+        .find(|entry| entry.path().canonicalize().ok().as_ref() == Some(&device))
+        .and_then(|entry| entry.file_name().into_string().ok())
+        .map(|uuid| format!("volume:{uuid}"))
+}
+
+#[cfg(target_os = "macos")]
+fn local_deletion_source(root: &Path, _origin: &std::ffi::OsStr) -> Option<String> {
+    use objc2_foundation::{NSString, NSURL, NSURLVolumeUUIDStringKey};
+    objc2::rc::autoreleasepool(|_| {
+        let url = NSURL::from_file_path(root)?;
+        let mut value = None;
+        unsafe {
+            url.getResourceValue_forKey_error(&mut value, NSURLVolumeUUIDStringKey)
+                .ok()?
+        };
+        let uuid = value.as_ref()?.downcast_ref::<NSString>()?;
+        Some(format!("volume:{uuid}"))
+    })
 }
 
 fn mount_kind(remote: bool, fs_type: &[u8]) -> MountKind {
@@ -222,8 +297,18 @@ mod tests {
           2 1 0:2 / /mnt/My\\040Photos rw shared:42 - cifs //nas/photos rw\n\
           3 2 0:3 / /mnt/My\\040Photos/local rw - tmpfs tmpfs rw\n\
           4 1 0:4 / /run/gvfs rw - fuse.gvfsd-fuse gvfsd-fuse rw\n";
-        let mounts = Mounts::new(parse_mountinfo(table));
+        let mounts = Mounts::from_records(parse_mountinfo(table));
         assert!(mounts.mount_is_network(Path::new("/mnt/My Photos/photo.jpg")));
+        assert_eq!(
+            mounts
+                .deletion_source(Path::new("/mnt/My Photos/nested/photo.jpg"))
+                .as_deref(),
+            Some("share://nas/photos"),
+        );
+        assert_eq!(
+            mounts.deletion_source(Path::new("/run/gvfs/folder/photo.jpg")),
+            None
+        );
         assert!(mounts.mount_is_network(Path::new("/run/gvfs/folder/photo.jpg")));
         assert!(!mounts.mount_is_network(Path::new("/mnt/My Photos/local/photo.jpg")));
         assert!(!mounts.mount_is_network(Path::new("/mnt/My Photos2/photo.jpg")));

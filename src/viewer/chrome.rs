@@ -2203,13 +2203,7 @@ impl Viewer {
                                     )
                                     .clicked()
                                     {
-                                        if self.ui_collection == crate::gallery::Context::Slideshow
-                                            && !self.playing
-                                        {
-                                            self.start_selected_slideshow();
-                                        } else {
-                                            self.user_set_playing(!self.playing);
-                                        }
+                                        self.user_set_playing(!self.playing);
                                     }
                                     let next_enabled = self.can_step(1);
                                     let next = ui

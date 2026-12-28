@@ -126,6 +126,58 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
     }
 }
 
+fn share_key(path: &Path) -> Option<String> {
+    match path.components().next()? {
+        Component::Prefix(prefix) => match prefix.kind() {
+            Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => Some(format!(
+                "share:{}/{}",
+                server.to_str()?.to_ascii_lowercase(),
+                share.to_str()?.to_ascii_lowercase()
+            )),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+pub(super) fn source_key(path: &Path) -> Option<String> {
+    use windows::Win32::Storage::FileSystem::{
+        GetVolumeNameForVolumeMountPointW, GetVolumePathNameW,
+    };
+    if let Some(share) = share_key(path) {
+        return Some(share);
+    }
+    let input = crate::path_display::shell_path(path)?;
+    let mut root = vec![0_u16; 32768];
+    let mut volume = [0_u16; 64];
+    if unsafe { GetVolumePathNameW(PCWSTR(input.as_ptr()), &mut root) }.is_ok()
+        && unsafe { GetVolumeNameForVolumeMountPointW(PCWSTR(root.as_ptr()), &mut volume) }.is_ok()
+    {
+        let end = volume.iter().position(|&unit| unit == 0)?;
+        return Some(format!(
+            "volume:{}",
+            String::from_utf16(&volume[..end])
+                .ok()?
+                .to_ascii_lowercase()
+        ));
+    }
+    // A drive letter alone is not a stable identity for a mapped network share.
+    let drive = [input[0], b':' as u16, 0];
+    #[link(name = "mpr")]
+    unsafe extern "system" {
+        fn WNetGetConnectionW(local: *const u16, remote: *mut u16, len: *mut u32) -> u32;
+    }
+    let mut remote = vec![0_u16; 32768];
+    let mut len = remote.len() as u32;
+    if input.get(1) != Some(&(b':' as u16))
+        || unsafe { WNetGetConnectionW(drive.as_ptr(), remote.as_mut_ptr(), &mut len) } != 0
+    {
+        return None;
+    }
+    let end = remote.iter().position(|&unit| unit == 0)?;
+    share_key(Path::new(&String::from_utf16(&remote[..end]).ok()?))
+}
+
 pub fn validate_location(path: &Path) -> anyhow::Result<bool> {
     // UNC and non-fixed volumes do not support the guaranteed recycle workflow.
     let drive = match path.components().next() {
@@ -198,6 +250,20 @@ pub fn recycle(path: &Path) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn consent_is_scoped_to_the_unc_share() {
+        let plain = super::share_key(std::path::Path::new(r"\\NAS\Pictures\first.jpg"));
+        let canonical = super::share_key(std::path::Path::new(
+            r"\\?\UNC\nas\pictures\nested\second.jpg",
+        ));
+        assert!(plain.is_some());
+        assert_eq!(plain, canonical);
+        assert_ne!(
+            plain,
+            super::share_key(std::path::Path::new(r"\\NAS\Backup\first.jpg"))
+        );
+    }
     #[test]
     fn unc_locations_are_unavailable_and_malformed_paths_error() {
         use std::path::Path;

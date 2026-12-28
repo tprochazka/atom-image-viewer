@@ -5,7 +5,7 @@ use crate::{localization::text as tr, updates::DownloadProgress, widgets};
 
 #[derive(Clone, Copy)]
 pub(super) enum UpdateStatus {
-    Failed,
+    Failed(crate::updates::TransferFailure),
     #[cfg(any(windows, target_os = "macos"))]
     Ready,
     #[cfg(target_os = "linux")]
@@ -15,7 +15,11 @@ pub(super) enum UpdateStatus {
 impl UpdateStatus {
     fn message(self) -> &'static str {
         tr(match self {
-            Self::Failed => "update-download-failed",
+            Self::Failed(phase) => match phase {
+                crate::updates::TransferFailure::Download => "update-download-failed",
+                crate::updates::TransferFailure::Verification => "update-verification-failed",
+                crate::updates::TransferFailure::Installation => "update-installation-failed",
+            },
             #[cfg(any(windows, target_os = "macos"))]
             Self::Ready => "update-install-on-exit",
             #[cfg(target_os = "linux")]
@@ -41,6 +45,10 @@ impl Viewer {
             self.config.automatic_update_checks,
             self.config.allow_beta_updates,
         ) {
+            let failure = self
+                .updates
+                .download_failure
+                .unwrap_or(crate::updates::TransferFailure::Installation);
             self.update_status = Some(
                 match result.and_then(|package| self.prepare_update(package)) {
                     Ok(status) => status,
@@ -50,7 +58,7 @@ impl Viewer {
                             "Updates",
                             || error.to_string(),
                         );
-                        UpdateStatus::Failed
+                        UpdateStatus::Failed(failure)
                     }
                 },
             );
@@ -240,7 +248,7 @@ impl Viewer {
                 widgets::dialog_footer(ui, |ui| {
                     close |= ui.button(tr("close")).clicked();
                     if matches!(source, Some((_, true))) || progress.is_some() {
-                        let ready = matches!(self.update_status, Some(status) if !matches!(status, UpdateStatus::Failed));
+                        let ready = matches!(self.update_status, Some(status) if !matches!(status, UpdateStatus::Failed(_)));
                         update |= download_action_button(ui, tr("update-action"), progress, !ready || cfg!(windows));
                     } else if source.is_none() && !checking {
                         check_again |= ui.button(tr("check-for-updates")).clicked();

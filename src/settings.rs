@@ -224,6 +224,8 @@ pub struct Settings {
     pub folder_recursive: bool,
     pub folder_repeat: bool,
     pub delete_permanently: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub permanent_delete_sources: Vec<String>,
     pub exif_rotation: ExifRotation,
     pub privacy: crate::privacy::PrivacyConfig,
 }
@@ -291,6 +293,7 @@ impl Default for Settings {
             folder_recursive: false,
             folder_repeat: true,
             delete_permanently: false,
+            permanent_delete_sources: Vec::new(),
             exif_rotation: ExifRotation::default(),
             privacy: Default::default(),
         }

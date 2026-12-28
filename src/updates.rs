@@ -371,19 +371,22 @@ fn download(release: Release, publish: impl FnMut(u64)) -> Result<Package> {
         &mut file,
         &mut publish,
     )?;
-    anyhow::ensure!(
-        received == release.asset_size,
-        "The update package size differs from the release"
-    );
     publish(VERIFYING_PACKAGE);
-    file.sync_all()?;
-    drop(file);
-    verify_package(
-        &path,
-        &std::fs::File::open(&path)?,
-        &release.version,
-        release.asset,
-    )?;
+    (|| -> Result<()> {
+        anyhow::ensure!(
+            received == release.asset_size,
+            "The update package size differs from the release"
+        );
+        file.sync_all()?;
+        drop(file);
+        verify_package(
+            &path,
+            &std::fs::File::open(&path)?,
+            &release.version,
+            release.asset,
+        )
+    })()
+    .context(TransferFailure::Verification)?;
     Ok(Package {
         directory,
         path,
@@ -417,6 +420,40 @@ pub(crate) enum DownloadProgress {
     PreparingCodecs,
     #[cfg(target_os = "macos")]
     Working,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TransferFailure {
+    Download,
+    Verification,
+    Installation,
+}
+
+impl std::fmt::Display for TransferFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{self:?}")
+    }
+}
+
+impl TransferFailure {
+    fn from_error(error: &anyhow::Error, progress: DownloadProgress) -> Self {
+        error
+            .downcast_ref::<Self>()
+            .copied()
+            .unwrap_or_else(|| progress.into())
+    }
+}
+
+impl From<DownloadProgress> for TransferFailure {
+    fn from(progress: DownloadProgress) -> Self {
+        match progress {
+            DownloadProgress::Receiving(_) => Self::Download,
+            DownloadProgress::Verifying => Self::Verification,
+            DownloadProgress::PreparingCodecs => Self::Installation,
+            #[cfg(target_os = "macos")]
+            DownloadProgress::Working => Self::Installation,
+        }
+    }
 }
 
 struct PendingDownload<T> {
@@ -498,7 +535,8 @@ pub(crate) struct Updates {
     pending: Option<(bool, mpsc::Receiver<CheckResult>)>,
     pending_download: Option<PendingDownload<DownloadedUpdate>>,
     codec_download: Option<(Version, PendingDownload<()>)>,
-    codec_download_result: Option<(Version, bool)>,
+    codec_failure: Option<(Version, TransferFailure)>,
+    pub download_failure: Option<TransferFailure>,
     codecs_installed: bool,
     channel: Option<bool>,
     pub release: Option<Release>,
@@ -514,7 +552,8 @@ impl Default for Updates {
             pending: None,
             pending_download: None,
             codec_download: None,
-            codec_download_result: None,
+            codec_failure: None,
+            download_failure: None,
             codecs_installed: false,
             channel: None,
             release: None,
@@ -546,10 +585,10 @@ impl Updates {
             .map(|(_, task)| task.progress())
     }
 
-    pub fn codec_install_failed(&self, version: &Version) -> bool {
-        self.codec_download_result
+    pub fn codec_failure(&self, version: &Version) -> Option<TransferFailure> {
+        self.codec_failure
             .as_ref()
-            .is_some_and(|(installed_version, success)| installed_version == version && !success)
+            .and_then(|(failed_version, phase)| (failed_version == version).then_some(*phase))
     }
 
     pub fn take_codecs_installed(&mut self) -> bool {
@@ -562,7 +601,7 @@ impl Updates {
         }
         let (send, receiver) = mpsc::channel();
         let received = Arc::new(AtomicU64::new(0));
-        self.codec_download_result = None;
+        self.codec_failure = None;
         self.codec_download = Some((
             release.version.clone(),
             PendingDownload {
@@ -720,17 +759,24 @@ impl Updates {
                 });
             }
             self.codecs_installed = result.is_ok();
-            self.codec_download_result = Some((version.clone(), self.codecs_installed));
+            self.codec_failure = result
+                .err()
+                .map(|_| (version.clone(), task.progress().into()));
             self.codec_download = None;
         }
         let package = self
             .pending_download
             .as_ref()
-            .and_then(|task| receive(&task.receiver));
-        if package.is_some() {
+            .and_then(|task| receive(&task.receiver).map(|result| (result, task.progress())));
+        if let Some((result, progress)) = package {
             self.pending_download = None;
+            self.download_failure = result
+                .as_ref()
+                .err()
+                .map(|error| TransferFailure::from_error(error, progress));
+            return Some(result);
         }
-        package
+        None
     }
 }
 
@@ -821,6 +867,20 @@ mod tests {
         assert_eq!(fractions.last(), Some(&1.0));
         meter.received.store(VERIFYING_PACKAGE, Ordering::Relaxed);
         assert!(matches!(meter.progress(), DownloadProgress::Verifying));
+    }
+
+    #[test]
+    fn verification_failure_stays_distinct_while_more_bytes_are_expected() {
+        let error = anyhow::anyhow!("invalid package").context(TransferFailure::Verification);
+        assert_eq!(
+            TransferFailure::from_error(&error, DownloadProgress::Receiving(0.75)),
+            TransferFailure::Verification,
+        );
+        let error = anyhow::anyhow!("download interrupted");
+        assert_eq!(
+            TransferFailure::from_error(&error, DownloadProgress::Receiving(0.75)),
+            TransferFailure::Download,
+        );
     }
 
     #[test]

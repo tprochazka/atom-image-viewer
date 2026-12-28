@@ -24,11 +24,16 @@ pub enum Command {
         permanent: bool,
         expected: crate::crop::SourceIdentity,
     },
+    ConfirmPermanent(FallbackRequest),
     Undo(u64),
     Shutdown,
 }
 #[derive(Debug)]
 pub enum Event {
+    ConfirmPermanent {
+        request: FallbackRequest,
+        restored_id: Option<u64>,
+    },
     Staged {
         id: u64,
         path: PathBuf,
@@ -51,6 +56,13 @@ pub enum Event {
         restored: bool,
     },
 }
+#[derive(Debug)]
+pub struct FallbackRequest {
+    pub path: PathBuf,
+    pub source: Option<String>,
+    fingerprint: Fingerprint,
+}
+
 pub struct Worker {
     pub tx: Sender<Command>,
     pub rx: Receiver<Event>,
@@ -65,7 +77,7 @@ struct Entry {
     #[serde(default)]
     fingerprint: Option<Fingerprint>,
 }
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 struct Fingerprint {
     len: u64,
     seconds: u64,
@@ -234,8 +246,13 @@ fn remove_staged(entry: &Entry) -> anyhow::Result<()> {
 struct Pending {
     entry: Entry,
     recycle_fallback: bool,
+    ask_before_fallback: bool,
     expires: Instant,
 }
+struct FallbackPrompt {
+    restored_id: Option<u64>,
+}
+
 type LocationValidator = Box<dyn Fn(&Path) -> anyhow::Result<bool> + Send>;
 type Recycler = Box<dyn FnMut(&Path) -> anyhow::Result<()> + Send>;
 
@@ -291,6 +308,21 @@ impl Drop for Worker {
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn recycle(_path: &Path) -> anyhow::Result<()> {
     anyhow::bail!(tr("a-safe-move-to-the-recycle-bin-is"))
+}
+
+#[cfg(windows)]
+fn source_key(path: &Path) -> Option<String> {
+    crate::deletion_windows::source_key(path)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn source_key(path: &Path) -> Option<String> {
+    crate::network_mounts::Mounts::read().deletion_source(path)
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+fn source_key(_path: &Path) -> Option<String> {
+    None
 }
 
 #[cfg(windows)]
@@ -609,7 +641,17 @@ impl Actor {
                 .min()
                 .unwrap_or(Duration::from_secs(3600));
             match commands.recv_timeout(timeout) {
-                Ok(Command::Delete { path, permanent }) => self.stage(path, permanent),
+                Ok(Command::Delete { path, permanent }) => {
+                    if let Err(error) = self.try_stage_with_policy(
+                        &path,
+                        permanent,
+                        None,
+                        None,
+                        Some(FallbackPrompt { restored_id: None }),
+                    ) {
+                        self.error(None, path, error, false);
+                    }
+                }
                 Ok(Command::DeleteExpected {
                     path,
                     permanent,
@@ -619,10 +661,32 @@ impl Actor {
                         "delete_worker_stage_started".into()
                     });
                     let _timing = crate::startup_profile::span("delete_worker_stage");
-                    if let Err(error) =
-                        self.try_stage_with_fallback(&path, permanent, None, Some(&expected))
-                    {
+                    if let Err(error) = self.try_stage_with_policy(
+                        &path,
+                        permanent,
+                        None,
+                        Some(&expected),
+                        Some(FallbackPrompt { restored_id: None }),
+                    ) {
                         self.error(None, path, error, false);
+                    }
+                }
+                Ok(Command::ConfirmPermanent(request)) => {
+                    let result = if request.source.is_some()
+                        && source_key(&request.path) != request.source
+                    {
+                        Err(anyhow::anyhow!(tr("the-restored-file-has-changed")))
+                    } else {
+                        self.try_stage_with_policy(
+                            &request.path,
+                            false,
+                            Some(&request.fingerprint),
+                            None,
+                            None,
+                        )
+                    };
+                    if let Err(error) = result {
+                        self.error(None, request.path, error, false);
                     }
                 }
                 Ok(Command::Undo(id)) => self.undo(id),
@@ -667,20 +731,27 @@ impl Actor {
     fn allowed(&self, path: &Path) -> bool {
         crate::privacy::allows_worker(&self.policy, path)
     }
-    fn stage(&mut self, path: PathBuf, permanent: bool) {
-        if let Err(e) = self.try_stage(&path, permanent) {
-            self.error(None, path, e, false);
-        }
-    }
+    #[cfg(test)]
     fn try_stage(&mut self, path: &Path, permanent: bool) -> anyhow::Result<()> {
         self.try_stage_with_fallback(path, permanent, None, None)
     }
+    #[cfg(test)]
     fn try_stage_with_fallback(
         &mut self,
         path: &Path,
         permanent: bool,
         expected_fingerprint: Option<&Fingerprint>,
         expected_source: Option<&crate::crop::SourceIdentity>,
+    ) -> anyhow::Result<()> {
+        self.try_stage_with_policy(path, permanent, expected_fingerprint, expected_source, None)
+    }
+    fn try_stage_with_policy(
+        &mut self,
+        path: &Path,
+        permanent: bool,
+        expected_fingerprint: Option<&Fingerprint>,
+        expected_source: Option<&crate::crop::SourceIdentity>,
+        fallback_prompt: Option<FallbackPrompt>,
     ) -> anyhow::Result<()> {
         anyhow::ensure!(self.ready, tr("could-not-read-the-deletion-record"));
         anyhow::ensure!(self.allowed(path), tr("the-file-is-protected"));
@@ -706,7 +777,7 @@ impl Actor {
         let with_content = crate::network_mounts::Mounts::read().needs_content_identity(&original);
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         let with_content = false;
-        let fingerprint = Some(fingerprint(&original, with_content)?);
+        let fingerprint = fingerprint(&original, with_content)?;
         if let Some(expected) = expected_fingerprint {
             anyhow::ensure!(
                 expected.matches(&original),
@@ -717,6 +788,18 @@ impl Actor {
             self.allowed(path) && self.allowed(&original),
             tr("the-file-is-protected")
         );
+        if recycle_unavailable && let Some(FallbackPrompt { restored_id }) = &fallback_prompt {
+            let source = source_key(&original);
+            self.send(Event::ConfirmPermanent {
+                request: FallbackRequest {
+                    path: original,
+                    source,
+                    fingerprint,
+                },
+                restored_id: *restored_id,
+            });
+            return Ok(());
+        }
         let parent = original
             .parent()
             .ok_or_else(|| anyhow::anyhow!(tr("the-file-s-parent-folder-is-missing")))?;
@@ -735,7 +818,7 @@ impl Actor {
             original: original.clone(),
             staged: staged.clone(),
             permanent,
-            fingerprint,
+            fingerprint: Some(fingerprint),
         };
         // Opening and closing a viewer without deleting anything needs no
         // journal or lock for a new session.
@@ -801,6 +884,7 @@ impl Actor {
             entry,
             expires,
             recycle_fallback: recycle_unavailable,
+            ask_before_fallback: fallback_prompt.is_some(),
         });
         self.send(Event::Staged {
             id,
@@ -916,7 +1000,9 @@ impl Actor {
         let Some(index) = self.pending.iter().position(|p| p.entry.id == id) else {
             return;
         };
-        let entry = self.pending.remove(index).entry;
+        let pending = self.pending.remove(index);
+        let ask_before_fallback = pending.ask_before_fallback;
+        let entry = pending.entry;
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         let mut entry = entry;
         if let Err(e) = validate_entry(&entry).and_then(|()| verify_staged(&entry)) {
@@ -928,6 +1014,7 @@ impl Actor {
                 entry,
                 expires: Instant::now(),
                 recycle_fallback: false,
+                ask_before_fallback,
             });
             self.restore(id);
             return;
@@ -948,6 +1035,7 @@ impl Actor {
                         entry: entry.clone(),
                         expires: Instant::now(),
                         recycle_fallback: false,
+                        ask_before_fallback,
                     });
                     self.restore(id);
                     let restored = !entry.staged.exists() && entry.original.exists();
@@ -1025,11 +1113,14 @@ impl Actor {
                         }
                         // Only restage the same recovered file; unknown identity is not safe.
                         let result = match entry.fingerprint.as_ref() {
-                            Some(expected) => self.try_stage_with_fallback(
+                            Some(expected) => self.try_stage_with_policy(
                                 &entry.original,
                                 false,
                                 Some(expected),
                                 None,
+                                ask_before_fallback.then_some(FallbackPrompt {
+                                    restored_id: Some(id),
+                                }),
                             ),
                             None => {
                                 Err(anyhow::anyhow!(tr("the-restored-file-identity-is-missing")))
@@ -2082,7 +2173,79 @@ mod tests {
         assert!(!path.exists());
     }
     #[test]
-    fn shutdown_restores_a_recycle_failure_reclassified_as_permanent() {
+    fn unavailable_recycle_keeps_original_until_confirmed_and_supports_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        fs::write(&path, b"pixels").unwrap();
+        let (commands_tx, commands_rx) = mpsc::channel();
+        let (events_tx, events_rx) = mpsc::channel();
+        let policy = Arc::new(RwLock::new(PrivacySnapshot {
+            canonical_locations: Default::default(),
+            epoch: 0,
+            folders: vec![],
+            unlocked: true,
+        }));
+        let mut actor = Actor::new(
+            egui::Context::default(),
+            policy,
+            dir.path().join("state"),
+            events_tx,
+            Box::new(|_| panic!("known unavailable recycle must not be used")),
+        );
+        actor.location_validator = Box::new(|_| Ok(false));
+        let thread = thread::spawn(move || actor.run(commands_rx));
+        let request = || {
+            commands_tx
+                .send(Command::Delete {
+                    path: path.clone(),
+                    permanent: false,
+                })
+                .unwrap();
+            let Event::ConfirmPermanent {
+                request,
+                restored_id: None,
+            } = events_rx.recv_timeout(Duration::from_secs(5)).unwrap()
+            else {
+                panic!("expected confirmation before staging")
+            };
+            assert_eq!(fs::read(&path).unwrap(), b"pixels");
+            request
+        };
+        // Ignoring the request has no file-system side effect.
+        drop(request());
+        let approved = request();
+        commands_tx
+            .send(Command::ConfirmPermanent(approved))
+            .unwrap();
+        let Event::Staged {
+            id,
+            permanent: true,
+            recycle_unavailable: true,
+            ..
+        } = events_rx.recv_timeout(Duration::from_secs(5)).unwrap()
+        else {
+            panic!("expected a staged permanent deletion with Undo")
+        };
+        assert!(!path.exists());
+        commands_tx.send(Command::Undo(id)).unwrap();
+        assert!(matches!(
+            events_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Event::Restored { .. }
+        ));
+        let stale = request();
+        fs::write(&path, b"replacement photo").unwrap();
+        commands_tx.send(Command::ConfirmPermanent(stale)).unwrap();
+        assert!(matches!(
+            events_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Event::Error { .. }
+        ));
+        commands_tx.send(Command::Shutdown).unwrap();
+        thread.join().unwrap();
+        assert_eq!(fs::read(path).unwrap(), b"replacement photo");
+    }
+
+    #[test]
+    fn shutdown_restores_file_and_reports_unavailable_recycle_without_deleting() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("photo.jpg");
         fs::write(&path, b"pixels").unwrap();
@@ -2123,9 +2286,8 @@ mod tests {
         let events: Vec<_> = events_rx.try_iter().collect();
         assert!(events.iter().any(|e| matches!(
             e,
-            Event::Staged {
-                permanent: true,
-                recycle_unavailable: true,
+            Event::ConfirmPermanent {
+                restored_id: Some(_),
                 ..
             }
         )));

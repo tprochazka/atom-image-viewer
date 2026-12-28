@@ -17,6 +17,14 @@ impl Items {
         }
         response
     }
+
+    pub(crate) fn reveal_focused(&self, ui: &Ui) {
+        if let Some(item) = self.0.iter().find(|item| item.gained_focus())
+            && !ui.clip_rect().contains_rect(item.rect)
+        {
+            item.scroll_to_me(None);
+        }
+    }
 }
 
 pub(crate) struct Navigation {

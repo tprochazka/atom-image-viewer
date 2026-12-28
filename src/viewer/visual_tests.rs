@@ -394,13 +394,25 @@ fn render_crop_controls_offscreen() {
                         (
                             data.get_temp::<egui::Rect>(egui::Id::unique("test-crop-background"))
                                 .unwrap(),
-                            data.get_temp::<egui::Rect>(egui::Id::unique("test-crop-coordinates"))
-                                .unwrap(),
+                            data.get_temp::<egui::Rect>(egui::Id::unique("test-crop-coordinates")),
                         )
                     });
+                    if let Some(coordinates) = coordinates {
+                        assert!(
+                            background.shrink(5.0).contains_rect(coordinates),
+                            "crop coordinates exceed background padding: {coordinates:?} / {background:?}"
+                        );
+                    } else {
+                        assert!(
+                            font > 14.0,
+                            "crop coordinates missing at standard font size"
+                        );
+                    }
                     assert!(
-                        background.shrink(5.0).contains_rect(coordinates),
-                        "crop coordinates exceed background padding: {coordinates:?} / {background:?}"
+                        ctx.data(|data| data
+                            .get_temp::<bool>(egui::Id::unique("test-crop-aspect-visible")))
+                            .unwrap_or(false),
+                        "crop aspect control is clipped"
                     );
                     let rendered = image::open(out.join(format!(
                         "crop-{}-{font}-{height}{}.png",
@@ -4060,7 +4072,7 @@ fn render_returning_welcome_and_about_offscreen() {
             app.gallery_reset(crate::gallery::Context::Favorites);
         } else if kind == "private-slideshow" {
             app.ui_collection = crate::gallery::Context::Slideshow;
-            app.start_selected_slideshow();
+            app.start_selected_slideshow(true);
         }
         let mut frame = eframe::Frame::_new_kittest();
         render_visual_frame(
@@ -4668,6 +4680,7 @@ fn render_standard_dialogs_offscreen() {
         let id = egui::Id::unique(match kind {
             "rename" | "rename-error" => "rename-panel",
             "about" => "about-panel",
+            "help" => "keyboard-shortcuts-panel",
             _ => "viewer-auxiliary-dialog",
         });
         let name = format!(
@@ -4733,7 +4746,9 @@ fn render_standard_dialogs_offscreen() {
 #[test]
 #[ignore = "offscreen update toolbar and dialog captures"]
 fn render_updates_offscreen() {
-    let output = PathBuf::from(".local/updates-visual");
+    let output = std::env::var_os("ATOMIMAGEVIEWER_UPDATES_VISUAL_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(".local/updates-visual"));
     std::fs::create_dir_all(&output).unwrap();
     let config = WgpuConfiguration::default();
     let WgpuSetup::CreateNew(setup) = config.wgpu_setup.clone() else {
@@ -4823,7 +4838,35 @@ fn render_updates_offscreen() {
                 assert!(viewer.show_missing_codec(ui, ctx.content_rect()));
             },
         );
+        viewer.updates.codec_release = None;
+        viewer.updates.completed_check = true;
+        render_visual_frame(
+            &ctx,
+            &renderer,
+            width,
+            height,
+            &output.join(format!("{name}-codec-guide.png")),
+            |ctx, ui| {
+                assert!(viewer.show_missing_codec(ui, ctx.content_rect()));
+            },
+        );
         viewer.path = None;
+        viewer.update_status = Some(update_panel::UpdateStatus::Failed(
+            crate::updates::TransferFailure::Verification,
+        ));
+        render_visual_frame(
+            &ctx,
+            &renderer,
+            width,
+            height,
+            &output.join(format!("{name}-update-verification-failed.png")),
+            |ctx, _| {
+                viewer.dialog = Dialog::Updates;
+                viewer.update_panel(ctx);
+            },
+        );
+        viewer.update_status = None;
+        viewer.dialog = Dialog::None;
         for dialog in [false, true] {
             let path = output.join(format!(
                 "{name}-{}.png",

@@ -1534,6 +1534,22 @@ impl FolderTree {
                                 header_rect.bottom(),
                             ),
                         );
+                        let tab_width = [tr("folders"), tr("favorites")]
+                            .iter()
+                            .map(|label| {
+                                ui.painter()
+                                    .layout_no_wrap(
+                                        (*label).to_owned(),
+                                        egui::TextStyle::Button.resolve(ui.style()),
+                                        ui.visuals().text_color(),
+                                    )
+                                    .size()
+                                    .x
+                                    + 24.0
+                            })
+                            .sum::<f32>();
+                        let compact_tools = tab_width + 56.0 + 3.0 * ui.spacing().item_spacing.x
+                            > tabs_rect.width();
                         ui.scope_builder(
                             egui::UiBuilder::new()
                                 .max_rect(tabs_rect)
@@ -1549,6 +1565,10 @@ impl FolderTree {
                                             egui::Layout::left_to_right(egui::Align::Center),
                                             |ui| {
                                                 ui.set_min_height(header_height);
+                                                if compact_tools {
+                                                    ui.spacing_mut().button_padding.x = 5.0;
+                                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                                }
                                                 let folder = Self::tab_button(
                                                     ui,
                                                     !self.show_favorites,
@@ -1612,41 +1632,82 @@ impl FolderTree {
                                                         &[("keys", (keys).to_string())],
                                                     )
                                                 };
-                                                let search =
-                                                    Self::header_icon(ui, true, &search_help);
-                                                Self::navigation_control(
-                                                    &mut controls,
-                                                    search.clone(),
-                                                    false,
-                                                );
-                                                if search.clicked() {
-                                                    self.search_open = true;
-                                                    self.search_focus = true;
+                                                if compact_tools {
+                                                    let overflow = Self::navigation_control(
+                                                        &mut controls,
+                                                        ui.button("…").on_hover_text(tr(
+                                                            "folder-more-actions",
+                                                        )),
+                                                        false,
+                                                    );
+                                                    crate::menu_navigation::popup(
+                                                        &overflow,
+                                                        None,
+                                                        |ui, menu| {
+                                                            if menu
+                                                                .item(ui.button(&search_help))
+                                                                .clicked()
+                                                            {
+                                                                self.search_open = true;
+                                                                self.search_focus = true;
+                                                                ui.close();
+                                                            }
+                                                            if menu
+                                                                .item(ui.button(tr("refresh")))
+                                                                .clicked()
+                                                            {
+                                                                self.reset();
+                                                                ui.close();
+                                                            }
+                                                        },
+                                                    );
+                                                    #[cfg(test)]
+                                                    ui.ctx().data_mut(|d| {
+                                                        d.insert_temp(
+                                                            egui::Id::unique(
+                                                                "folder-header-test-rects",
+                                                            ),
+                                                            (
+                                                                folder.rect,
+                                                                favorite.rect,
+                                                                overflow.rect,
+                                                                overflow.rect,
+                                                            ),
+                                                        )
+                                                    });
+                                                } else {
+                                                    let search = Self::navigation_control(
+                                                        &mut controls,
+                                                        Self::header_icon(ui, true, &search_help),
+                                                        false,
+                                                    );
+                                                    if search.clicked() {
+                                                        self.search_open = true;
+                                                        self.search_focus = true;
+                                                    }
+                                                    let refresh = Self::navigation_control(
+                                                        &mut controls,
+                                                        Self::header_icon(ui, false, tr("refresh")),
+                                                        false,
+                                                    );
+                                                    if refresh.clicked() {
+                                                        self.reset();
+                                                    }
+                                                    #[cfg(test)]
+                                                    ui.ctx().data_mut(|d| {
+                                                        d.insert_temp(
+                                                            egui::Id::unique(
+                                                                "folder-header-test-rects",
+                                                            ),
+                                                            (
+                                                                folder.rect,
+                                                                favorite.rect,
+                                                                search.rect,
+                                                                refresh.rect,
+                                                            ),
+                                                        )
+                                                    });
                                                 }
-                                                let refresh =
-                                                    Self::header_icon(ui, false, tr("refresh"));
-                                                Self::navigation_control(
-                                                    &mut controls,
-                                                    refresh.clone(),
-                                                    false,
-                                                );
-                                                if refresh.clicked() {
-                                                    self.reset();
-                                                }
-                                                #[cfg(test)]
-                                                ui.ctx().data_mut(|d| {
-                                                    d.insert_temp(
-                                                        egui::Id::unique(
-                                                            "folder-header-test-rects",
-                                                        ),
-                                                        (
-                                                            folder.rect,
-                                                            favorite.rect,
-                                                            search.rect,
-                                                            refresh.rect,
-                                                        ),
-                                                    )
-                                                });
                                             },
                                         );
                                     });
@@ -1737,14 +1798,43 @@ impl FolderTree {
                         if !self.show_favorites {
                             ui.horizontal(|ui| {
                                 let input_width = (ui.available_width() - 34.0).max(20.0);
+                                let field = egui::Id::unique("folder-path-input");
+                                let color = ui.visuals().text_color();
+                                let font = egui::TextStyle::Body.resolve(ui.style());
+                                let preview = (!self.path_input.is_empty()
+                                    && !ui.memory(|memory| memory.has_focus(field)))
+                                .then(|| {
+                                    crate::widgets::middle_ellipsize_path(
+                                        ui,
+                                        &self.path_input,
+                                        input_width - 16.0,
+                                        &font,
+                                    )
+                                })
+                                .filter(|text| text != &self.path_input);
                                 let response = ui.add_sized(
                                     [input_width, 28.0],
                                     crate::widgets::text_input(
                                         egui::TextEdit::singleline(&mut self.path_input)
-                                            .id(egui::Id::unique("folder-path-input"))
+                                            .id(field)
+                                            .text_color(if preview.is_some() {
+                                                egui::Color32::TRANSPARENT
+                                            } else {
+                                                color
+                                            })
                                             .hint_text(tr("folder-path")),
                                     ),
                                 );
+                                if let Some(preview) = preview {
+                                    ui.painter().with_clip_rect(response.rect).text(
+                                        response.rect.left_center() + egui::vec2(8.0, 0.0),
+                                        egui::Align2::LEFT_CENTER,
+                                        preview,
+                                        font,
+                                        color,
+                                    );
+                                }
+                                let response = response.on_hover_text(&self.path_input);
                                 Self::navigation_control(&mut controls, response.clone(), true);
                                 if response.lost_focus()
                                     && ui.input(|i| i.key_pressed(egui::Key::Enter))
@@ -3220,6 +3310,10 @@ mod tests {
                 assert!(
                     (rect.center().y - close.center().y).abs() <= 1.0,
                     "font {size}: close {close:?} other {rect:?}"
+                );
+                assert!(
+                    rect.right() <= close.left(),
+                    "font {size}: clipped control {rect:?}"
                 );
             }
             let parent = ctx

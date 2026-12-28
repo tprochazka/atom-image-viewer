@@ -477,6 +477,81 @@ pub fn sort_direction_button(ui: &mut Ui, descending: bool, height: f32) -> egui
     response
 }
 
+pub(crate) fn middle_ellipsize_path(
+    ui: &egui::Ui,
+    path: &str,
+    width: f32,
+    font: &egui::FontId,
+) -> String {
+    let fits = |text: &str| {
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), font.clone(), ui.visuals().text_color())
+            .size()
+            .x
+            <= width
+    };
+    if fits(path) {
+        return path.to_owned();
+    }
+    let chars: Vec<char> = path.chars().collect();
+    let minimum_prefix = if chars.get(1) == Some(&':') {
+        3.min(chars.len())
+    } else if path.starts_with(r"\\") || path.starts_with("//") {
+        path[2..]
+            .find(['/', '\\'])
+            .map_or(2, |i| path[..i + 2].chars().count())
+    } else {
+        1.min(chars.len())
+    };
+    let leaf = path
+        .rfind(['/', '\\'])
+        .map(|i| path[i..].chars().count())
+        .unwrap_or(0);
+    let mut suffix = leaf.min(chars.len().saturating_sub(minimum_prefix));
+    let mut prefix = minimum_prefix;
+    let make = |prefix: usize, suffix: usize| -> String {
+        chars[..prefix]
+            .iter()
+            .chain(std::iter::once(&'…'))
+            .chain(chars[chars.len() - suffix..].iter())
+            .collect()
+    };
+    while suffix > 0 && !fits(&make(prefix, suffix)) {
+        suffix -= 1;
+    }
+    while prefix + suffix < chars.len() && fits(&make(prefix + 1, suffix)) {
+        prefix += 1;
+    }
+    make(prefix, suffix)
+}
+
+pub(crate) fn empty_favorites(ui: &mut Ui, bounds: egui::Rect) -> Response {
+    let title = paint_empty_message(ui, bounds, tr("no-favorite-photos"));
+    let gap = crate::ui_design::group_gap(ui);
+    let footer = egui::Rect::from_min_max(
+        egui::pos2(
+            bounds.left() + gap,
+            (title.bottom() + gap).min(bounds.bottom()),
+        ),
+        egui::pos2(
+            (bounds.right() - gap).max(bounds.left() + gap),
+            bounds.bottom(),
+        ),
+    );
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(footer)
+            .layout(egui::Layout::top_down(egui::Align::Center)),
+        |ui| {
+            ui.set_clip_rect(ui.clip_rect().intersect(bounds));
+            ui.weak(tr("empty-favorites-hint"));
+            ui.add_space(gap);
+            ui.button(tr("open-folder-2"))
+        },
+    )
+    .inner
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

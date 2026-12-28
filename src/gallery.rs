@@ -882,6 +882,8 @@ pub struct State {
     pub grid_available: bool,
     playback_pending: bool,
     pub(crate) slideshow_unlock_requested: bool,
+    pub(crate) favorites_open_folder_requested: bool,
+    empty_favorites_action: Option<(egui::Id, egui::Rect)>,
     hold_playback_prefixes: bool,
     playback_grid: bool,
     grid_known_end: u64,
@@ -1170,6 +1172,8 @@ impl Default for State {
             grid_available: false,
             playback_pending: false,
             slideshow_unlock_requested: false,
+            favorites_open_folder_requested: false,
+            empty_favorites_action: None,
             hold_playback_prefixes: false,
             playback_grid: false,
             grid_known_end: 0,
@@ -3451,6 +3455,17 @@ impl State {
         if !self.expanded {
             return false;
         }
+        if let Some((id, rect)) = self.empty_favorites_action()
+            && ctx.memory(|m| m.has_focus(id))
+            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp))
+        {
+            if !self.focus_grid_header(ctx, rect.center())
+                && !Self::focus_header_at(ctx, rect.center().x)
+            {
+                self.toolbar_focus = true;
+            }
+            return true;
+        }
         match self.header_navigation.route_arrows(ctx) {
             Some(header_navigation::Move::Handled) => {
                 self.relinquish_grid_focus();
@@ -3632,7 +3647,11 @@ impl State {
             self.relinquish_grid_focus();
             return;
         }
-        self.focus_grid_at(point);
+        if let Some((id, _)) = self.empty_favorites_action() {
+            self.region_focus(ctx, 3, Some(id));
+        } else {
+            self.focus_grid_at(point);
+        }
     }
     pub fn request_tree_focus(&mut self, ctx: &egui::Context) {
         if self.has_open_folder_tree()
@@ -3680,6 +3699,31 @@ impl State {
             tree.focus_folder_rows(ctx, self.folder_root.as_deref());
         }
     }
+    fn empty_favorites_action(&self) -> Option<(egui::Id, egui::Rect)> {
+        self.empty_favorites_action
+            .filter(|_| self.empty_favorites_message() == Some(tr("no-favorite-photos")))
+    }
+
+    fn show_empty_favorites(&mut self, ui: &mut egui::Ui, bounds: egui::Rect) {
+        let button = crate::widgets::empty_favorites(ui, bounds);
+        if button.enabled() && bounds.contains_rect(button.rect) {
+            self.empty_favorites_action = Some((button.id, button.rect));
+            if button.has_focus() {
+                ui.ctx().memory_mut(|memory| {
+                    memory.set_focus_lock_filter(
+                        button.id,
+                        egui::EventFilter {
+                            tab: true,
+                            vertical_arrows: true,
+                            ..Default::default()
+                        },
+                    );
+                });
+            }
+        }
+        self.favorites_open_folder_requested |= button.clicked();
+    }
+
     fn region_ids(&self, ctx: &egui::Context) -> Vec<Vec<egui::Id>> {
         let toolbar = ctx
             .data(|d| d.get_temp::<Vec<egui::Id>>(egui::Id::unique("header-keyboard-buttons")))
@@ -3692,7 +3736,12 @@ impl State {
             .map(|tree| tree.tab_ids(ctx))
             .unwrap_or_default();
         let info = crate::keyboard_navigation::pane_ids(ctx, crate::keyboard_navigation::PHOTO, 3);
-        vec![toolbar, header, sidebar, Vec::new(), info]
+        let content = self
+            .empty_favorites_action()
+            .map(|(id, _)| id)
+            .into_iter()
+            .collect();
+        vec![toolbar, header, sidebar, content, info]
     }
 
     fn focused_region(&self, ctx: &egui::Context, toolbar_focused: bool) -> Option<usize> {
@@ -3706,7 +3755,12 @@ impl State {
             Some(1)
         } else if self.has_tree_focus(ctx) {
             Some(2)
-        } else if self.item_focused || self.focus_selection && self.grid_focus_intent {
+        } else if self
+            .empty_favorites_action()
+            .is_some_and(|(id, _)| ctx.memory(|m| m.has_focus(id)))
+            || self.item_focused
+            || self.focus_selection && self.grid_focus_intent
+        {
             Some(3)
         } else if toolbar_focused {
             Some(0)
@@ -3716,7 +3770,7 @@ impl State {
     }
 
     fn region_focus(&mut self, ctx: &egui::Context, region: usize, id: Option<egui::Id>) {
-        if region == 3 {
+        if region == 3 && id.is_none() {
             self.request_grid_focus();
         } else if let Some(id) = id {
             self.relinquish_grid_focus();
@@ -3786,7 +3840,10 @@ impl State {
             if next != 3 && regions[next].is_empty() {
                 continue;
             }
-            if next == 3 && self.page.as_ref().is_none_or(|p| p.total == 0) {
+            if next == 3
+                && regions[next].is_empty()
+                && self.page.as_ref().is_none_or(|p| p.total == 0)
+            {
                 continue;
             }
             let ids = &regions[next];
@@ -4402,6 +4459,7 @@ impl State {
         bounds: egui::Rect,
         glass_panels: bool,
     ) -> (Option<Item>, Option<Context>) {
+        self.empty_favorites_action = None;
         if self.removal_motion.active() {
             self.sync_policy(policy);
         }
@@ -4590,6 +4648,16 @@ impl State {
                         self.grid_header(ui, right, header_folder);
                         drawer_top = ui.cursor().top();
                         if let Some(message) = empty_message {
+                            let empty_bounds = egui::Rect::from_min_max(
+                                egui::pos2(bounds.left(), drawer_top),
+                                bounds.max,
+                            );
+                            if self.context == Context::Favorites
+                                && message == tr("no-favorite-photos")
+                            {
+                                self.show_empty_favorites(ui, empty_bounds);
+                                return;
+                            }
                             let text_rect = crate::widgets::paint_empty_message(
                                 ui,
                                 egui::Rect::from_min_max(
@@ -4787,9 +4855,12 @@ impl State {
                         drawer_top = ui.cursor().top();
                         self.sync_folder_search(ctx);
                         if let Some(message) = empty_message {
-                            crate::widgets::paint_empty_message(ui,
-                                egui::Rect::from_min_max(egui::pos2(bounds.left(), drawer_top), bounds.max),
-                                message);
+                            let empty_bounds = egui::Rect::from_min_max(egui::pos2(bounds.left(), drawer_top), bounds.max);
+                            if self.context == Context::Favorites && message == tr("no-favorite-photos") {
+                                self.show_empty_favorites(ui, empty_bounds);
+                            } else {
+                                crate::widgets::paint_empty_message(ui, empty_bounds, message);
+                            }
                             return;
                         }
                     }
@@ -9618,6 +9689,107 @@ mod tests {
             assert_eq!(page.items.first().unwrap().index, 0);
             assert!(state.grid_offset <= 1.0, "offset was {}", state.grid_offset);
         }
+    }
+
+    #[test]
+    fn empty_favorites_action_participates_in_keyboard_navigation() {
+        let ctx = egui::Context::default();
+        let policy = Arc::new(unlocked());
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1024.0, 768.0));
+        let toolbar_id = std::cell::Cell::new(None);
+        let mut state = State {
+            context: Context::Favorites,
+            source: Some(Source::Favorites(Arc::new(Vec::new()))),
+            expanded: true,
+            ..Default::default()
+        };
+        let frame = |state: &mut State, input: Option<(egui::Key, egui::Modifiers)>| {
+            let events = input
+                .map(|(key, modifiers)| {
+                    let mut events = vec![egui::Event::ModifiersChanged(modifiers)];
+                    events.extend([true, false].map(|pressed| egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers,
+                    }));
+                    events
+                })
+                .unwrap_or_default();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let toolbar_focused = toolbar_id
+                        .get()
+                        .is_some_and(|id| ctx.memory(|memory| memory.has_focus(id)));
+                    state.route_region_cycle(&ctx, toolbar_focused);
+                    state.route_region_tab(&ctx, toolbar_focused);
+                    let toolbar = ui.button("Toolbar");
+                    toolbar_id.set(Some(toolbar.id));
+                    ctx.data_mut(|d| {
+                        d.insert_temp(
+                            egui::Id::unique("header-keyboard-buttons"),
+                            vec![toolbar.id],
+                        )
+                    });
+                    if toolbar.has_focus() {
+                        ctx.memory_mut(|memory| {
+                            memory.set_focus_lock_filter(
+                                toolbar.id,
+                                egui::EventFilter {
+                                    tab: true,
+                                    ..Default::default()
+                                },
+                            );
+                        });
+                    }
+                    state.show(&ctx, &policy, None, true, false, bounds, false);
+                },
+            );
+            output.textures_delta.clear();
+        };
+        for _ in 0..3 {
+            frame(&mut state, None);
+        }
+        let toolbar = toolbar_id.get().unwrap();
+        let (button, _) = state.empty_favorites_action().unwrap();
+        ctx.memory_mut(|m| m.request_focus(toolbar));
+        frame(&mut state, None);
+        for key in [egui::Key::Tab, egui::Key::F6] {
+            for _ in 0..8 {
+                frame(&mut state, Some((key, egui::Modifiers::NONE)));
+                if ctx.memory(|m| m.has_focus(button)) {
+                    break;
+                }
+            }
+            assert!(
+                ctx.memory(|m| m.has_focus(button)),
+                "{key:?} enters content"
+            );
+            for _ in 0..8 {
+                frame(&mut state, Some((key, egui::Modifiers::SHIFT)));
+                if ctx.memory(|m| m.has_focus(toolbar)) {
+                    break;
+                }
+            }
+            assert!(
+                ctx.memory(|m| m.has_focus(toolbar)),
+                "Shift+{key:?} returns to toolbar"
+            );
+        }
+        for _ in 0..8 {
+            frame(&mut state, Some((egui::Key::F6, egui::Modifiers::NONE)));
+            if ctx.memory(|m| m.has_focus(button)) {
+                break;
+            }
+        }
+        frame(&mut state, Some((egui::Key::Enter, egui::Modifiers::NONE)));
+        assert!(state.favorites_open_folder_requested);
     }
 
     #[test]

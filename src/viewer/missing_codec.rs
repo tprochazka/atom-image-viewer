@@ -21,6 +21,9 @@ impl Viewer {
         let ctx = ui.ctx().clone();
         let pack = self.updates.codec_release.as_ref();
         let checking = self.updates.checking();
+        let failure = pack.and_then(|pack| self.updates.codec_failure(&pack.version));
+        let documentation =
+            failure.is_some() || !checking && pack.is_none_or(|pack| !pack.can_install());
         let mut retry = false;
         let mut download = None;
         let width = bounds.width().min(522.0);
@@ -57,10 +60,19 @@ impl Viewer {
                             ui.weak(formats);
                             ui.add_space(crate::ui_design::group_gap(ui));
                             match pack {
-                                Some(pack) if self.updates.codec_install_failed(&pack.version) => {
+                                Some(_) if failure.is_some() => {
+                                    use crate::updates::TransferFailure;
                                     ui.colored_label(
                                         ui.visuals().error_fg_color,
-                                        tr("codec-download-failed"),
+                                        tr(match failure.unwrap() {
+                                            TransferFailure::Download => "codec-transfer-failed",
+                                            TransferFailure::Verification => {
+                                                "codec-verification-failed"
+                                            }
+                                            TransferFailure::Installation => {
+                                                "codec-download-failed"
+                                            }
+                                        }),
                                     );
                                 }
                                 Some(pack) if pack.can_install() => {
@@ -80,6 +92,12 @@ impl Viewer {
                                 }
                             }
                         });
+                    if documentation {
+                        ui.hyperlink_to(
+                            tr("codec-installation-guide"),
+                            "https://github.com/tprochazka/atom-image-viewer#optional-codecs",
+                        );
+                    }
                     if let Some(pack) = pack {
                         widgets::dialog_footer(ui, |ui| {
                             if super::update_panel::download_action_button(
@@ -173,7 +191,7 @@ fn install_codec_and_retry_photo_in_the_same_viewer() {
         viewer.poll_updates(&ctx);
         viewer.drain();
         assert!(
-            !viewer.updates.codec_install_failed(&release.version),
+            viewer.updates.codec_failure(&release.version).is_none(),
             "Codec install failed"
         );
         std::thread::sleep(Duration::from_millis(10));

@@ -1,6 +1,13 @@
 use crate::localization::{format as trf, text as tr};
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 
+#[cfg(test)]
+fn record_aspect_control_visibility(ui: &egui::Ui, response: &egui::Response) {
+    let visible = ui.clip_rect().expand(0.5).contains_rect(response.rect);
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(egui::Id::unique("test-crop-aspect-visible"), visible));
+}
+
 pub enum Action {
     None,
     Cancel,
@@ -616,7 +623,59 @@ impl State {
             draw_loupe(ui, texture, image_rect, corner, preview);
         }
     }
-    pub fn controls(&mut self, ui: &mut egui::Ui, original: [u32; 2], saving: bool) -> Action {
+    pub fn controls_width(&self, ui: &egui::Ui, compact: bool, aspect_in_menu: bool) -> f32 {
+        let spacing = ui.spacing();
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let measure = |text: &str| {
+            ui.painter()
+                .layout_no_wrap(text.to_owned(), font.clone(), ui.visuals().text_color())
+                .size()
+                .x
+                .ceil()
+        };
+        let button =
+            |label| (measure(label) + 2.0 * spacing.button_padding.x).max(spacing.interact_size.x);
+        let mut width = button(tr("save-crop")) + button(tr("cancel"));
+        let mut count = 2;
+        if compact {
+            width += button(tr("save-copy-short")) + button("…");
+            count += 2;
+        } else {
+            width += button(tr("save-cropped-copy")) + button(tr("overwrite-original"));
+            for checkbox in [tr("snap-to-edges"), tr("magnifier")] {
+                width += measure(checkbox)
+                    + 22.0
+                    + spacing.icon_spacing.max(8.0)
+                    + 2.0 * spacing.button_padding.x;
+            }
+            count += 4;
+            if self.existing_crop {
+                width += button(tr("remove-crop"));
+                count += 1;
+            }
+        }
+        if !aspect_in_menu {
+            let ratio = measure(self.aspect.oriented_label(self.aspect_flipped))
+                + spacing.icon_width
+                + spacing.item_spacing.x
+                + 2.0 * spacing.button_padding.x;
+            width += ratio.max(spacing.combo_width)
+                + 32.0_f32.max(spacing.interact_size.x)
+                + crate::ui_design::group_gap(ui)
+                + 2.0;
+            count += 3;
+        }
+        width + (count - 1) as f32 * spacing.item_spacing.x + 4.0
+    }
+
+    pub fn controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        original: [u32; 2],
+        saving: bool,
+        compact: bool,
+        aspect_in_menu: bool,
+    ) -> Action {
         macro_rules! control {
             ($ui:expr, $widget:expr) => {{
                 let response = $widget;
@@ -640,71 +699,162 @@ impl State {
                 {
                     action = Action::Save(b);
                 }
-                if control!(ui, ui.button(tr("overwrite-original"))).clicked() {
-                    action = Action::CheckOverwrite(b);
-                }
-                if control!(ui, ui.button(tr("save-cropped-copy")))
-                    .on_hover_text(tr("create-a-second-image-and-keep-the-original"))
-                    .clicked()
+                if control!(
+                    ui,
+                    ui.button(tr(if compact {
+                        "save-copy-short"
+                    } else {
+                        "save-cropped-copy"
+                    }))
+                )
+                .on_hover_text(tr("create-a-second-image-and-keep-the-original"))
+                .clicked()
                 {
                     action = Action::Export(b);
                 }
-                if self.existing_crop && control!(ui, ui.button(tr("remove-crop"))).clicked() {
-                    action = Action::Reset;
+                let old_aspect = self.aspect;
+                let old_orientation = self.aspect_flipped;
+                if compact {
+                    let overflow =
+                        control!(ui, ui.button("…")).on_hover_text(tr("crop-more-options"));
+                    #[cfg(test)]
+                    if aspect_in_menu {
+                        record_aspect_control_visibility(ui, &overflow);
+                    }
+                    #[cfg(test)]
+                    ui.ctx().data_mut(|data| {
+                        data.insert_temp(egui::Id::unique("test-crop-overflow"), overflow.id);
+                    });
+                    let mut options =
+                        |ui: &mut egui::Ui, menu: &mut crate::menu_navigation::Items| {
+                            if menu.item(ui.button(tr("overwrite-original"))).clicked() {
+                                action = Action::CheckOverwrite(b);
+                                ui.close();
+                            }
+                            if self.existing_crop
+                                && menu.item(ui.button(tr("remove-crop"))).clicked()
+                            {
+                                action = Action::Reset;
+                                ui.close();
+                            }
+                            menu.item(crate::widgets::checkbox(
+                                ui,
+                                &mut self.snap,
+                                tr("snap-to-edges"),
+                            ));
+                            menu.item(crate::widgets::checkbox(
+                                ui,
+                                &mut self.loupe,
+                                tr("magnifier"),
+                            ));
+                            if aspect_in_menu {
+                                ui.separator();
+                                for ratio in AspectRatio::ALL {
+                                    if menu
+                                        .item(ui.selectable_value(
+                                            &mut self.aspect,
+                                            ratio,
+                                            ratio.oriented_label(self.aspect_flipped),
+                                        ))
+                                        .clicked()
+                                    {
+                                        ui.close();
+                                    }
+                                }
+                                let orientation = menu.item(ui.add_enabled(
+                                    !matches!(self.aspect, AspectRatio::Free | AspectRatio::Square),
+                                    egui::Button::new(tr("swap-aspect-ratio-orientation")),
+                                ));
+                                #[cfg(test)]
+                                ui.ctx().data_mut(|data| {
+                                    data.insert_temp(
+                                        egui::Id::unique("test-crop-overflow-last"),
+                                        (orientation.id, orientation.rect, ui.clip_rect()),
+                                    );
+                                });
+                                if orientation.clicked() {
+                                    self.aspect_flipped = !self.aspect_flipped;
+                                    ui.close();
+                                }
+                            }
+                        };
+                    crate::menu_navigation::popup(&overflow, None, |ui, menu| {
+                        if aspect_in_menu {
+                            let margin = ui.spacing().menu_margin.sum().y;
+                            let available =
+                                ui.ctx().content_rect().bottom() - overflow.rect.bottom();
+                            egui::ScrollArea::vertical()
+                                .max_height((available - margin - 8.0).max(1.0))
+                                .show(ui, |ui| {
+                                    options(ui, menu);
+                                    menu.reveal_focused(ui);
+                                });
+                        } else {
+                            options(ui, menu);
+                        }
+                    });
+                } else {
+                    if control!(ui, ui.button(tr("overwrite-original"))).clicked() {
+                        action = Action::CheckOverwrite(b);
+                    }
+                    if self.existing_crop && control!(ui, ui.button(tr("remove-crop"))).clicked() {
+                        action = Action::Reset;
+                    }
+                    control!(
+                        ui,
+                        crate::widgets::checkbox(ui, &mut self.snap, tr("snap-to-edges"))
+                    );
+                    control!(
+                        ui,
+                        crate::widgets::checkbox(ui, &mut self.loupe, tr("magnifier"))
+                    );
                 }
                 if control!(ui, ui.button(tr("cancel"))).clicked() {
                     action = Action::Cancel;
                 }
-                ui.add_space(16.0);
-                ui.separator();
-                ui.add_space(8.0);
-                control!(
-                    ui,
-                    crate::widgets::checkbox(ui, &mut self.snap, tr("snap-to-edges"))
-                );
-                control!(
-                    ui,
-                    crate::widgets::checkbox(ui, &mut self.loupe, tr("magnifier"))
-                );
-                ui.add_space(16.0);
-                let old_aspect = self.aspect;
-                let aspect_response = crate::menu_navigation::combo(
-                    ui,
-                    "crop-aspect-ratio",
-                    egui::ComboBox::from_id_salt("crop-aspect-ratio")
-                        .selected_text(self.aspect.oriented_label(self.aspect_flipped)),
-                    |ui, menu| {
-                        for ratio in AspectRatio::ALL {
-                            menu.item(ui.selectable_value(
-                                &mut self.aspect,
-                                ratio,
-                                ratio.oriented_label(self.aspect_flipped),
-                            ));
-                        }
-                    },
-                )
-                .response
-                .on_hover_text(tr("crop-aspect-ratio-free-leaves-the-ratio-unlocked"));
-                crate::keyboard_navigation::register(
-                    ui.ctx(),
-                    crate::keyboard_navigation::CROP,
-                    0,
-                    true,
-                    &aspect_response,
-                );
-                let flipped = control!(
-                    ui,
-                    aspect_flip_button(
+                if !aspect_in_menu {
+                    ui.add_space(crate::ui_design::group_gap(ui));
+                    ui.separator();
+                    let aspect_response = crate::menu_navigation::combo(
                         ui,
-                        !matches!(self.aspect, AspectRatio::Free | AspectRatio::Square)
+                        "crop-aspect-ratio",
+                        egui::ComboBox::from_id_salt("crop-aspect-ratio")
+                            .selected_text(self.aspect.oriented_label(self.aspect_flipped)),
+                        |ui, menu| {
+                            for ratio in AspectRatio::ALL {
+                                menu.item(ui.selectable_value(
+                                    &mut self.aspect,
+                                    ratio,
+                                    ratio.oriented_label(self.aspect_flipped),
+                                ));
+                            }
+                        },
                     )
-                )
-                .on_hover_text(tr("swap-aspect-ratio-orientation"))
-                .clicked();
-                if flipped {
-                    self.aspect_flipped = !self.aspect_flipped;
+                    .response
+                    .on_hover_text(tr("crop-aspect-ratio-free-leaves-the-ratio-unlocked"));
+                    #[cfg(test)]
+                    record_aspect_control_visibility(ui, &aspect_response);
+                    crate::keyboard_navigation::register(
+                        ui.ctx(),
+                        crate::keyboard_navigation::CROP,
+                        0,
+                        true,
+                        &aspect_response,
+                    );
+                    let flipped = control!(
+                        ui,
+                        aspect_flip_button(
+                            ui,
+                            !matches!(self.aspect, AspectRatio::Free | AspectRatio::Square)
+                        )
+                    )
+                    .on_hover_text(tr("swap-aspect-ratio-orientation"))
+                    .clicked();
+                    if flipped {
+                        self.aspect_flipped = !self.aspect_flipped;
+                    }
                 }
-                if (self.aspect != old_aspect || flipped)
+                if (self.aspect != old_aspect || self.aspect_flipped != old_orientation)
                     && let Some(ratio) = self.aspect.normalized(original, self.aspect_flipped)
                 {
                     self.rect = fit_ratio_in_rect(self.rect, ratio);
@@ -759,6 +909,14 @@ impl State {
                 });
         }
         action
+    }
+    pub fn dimensions_label(&self, original: [u32; 2]) -> String {
+        let bounds = self.bounds(original);
+        format!(
+            "{} × {} px",
+            crate::number_format::integer(u64::from(bounds.width)),
+            crate::number_format::integer(u64::from(bounds.height))
+        )
     }
     pub fn coordinates(&self, original: [u32; 2]) -> String {
         let b = self.bounds(original);
@@ -1472,6 +1630,113 @@ mod tests {
     }
 
     #[test]
+    fn compact_aspect_menu_scrolls_to_the_last_action() {
+        let ctx = egui::Context::default();
+        ctx.all_styles_mut(|style| {
+            style
+                .text_styles
+                .insert(egui::TextStyle::Button, egui::FontId::proportional(24.0));
+            style.spacing.item_spacing.y = 8.0;
+        });
+        let mut state = State::new();
+        state.aspect = AspectRatio::FourThree;
+        let bounds = Rect::from_min_size(Pos2::ZERO, Vec2::new(760.0, 520.0));
+        let mut time = 0.0;
+        let mut frame =
+            |state: &mut State, key: Option<egui::Key>, mut events: Vec<egui::Event>| {
+                time += 0.1;
+                if let Some(key) = key {
+                    events.extend([true, false].map(|pressed| egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }));
+                }
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(bounds),
+                        time: Some(time),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        state.controls(ui, [900, 600], false, true, true);
+                    },
+                );
+                output.textures_delta.clear();
+            };
+        frame(&mut state, None, vec![]);
+        let anchor = ctx
+            .data(|data| data.get_temp(egui::Id::unique("test-crop-overflow")))
+            .unwrap();
+        ctx.memory_mut(|memory| memory.request_focus(anchor));
+        frame(&mut state, Some(egui::Key::Enter), vec![]);
+        for _ in 0..3 {
+            frame(&mut state, None, vec![]);
+        }
+        let last = || {
+            ctx.data(|data| {
+                data.get_temp::<(egui::Id, Rect, Rect)>(egui::Id::unique("test-crop-overflow-last"))
+            })
+            .unwrap()
+        };
+        let (id, rect, clip) = last();
+        assert!(!clip.contains_rect(rect));
+        frame(&mut state, Some(egui::Key::ArrowUp), vec![]);
+        for _ in 0..8 {
+            frame(&mut state, None, vec![]);
+        }
+        let (_, rect, clip) = last();
+        assert!(ctx.memory(|memory| memory.has_focus(id)));
+        assert!(clip.expand(0.5).contains_rect(rect) && bounds.contains_rect(rect));
+        frame(&mut state, Some(egui::Key::Enter), vec![]);
+        assert!(state.aspect_flipped);
+
+        ctx.memory_mut(|memory| memory.request_focus(anchor));
+        frame(&mut state, Some(egui::Key::Enter), vec![]);
+        for _ in 0..3 {
+            frame(&mut state, None, vec![]);
+        }
+        let (_, _, clip) = last();
+        frame(
+            &mut state,
+            None,
+            vec![
+                egui::Event::PointerMoved(clip.center()),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -600.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        for _ in 0..8 {
+            frame(&mut state, None, vec![]);
+        }
+        let (_, rect, clip) = last();
+        assert!(clip.expand(0.5).contains_rect(rect));
+        let pos = rect.center();
+        frame(&mut state, None, vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame(
+                &mut state,
+                None,
+                vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+        assert!(!state.aspect_flipped);
+    }
+
+    #[test]
     fn tab_reaches_each_crop_target_in_order() {
         let ctx = egui::Context::default();
         let mut state = State::new();
@@ -1825,7 +2090,7 @@ mod tests {
                             .order(egui::Order::Foreground)
                             .fixed_pos(Pos2::new(12.0, 12.0))
                             .show(ui.ctx(), |ui| {
-                                state.controls(ui, [900, 600], false);
+                                state.controls(ui, [900, 600], false, false, false);
                             });
                     },
                 );
