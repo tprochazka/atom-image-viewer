@@ -437,7 +437,7 @@ enum Session {
     },
     Folder {
         root: PathBuf,
-        entries: Vec<Entry>,
+        entries: Arc<Vec<Entry>>,
         pos: usize,
     },
     Index {
@@ -654,7 +654,7 @@ struct GalleryFolderJob {
     id: u64,
     requested: Option<PathBuf>,
     order: FolderOrder,
-    cached: Option<(PathBuf, Vec<PathBuf>)>,
+    cached: Option<(PathBuf, Arc<Vec<Entry>>)>,
 }
 
 fn start_gallery_folder_worker(
@@ -702,7 +702,9 @@ fn start_gallery_folder_worker(
                     }
                 }
                 let paths = match (folder, job.cached) {
-                    (Some(folder), Some((root, paths))) if folder == root => paths,
+                    (Some(folder), Some((root, entries))) if folder == root => {
+                        entries.iter().map(|entry| entry.path.clone()).collect()
+                    }
                     (Some(folder), _) => scanner
                         .scan(&folder, job.order, &cancelled)
                         .map(|(entries, _)| entries.into_iter().map(|entry| entry.path).collect())
@@ -800,7 +802,7 @@ impl Session {
         anyhow::ensure!(reader.permitted(policy), tr("privacy-policy-unavailable"));
         *self = Self::Folder {
             root: PathBuf::new(),
-            entries,
+            entries: Arc::new(entries),
             pos: *pos as usize,
         };
         Ok(())
@@ -1570,7 +1572,9 @@ impl Worker {
                             match &mut session {
                                 Session::Folder { entries, pos, .. } if permitted => {
                                     let current = entries.get(*pos).map(|entry| if entry.path == *old { new.clone() } else { entry.path.clone() });
-                                    if let Some(entry) = entries.iter_mut().find(|entry| entry.path == *old) {
+                                    if let Some(index) = entries.iter().position(|entry| entry.path == *old) {
+                                        let entries = Arc::make_mut(entries);
+                                        let entry = &mut entries[index];
                                         entry.path = new.clone();
                                         entry.name = new.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
                                         if let Some((sort, descending)) = folder_order { sort_entries(entries, sort, descending); }
@@ -1692,7 +1696,7 @@ impl Worker {
                                 }
                                 Session::Folder { entries, pos, .. } => {
                                     if let Some(index) = entries.iter().position(|entry| entry.path == *path) {
-                                        entries.remove(index);
+                                        Arc::make_mut(entries).remove(index);
                                         if index < *pos { *pos -= 1; }
                                         else if index == *pos { *pos = removal_position(index as u64, entries.len() as u64, 1, repeat.folder) as usize; }
                                         changed = true;
@@ -1940,12 +1944,11 @@ impl Worker {
                             continue;
                         }
                         let requested = requested_root.clone().or_else(|| path.as_ref().and_then(|p| p.parent()).map(Path::to_owned));
-                        let cached = match (&session, &requested) {
-                            (Session::Folder { root, entries, .. }, Some(folder))
-                                if crate::settings::same_folder(root, folder) =>
-                            {
-                                Some((root.clone(), entries.iter().map(|e| e.path.clone()).collect()))
-                            }
+                        // Compare canonical paths on the scanner thread. A cheap shared
+                        // snapshot lets aliases reuse the session without blocking Step.
+                        let cached = match &session {
+                            Session::Folder { root, entries, .. } if !root.as_os_str().is_empty() =>
+                                Some((root.clone(), entries.clone())),
                             _ => None,
                         };
                         // A gallery listing must never make Step wait behind a filesystem walk.
@@ -2237,7 +2240,7 @@ impl Worker {
                                             if let Some(i) =
                                                 entries.iter().position(|e| e.path == path)
                                             {
-                                                let entry = entries.remove(i);
+                                                let entry = Arc::make_mut(entries).remove(i);
                                                 if command_kind != 5 {
                                                     deleted_folder_entries.insert(path.clone(), (root.clone(), entry, i));
                                                 }
@@ -2256,7 +2259,7 @@ impl Worker {
                                             {
                                                 let i = i.min(entries.len());
                                                 let current = entries.get(*pos).map(|e| e.path.clone());
-                                                entries.insert(i, entry);
+                                                Arc::make_mut(entries).insert(i, entry);
                                                 *pos = if command_kind == 4 { current.and_then(|p| entries.iter().position(|e| e.path == p)).unwrap_or(i) } else { i };
                                             }
                                             deleted_folder_entries.remove(&path);
@@ -2327,7 +2330,7 @@ impl Worker {
                                 anyhow::ensure!(!folder_cancelled(), tr("cancelled"));
                                 let pos=current.as_ref().and_then(|p|entries.iter().position(|e|e.path==*p)).unwrap_or(0);
                                 folder_order = Some((sort, descending));
-                                session=Session::Folder{root,entries,pos};
+                                session=Session::Folder{root,entries: Arc::new(entries),pos};
                             }
                             Command::Open(requested, sort, desc, recursive) => {
                                 anyhow::ensure!(!folder_cancelled(), tr("cancelled"));
@@ -2350,7 +2353,7 @@ impl Worker {
                                         .ok_or_else(|| anyhow::anyhow!(tr("the-item-is-no-longer-in-the-folder")))?
                                 };
                                 folder_order = Some((sort, desc));
-                                session = Session::Folder { root, entries, pos };
+                                session = Session::Folder { root, entries: Arc::new(entries), pos };
                             }
                             Command::Favorites(paths) => {
                                 folder_order = None;
@@ -2366,7 +2369,7 @@ impl Worker {
                                         path,
                                     }
                                 }).collect();
-                                session = Session::Folder { root: PathBuf::new(), entries, pos: 0 };
+                                session = Session::Folder { root: PathBuf::new(), entries: Arc::new(entries), pos: 0 };
                             }
                             Command::FavoritesAt(paths, target, all_favorites) => {
                                 folder_order = None;
@@ -2385,7 +2388,7 @@ impl Worker {
                                 }).collect();
                                 let pos = target.as_ref().and_then(|p| entries.iter().position(|e: &Entry| &e.path == p)).ok_or_else(|| anyhow::anyhow!(tr("the-item-is-no-longer-in-favorites")))?;
                                 anyhow::ensure!(allowed(&policy, target.as_ref().unwrap()) && target.as_ref().unwrap().is_file(), tr("the-item-is-locked-or-unavailable"));
-                                session = Session::Folder { root: PathBuf::new(), entries, pos };
+                                session = Session::Folder { root: PathBuf::new(), entries: Arc::new(entries), pos };
                             }
                             Command::FavoritesInOrder(query, target) => {
                                 folder_order = None;
@@ -2633,6 +2636,7 @@ impl Worker {
                             Command::Sort(sort, desc) => match &mut session {
                                 Session::Folder { entries, pos, .. } => {
                                     cancelled.store(false, Ordering::Relaxed);
+                                    let entries = Arc::make_mut(entries);
                                     if sort != Sort::Exif || scanner.fill_exif(entries, &|| cancelled.load(Ordering::Relaxed)) {
                                         folder_order = Some((sort, desc));
                                         let current = entries.get(*pos).map(|e| e.path.clone());
@@ -2664,7 +2668,7 @@ impl Worker {
                                     match &mut session {
                                         Session::Folder { root, entries, pos } if root.as_os_str().is_empty() && !value => {
                                             if let Some(index) = entries.iter().position(|entry| entry.path == path) {
-                                                entries.remove(index);
+                                                Arc::make_mut(entries).remove(index);
                                                 if index < *pos { *pos -= 1; }
                                                 else if index == *pos { *pos = index.min(entries.len().saturating_sub(1)); }
                                             }
@@ -2682,7 +2686,9 @@ impl Worker {
                                     let current = entries.get(*pos).map(|entry| {
                                         if entry.path == old { new.clone() } else { entry.path.clone() }
                                     });
-                                    if let Some(entry) = entries.iter_mut().find(|entry| entry.path == old) {
+                                    if let Some(index) = entries.iter().position(|entry| entry.path == old) {
+                                        let entries = Arc::make_mut(entries);
+                                        let entry = &mut entries[index];
                                         entry.path = new.clone();
                                         entry.name = new.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
                                         if let Some((sort, descending)) = folder_order {
@@ -3019,13 +3025,15 @@ mod preview_tests {
         assert_eq!(view.path, Some(path.canonicalize().unwrap()));
         let added = temp.path().join("added-after-scan.jpg");
         std::fs::write(&added, b"fixture").unwrap();
+        let alias_component = temp.path().join("child");
+        std::fs::create_dir(&alias_component).unwrap();
         worker
             .tx
             .send((
                 3,
                 Command::GalleryFolderSnapshot {
                     path: Some(path),
-                    root: Some(temp.path().to_owned()),
+                    root: Some(alias_component.join("..")),
                     recursive: false,
                     sort: Sort::Name,
                     descending: false,
@@ -4173,7 +4181,7 @@ mod preview_tests {
                     .collect();
                 let view = Session::Folder {
                     root: PathBuf::new(),
-                    entries,
+                    entries: Arc::new(entries),
                     pos,
                 }
                 .view(&policy, RepeatPolicy::default())
