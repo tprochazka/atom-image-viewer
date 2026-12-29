@@ -338,7 +338,7 @@ jobs:
           developer_id: ${{ inputs.release_version && vars.ATOM_MACOS_DEVELOPER_ID || '' }}
       - name: Upload optional macOS codecs
         if: runner.os == 'macOS'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607a02 # v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.codec_package }}
           path: |
@@ -439,7 +439,7 @@ jobs:
           package: ${{ matrix.package }}
           test_in_viewer: 'true'
       - name: Upload optional macOS codecs
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607a02 # v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.package }}
           path: |
