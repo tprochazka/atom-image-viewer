@@ -1,5 +1,5 @@
 name: Build optional macOS codecs
-description: Build, verify and upload the optional codec bundle on the native macOS runner
+description: Build and verify the optional codec bundle on the native macOS runner
 inputs:
   target:
     description: Rust target triple for the host
@@ -36,11 +36,3 @@ runs:
         bundle="${PACKAGE%.zip}"
         export ATOM_CODEC_BUNDLE="$PWD/dist/optional-codecs-${bundle#ATomImageViewer-codecs-}"
         cargo test --locked --lib optional_codec_bundle -- --ignored
-    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607a02 # v4.6.2
-      with:
-        name: ${{ inputs.package }}
-        path: |
-          dist/${{ inputs.package }}
-          dist/${{ inputs.package }}.revision
-        if-no-files-found: error
-        compression-level: 0

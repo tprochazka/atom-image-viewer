@@ -329,13 +329,23 @@ jobs:
         run: cargo run --locked --example probe_macos_file_panels --features native-dialog-probe -- --share
 
       # Use the same native runner for the application and its codec bundle.
-      - name: Build, verify and upload optional macOS codecs
+      - name: Build and verify optional macOS codecs
         if: runner.os == 'macOS'
         uses: ./.github/actions/macos-codec-bundle
         with:
           target: ${{ matrix.target }}
           package: ${{ matrix.codec_package }}
           developer_id: ${{ inputs.release_version && vars.ATOM_MACOS_DEVELOPER_ID || '' }}
+      - name: Upload optional macOS codecs
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607a02 # v4.6.2
+        with:
+          name: ${{ matrix.codec_package }}
+          path: |
+            dist/${{ matrix.codec_package }}
+            dist/${{ matrix.codec_package }}.revision
+          if-no-files-found: error
+          compression-level: 0
 
   windows:
     if: ${{ !inputs.verify_macos_smb && !inputs.codecs_only }}
@@ -422,12 +432,21 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Build, verify and upload optional macOS codecs
+      - name: Build and verify optional macOS codecs
         uses: ./.github/actions/macos-codec-bundle
         with:
           target: ${{ matrix.target }}
           package: ${{ matrix.package }}
           test_in_viewer: 'true'
+      - name: Upload optional macOS codecs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607a02 # v4.6.2
+        with:
+          name: ${{ matrix.package }}
+          path: |
+            dist/${{ matrix.package }}
+            dist/${{ matrix.package }}.revision
+          if-no-files-found: error
+          compression-level: 0
 
   macos-smb:
     if: ${{ inputs.verify_macos_smb }}
