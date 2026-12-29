@@ -1,10 +1,13 @@
 use super::{Kind, Owner, parent_window, select};
+use crate::photo_share::{self, ShareSheet};
 use eframe::egui;
-use objc2_app_kit::NSSavePanel;
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSApplication, NSSavePanel};
 use std::{
+    collections::HashSet,
     io,
     path::PathBuf,
-    sync::{Arc, mpsc},
+    sync::{Arc, RwLock, mpsc},
     time::{Duration, Instant},
 };
 
@@ -16,8 +19,60 @@ struct Probe {
     pending: Option<mpsc::Receiver<ResultPath>>,
     saw_sheet: bool,
     completed: usize,
+    share: Option<ShareProbe>,
     deadline: Instant,
     report: mpsc::Sender<Result<(), &'static str>>,
+}
+
+#[derive(Default)]
+struct ShareProbe {
+    sheet: ShareSheet,
+    baseline: Option<HashSet<isize>>,
+}
+
+impl ShareProbe {
+    fn step(
+        &mut self,
+        owner: &Owner,
+        folder: &std::path::Path,
+        ui: &mut egui::Ui,
+    ) -> Result<bool, &'static str> {
+        let parent = parent_window(owner).ok_or("native viewer window missing")?;
+        if !parent.isVisible() {
+            return Ok(false);
+        }
+        let app =
+            NSApplication::sharedApplication(MainThreadMarker::new().ok_or("not on main thread")?);
+        let visible_windows = app
+            .windows()
+            .iter()
+            .filter(|window| window.isVisible())
+            .map(|window| window.windowNumber())
+            .collect::<HashSet<_>>();
+        if let Some(baseline) = &self.baseline {
+            return Ok(!visible_windows.is_subset(baseline));
+        }
+
+        let path = folder.join("Žlutá fotka.png");
+        image::RgbImage::from_pixel(32, 32, image::Rgb([255, 220, 0]))
+            .save(&path)
+            .map_err(|_| "could not write share fixture")?;
+        let policy = RwLock::new(crate::privacy::snapshot(&Default::default(), false));
+        let file =
+            photo_share::prepare(&path, &policy).map_err(|_| "could not prepare share fixture")?;
+        let anchor = ui.button("Share").rect;
+        self.sheet
+            .show(
+                file,
+                &policy,
+                owner.window.as_deref(),
+                anchor,
+                ui.ctx().viewport_rect(),
+            )
+            .map_err(|_| "could not request AppKit share picker")?;
+        self.baseline = Some(visible_windows);
+        Ok(false)
+    }
 }
 
 impl Probe {
@@ -77,7 +132,16 @@ impl Probe {
 
 impl eframe::App for Probe {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
-        match self.step() {
+        let result = if let Some(share) = &mut self.share {
+            if Instant::now() >= self.deadline {
+                Err("AppKit share picker did not become visible")
+            } else {
+                share.step(&self.owner, &self.folder, ui)
+            }
+        } else {
+            self.step()
+        };
+        match result {
             Ok(false) => ui.ctx().request_repaint_after(Duration::from_millis(50)),
             result => {
                 let _ = self.report.send(result.map(|_| ()));
@@ -95,6 +159,7 @@ pub fn run() -> eframe::Result {
 
     let scratch = tempfile::tempdir().map_err(|error| eframe::Error::AppCreation(error.into()))?;
     let folder = scratch.path().to_owned();
+    let check_share = std::env::args_os().any(|arg| arg == "--share");
     let (report, result) = mpsc::channel();
     eframe::run_native(
         "ATomImageViewer file panel probe",
@@ -114,6 +179,7 @@ pub fn run() -> eframe::Result {
                 pending: None,
                 saw_sheet: false,
                 completed: 0,
+                share: check_share.then(ShareProbe::default),
                 deadline: Instant::now() + Duration::from_secs(30),
                 report,
             }))
@@ -121,10 +187,14 @@ pub fn run() -> eframe::Result {
     )?;
     result
         .try_recv()
-        .map_err(|_| fail("probe window closed before checking all file panels"))?
+        .map_err(|_| fail("probe window closed before the check completed"))?
         .map_err(fail)?;
-    println!(
-        "AppKit attached the image, folder and crop destination panels and returned cancellation"
-    );
+    if check_share {
+        println!("AppKit displayed the native share picker for the original PNG file");
+    } else {
+        println!(
+            "AppKit attached the image, folder and crop destination panels and returned cancellation"
+        );
+    }
     Ok(())
 }

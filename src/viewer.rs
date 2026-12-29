@@ -569,8 +569,12 @@ enum Event {
     OpenWithListed(PathBuf, Result<Vec<crate::open_with::Handler>, String>),
     OpenWithInvoked(String, Result<(), String>),
     Copied(Result<(), String>),
-    #[cfg(windows)]
-    SharePrepared(PathBuf, anyhow::Result<crate::photo_share::PreparedFile>),
+    #[cfg(any(windows, target_os = "macos"))]
+    SharePrepared(
+        PathBuf,
+        egui::Rect,
+        anyhow::Result<crate::photo_share::PreparedFile>,
+    ),
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     LogFolderOpenFailed(String),
     SourceOrders(Vec<(PathBuf, SlideshowOrder, bool)>),
@@ -1222,7 +1226,9 @@ struct Viewer {
     copy_pending: bool,
     #[cfg(windows)]
     share_sheet: std::cell::OnceCell<Option<crate::photo_share::ShareSheet>>,
-    #[cfg(windows)]
+    #[cfg(target_os = "macos")]
+    share_sheet: crate::photo_share::ShareSheet,
+    #[cfg(any(windows, target_os = "macos"))]
     share_pending: bool,
     open_with_path: Option<PathBuf>,
     open_with_loading: bool,
@@ -1660,9 +1666,9 @@ impl Viewer {
             restore_feedback_path: None,
             undo_generation: None,
             copy_pending: false,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             share_sheet: Default::default(),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             share_pending: false,
             open_with_path: None,
             open_with_loading: false,
@@ -5571,23 +5577,20 @@ impl Viewer {
                     self.open_with_path = None;
                     self.save();
                 }
-                #[cfg(windows)]
-                Event::SharePrepared(path, result) => {
+                #[cfg(any(windows, target_os = "macos"))]
+                Event::SharePrepared(path, anchor, result) => {
                     self.share_pending = false;
                     if self.shareable_photo() != Some(&path) || !self.allowed(&path) {
                         continue;
                     }
-                    if let Some(Some(sheet)) = self.share_sheet.get_mut()
-                        && result
-                            .and_then(|file| {
-                                sheet.show(file, self.policy.clone()).map_err(Into::into)
-                            })
-                            .is_err()
+                    if result
+                        .and_then(|file| self.show_share(file, anchor))
+                        .is_err()
                     {
                         crate::support_log::record(
                             crate::support_log::Level::Warn,
                             "Files",
-                            || "The Windows Share dialog failed".into(),
+                            || "The system share picker failed".into(),
                         );
                         self.status = tr("share-photo-failed").into();
                     }
@@ -6832,7 +6835,48 @@ impl Viewer {
         self.delete_timing = crate::support_log::DeleteTiming::start(origin)
             .map(|timing| (timing, DeletePhase::Staging(source.to_owned())));
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
+    fn can_share(&self) -> bool {
+        #[cfg(windows)]
+        {
+            self.share_sheet
+                .get_or_init(|| crate::photo_share::ShareSheet::for_window(self.hwnd))
+                .is_some()
+        }
+        #[cfg(target_os = "macos")]
+        {
+            self.native_dialog_window.is_some()
+        }
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    fn show_share(
+        &mut self,
+        file: crate::photo_share::PreparedFile,
+        anchor: egui::Rect,
+    ) -> anyhow::Result<()> {
+        #[cfg(windows)]
+        {
+            let _ = anchor;
+            let sheet = self
+                .share_sheet
+                .get_mut()
+                .and_then(Option::as_mut)
+                .ok_or_else(|| anyhow::anyhow!("Share picker unavailable"))?;
+            sheet.show(file, self.policy.clone())?;
+            Ok(())
+        }
+        #[cfg(target_os = "macos")]
+        self.share_sheet.show(
+            file,
+            &self.policy,
+            self.native_dialog_window.as_deref(),
+            anchor,
+            self.ctx.viewport_rect(),
+        )
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
     fn shareable_photo(&self) -> Option<&PathBuf> {
         (can_target_displayed(self.busy, self.path.as_ref(), self.displayed_path.as_ref())
             && !self.gallery.expanded
@@ -6842,8 +6886,8 @@ impl Viewer {
             .flatten()
     }
 
-    #[cfg(windows)]
-    fn share_photo(&mut self) {
+    #[cfg(any(windows, target_os = "macos"))]
+    fn share_photo(&mut self, anchor: egui::Rect) {
         if self.share_pending {
             return;
         }
@@ -6858,7 +6902,7 @@ impl Viewer {
         let (send, ctx, policy) = (self.send.clone(), self.ctx.clone(), self.policy.clone());
         std::thread::spawn(move || {
             let result = crate::photo_share::prepare(&path, &policy);
-            let _ = send.send(Event::SharePrepared(path, result));
+            let _ = send.send(Event::SharePrepared(path, anchor, result));
             ctx.request_repaint();
         });
     }

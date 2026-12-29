@@ -321,6 +321,10 @@ jobs:
             ${{ matrix.package }}
             ${{ matrix.package }}.xml
           if-no-files-found: error
+      - name: Verify the native macOS share picker opens
+        if: runner.os == 'macOS'
+        timeout-minutes: 3
+        run: cargo run --locked --example probe_macos_file_panels --features native-dialog-probe -- --share
 
 
   windows:

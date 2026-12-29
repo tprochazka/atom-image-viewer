@@ -2477,7 +2477,7 @@ impl Viewer {
                                         },
                                     );
                                     self.open_with_menu(ui);
-                                    #[cfg(windows)]
+                                    #[cfg(any(windows, target_os = "macos"))]
                                     self.share_button(ui, labels);
                                     ui.add_space(4.0);
                                     ui.separator();
@@ -2573,14 +2573,9 @@ impl Viewer {
             });
         self.dock_rect = Some(dock.response.rect);
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     fn share_button(&mut self, ui: &mut egui::Ui, labels: bool) {
-        if self.path.is_none()
-            || self
-                .share_sheet
-                .get_or_init(|| crate::photo_share::ShareSheet::for_window(self.hwnd))
-                .is_none()
-        {
+        if self.path.is_none() || !self.can_share() {
             return;
         }
         let label = if self
@@ -2592,7 +2587,7 @@ impl Viewer {
         } else {
             tr("share-photo")
         };
-        let clicked = ui
+        let response = ui
             .add_enabled_ui(
                 self.shareable_photo().is_some() && !self.share_pending,
                 |ui| {
@@ -2603,12 +2598,11 @@ impl Viewer {
                         label,
                         false,
                     )
-                    .clicked()
                 },
             )
             .inner;
-        if clicked {
-            self.share_photo();
+        if response.clicked() {
+            self.share_photo(response.rect);
         }
     }
 

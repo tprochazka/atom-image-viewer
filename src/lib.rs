@@ -87,6 +87,9 @@ mod photo_favorites;
 mod photo_info;
 #[cfg(all(windows, feature = "gui"))]
 mod photo_share;
+#[cfg(all(target_os = "macos", feature = "gui"))]
+#[path = "photo_share/macos.rs"]
+mod photo_share;
 pub mod privacy;
 #[cfg(feature = "gui")]
 mod privacy_session;
