@@ -11,6 +11,7 @@
 !/.github/actions/
 /.github/actions/*
 !/.github/actions/macos-signing/
+!/.github/actions/macos-codec-bundle/
 !/.github/release-notes/
 /dist/
 /screenshot-sources.json

@@ -62,9 +62,11 @@ jobs:
           - runner: xcode-27
             target: aarch64-apple-darwin
             package: ATomImageViewer-macos-arm64.zip
+            codec_package: ATomImageViewer-codecs-macos-arm64.zip
           - runner: macos-15-intel
             target: x86_64-apple-darwin
             package: ATomImageViewer-macos-x64.zip
+            codec_package: ATomImageViewer-codecs-macos-x64.zip
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -326,6 +328,14 @@ jobs:
         timeout-minutes: 3
         run: cargo run --locked --example probe_macos_file_panels --features native-dialog-probe -- --share
 
+      # Use the same native runner for the application and its codec bundle.
+      - name: Build, verify and upload optional macOS codecs
+        if: runner.os == 'macOS'
+        uses: ./.github/actions/macos-codec-bundle
+        with:
+          target: ${{ matrix.target }}
+          package: ${{ matrix.codec_package }}
+          developer_id: ${{ inputs.release_version && vars.ATOM_MACOS_DEVELOPER_ID || '' }}
 
   windows:
     if: ${{ !inputs.verify_macos_smb && !inputs.codecs_only }}
@@ -379,6 +389,30 @@ jobs:
           - runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             package: ATomImageViewer-codecs-linux-amd64.zip
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Build and verify Linux optional codecs
+        if: runner.os == 'Linux'
+        run: python3 scripts/build_codec_bundle.py --target ${{ matrix.target }} --jobs 3
+      - name: Build and verify Windows optional codecs
+        run: python scripts/build_codec_bundle.py --target ${{ matrix.target }} --jobs 3
+        if: runner.os == 'Windows'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ matrix.package }}
+          path: |
+            dist/${{ matrix.package }}
+            dist/${{ matrix.package }}.revision
+          if-no-files-found: error
+          compression-level: 0
+
+  macos-codec-bundles:
+    if: ${{ inputs.codecs_only && !inputs.verify_macos_smb }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
           - runner: xcode-27
             target: aarch64-apple-darwin
             package: ATomImageViewer-codecs-macos-arm64.zip
@@ -388,40 +422,12 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Prepare the same Developer ID for optional codecs
-        if: ${{ runner.os == 'macOS' && inputs.release_version && vars.ATOM_MACOS_DEVELOPER_ID }}
-        uses: ./.github/actions/macos-signing
+      - name: Build, verify and upload optional macOS codecs
+        uses: ./.github/actions/macos-codec-bundle
         with:
-          certificate: ${{ secrets.ATOM_MACOS_SIGNING_CERTIFICATE }}
-          password: ${{ secrets.ATOM_MACOS_SIGNING_PASSWORD }}
-      - name: Build and verify optional codecs
-        if: runner.os != 'Windows'
-        env:
-          DEVELOPER_ID: ${{ runner.os == 'macOS' && inputs.release_version && vars.ATOM_MACOS_DEVELOPER_ID || '' }}
-        shell: bash
-        run: |
-          signing=()
-          if [[ -n "$DEVELOPER_ID" ]]; then signing=(--developer-id "$DEVELOPER_ID"); fi
-          python3 scripts/build_codec_bundle.py --target ${{ matrix.target }} --jobs 3 "${signing[@]}"
-      - name: Build and verify Windows optional codecs
-        run: python scripts/build_codec_bundle.py --target ${{ matrix.target }} --jobs 3
-        if: runner.os == 'Windows'
-      - name: Verify the viewer loads the native macOS codecs
-        if: ${{ inputs.codecs_only && runner.os == 'macOS' }}
-        run: |
-          bundle="${PACKAGE%.zip}"
-          export ATOM_CODEC_BUNDLE="$PWD/dist/optional-codecs-${bundle#ATomImageViewer-codecs-}"
-          cargo test --locked --lib optional_codec_bundle -- --ignored
-        env:
-          PACKAGE: ${{ matrix.package }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: ${{ matrix.package }}
-          path: |
-            dist/${{ matrix.package }}
-            dist/${{ matrix.package }}.revision
-          if-no-files-found: error
-          compression-level: 0
+          target: ${{ matrix.target }}
+          package: ${{ matrix.package }}
+          test_in_viewer: 'true'
 
   macos-smb:
     if: ${{ inputs.verify_macos_smb }}

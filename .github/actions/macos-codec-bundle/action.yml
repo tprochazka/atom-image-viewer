@@ -1,0 +1,46 @@
+name: Build optional macOS codecs
+description: Build, verify and upload the optional codec bundle on the native macOS runner
+inputs:
+  target:
+    description: Rust target triple for the host
+    required: true
+  package:
+    description: File name of the codec bundle
+    required: true
+  developer_id:
+    description: The Developer ID already configured on the runner
+    required: false
+    default: ''
+  test_in_viewer:
+    description: Run the viewer's integration test against the native codecs
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Build and verify optional codecs
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        DEVELOPER_ID: ${{ inputs.developer_id }}
+      run: |
+        signing=()
+        if [[ -n "$DEVELOPER_ID" ]]; then signing=(--developer-id "$DEVELOPER_ID"); fi
+        python3 scripts/build_codec_bundle.py --target "$TARGET" --jobs 3 "${signing[@]}"
+    - name: Verify the viewer loads the native macOS codecs
+      if: inputs.test_in_viewer == 'true'
+      shell: bash
+      env:
+        PACKAGE: ${{ inputs.package }}
+      run: |
+        bundle="${PACKAGE%.zip}"
+        export ATOM_CODEC_BUNDLE="$PWD/dist/optional-codecs-${bundle#ATomImageViewer-codecs-}"
+        cargo test --locked --lib optional_codec_bundle -- --ignored
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607a02 # v4.6.2
+      with:
+        name: ${{ inputs.package }}
+        path: |
+          dist/${{ inputs.package }}
+          dist/${{ inputs.package }}.revision
+        if-no-files-found: error
+        compression-level: 0
