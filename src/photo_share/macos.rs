@@ -1,5 +1,6 @@
 use crate::{native_dialog::PlatformWindow, privacy::PrivacySnapshot};
 use anyhow::{Context, ensure};
+use eframe::egui;
 use objc2::{AnyThread, MainThreadMarker, rc::Retained};
 use objc2_app_kit::{NSSharingServicePicker, NSView};
 use objc2_foundation::{NSArray, NSPoint, NSRect, NSRectEdge, NSSize, NSURL};

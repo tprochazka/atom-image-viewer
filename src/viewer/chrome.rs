@@ -183,7 +183,7 @@ pub(super) enum Icon {
     Crop,
     Copy,
     OpenWith,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     Share,
     Sort,
     Ascending,
@@ -676,7 +676,7 @@ pub(super) fn icon_button_styled(
             );
         }
         Icon::Move => crate::widgets::paint_move_photo_icon(p, c, stroke),
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         Icon::Share => {
             let point = |x, y| c + egui::vec2(x, y);
             let top = point(0.0, -7.0);
