@@ -4324,9 +4324,7 @@ mod panel_geometry_tests {
         let active = app.library.scanning_slideshow.clone();
         let cancel = app.library.cancel.clone();
         assert!(frame(&mut app, vec![]).is_none());
-        app.library
-            .reading_folder_exif
-            .store(true, Ordering::Release);
+        app.library.reading_folder_exif.store(1, Ordering::Release);
         assert!(
             frame(&mut app, vec![]).is_none(),
             "ordinary folder scans are unrelated"

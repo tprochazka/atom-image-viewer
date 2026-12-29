@@ -11,6 +11,7 @@ Malý, rychlý a všestranný prohlížeč obrázků pro Windows, macOS a Linux 
 - **Procházení a organizace.** Galerie, filmový pás, procházení složek a podsložek, filtrování podle názvu souboru, řazení podle cesty či data pořízení z EXIF a oblíbené fotografie i složky.
 - **Prezentace.** Kombinujte snímky z více složek, nastavte jim váhu a pokračujte od uložených pozic. Přehrávání může být ruční nebo automatické.
 - **Informace a úpravy.** Prohlížejte EXIF a informace o souboru, ořezávejte a otáčejte snímky v podporovaných formátech, přejmenovávejte, přesouvejte a mažte. Pokud v cíli už soubor existuje, můžete obě fotografie porovnat vedle sebe se synchronizovaným přiblížením.
+- **Sdílení fotek ve Windows a macOS.** Tlačítko **Sdílet** v dolní liště otevře systémovou nabídku sdílení. U nedestruktivně oříznuté fotky akce **Sdílet originál** předá původní soubor.
 - **Přizpůsobení.** Vyberte světlý nebo tmavý vzhled a barvu rozhraní, nastavte velikost písma a měřítko nebo si upravte klávesové zkratky. Rozhraní je v češtině a angličtině.
 - **Volby při spuštění.** V části **Nastavení → Prohlížení** vyberte režim okna nebo celou obrazovku a určete, zda mají být panely vidět. Aplikace může obnovit poslední rozložení a volitelně si zapamatovat polohu a velikost okna i jeho maximalizaci.
 - **Soukromé složky.** Prohlížeč může chráněné složky skrýt za PIN a použít Windows Hello nebo Touch ID, pokud je dostupné. Ochrana platí uvnitř aplikace. Soubory nešifruje ani nemění jejich systémová oprávnění. [Soukromé složky na jednotlivých platformách](docs/privacy.md)

@@ -92,6 +92,40 @@ pub struct Request {
     pub path: PathBuf,
     pub prefetch: Vec<PathBuf>,
 }
+
+#[cfg(windows)]
+struct ForegroundDecodePriority;
+
+#[cfg(windows)]
+impl ForegroundDecodePriority {
+    fn enter() -> Option<Self> {
+        use windows::Win32::System::Threading::{
+            GetCurrentThread, GetThreadPriority, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
+            THREAD_PRIORITY_NORMAL,
+        };
+        // These calls operate on the current thread's pseudo-handle. Leave any
+        // existing priority override alone.
+        unsafe {
+            let thread = GetCurrentThread();
+            if GetThreadPriority(thread) != THREAD_PRIORITY_NORMAL.0 {
+                return None;
+            }
+            SetThreadPriority(thread, THREAD_PRIORITY_ABOVE_NORMAL).ok()?;
+        }
+        Some(Self)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ForegroundDecodePriority {
+    fn drop(&mut self) {
+        use windows::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_NORMAL,
+        };
+        let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL) };
+    }
+}
+
 pub enum Command {
     Load(Request),
     LoadOriginal(Request),
@@ -830,6 +864,10 @@ impl Worker {
                             }
                             cache.advance(fresh)
                         };
+                        // Raise priority only while the user is waiting for
+                        // this response. The separate prefetch worker stays normal.
+                        #[cfg(windows)]
+                        let priority = ForegroundDecodePriority::enter();
                         let (path, allowed) =
                             resolve_media_path(request.path, &policy, Some(request.id));
                         request.path = path;
@@ -1005,6 +1043,8 @@ impl Worker {
                         {
                             break;
                         }
+                        #[cfg(windows)]
+                        drop(priority);
                         if let Ok(context) = worker_context.read()
                             && let Some(ctx) = context.as_ref()
                         {
@@ -1037,6 +1077,28 @@ impl Worker {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn selected_photo_priority_is_elevated_only_within_the_guard() {
+        use super::ForegroundDecodePriority;
+        use windows::Win32::System::Threading::{
+            GetCurrentThread, GetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
+            THREAD_PRIORITY_NORMAL,
+        };
+
+        std::thread::spawn(|| {
+            let priority = || unsafe { GetThreadPriority(GetCurrentThread()) };
+            assert_eq!(priority(), THREAD_PRIORITY_NORMAL.0);
+            {
+                let _guard = ForegroundDecodePriority::enter().expect("raise decoder priority");
+                assert_eq!(priority(), THREAD_PRIORITY_ABOVE_NORMAL.0);
+                assert!(ForegroundDecodePriority::enter().is_none());
+            }
+            assert_eq!(priority(), THREAD_PRIORITY_NORMAL.0);
+        })
+        .join()
+        .unwrap();
+    }
     use super::*;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 

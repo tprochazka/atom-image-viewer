@@ -658,11 +658,12 @@ pub fn run() -> eframe::Result {
         Some(arg) if arg == "--preview-setup-error" => Some(true),
         _ => None,
     };
-    if cfg!(windows) && (setup_preview.is_some() || crate::install_ui::should_show()) {
-        return run_setup(args, started, setup_preview);
-    }
     let slide = args.first().is_some_and(|s| s == "--slideshow");
     let path = args.get(usize::from(slide)).map(PathBuf::from);
+    if cfg!(windows) && (setup_preview.is_some() || crate::install_ui::should_show(path.as_deref()))
+    {
+        return run_setup(args, started, setup_preview);
+    }
     crate::startup_profile::mark("args_ready");
     let (config, settings_recovery) = {
         let _s = crate::startup_profile::span("settings_load");
@@ -2691,15 +2692,11 @@ impl Viewer {
         );
         true
     }
-    fn paint_pending_photo(&self, ui: &egui::Ui, viewport: egui::Rect) -> bool {
+    fn paint_pending_photo(&mut self, ui: &egui::Ui, viewport: egui::Rect) -> bool {
         // A fast navigation must keep its outgoing frame continuous until the
         // incoming texture is ready. Painting black here and then reusing this
         // frame as the fade's old layer made it visibly disappear and return.
-        if !self.photo_in_flight
-            || !self
-                .loading_started
-                .is_some_and(|started| started.elapsed() < Duration::from_millis(150))
-        {
+        if !self.photo_in_flight || self.discard_expired_pending_photo() {
             return false;
         }
         let Some(previous) = self
@@ -2730,6 +2727,18 @@ impl Viewer {
         );
         ui.ctx().request_repaint_after(Duration::from_millis(16));
         true
+    }
+
+    fn discard_expired_pending_photo(&mut self) -> bool {
+        let expired = self
+            .loading_started
+            .is_none_or(|started| started.elapsed() >= Duration::from_millis(150));
+        if expired {
+            // Once the loading canvas replaces this image, a newer request
+            // must not bring it back by restarting the loading timer.
+            self.pending_previous = None;
+        }
+        expired
     }
     fn paint_rotation(&self, ui: &egui::Ui, viewport: egui::Rect) -> Option<bool> {
         let rotation = self.rotation.as_ref()?;
@@ -3223,6 +3232,11 @@ impl Viewer {
                 self.request(item.path, vec![]);
             }
             return;
+        }
+        if opening_from_grid && self.gallery.context == crate::gallery::Context::Folder {
+            // The thumbnail already identifies the file. Decode it while the
+            // library resolves its position and neighboring paths separately.
+            self.request(item.path.clone(), Vec::new());
         }
         if self.gallery.context == crate::gallery::Context::Folder
             && self
@@ -4133,6 +4147,7 @@ impl Viewer {
             self.sidecar_notice = None;
         }
         self.content_requested = true;
+        self.discard_expired_pending_photo();
         self.loading_started = Some(Instant::now());
         if self.displayed_path.as_ref() != Some(&p)
             && self.feedback.as_ref().is_some_and(|f| {
@@ -9204,7 +9219,7 @@ impl eframe::App for Viewer {
                 data.insert_temp(
                     egui::Id::unique("gallery-reading-exif"),
                     self.sort == Sort::Exif
-                        && self.library.reading_folder_exif.load(Ordering::Acquire),
+                        && self.library.reading_folder_exif.load(Ordering::Acquire) > 0,
                 );
             });
             let gallery_top = if self.uses_floating_header() {
@@ -14265,7 +14280,7 @@ mod tests {
         assert!(commands.try_recv().is_ok());
         let ctx = viewer.ctx.clone();
         let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
-        let paint = |viewer: &Viewer| {
+        let paint = |viewer: &mut Viewer| {
             let mut painted = false;
             let mut output = ctx.run_ui(
                 egui::RawInput {
@@ -14279,18 +14294,24 @@ mod tests {
         };
         viewer.loading_started = Some(Instant::now());
         assert!(
-            paint(&viewer),
+            paint(&mut viewer),
             "fast load holds the outgoing frame instead of flashing black"
         );
         viewer.loading_started = Some(Instant::now() - Duration::from_millis(200));
         assert!(
-            !paint(&viewer),
+            !paint(&mut viewer),
             "slow load must expose the black loading canvas"
+        );
+        viewer.request(temp.path().join("next.jpg"), vec![]);
+        assert!(commands.try_recv().is_ok());
+        assert!(
+            !paint(&mut viewer),
+            "a newer pending request must not restore the already hidden photo"
         );
         viewer.clear();
         viewer.request(temp.path().join("grid-pick.jpg"), vec![]);
         assert!(
-            !paint(&viewer),
+            !paint(&mut viewer),
             "a gallery pick must never expose a previous photo"
         );
     }

@@ -11,6 +11,7 @@ A small, fast, and versatile image viewer for Windows, macOS, and Linux, built i
 - **Browse and organize.** Use the gallery or filmstrip, browse folders and subfolders, filter by filename, sort by path or EXIF capture date, and save favorite photos and folders.
 - **Play slideshows.** Combine folders with adjustable weights and resume from saved positions. Choose manual or timed playback.
 - **Inspect and edit.** View EXIF and file details, crop or rotate supported images, and rename, move, or delete files. When a move encounters an existing file, compare the two images side by side with synchronized zoom.
+- **Share photos on Windows and macOS.** Use **Share** in the photo toolbar to open the system sharing menu. For a non-destructively cropped photo, **Share original** sends the original file.
 - **Make it yours.** Switch between light and dark themes, choose an accent color, adjust text size and UI scale, and customize keyboard shortcuts. The interface is available in English and Czech.
 - **Choose how the viewer starts.** Under **Settings → Browsing**, choose windowed or full-screen mode and whether the controls stay visible. You can also restore the last layout and optionally remember the window size, position, and maximized state.
 - **Keep private folders out of view.** The app can hide protected folders behind a PIN and offer Windows Hello or Touch ID when available. This controls access inside the viewer. It does not encrypt files or change filesystem permissions. See [private folders](docs/privacy.md) for platform differences.

@@ -7,7 +7,12 @@ use std::{path::Path, sync::mpsc};
 const SHORTCUT_ROW_MIN_WIDTH: f32 = 440.0;
 const FOOTER_ROW_HEIGHT: f32 = 36.0;
 
-pub(crate) fn should_show() -> bool {
+pub(crate) fn should_show(open_target: Option<&Path>) -> bool {
+    // Let the viewer handle file and folder requests even on the first run.
+    // A missing or slow path still belongs to the viewer's normal open flow.
+    if open_target.is_some() {
+        return false;
+    }
     let Ok(exe) = std::env::current_exe() else {
         return false;
     };
@@ -1045,6 +1050,13 @@ mod tests {
         assert!(!temp.path().join("config").exists());
         output.textures_delta.clear();
         drop(tx);
+    }
+
+    #[test]
+    fn wizard_is_skipped_when_opening_a_file_or_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        assert!(!should_show(Some(temp.path())));
+        assert!(!should_show(Some(&temp.path().join("photo.jpg"))));
     }
 
     #[test]

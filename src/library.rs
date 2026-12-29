@@ -16,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, RwLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc,
     },
     time::UNIX_EPOCH,
@@ -241,6 +241,8 @@ type MaintenanceBlockHook = (PathBuf, mpsc::Sender<()>, mpsc::Receiver<()>);
 #[cfg(test)]
 static MAINTENANCE_BLOCK_HOOK: Mutex<Option<MaintenanceBlockHook>> = Mutex::new(None);
 #[cfg(test)]
+static GALLERY_SCAN_BLOCK_HOOK: Mutex<Option<MaintenanceBlockHook>> = Mutex::new(None);
+#[cfg(test)]
 static ACTIVE_DELETE_FAIL_ONCE: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 #[derive(Clone)]
@@ -376,7 +378,7 @@ pub struct Worker {
     pub gallery_folder_rx: mpsc::Receiver<(u64, crate::gallery::Source, bool)>,
     pub progress: Arc<std::sync::atomic::AtomicU64>,
     pub folder_exif_requested: Arc<AtomicBool>,
-    pub reading_folder_exif: Arc<AtomicBool>,
+    pub reading_folder_exif: Arc<AtomicUsize>,
     pub(crate) scanning_slideshow: Arc<AtomicBool>,
     pub cancel: Arc<AtomicBool>,
     folder_requests: Arc<FolderRequests>,
@@ -553,6 +555,184 @@ fn read_folder_exif(
     }
     progress(entries.len() as u64);
     keep_reading()
+}
+
+// Windows background mode lowers I/O as well as CPU priority. A recursive
+// walk can otherwise saturate the same volume the photo decoder is reading.
+#[cfg(windows)]
+struct BackgroundScan;
+
+#[cfg(windows)]
+impl BackgroundScan {
+    fn enter() -> Option<Self> {
+        use windows::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN,
+        };
+        // The pseudo-handle is for this thread, as required by background mode.
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) }
+            .ok()
+            .map(|()| Self)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for BackgroundScan {
+    fn drop(&mut self) {
+        use windows::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_END,
+        };
+        let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END) };
+    }
+}
+
+#[derive(Clone, Copy)]
+struct FolderOrder {
+    recursive: bool,
+    sort: Sort,
+    descending: bool,
+}
+
+#[derive(Clone)]
+struct FolderScanner {
+    ctx: egui::Context,
+    policy: Arc<RwLock<PrivacySnapshot>>,
+    progress: Arc<AtomicU64>,
+    exif_requested: Arc<AtomicBool>,
+    reading_exif: Arc<AtomicUsize>,
+}
+
+impl FolderScanner {
+    fn report(&self, count: u64) {
+        self.progress.store(count, Ordering::Relaxed);
+        self.ctx.request_repaint();
+    }
+
+    fn fill_exif(&self, entries: &mut [Entry], cancel: &dyn Fn() -> bool) -> bool {
+        let keep_reading = || self.exif_requested.load(Ordering::Acquire) && !cancel();
+        if !keep_reading() {
+            return false;
+        }
+        self.reading_exif.fetch_add(1, Ordering::AcqRel);
+        let filled = read_folder_exif(
+            entries,
+            keep_reading,
+            |path| allowed(&self.policy, path).then(|| crate::metadata::read(path).taken),
+            |count| self.report(count),
+        );
+        self.reading_exif.fetch_sub(1, Ordering::AcqRel);
+        self.ctx.request_repaint();
+        filled
+    }
+
+    fn scan(
+        &self,
+        root: &Path,
+        order: FolderOrder,
+        cancel: &dyn Fn() -> bool,
+    ) -> anyhow::Result<(Vec<Entry>, Sort)> {
+        #[cfg(windows)]
+        let _background = order.recursive.then(BackgroundScan::enter).flatten();
+        self.report(0);
+        let mut entries = if order.recursive {
+            scan_folder_recursive(root, &self.policy, cancel, |count| self.report(count))?
+        } else {
+            scan_folder(root, &self.policy, cancel)?
+        };
+        // Preserve the listing if only its EXIF sort was superseded.
+        let sort = if order.sort == Sort::Exif && !self.fill_exif(&mut entries, cancel) {
+            Sort::Name
+        } else {
+            order.sort
+        };
+        anyhow::ensure!(!cancel(), tr("cancelled"));
+        sort_entries(&mut entries, sort, order.descending);
+        Ok((entries, sort))
+    }
+}
+
+struct GalleryFolderJob {
+    id: u64,
+    requested: Option<PathBuf>,
+    order: FolderOrder,
+    cached: Option<(PathBuf, Vec<PathBuf>)>,
+}
+
+fn start_gallery_folder_worker(
+    scanner: FolderScanner,
+    requests: Arc<FolderRequests>,
+    results: mpsc::Sender<(u64, crate::gallery::Source, bool)>,
+) -> mpsc::Sender<GalleryFolderJob> {
+    let (send, receive) = mpsc::channel::<GalleryFolderJob>();
+    std::thread::Builder::new()
+        .name("gallery-folder-scan".into())
+        .spawn(move || {
+            while let Ok(job) = receive.recv() {
+                let job = receive.try_iter().last().unwrap_or(job);
+                let cancelled = || !requests.active(&requests.preview, job.id);
+                if cancelled() {
+                    continue;
+                }
+                let snapshot = scanner.policy.read().ok().map(|policy| policy.clone());
+                let access = job.requested.as_ref().map(|folder| {
+                    snapshot
+                        .as_ref()
+                        .and_then(|policy| policy.check(folder).ok())
+                });
+                let locked = access == Some(Some(false));
+                let folder = job
+                    .requested
+                    .filter(|_| access == Some(Some(true)))
+                    .map(|root| root.canonicalize().unwrap_or(root));
+                #[cfg(test)]
+                {
+                    let hook = {
+                        let mut slot = GALLERY_SCAN_BLOCK_HOOK.lock().unwrap();
+                        if slot
+                            .as_ref()
+                            .is_some_and(|(path, _, _)| folder.as_ref() == Some(path))
+                        {
+                            slot.take()
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some((_, entered, resume)) = hook {
+                        let _ = entered.send(());
+                        let _ = resume.recv();
+                    }
+                }
+                let paths = match (folder, job.cached) {
+                    (Some(folder), Some((root, paths))) if folder == root => paths,
+                    (Some(folder), _) => scanner
+                        .scan(&folder, job.order, &cancelled)
+                        .map(|(entries, _)| entries.into_iter().map(|entry| entry.path).collect())
+                        .unwrap_or_default(),
+                    _ => Vec::new(),
+                };
+                if !cancelled()
+                    && snapshot.is_some_and(|expected| {
+                        scanner
+                            .policy
+                            .read()
+                            .is_ok_and(|policy| crate::privacy::same_policy(&expected, &policy))
+                    })
+                {
+                    if results
+                        .send((
+                            job.id,
+                            crate::gallery::Source::Paths(Arc::new(paths)),
+                            locked,
+                        ))
+                        .is_err()
+                    {
+                        break;
+                    }
+                    scanner.ctx.request_repaint();
+                }
+            }
+        })
+        .expect("gallery folder scanner");
+    send
 }
 
 fn sort_entries(entries: &mut [Entry], sort: Sort, descending: bool) {
@@ -1241,7 +1421,6 @@ impl Worker {
         let (playback_grid_tx, playback_grid_rx) = mpsc::channel();
         let (gallery_folder_tx, gallery_folder_rx) = mpsc::channel();
         let progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
-        let scan_progress = progress.clone();
         let mut progress_reader: Option<ProgressReader> = None;
         let cancel = Arc::new(AtomicBool::new(false));
         let cancelled = cancel.clone();
@@ -1250,60 +1429,29 @@ impl Worker {
         let folder_requests = Arc::new(FolderRequests::default());
         let requests = folder_requests.clone();
         let folder_exif_requested = Arc::new(AtomicBool::new(true));
-        let exif_requested = folder_exif_requested.clone();
-        let reading_folder_exif = Arc::new(AtomicBool::new(false));
-        let reading_exif = reading_folder_exif.clone();
+        let reading_folder_exif = Arc::new(AtomicUsize::new(0));
+        let scanner = FolderScanner {
+            ctx: ctx.clone(),
+            policy: policy.clone(),
+            progress: progress.clone(),
+            exif_requested: folder_exif_requested.clone(),
+            reading_exif: reading_folder_exif.clone(),
+        };
         let thread = std::thread::Builder::new()
             .name("photo-library".into())
             .spawn(move || {
-                let progress = |count| {
-                    scan_progress.store(count, Ordering::Relaxed);
-                    ctx.request_repaint();
-                };
+                let progress = |count| scanner.report(count);
                 let build_slideshow_catalog = |root: &Path, exif| {
                     let _scan = SlideshowScan::start(&slideshow_scan, &ctx);
                     progress(0);
                     Catalog::build_filtered(root, exif, progress, &cancelled, |path| allowed(&policy, path))?;
                     Ok(())
                 };
-                let fill_exif = |entries: &mut [Entry], cancel: &dyn Fn() -> bool| {
-                    let keep_reading = || exif_requested.load(Ordering::Acquire)
-                        && !cancel();
-                    if !keep_reading() {
-                        return false;
-                    }
-                    reading_exif.store(true, Ordering::Release);
-                    let filled = read_folder_exif(
-                        entries,
-                        keep_reading,
-                        |path| allowed(&policy, path).then(|| crate::metadata::read(path).taken),
-                        progress,
-                    );
-                    reading_exif.store(false, Ordering::Release);
-                    ctx.request_repaint();
-                    filled
-                };
-                let scan_ordered = |root: &Path, recursive, sort, descending, cancel: &dyn Fn() -> bool| {
-                    progress(0);
-                    let mut entries = if recursive {
-                        scan_folder_recursive(root, &policy, cancel, progress)?
-                    } else {
-                        scan_folder(root, &policy, cancel)?
-                    };
-                    // Preserve the folder listing if only its EXIF sort was superseded.
-                    let sort = if sort == Sort::Exif && !fill_exif(&mut entries, cancel) {
-                        Sort::Name
-                    } else {
-                        sort
-                    };
-                    anyhow::ensure!(!cancel(), tr("cancelled"));
-                    sort_entries(&mut entries, sort, descending);
-                    Ok::<_, anyhow::Error>((entries, sort))
-                };
                 let coordinator = Arc::new(MaintenanceCoordinator::default());
                 let mut maintenance_tx: Option<mpsc::Sender<PathBuf>> = None;
                 let mut maintenance_thread: Option<std::thread::JoinHandle<()>> = None;
                 let mut pending_preview: Option<PendingPreview> = None;
+                let mut gallery_scanner = None;
                 let mut session = Session::Empty;
                 let mut folder_order: Option<(Sort, bool)> = None;
                 let mut repeat = RepeatPolicy::default();
@@ -1788,41 +1936,28 @@ impl Worker {
                         descending,
                     } = &command
                     {
-                        let preview_cancelled = || !requests.active(&requests.preview, id);
-                        if preview_cancelled() {
+                        if !requests.active(&requests.preview, id) {
                             continue;
                         }
                         let requested = requested_root.clone().or_else(|| path.as_ref().and_then(|p| p.parent()).map(Path::to_owned));
-                        let snapshot = policy.read().ok().map(|p| p.clone());
-                        let access = requested.as_ref().map(|folder| {
-                            snapshot.as_ref().and_then(|p| p.check(folder).ok())
-                        });
-                        let locked = access == Some(Some(false));
-                        let folder = requested.filter(|_| access == Some(Some(true)))
-                            .map(|root| root.canonicalize().unwrap_or(root));
-                        let entries = match (&session, &folder) {
+                        let cached = match (&session, &requested) {
                             (Session::Folder { root, entries, .. }, Some(folder))
-                                if root == folder =>
+                                if crate::settings::same_folder(root, folder) =>
                             {
-                                entries.iter().map(|e| e.path.clone()).collect()
+                                Some((root.clone(), entries.iter().map(|e| e.path.clone()).collect()))
                             }
-                            (_, Some(folder)) => {
-                                let entries = scan_ordered(folder, *recursive, *sort, *descending, &preview_cancelled)
-                                    .map(|(entries, _)| entries).unwrap_or_default();
-                                entries.into_iter().map(|e| e.path).collect()
-                            }
-                            _ => vec![],
+                            _ => None,
                         };
-                        if preview_cancelled() {
-                            continue;
-                        }
-                        if gallery_folder_tx
-                            .send((id, crate::gallery::Source::Paths(Arc::new(entries)), locked))
-                            .is_err()
-                        {
-                            break;
-                        }
-                        ctx.request_repaint();
+                        // A gallery listing must never make Step wait behind a filesystem walk.
+                        let sender = gallery_scanner.get_or_insert_with(|| {
+                            start_gallery_folder_worker(scanner.clone(), requests.clone(), gallery_folder_tx.clone())
+                        });
+                        let _ = sender.send(GalleryFolderJob {
+                            id,
+                            requested,
+                            order: FolderOrder { recursive: *recursive, sort: *sort, descending: *descending },
+                            cached,
+                        });
                         continue;
                     }
                     if let Command::PrepareSlideshowSource { root, exif, completed } = &command {
@@ -2188,7 +2323,7 @@ impl Worker {
                                 anyhow::ensure!(!folder_cancelled(), tr("cancelled"));
                                 let root = root.canonicalize()?;
                                 let current = current.map(|path| path.canonicalize().unwrap_or(path));
-                                let (entries, sort) = scan_ordered(&root, recursive, sort, descending, &folder_cancelled)?;
+                                let (entries, sort) = scanner.scan(&root, FolderOrder { recursive, sort, descending }, &folder_cancelled)?;
                                 anyhow::ensure!(!folder_cancelled(), tr("cancelled"));
                                 let pos=current.as_ref().and_then(|p|entries.iter().position(|e|e.path==*p)).unwrap_or(0);
                                 folder_order = Some((sort, descending));
@@ -2206,7 +2341,7 @@ impl Worker {
                                 } else {
                                     path.parent().unwrap_or(Path::new(".")).to_owned()
                                 };
-                                let (entries, sort) = scan_ordered(&root, recursive, sort, desc, &folder_cancelled)?;
+                                let (entries, sort) = scanner.scan(&root, FolderOrder { recursive, sort, descending: desc }, &folder_cancelled)?;
                                 anyhow::ensure!(!folder_cancelled(), tr("cancelled"));
                                 let pos = if path == root {
                                     0
@@ -2288,7 +2423,7 @@ impl Worker {
                                 };
                                 session = Session::Empty;
                                 cancelled.store(false, Ordering::Relaxed);
-                                scan_progress.store(0, Ordering::Relaxed);
+                                scanner.progress.store(0, Ordering::Relaxed);
                                 if scan || !crate::catalog::has_index(root.as_ref()) {
                                     build_slideshow_catalog(&root, exif || order == SlideshowOrder::Exif)?;
                                 }
@@ -2338,7 +2473,7 @@ impl Worker {
                                     return session.view(&policy, repeat);
                                 }
                                 cancelled.store(false, Ordering::Relaxed);
-                                scan_progress.store(0, Ordering::Relaxed);
+                                scanner.progress.store(0, Ordering::Relaxed);
                                 if let Session::Mixed(mixed) = &mut session && !fresh_mix {
                                     mixed.update_with_catalog_builder(
                                         sources, exif, &favorites, &policy, &cancelled, build_slideshow_catalog,
@@ -2498,7 +2633,7 @@ impl Worker {
                             Command::Sort(sort, desc) => match &mut session {
                                 Session::Folder { entries, pos, .. } => {
                                     cancelled.store(false, Ordering::Relaxed);
-                                    if sort != Sort::Exif || fill_exif(entries, &|| cancelled.load(Ordering::Relaxed)) {
+                                    if sort != Sort::Exif || scanner.fill_exif(entries, &|| cancelled.load(Ordering::Relaxed)) {
                                         folder_order = Some((sort, desc));
                                         let current = entries.get(*pos).map(|e| e.path.clone());
                                         sort_entries(entries, sort, desc);
@@ -2651,6 +2786,67 @@ impl Drop for Worker {
 #[cfg(test)]
 mod preview_tests {
     use super::*;
+
+    #[test]
+    fn slow_gallery_listing_does_not_queue_a_photo_step() {
+        let temp = tempfile::tempdir().unwrap();
+        let album = temp.path().join("album");
+        let gallery = temp.path().join("gallery");
+        std::fs::create_dir(&album).unwrap();
+        std::fs::create_dir(&gallery).unwrap();
+        std::fs::write(album.join("a.jpg"), []).unwrap();
+        let next = album.join("b.jpg");
+        std::fs::write(&next, []).unwrap();
+        let policy = Arc::new(RwLock::new(crate::privacy::snapshot(
+            &Default::default(),
+            false,
+        )));
+        let worker = Worker::new(egui::Context::default(), policy);
+        worker
+            .tx
+            .send((
+                1,
+                Command::Open(album.join("a.jpg"), Sort::Name, false, false),
+            ))
+            .unwrap();
+        worker
+            .rx
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap()
+            .result
+            .unwrap();
+
+        let (entered, wait) = mpsc::channel();
+        let (resume, paused) = mpsc::channel();
+        *GALLERY_SCAN_BLOCK_HOOK.lock().unwrap() =
+            Some((gallery.canonicalize().unwrap(), entered, paused));
+        worker
+            .tx
+            .send((
+                2,
+                Command::GalleryFolderSnapshot {
+                    path: None,
+                    root: Some(gallery),
+                    recursive: true,
+                    sort: Sort::Name,
+                    descending: false,
+                },
+            ))
+            .unwrap();
+        wait.recv_timeout(Duration::from_secs(3)).unwrap();
+        worker.tx.send((3, Command::Step(1))).unwrap();
+        let result = worker.rx.recv_timeout(Duration::from_secs(3));
+        resume.send(()).unwrap();
+        let reply = result.expect("navigation must not wait for the gallery scan");
+        assert_eq!(
+            reply.result.unwrap().path,
+            Some(next.canonicalize().unwrap())
+        );
+        worker
+            .gallery_folder_rx
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap();
+    }
     #[test]
     fn new_folder_request_does_not_wait_for_superseded_gallery_release() {
         let temp = tempfile::tempdir().unwrap();
